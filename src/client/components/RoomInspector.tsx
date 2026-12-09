@@ -1,0 +1,1169 @@
+// src/client/components/RoomInspector.tsx
+// Right Pane: Space / Cast & Rules / <=44 KB Anchors / Live Prompt Compiler & Linter / World Settings.
+
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  compileRoomSeed,
+  lintWorldSeed,
+  measureWorldSetupWireBytes,
+} from '../../shared/prompt-compiler.js';
+import {
+  ANCHOR_MAX_BYTES,
+  DEFAULT_NEGATIVE_PROMPT_HINTS,
+  WEBRTC_SCTP_MAX_BYTES,
+  slugifyId,
+  type CausalRuleSpec,
+  type RoomInteractable,
+  type RoomLandmark,
+  type RoomNode,
+  type RoomOccupant,
+  type WalkWorldProject,
+} from '../../shared/schema.js';
+import { anchorImageUrl, type RoomCompiledDiagnostic } from '../api.js';
+
+type InspectorTab = 'space' | 'cast' | 'anchors' | 'prompt' | 'world';
+
+interface RoomInspectorProps {
+  project: WalkWorldProject;
+  room: RoomNode;
+  serverDiagnostic?: RoomCompiledDiagnostic;
+  onChangeProject(next: WalkWorldProject): void;
+  onUploadAnchor(
+    roomId: string,
+    slot: 'canonical' | 'architectural',
+    base64Data: string,
+    architecturalOnly: boolean,
+  ): Promise<void>;
+  onDeleteAnchor(roomId: string, slot: 'canonical' | 'architectural'): Promise<void>;
+}
+
+export const RoomInspector: React.FC<RoomInspectorProps> = ({
+  project,
+  room,
+  serverDiagnostic,
+  onChangeProject,
+  onUploadAnchor,
+  onDeleteAnchor,
+}) => {
+  const [tab, setTab] = useState<InspectorTab>('space');
+  const [previewArchOnly, setPreviewArchOnly] = useState(false);
+  const [uploadingSlot, setUploadingSlot] = useState<'canonical' | 'architectural' | null>(null);
+  const [newFoleyCue, setNewFoleyCue] = useState('');
+  const canonicalInputRef = useRef<HTMLInputElement | null>(null);
+  const archInputRef = useRef<HTMLInputElement | null>(null);
+
+  const updateRoom = (updater: (r: RoomNode) => RoomNode) => {
+    onChangeProject({
+      ...project,
+      rooms: project.rooms.map((r) => (r.id === room.id ? updater(r) : r)),
+    });
+  };
+
+  // Instant browser-side compiled seed + lint preview on every keystroke!
+  const livePreview = useMemo(() => {
+    const seed = compileRoomSeed(project, room.id, { architecturalOnly: previewArchOnly });
+    const lint = lintWorldSeed(seed);
+    const textOnlyWireBytes = measureWorldSetupWireBytes(seed);
+    const estAnchorBase64 = room.neural.canonicalAnchor
+      ? Math.ceil(room.neural.canonicalAnchor.byteLength / 3) * 4 + 64
+      : 0;
+    const estTotalWireBytes =
+      serverDiagnostic && !previewArchOnly
+        ? Math.max(textOnlyWireBytes + estAnchorBase64, serverDiagnostic.wireBytesWithAnchor)
+        : textOnlyWireBytes + estAnchorBase64;
+    return { seed, lint, textOnlyWireBytes, estTotalWireBytes };
+  }, [previewArchOnly, project, room, serverDiagnostic]);
+
+  const handleFileSelected = async (
+    slot: 'canonical' | 'architectural',
+    file: File | undefined,
+  ) => {
+    if (!file) return;
+    setUploadingSlot(slot);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Failed to read image file'));
+        reader.readAsDataURL(file);
+      });
+      await onUploadAnchor(room.id, slot, dataUrl, slot === 'architectural');
+    } finally {
+      setUploadingSlot(null);
+    }
+  };
+
+  const addLandmark = () => {
+    const lm: RoomLandmark = {
+      id: `lm-${Date.now().toString(36)}`,
+      name: 'New Landmark',
+      visualPrompt: 'a distinctive weathered stone focal structure',
+      distanceHint: 'far',
+    };
+    updateRoom((r) => ({ ...r, landmarks: [...r.landmarks, lm] }));
+  };
+
+  const addOccupant = () => {
+    const id = `occ-${Date.now().toString(36)}`;
+    const occ: RoomOccupant = {
+      id,
+      name: 'New Character',
+      role: 'npc',
+      appearancePrompt: 'a traveler in a weathered wool cloak carrying a small brass lantern',
+      waitForTrigger: true,
+      greetingDialogue: 'Careful along these flagstones after dusk.',
+      engineEntityId: id,
+    };
+    updateRoom((r) => ({ ...r, occupants: [...r.occupants, occ] }));
+  };
+
+  const addInteractable = () => {
+    const id = `ia-${Date.now().toString(36)}`;
+    const ia: RoomInteractable = {
+      id,
+      name: 'Iron Sconce',
+      visualPrompt: 'a hammered iron wall sconce mounted beside the stone pillar',
+      distanceHint: 'far',
+      actionKey: room.interactables.length === 0 ? 'KeyE' : room.interactables.length === 1 ? 'KeyQ' : 'KeyR',
+      actionLabel: 'Ignite Sconce',
+      impulsePrompt: 'The iron wall sconce flares with warm amber flame, throwing long shadows across the walls',
+      engineInteractableId: id,
+    };
+    updateRoom((r) => ({ ...r, interactables: [...r.interactables, ia] }));
+  };
+
+  const addRule = () => {
+    const rule: CausalRuleSpec = {
+      id: `rule-${Date.now().toString(36)}`,
+      triggerSubject: room.landmarks[0]?.name ?? 'the far focal structure',
+      effectDescription: 'nearby practical lanterns brighten with warm golden flame and a soft oil crackle',
+      spawnFarFromPlayer: true,
+      enabled: true,
+    };
+    updateRoom((r) => ({
+      ...r,
+      neural: { ...r.neural, causalRules: [...r.neural.causalRules, rule] },
+    }));
+  };
+
+  const roomExits = project.exits.filter(
+    (e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id),
+  );
+
+  const errorCount = livePreview.lint.issues.filter((i) => i.severity === 'error').length;
+  const warnCount = livePreview.lint.issues.filter((i) => i.severity === 'warning').length;
+
+  return (
+    <aside className="pane">
+      <div className="tabs">
+        <button className={`tab-btn ${tab === 'space' ? 'active' : ''}`} onClick={() => setTab('space')}>
+          Space
+        </button>
+        <button className={`tab-btn ${tab === 'cast' ? 'active' : ''}`} onClick={() => setTab('cast')}>
+          Cast &amp; Rules
+        </button>
+        <button className={`tab-btn ${tab === 'anchors' ? 'active' : ''}`} onClick={() => setTab('anchors')}>
+          Anchors
+        </button>
+        <button className={`tab-btn ${tab === 'prompt' ? 'active' : ''}`} onClick={() => setTab('prompt')}>
+          Prompt {errorCount > 0 ? `(${errorCount}!)` : warnCount > 0 ? `(${warnCount})` : '✓'}
+        </button>
+        <button className={`tab-btn ${tab === 'world' ? 'active' : ''}`} onClick={() => setTab('world')}>
+          World
+        </button>
+      </div>
+
+      <div className="pane-scroll">
+        {/* TAB 1: SPACE */}
+        {tab === 'space' && (
+          <>
+            <div className="field-row">
+              <div className="field-group">
+                <div className="field-label">Room Name</div>
+                <input
+                  type="text"
+                  value={room.name}
+                  onChange={(e) => updateRoom((r) => ({ ...r, name: e.target.value }))}
+                />
+              </div>
+              <div className="field-group">
+                <div className="field-label">Scale Kind</div>
+                <select
+                  value={room.scaleKind}
+                  onChange={(e) =>
+                    updateRoom((r) => ({ ...r, scaleKind: e.target.value as RoomNode['scaleKind'] }))
+                  }
+                >
+                  <option value="interior-room">interior-room</option>
+                  <option value="street">street</option>
+                  <option value="courtyard">courtyard</option>
+                  <option value="corridor">corridor</option>
+                  <option value="clearing">clearing</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="field-row">
+              <div className="field-group">
+                <div className="field-label">District</div>
+                <select
+                  value={room.districtId ?? ''}
+                  onChange={(e) =>
+                    updateRoom((r) => ({ ...r, districtId: e.target.value || undefined }))
+                  }
+                >
+                  <option value="">(None)</option>
+                  {project.districts.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field-group">
+                <div className="field-label">Time of Day</div>
+                <select
+                  value={room.ambient.timeOfDay}
+                  onChange={(e) =>
+                    updateRoom((r) => ({
+                      ...r,
+                      ambient: {
+                        ...r.ambient,
+                        timeOfDay: e.target.value as RoomNode['ambient']['timeOfDay'],
+                      },
+                    }))
+                  }
+                >
+                  <option value="dawn">dawn</option>
+                  <option value="day">day</option>
+                  <option value="dusk">dusk</option>
+                  <option value="night">night</option>
+                  <option value="underground">underground</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">
+                <span>POV Opening Clause</span>
+                <span style={{ color: 'var(--text-muted)' }}>Must start “First-person POV”</span>
+              </div>
+              <input
+                type="text"
+                value={room.povOpeningClause}
+                onChange={(e) => updateRoom((r) => ({ ...r, povOpeningClause: e.target.value }))}
+              />
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">Architecture &amp; Materials</div>
+              <textarea
+                value={room.architectureAndMaterials}
+                onChange={(e) =>
+                  updateRoom((r) => ({ ...r, architectureAndMaterials: e.target.value }))
+                }
+              />
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">Lighting Prompt</div>
+              <input
+                type="text"
+                value={room.ambient.lightingPrompt}
+                onChange={(e) =>
+                  updateRoom((r) => ({
+                    ...r,
+                    ambient: { ...r.ambient, lightingPrompt: e.target.value },
+                  }))
+                }
+              />
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">Weather / Atmosphere (Optional)</div>
+              <input
+                type="text"
+                placeholder="e.g. Light coastal drizzle misting the flagstones"
+                value={room.ambient.weatherPrompt ?? ''}
+                onChange={(e) =>
+                  updateRoom((r) => ({
+                    ...r,
+                    ambient: { ...r.ambient, weatherPrompt: e.target.value || undefined },
+                  }))
+                }
+              />
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">
+                <span>Physical Foley Audio Cues</span>
+                <span style={{ color: 'var(--text-muted)' }}>No music keywords</span>
+              </div>
+              {room.ambient.foleyAudioCues.map((cue, idx) => (
+                <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 5 }}>
+                  <input
+                    type="text"
+                    value={cue}
+                    onChange={(e) => {
+                      const next = [...room.ambient.foleyAudioCues];
+                      next[idx] = e.target.value;
+                      updateRoom((r) => ({ ...r, ambient: { ...r.ambient, foleyAudioCues: next } }));
+                    }}
+                  />
+                  <button
+                    className="ghost sm"
+                    disabled={room.ambient.foleyAudioCues.length <= 1}
+                    onClick={() =>
+                      updateRoom((r) => ({
+                        ...r,
+                        ambient: {
+                          ...r.ambient,
+                          foleyAudioCues: r.ambient.foleyAudioCues.filter((_, i) => i !== idx),
+                        },
+                      }))
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 6 }}>
+                <input
+                  type="text"
+                  placeholder="Add Foley cue (e.g. dripping water on limestone)"
+                  value={newFoleyCue}
+                  onChange={(e) => setNewFoleyCue(e.target.value)}
+                />
+                <button
+                  className="sm"
+                  onClick={() => {
+                    const clean = newFoleyCue.trim();
+                    if (!clean) return;
+                    updateRoom((r) => ({
+                      ...r,
+                      ambient: { ...r.ambient, foleyAudioCues: [...r.ambient.foleyAudioCues, clean] },
+                    }));
+                    setNewFoleyCue('');
+                  }}
+                >
+                  + Add
+                </button>
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* TAB 2: CAST, PROPS, EXITS & CAUSAL RULES */}
+        {tab === 'cast' && (
+          <>
+            <div className="subcard-header">
+              <span>Occupants ({room.occupants.length})</span>
+              <button className="sm" onClick={addOccupant}>
+                + Occupant
+              </button>
+            </div>
+            {room.occupants.map((occ, idx) => (
+              <div key={occ.id} className="subcard">
+                <div className="subcard-header">
+                  <span>{occ.name}</span>
+                  <button
+                    className="ghost sm"
+                    onClick={() =>
+                      updateRoom((r) => ({ ...r, occupants: r.occupants.filter((_, i) => i !== idx) }))
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="field-row" style={{ marginBottom: 6 }}>
+                  <input
+                    type="text"
+                    value={occ.name}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        occupants: r.occupants.map((o, i) =>
+                          i === idx ? { ...o, name: e.target.value } : o,
+                        ),
+                      }))
+                    }
+                  />
+                  <select
+                    value={occ.role}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        occupants: r.occupants.map((o, i) =>
+                          i === idx ? { ...o, role: e.target.value as RoomOccupant['role'] } : o,
+                        ),
+                      }))
+                    }
+                  >
+                    <option value="npc">npc</option>
+                    <option value="merchant">merchant</option>
+                    <option value="guard">guard</option>
+                    <option value="companion">companion</option>
+                    <option value="hostile">hostile</option>
+                  </select>
+                </div>
+                <div className="field-group">
+                  <div className="field-label">Visual Appearance</div>
+                  <textarea
+                    style={{ minHeight: 46 }}
+                    value={occ.appearancePrompt}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        occupants: r.occupants.map((o, i) =>
+                          i === idx ? { ...o, appearancePrompt: e.target.value } : o,
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <div className="field-label">Greeting Line (HUD Subtitle + Diegetic Prompt)</div>
+                  <input
+                    type="text"
+                    value={occ.greetingDialogue ?? ''}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        occupants: r.occupants.map((o, i) =>
+                          i === idx ? { ...o, greetingDialogue: e.target.value || undefined } : o,
+                        ),
+                      }))
+                    }
+                  />
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={occ.waitForTrigger}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        occupants: r.occupants.map((o, i) =>
+                          i === idx ? { ...o, waitForTrigger: e.target.checked } : o,
+                        ),
+                      }))
+                    }
+                  />
+                  Append “who waits until a rule is triggered”
+                </label>
+              </div>
+            ))}
+
+            <div className="subcard-header" style={{ marginTop: 12 }}>
+              <span>Causal Rules ({room.neural.causalRules.length})</span>
+              <button className="sm" onClick={addRule}>
+                + Rule
+              </button>
+            </div>
+            {room.neural.causalRules.map((rule, idx) => (
+              <div key={rule.id} className="subcard">
+                <div className="subcard-header">
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <input
+                      type="checkbox"
+                      checked={rule.enabled}
+                      onChange={(e) =>
+                        updateRoom((r) => ({
+                          ...r,
+                          neural: {
+                            ...r.neural,
+                            causalRules: r.neural.causalRules.map((c, i) =>
+                              i === idx ? { ...c, enabled: e.target.checked } : c,
+                            ),
+                          },
+                        }))
+                      }
+                    />
+                    Rule: Approaching…
+                  </label>
+                  <button
+                    className="ghost sm"
+                    onClick={() =>
+                      updateRoom((r) => ({
+                        ...r,
+                        neural: {
+                          ...r.neural,
+                          causalRules: r.neural.causalRules.filter((_, i) => i !== idx),
+                        },
+                      }))
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="field-group">
+                  <div className="field-label">Trigger Subject</div>
+                  <input
+                    type="text"
+                    value={rule.triggerSubject}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        neural: {
+                          ...r.neural,
+                          causalRules: r.neural.causalRules.map((c, i) =>
+                            i === idx ? { ...c, triggerSubject: e.target.value } : c,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                </div>
+                <div className="field-group">
+                  <div className="field-label">Physical Effect</div>
+                  <textarea
+                    style={{ minHeight: 44 }}
+                    value={rule.effectDescription}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        neural: {
+                          ...r.neural,
+                          causalRules: r.neural.causalRules.map((c, i) =>
+                            i === idx ? { ...c, effectDescription: e.target.value } : c,
+                          ),
+                        },
+                      }))
+                    }
+                  />
+                </div>
+              </div>
+            ))}
+
+            <div className="subcard-header" style={{ marginTop: 12 }}>
+              <span>Interactables ({room.interactables.length})</span>
+              <button className="sm" onClick={addInteractable}>
+                + Prop
+              </button>
+            </div>
+            {room.interactables.map((ia, idx) => (
+              <div key={ia.id} className="subcard">
+                <div className="subcard-header">
+                  <span>{ia.name}</span>
+                  <button
+                    className="ghost sm"
+                    onClick={() =>
+                      updateRoom((r) => ({
+                        ...r,
+                        interactables: r.interactables.filter((_, i) => i !== idx),
+                      }))
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="field-row" style={{ marginBottom: 6 }}>
+                  <input
+                    type="text"
+                    value={ia.actionLabel ?? ia.name}
+                    placeholder="HUD Button Label"
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        interactables: r.interactables.map((x, i) =>
+                          i === idx ? { ...x, actionLabel: e.target.value, name: e.target.value } : x,
+                        ),
+                      }))
+                    }
+                  />
+                  <select
+                    value={ia.actionKey ?? ''}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        interactables: r.interactables.map((x, i) =>
+                          i === idx
+                            ? {
+                                ...x,
+                                actionKey: (e.target.value || undefined) as RoomInteractable['actionKey'],
+                              }
+                            : x,
+                        ),
+                      }))
+                    }
+                  >
+                    <option value="">No hotkey</option>
+                    <option value="KeyE">[E]</option>
+                    <option value="KeyQ">[Q]</option>
+                    <option value="KeyR">[R]</option>
+                  </select>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Mid-session 10x impulse prompt text"
+                  value={ia.impulsePrompt ?? ''}
+                  onChange={(e) =>
+                    updateRoom((r) => ({
+                      ...r,
+                      interactables: r.interactables.map((x, i) =>
+                        i === idx ? { ...x, impulsePrompt: e.target.value || undefined } : x,
+                      ),
+                    }))
+                  }
+                />
+              </div>
+            ))}
+
+            <div className="subcard-header" style={{ marginTop: 12 }}>
+              <span>Landmarks ({room.landmarks.length})</span>
+              <button className="sm" onClick={addLandmark}>
+                + Landmark
+              </button>
+            </div>
+            {room.landmarks.map((lm, idx) => (
+              <div key={lm.id} className="subcard">
+                <div className="subcard-header">
+                  <span>{lm.name}</span>
+                  <button
+                    className="ghost sm"
+                    onClick={() =>
+                      updateRoom((r) => ({
+                        ...r,
+                        landmarks: r.landmarks.filter((_, i) => i !== idx),
+                      }))
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  style={{ marginBottom: 5 }}
+                  value={lm.name}
+                  onChange={(e) =>
+                    updateRoom((r) => ({
+                      ...r,
+                      landmarks: r.landmarks.map((x, i) =>
+                        i === idx ? { ...x, name: e.target.value } : x,
+                      ),
+                    }))
+                  }
+                />
+                <input
+                  type="text"
+                  value={lm.visualPrompt}
+                  onChange={(e) =>
+                    updateRoom((r) => ({
+                      ...r,
+                      landmarks: r.landmarks.map((x, i) =>
+                        i === idx ? { ...x, visualPrompt: e.target.value } : x,
+                      ),
+                    }))
+                  }
+                />
+              </div>
+            ))}
+
+            <div className="subcard-header" style={{ marginTop: 12 }}>
+              <span>Connected Exits ({roomExits.length})</span>
+            </div>
+            {roomExits.map((ex) => (
+              <div key={ex.id} className="subcard">
+                <div className="subcard-header">
+                  <span>
+                    {ex.transitionLabel} ({ex.kind})
+                  </span>
+                  <button
+                    className="ghost sm"
+                    onClick={() =>
+                      onChangeProject({
+                        ...project,
+                        exits: project.exits.filter((e) => e.id !== ex.id),
+                      })
+                    }
+                  >
+                    ✕
+                  </button>
+                </div>
+                <div className="field-group">
+                  <div className="field-label">Visual Portal Prompt</div>
+                  <input
+                    type="text"
+                    value={ex.visualPortalPrompt}
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        exits: project.exits.map((x) =>
+                          x.id === ex.id ? { ...x, visualPortalPrompt: e.target.value } : x,
+                        ),
+                      })
+                    }
+                  />
+                </div>
+                <div className="field-group" style={{ marginBottom: 0 }}>
+                  <div className="field-label">Threshold Transition Beat Narration</div>
+                  <input
+                    type="text"
+                    value={ex.transitionNarration ?? ''}
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        exits: project.exits.map((x) =>
+                          x.id === ex.id
+                            ? { ...x, transitionNarration: e.target.value || undefined }
+                            : x,
+                        ),
+                      })
+                    }
+                  />
+                </div>
+              </div>
+            ))}
+          </>
+        )}
+
+        {/* TAB 3: <= 44 KB 16:9 ANCHORS (HYBRID C SEAM) */}
+        {tab === 'anchors' && (
+          <>
+            <div className="subcard">
+              <div className="subcard-header">
+                <span>Canonical Room Anchor (Phase 1 Active)</span>
+                {room.neural.canonicalAnchor && (
+                  <button
+                    className="danger sm"
+                    onClick={() => void onDeleteAnchor(room.id, 'canonical')}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              {room.neural.canonicalAnchor ? (
+                <>
+                  <img
+                    className="anchor-preview"
+                    src={anchorImageUrl(project.id, room.neural.canonicalAnchor) ?? ''}
+                    alt={`${room.name} canonical anchor`}
+                  />
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                    <span className="pill emerald">
+                      {room.neural.canonicalAnchor.byteLength.toLocaleString()} /{' '}
+                      {ANCHOR_MAX_BYTES.toLocaleString()} B
+                    </span>
+                    <span className="pill">1280×720 JPEG</span>
+                    <span className="pill">{room.neural.canonicalAnchor.provenance.kind}</span>
+                    {room.neural.canonicalAnchor.provenance.synthIdWatermarked && (
+                      <span className="pill sky">SynthID</span>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <div style={{ color: 'var(--text-muted)', fontSize: 12, marginBottom: 8 }}>
+                  No canonical anchor pinned yet. Upload any PNG/JPEG/WebP below or click “📌 Pin Frame” on the stage — sharp auto-crops to 1280×720 and compresses ≤44,000 B.
+                </div>
+              )}
+
+              <input
+                ref={canonicalInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  void handleFileSelected('canonical', e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <div
+                className="dropzone"
+                onClick={() => canonicalInputRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleFileSelected('canonical', e.dataTransfer.files[0]);
+                }}
+              >
+                {uploadingSlot === 'canonical'
+                  ? 'Compressing via sharp (≤44,000 B)…'
+                  : 'Drop 16:9 concept image or click to upload (Canonical Anchor)'}
+              </div>
+            </div>
+
+            <div className="subcard">
+              <div className="subcard-header">
+                <span>Architectural Base Plate (Phase 2 Hybrid C)</span>
+                {room.neural.architecturalAnchor && (
+                  <button
+                    className="danger sm"
+                    onClick={() => void onDeleteAnchor(room.id, 'architectural')}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 8 }}>
+                Unpopulated room plate used by Phase 2 (@ai-rpg-engine/sidecar) to composite dynamic NPC occupancy &amp; lighting shifts before world_setup (Exp 3C pivot).
+              </div>
+              {room.neural.architecturalAnchor && (
+                <>
+                  <img
+                    className="anchor-preview"
+                    src={anchorImageUrl(project.id, room.neural.architecturalAnchor) ?? ''}
+                    alt={`${room.name} architectural base plate`}
+                  />
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                    <span className="pill emerald">
+                      {room.neural.architecturalAnchor.byteLength.toLocaleString()} /{' '}
+                      {ANCHOR_MAX_BYTES.toLocaleString()} B
+                    </span>
+                    <span className="pill">Empty Plate</span>
+                  </div>
+                </>
+              )}
+              <input
+                ref={archInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  void handleFileSelected('architectural', e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <div
+                className="dropzone"
+                onClick={() => archInputRef.current?.click()}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  void handleFileSelected('architectural', e.dataTransfer.files[0]);
+                }}
+              >
+                {uploadingSlot === 'architectural'
+                  ? 'Compressing via sharp (≤44,000 B)…'
+                  : 'Drop or click to upload Empty Architectural Base Plate'}
+              </div>
+            </div>
+          </>
+        )}
+
+        {/* TAB 4: COMPILED PROMPT & GENIE 4 LINTER */}
+        {tab === 'prompt' && (
+          <>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                marginBottom: 8,
+                gap: 6,
+                flexWrap: 'wrap',
+              }}
+            >
+              <span className={`pill ${livePreview.lint.ok ? 'emerald' : 'danger'}`}>
+                {livePreview.lint.ok
+                  ? warnCount === 0
+                    ? '✓ Lint Clean'
+                    : `✓ 0 Errors · ${warnCount} Warn`
+                  : `✕ ${errorCount} Error(s)`}
+              </span>
+              <span
+                className={`pill ${
+                  livePreview.estTotalWireBytes <= WEBRTC_SCTP_MAX_BYTES ? 'sky' : 'danger'
+                }`}
+                title="Serialized world_setup JSON including base64 anchor vs 65,536 B WebRTC SCTP ceiling"
+              >
+                Wire: {livePreview.estTotalWireBytes.toLocaleString()} / 65,536 B
+              </span>
+            </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                marginBottom: 8,
+                fontSize: 12,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={previewArchOnly}
+                onChange={(e) => setPreviewArchOnly(e.target.checked)}
+              />
+              Architectural-Only Preview (strip cast for base plate generation)
+            </label>
+
+            <div className="field-group">
+              <div className="field-label">Compiled world_setup Prompt</div>
+              <div className="mono-box">{livePreview.seed.compiledPrompt}</div>
+            </div>
+
+            {livePreview.lint.issues.length > 0 && (
+              <div className="field-group">
+                <div className="field-label">Diagnostics</div>
+                {livePreview.lint.issues.map((iss, idx) => (
+                  <div key={idx} className={`lint-item ${iss.severity}`}>
+                    <strong>{iss.code}:</strong> {iss.message}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="subcard">
+              <div className="subcard-header">
+                <span>Manual Prompt Override</span>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11.5 }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(room.neural.lockOverride)}
+                    onChange={(e) =>
+                      updateRoom((r) => ({
+                        ...r,
+                        neural: {
+                          ...r.neural,
+                          lockOverride: e.target.checked,
+                          manualPromptOverride:
+                            e.target.checked && !r.neural.manualPromptOverride
+                              ? livePreview.seed.compiledPrompt
+                              : r.neural.manualPromptOverride,
+                        },
+                      }))
+                    }
+                  />
+                  Lock across re-imports
+                </label>
+              </div>
+              <textarea
+                placeholder="Leave blank to auto-compile from Space, Cast, Exits & Rules..."
+                value={room.neural.manualPromptOverride ?? ''}
+                onChange={(e) =>
+                  updateRoom((r) => ({
+                    ...r,
+                    neural: {
+                      ...r.neural,
+                      manualPromptOverride: e.target.value || undefined,
+                    },
+                  }))
+                }
+              />
+            </div>
+
+            <div className="field-group">
+              <div className="field-label">Negative Prompt Exclusions (comma-separated)</div>
+              <input
+                type="text"
+                value={(room.neural.negativePromptHints ?? [...DEFAULT_NEGATIVE_PROMPT_HINTS]).join(
+                  ', ',
+                )}
+                onChange={(e) =>
+                  updateRoom((r) => ({
+                    ...r,
+                    neural: {
+                      ...r.neural,
+                      negativePromptHints: e.target.value
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    },
+                  }))
+                }
+              />
+            </div>
+          </>
+        )}
+
+        {/* TAB 5: WORLD METADATA, DISTRICTS & BUILDINGS */}
+        {tab === 'world' && (
+          <>
+            <div className="field-group">
+              <div className="field-label">World Title</div>
+              <input
+                type="text"
+                value={project.name}
+                onChange={(e) => onChangeProject({ ...project, name: e.target.value })}
+              />
+            </div>
+            <div className="field-row">
+              <div className="field-group">
+                <div className="field-label">Genre</div>
+                <input
+                  type="text"
+                  value={project.genre}
+                  onChange={(e) => onChangeProject({ ...project, genre: e.target.value })}
+                />
+              </div>
+              <div className="field-group">
+                <div className="field-label">Starting Room</div>
+                <select
+                  value={project.startingRoomId}
+                  onChange={(e) =>
+                    onChangeProject({ ...project, startingRoomId: e.target.value })
+                  }
+                >
+                  {project.rooms.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="field-group">
+              <div className="field-label">Global Art Direction (Safety &amp; Style Lock)</div>
+              <textarea
+                value={project.artDirectionPrompt}
+                onChange={(e) =>
+                  onChangeProject({ ...project, artDirectionPrompt: e.target.value })
+                }
+              />
+            </div>
+            <div className="field-group">
+              <div className="field-label">Tones (comma-separated)</div>
+              <input
+                type="text"
+                value={project.tones.join(', ')}
+                onChange={(e) =>
+                  onChangeProject({
+                    ...project,
+                    tones: e.target.value
+                      .split(',')
+                      .map((s) => s.trim())
+                      .filter(Boolean),
+                  })
+                }
+              />
+            </div>
+
+            <div className="subcard-header" style={{ marginTop: 12 }}>
+              <span>Districts ({project.districts.length})</span>
+              <button
+                className="sm"
+                onClick={() =>
+                  onChangeProject({
+                    ...project,
+                    districts: [
+                      ...project.districts,
+                      {
+                        id: slugifyId(`district-${project.districts.length + 1}`, 'district'),
+                        name: `District ${project.districts.length + 1}`,
+                        architecturePrompt: 'Weathered timber and masonry',
+                        moodPrompt: 'Quiet twilight stillness',
+                        safety: 'safe',
+                        tags: [],
+                      },
+                    ],
+                  })
+                }
+              >
+                + District
+              </button>
+            </div>
+            {project.districts.map((d, idx) => (
+              <div key={d.id} className="subcard">
+                <div className="field-row" style={{ marginBottom: 6 }}>
+                  <input
+                    type="text"
+                    value={d.name}
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        districts: project.districts.map((x, i) =>
+                          i === idx ? { ...x, name: e.target.value } : x,
+                        ),
+                      })
+                    }
+                  />
+                  <select
+                    value={d.safety}
+                    onChange={(e) =>
+                      onChangeProject({
+                        ...project,
+                        districts: project.districts.map((x, i) =>
+                          i === idx
+                            ? { ...x, safety: e.target.value as 'safe' | 'tense' | 'hostile' }
+                            : x,
+                        ),
+                      })
+                    }
+                  >
+                    <option value="safe">safe</option>
+                    <option value="tense">tense</option>
+                    <option value="hostile">hostile</option>
+                  </select>
+                </div>
+                <input
+                  type="text"
+                  value={d.moodPrompt}
+                  onChange={(e) =>
+                    onChangeProject({
+                      ...project,
+                      districts: project.districts.map((x, i) =>
+                        i === idx ? { ...x, moodPrompt: e.target.value } : x,
+                      ),
+                    })
+                  }
+                />
+              </div>
+            ))}
+
+            {project.buildings.length > 0 && (
+              <>
+                <div className="subcard-header" style={{ marginTop: 12 }}>
+                  <span>Buildings ({project.buildings.length})</span>
+                </div>
+                {project.buildings.map((b) => (
+                  <div key={b.id} className="subcard">
+                    <div className="subcard-header">
+                      <span>{b.name}</span>
+                      <button
+                        className="ghost sm"
+                        onClick={() =>
+                          onChangeProject({
+                            ...project,
+                            buildings: project.buildings.filter((x) => x.id !== b.id),
+                          })
+                        }
+                      >
+                        ✕
+                      </button>
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 5 }}>
+                      {b.exteriorRoomId} → {b.interiorRoomId}
+                    </div>
+                    <input
+                      type="text"
+                      value={b.facadeVisualPrompt}
+                      onChange={(e) =>
+                        onChangeProject({
+                          ...project,
+                          buildings: project.buildings.map((x) =>
+                            x.id === b.id ? { ...x, facadeVisualPrompt: e.target.value } : x,
+                          ),
+                        })
+                      }
+                    />
+                  </div>
+                ))}
+              </>
+            )}
+
+            {project.importedFrom && (
+              <div className="subcard" style={{ marginTop: 12 }}>
+                <div className="subcard-header">
+                  <span>world-forge Provenance</span>
+                  <span className="pill sky">v{project.importedFrom.worldForgeVersion}</span>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  Source: <code>{project.importedFrom.sourceProjectId}</code>
+                  {project.importedFrom.sourceHash && (
+                    <>
+                      {' '}
+                      · hash <code>{project.importedFrom.sourceHash}</code>
+                    </>
+                  )}
+                </div>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
+                  Dropped 2D layers: {project.importedFrom.fidelity.dropped.join(', ') || 'none'}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+};

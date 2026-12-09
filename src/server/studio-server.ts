@@ -1,0 +1,485 @@
+// src/server/studio-server.ts
+// Strict loopback (127.0.0.1) Phase 1A $0 Offline Room & Town Studio HTTP Server.
+// Zero raw API keys in browser; per-boot CSRF + loopback Origin enforcement on all mutations.
+
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { extname, join, normalize, resolve } from 'node:path';
+import { StubWorldModelAdapter } from '../adapters/stub-adapter.js';
+import {
+  compileRoomSeed,
+  lintWorldSeed,
+  measureWorldSetupWireBytes,
+} from '../shared/prompt-compiler.js';
+import {
+  ANCHOR_MAX_BYTES,
+  WEBRTC_SCTP_MAX_BYTES,
+  buildPhase2SplitExport,
+  type WalkWorldProject,
+} from '../shared/schema.js';
+import { ProjectStore, type AnchorSlot } from './project-store.js';
+import { SpendGuard, getPacificDateKey } from './spend-guard.js';
+
+const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024; // Supports up to ~10 MB image uploads before sharp <=44 KB compression
+
+const STATIC_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+};
+
+export interface StudioServerOptions {
+  host?: string;
+  port?: number;
+  worldsDir: string;
+  ledgerPath: string;
+  maxCumulativeSpendUsd?: number;
+  dailyRpdLimit?: number;
+  chapelFixturePath?: string;
+  chapelPhase0AnchorPath?: string;
+  staticClientDir?: string;
+}
+
+export interface StudioServerInstance {
+  server: Server;
+  store: ProjectStore;
+  csrfToken: string;
+  url: string;
+  port: number;
+  close(): Promise<void>;
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+}
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true; // Same-origin non-CORS or CLI curl on loopback
+  try {
+    const parsed = new URL(origin);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      isLoopbackHost(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(payload);
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+    total += buf.byteLength;
+    if (total > MAX_JSON_BODY_BYTES) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+    chunks.push(buf);
+  }
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return {};
+  return JSON.parse(text);
+}
+
+function compileProjectDiagnostics(project: WalkWorldProject, store: ProjectStore) {
+  const rooms: Record<
+    string,
+    {
+      seed: ReturnType<typeof compileRoomSeed>;
+      architecturalSeed: ReturnType<typeof compileRoomSeed>;
+      lint: ReturnType<typeof lintWorldSeed>;
+      wireBytes: number;
+      wireBytesWithAnchor: number;
+    }
+  > = {};
+
+  for (const room of project.rooms) {
+    let seedImagePayload:
+      | {
+          mimeType: 'image/jpeg';
+          base64Data: string;
+          byteLength: number;
+          width: 1280;
+          height: 720;
+        }
+      | undefined;
+
+    if (room.neural.canonicalAnchor) {
+      const filename = room.neural.canonicalAnchor.relativePath.replace(/^anchors\//, '');
+      const buf = store.readAnchorBuffer(project.id, filename);
+      if (buf) {
+        seedImagePayload = {
+          mimeType: 'image/jpeg',
+          base64Data: buf.toString('base64'),
+          byteLength: buf.byteLength,
+          width: 1280,
+          height: 720,
+        };
+      }
+    }
+
+    const seedWithoutImage = compileRoomSeed(project, room.id);
+    const seedWithImage = seedImagePayload
+      ? { ...seedWithoutImage, seedImage: seedImagePayload }
+      : seedWithoutImage;
+    const architecturalSeed = compileRoomSeed(project, room.id, { architecturalOnly: true });
+    const lint = lintWorldSeed(seedWithImage);
+
+    rooms[room.id] = {
+      seed: seedWithoutImage,
+      architecturalSeed,
+      lint,
+      wireBytes: measureWorldSetupWireBytes(seedWithoutImage),
+      wireBytesWithAnchor: measureWorldSetupWireBytes(seedWithImage),
+    };
+  }
+
+  return rooms;
+}
+
+export async function createStudioServer(
+  options: StudioServerOptions,
+): Promise<StudioServerInstance> {
+  const host = options.host ?? '127.0.0.1';
+  if (!isLoopbackHost(host)) {
+    throw new Error(
+      `Refusing non-loopback bind host "${host}". Charter Worlds studio binds strictly to 127.0.0.1.`,
+    );
+  }
+
+  const csrfToken = randomBytes(32).toString('hex');
+  const stubAdapter = new StubWorldModelAdapter();
+  const store = new ProjectStore({
+    worldsDir: options.worldsDir,
+    chapelFixturePath: options.chapelFixturePath,
+    chapelPhase0AnchorPath: options.chapelPhase0AnchorPath,
+  });
+  await store.ensureSeededWorlds();
+
+  const maxCumulativeSpendUsd = options.maxCumulativeSpendUsd ?? 18.0;
+  const dailyRpdLimit = options.dailyRpdLimit ?? 50;
+
+  const readSpendSummary = () => {
+    const guard = new SpendGuard({
+      ledgerPath: options.ledgerPath,
+      maxCumulativeSpendUsd,
+      maxSessionCostUsd: 3.5,
+      maxBurstSeconds: 30,
+      dailyRpdLimit,
+    });
+    const snap = guard.getSnapshot();
+    const todayKey = getPacificDateKey();
+    return {
+      cumulativeActualUsd: snap.cumulativeActualUsd,
+      maxCumulativeSpendUsd,
+      rpdToday: snap.dailyRequestsByPacificDate[todayKey] ?? 0,
+      dailyRpdLimit,
+      sessionCount: snap.sessions.length,
+    };
+  };
+
+  const staticDir = options.staticClientDir ? resolve(options.staticClientDir) : undefined;
+
+  const server = createServer(async (req, res) => {
+    try {
+      const method = req.method ?? 'GET';
+      const urlObj = new URL(req.url ?? '/', `http://${host}`);
+      const pathname = decodeURIComponent(urlObj.pathname);
+
+      // Origin guard on every /api/* request
+      if (pathname.startsWith('/api/')) {
+        if (!isAllowedOrigin(req.headers.origin)) {
+          sendJson(res, 403, { error: 'FORBIDDEN_ORIGIN', message: 'Non-loopback Origin rejected' });
+          return;
+        }
+        // CSRF token mandatory on all mutating /api/* routes
+        if (method !== 'GET' && method !== 'HEAD') {
+          const headerToken = req.headers['x-charter-token'];
+          if (headerToken !== csrfToken) {
+            sendJson(res, 403, {
+              error: 'INVALID_CSRF_TOKEN',
+              message: 'Missing or invalid X-Charter-Token header',
+            });
+            return;
+          }
+        }
+      }
+
+      // 1. Bootstrap & health
+      if (method === 'GET' && pathname === '/api/bootstrap') {
+        sendJson(res, 200, {
+          appName: 'Charter Worlds',
+          phase: 'Phase 1A ($0 Offline Studio)',
+          csrfToken,
+          limits: {
+            anchorMaxBytes: ANCHOR_MAX_BYTES,
+            webrtcSctpMaxBytes: WEBRTC_SCTP_MAX_BYTES,
+          },
+          backend: {
+            ...stubAdapter.capabilities,
+            liveEnabled: false,
+          },
+          spendSummary: readSpendSummary(),
+        });
+        return;
+      }
+
+      // 2. Projects collection
+      if (method === 'GET' && pathname === '/api/projects') {
+        sendJson(res, 200, { projects: store.listProjects() });
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/projects') {
+        const body = (await readJsonBody(req)) as {
+          kind?: 'room' | 'town';
+          name?: string;
+          genre?: string;
+        };
+        const kind = body.kind === 'room' ? 'room' : 'town';
+        const name = (body.name ?? (kind === 'room' ? 'Untitled Room' : 'New Town')).trim();
+        const project = store.createProject({ kind, name, genre: body.genre });
+        sendJson(res, 201, {
+          project,
+          compiledRooms: compileProjectDiagnostics(project, store),
+        });
+        return;
+      }
+
+      // 3. One-way / non-destructive world-forge importer
+      if (method === 'POST' && pathname === '/api/projects/import-wf') {
+        const body = (await readJsonBody(req)) as {
+          wfJson?: unknown;
+          targetProjectId?: string;
+        };
+        if (!body.wfJson || typeof body.wfJson !== 'object') {
+          sendJson(res, 400, { error: 'INVALID_PAYLOAD', message: 'Missing wfJson object' });
+          return;
+        }
+        const imported = store.importWorldForge({
+          wfJson: body.wfJson,
+          targetProjectId: body.targetProjectId,
+        });
+        sendJson(res, 200, {
+          ...imported,
+          compiledRooms: compileProjectDiagnostics(imported.project, store),
+        });
+        return;
+      }
+
+      // 4. Single project CRUD: /api/projects/:id
+      const projectMatch = pathname.match(/^\/api\/projects\/([^/]+)$/);
+      if (projectMatch) {
+        const projectId = projectMatch[1]!;
+        if (method === 'GET') {
+          const project = store.getProject(projectId);
+          if (!project) {
+            sendJson(res, 404, { error: 'NOT_FOUND', message: `Project "${projectId}" not found` });
+            return;
+          }
+          sendJson(res, 200, {
+            project,
+            compiledRooms: compileProjectDiagnostics(project, store),
+          });
+          return;
+        }
+        if (method === 'PUT') {
+          const body = (await readJsonBody(req)) as Record<string, unknown>;
+          const payload = { ...body, id: projectId };
+          const saved = store.saveProject(payload);
+          sendJson(res, 200, {
+            project: saved,
+            compiledRooms: compileProjectDiagnostics(saved, store),
+          });
+          return;
+        }
+        if (method === 'DELETE') {
+          const deleted = store.deleteProject(projectId);
+          if (!deleted) {
+            sendJson(res, 404, { error: 'NOT_FOUND', message: `Project "${projectId}" not found` });
+            return;
+          }
+          sendJson(res, 200, { deleted: true, id: projectId });
+          return;
+        }
+      }
+
+      // 5. Phase 2 Two-File Export: GET /api/projects/:id/export/split
+      const exportMatch = pathname.match(/^\/api\/projects\/([^/]+)\/export\/split$/);
+      if (method === 'GET' && exportMatch) {
+        const project = store.getProject(exportMatch[1]!);
+        if (!project) {
+          sendJson(res, 404, { error: 'NOT_FOUND', message: 'Project not found' });
+          return;
+        }
+        sendJson(res, 200, buildPhase2SplitExport(project));
+        return;
+      }
+
+      // 6. Anchor Upload / Pin: POST /api/projects/:id/rooms/:roomId/anchor
+      const anchorPostMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rooms\/([^/]+)\/anchor$/);
+      if (method === 'POST' && anchorPostMatch) {
+        const [, projectId, roomId] = anchorPostMatch;
+        const body = (await readJsonBody(req)) as {
+          base64Data?: string;
+          slot?: AnchorSlot;
+          architecturalOnly?: boolean;
+          provenanceKind?: 'manual-upload' | 'still-pregen' | 'pinned-walk-frame';
+          providerId?: string;
+        };
+        if (!body.base64Data || typeof body.base64Data !== 'string') {
+          sendJson(res, 400, { error: 'INVALID_IMAGE', message: 'base64Data is required' });
+          return;
+        }
+        const stripped = body.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+        const imageBuffer = Buffer.from(stripped, 'base64');
+        if (imageBuffer.byteLength < 64) {
+          sendJson(res, 400, { error: 'INVALID_IMAGE', message: 'Image buffer too small' });
+          return;
+        }
+        const slot: AnchorSlot =
+          body.slot === 'architectural' || body.slot?.startsWith('entry:')
+            ? body.slot
+            : 'canonical';
+        const result = await store.saveRoomAnchor({
+          projectId: projectId!,
+          roomId: roomId!,
+          slot,
+          imageBuffer,
+          architecturalOnly: body.architecturalOnly,
+          provenanceKind: body.provenanceKind ?? 'manual-upload',
+          providerId: body.providerId,
+        });
+        sendJson(res, 200, {
+          ...result,
+          compiledRooms: compileProjectDiagnostics(result.project, store),
+        });
+        return;
+      }
+
+      // 7. Anchor Delete: DELETE /api/projects/:id/rooms/:roomId/anchor/:slot
+      const anchorDelMatch = pathname.match(
+        /^\/api\/projects\/([^/]+)\/rooms\/([^/]+)\/anchor\/(.+)$/,
+      );
+      if (method === 'DELETE' && anchorDelMatch) {
+        const [, projectId, roomId, slotRaw] = anchorDelMatch;
+        const slot: AnchorSlot =
+          slotRaw === 'architectural' || slotRaw!.startsWith('entry:')
+            ? (slotRaw as AnchorSlot)
+            : 'canonical';
+        const project = store.deleteRoomAnchor({
+          projectId: projectId!,
+          roomId: roomId!,
+          slot,
+        });
+        sendJson(res, 200, {
+          project,
+          compiledRooms: compileProjectDiagnostics(project, store),
+        });
+        return;
+      }
+
+      // 8. Anchor JPEG serve: GET /api/projects/:id/anchors/:filename
+      const anchorGetMatch = pathname.match(/^\/api\/projects\/([^/]+)\/anchors\/([^/]+)$/);
+      if (method === 'GET' && anchorGetMatch) {
+        const [, projectId, filename] = anchorGetMatch;
+        const buf = store.readAnchorBuffer(projectId!, filename!);
+        if (!buf) {
+          res.writeHead(404);
+          res.end('Anchor not found');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'image/jpeg',
+          'Content-Length': buf.byteLength,
+          'Cache-Control': 'no-cache',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(buf);
+        return;
+      }
+
+      if (pathname.startsWith('/api/')) {
+        sendJson(res, 404, { error: 'UNKNOWN_ROUTE', message: `No route for ${method} ${pathname}` });
+        return;
+      }
+
+      // 9. Static Vite production client serving (dist/client)
+      if (staticDir && existsSync(staticDir)) {
+        const safeRel = normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.(\/|\\|$))+/, '');
+        let targetFile = resolve(staticDir, safeRel.replace(/^[/\\]+/, ''));
+        if (!targetFile.startsWith(staticDir)) {
+          res.writeHead(403);
+          res.end('Forbidden');
+          return;
+        }
+        if (!existsSync(targetFile) || statSync(targetFile).isDirectory()) {
+          targetFile = join(staticDir, 'index.html');
+        }
+        if (existsSync(targetFile)) {
+          const content = readFileSync(targetFile);
+          const mime = STATIC_MIME_TYPES[extname(targetFile).toLowerCase()] ?? 'application/octet-stream';
+          res.writeHead(200, {
+            'Content-Type': mime,
+            'Content-Length': content.byteLength,
+          });
+          res.end(content);
+          return;
+        }
+      }
+
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Charter Worlds API server running. Run `npm run dev` or `npm run build` for the Studio UI.');
+    } catch (err) {
+      if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+        sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds 14 MB limit' });
+        return;
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      sendJson(res, 400, { error: 'REQUEST_ERROR', message });
+    }
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(options.port ?? 4310, host, () => {
+      server.off('error', rejectListen);
+      resolveListen();
+    });
+  });
+
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : options.port ?? 4310;
+
+  return {
+    server,
+    store,
+    csrfToken,
+    port: actualPort,
+    url: `http://${host}:${actualPort}`,
+    close: () =>
+      new Promise<void>((resolveClose, rejectClose) => {
+        server.close((err) => (err ? rejectClose(err) : resolveClose()));
+      }),
+  };
+}

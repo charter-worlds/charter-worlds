@@ -10,6 +10,8 @@ import {
   ANCHOR_HEIGHT,
   ANCHOR_MAX_BYTES,
   ANCHOR_WIDTH,
+  DEFAULT_NEGATIVE_PROMPT_HINTS,
+  WEBRTC_SCTP_MAX_BYTES,
   type RoomNode,
   type RoomOccupant,
   type WalkWorldProject,
@@ -36,8 +38,10 @@ export interface PromptLintIssue {
     | 'CAMERA_CUT_VERB'
     | 'UNSAFE_GORE_TERM'
     | 'RULE_MISSING_FAR_DISTANCE'
+    | 'NPC_DOORWAY_BLOCKER'
     | 'SEED_IMAGE_TOO_LARGE'
     | 'SEED_IMAGE_BAD_DIMENSIONS'
+    | 'PROMPT_OVER_WEBRTC_BUDGET'
     | 'PROMPT_EMPTY';
   message: string;
 }
@@ -129,8 +133,8 @@ export function compileRoomSeed(
       ? `Audio: ${foleyCues.join(', ')}.`
       : 'Audio: Measured footsteps on weathered stone, quiet ambient draft.';
 
-  // Manual prompt override bypasses auto-assembly while preserving foley & rules
-  if (room.neural.manualPromptOverride?.trim()) {
+  // Manual prompt override bypasses auto-assembly when populated (or lockOverride is active)
+  if (room.neural.manualPromptOverride?.trim() && room.neural.lockOverride !== false) {
     const manualText = sanitizeVisualText(room.neural.manualPromptOverride);
     return {
       roomId: room.id,
@@ -201,7 +205,10 @@ export function compileRoomSeed(
 
   for (const occ of effectiveOccupants) {
     const waitSuffix = occ.waitForTrigger ? ' who waits until a rule is triggered' : '';
-    const placement = occ.role === 'hostile' ? 'Standing motionless far away from me is' : 'Standing midground is';
+    const placement =
+      occ.role === 'hostile'
+        ? 'Standing motionless far away from me is'
+        : 'Standing midground beside the chamber walls is';
     parts.push(
       ensureTrailingPeriod(`${placement} ${sanitizeVisualText(occ.appearancePrompt)}${waitSuffix}`),
     );
@@ -222,7 +229,13 @@ export function compileRoomSeed(
     parts.push(ruleText);
   }
 
-  // 7. Broadband physical Foley audio
+  // 7. Rolling-horizon exclusion guard (no deformed text signs, clocks, gauges, or HUD overlays)
+  const negHints = room.neural.negativePromptHints ?? [...DEFAULT_NEGATIVE_PROMPT_HINTS];
+  if (negHints.length > 0) {
+    parts.push(ensureTrailingPeriod(`Avoid ${negHints.join(', ')}`));
+  }
+
+  // 8. Broadband physical Foley audio
   parts.push(foleyAudioPrompt);
 
   return {
@@ -289,6 +302,15 @@ export function lintWorldSeed(seed: WorldSeedPayload): PromptLintResult {
     });
   }
 
+  if (/\b(blocking|in front of|barring)\s+(the\s+)?(door|doorway|exit|gate)\b/i.test(full)) {
+    issues.push({
+      severity: 'warning',
+      code: 'NPC_DOORWAY_BLOCKER',
+      message:
+        'Placing an NPC directly in front of a doorway can trigger Genie 4 planner refusal (Exp 2A); keep waiting NPCs midground beside walls unless intentional',
+    });
+  }
+
   if (seed.seedImage) {
     if (seed.seedImage.byteLength > ANCHOR_MAX_BYTES) {
       issues.push({
@@ -306,10 +328,25 @@ export function lintWorldSeed(seed: WorldSeedPayload): PromptLintResult {
     }
   }
 
+  const wireBytes = measureWorldSetupWireBytes(seed);
+  if (wireBytes > WEBRTC_SCTP_MAX_BYTES) {
+    issues.push({
+      severity: 'error',
+      code: 'PROMPT_OVER_WEBRTC_BUDGET',
+      message: `Serialized world_setup JSON (${wireBytes} B) exceeds ${WEBRTC_SCTP_MAX_BYTES} B WebRTC SCTP ceiling`,
+    });
+  }
+
   return {
     ok: issues.every((i) => i.severity !== 'error'),
     issues,
   };
+}
+
+/** Measure exact UTF-8 byte length of the serialized Genie 4 world_setup payload (browser + Node safe). */
+export function measureWorldSetupWireBytes(seed: WorldSeedPayload): number {
+  const json = JSON.stringify(formatGenie4WorldSetupPayload(seed));
+  return new TextEncoder().encode(json).byteLength;
 }
 
 /** Format exact Gemini Interactions API v1beta `world_setup` client event. */

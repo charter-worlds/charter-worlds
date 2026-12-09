@@ -7,8 +7,13 @@ import type { TerminationReason } from '../adapters/world-model-adapter.js';
 
 export const GENIE4_TOKENS_PER_FRAME = 240;
 export const GENIE4_FPS = 24;
+export const GENIE4_FLUSH_TAIL_FRAMES = 8; // Empirically verified in Phase 0: complete() flushes 2 x 4-frame steps (+8 frames)
+export const GENIE4_FLUSH_TAIL_TOKENS = GENIE4_FLUSH_TAIL_FRAMES * GENIE4_TOKENS_PER_FRAME; // 1,920 tokens
 export const GENIE4_OUTPUT_USD_PER_MILLION_TOKENS = 17.5;
 export const GENIE4_INPUT_USD_PER_MILLION_TOKENS = 1.5;
+export const GENIE4_FLUSH_TAIL_USD = Number(
+  ((GENIE4_FLUSH_TAIL_TOKENS * GENIE4_OUTPUT_USD_PER_MILLION_TOKENS) / 1_000_000).toFixed(6),
+); // $0.0336
 export const GENIE4_ESTIMATED_USD_PER_SEC =
   (GENIE4_TOKENS_PER_FRAME * GENIE4_FPS * GENIE4_OUTPUT_USD_PER_MILLION_TOKENS) / 1_000_000; // $0.1008/s
 
@@ -79,7 +84,10 @@ export function computeActualGenie4CostUsd(
 }
 
 export function estimateBurstCostUsd(durationSec: number, costPerSecUsd: number): number {
-  return Number((durationSec * costPerSecUsd).toFixed(6));
+  if (costPerSecUsd <= 0) return 0;
+  // Include empirical +8 frame (1,920 token = $0.0336) Genie 4 completion flush-tail reserve
+  const flushTail = Math.abs(costPerSecUsd - GENIE4_ESTIMATED_USD_PER_SEC) < 1e-6 ? GENIE4_FLUSH_TAIL_USD : 0;
+  return Number((durationSec * costPerSecUsd + flushTail).toFixed(6));
 }
 
 export class SpendGuard {

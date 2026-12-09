@@ -1,0 +1,356 @@
+// src/server/project-store.ts
+// Persistent local workspace storage for Charter Worlds (.charter.json + <=44 KB 16:9 JPEG anchors).
+
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { join, resolve } from 'node:path';
+import { encodeAnchorJpeg } from '../shared/anchor-codec.js';
+import {
+  ANCHOR_MAX_BYTES,
+  WalkWorldProjectSchema,
+  createBlankRoomProject,
+  createStarterTownProject,
+  slugifyId,
+  type AnchorImageRef,
+  type WalkWorldProject,
+} from '../shared/schema.js';
+import {
+  importFromWorldForge,
+  mergeWorldForgeReimport,
+  type FidelityReport,
+} from '../shared/wf-importer.js';
+
+const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const SAFE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.jpg$/;
+
+export type AnchorSlot = 'canonical' | 'architectural' | `entry:${string}`;
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  genre: string;
+  roomCount: number;
+  anchoredRoomCount: number;
+  exitCount: number;
+  buildingCount: number;
+  updatedAt: string;
+  importedFromWorldForge: boolean;
+}
+
+export interface ProjectStoreOptions {
+  worldsDir: string;
+  chapelFixturePath?: string;
+  chapelPhase0AnchorPath?: string;
+}
+
+function assertSafeId(value: string, label: string): string {
+  if (!SAFE_ID_RE.test(value)) {
+    throw new Error(`Invalid ${label}: "${value}"`);
+  }
+  return value;
+}
+
+function atomicWriteJson(filePath: string, data: unknown): void {
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+  renameSync(tmpPath, filePath);
+}
+
+export class ProjectStore {
+  private readonly worldsDir: string;
+  private readonly chapelFixturePath?: string;
+  private readonly chapelPhase0AnchorPath?: string;
+
+  constructor(options: ProjectStoreOptions) {
+    this.worldsDir = resolve(options.worldsDir);
+    this.chapelFixturePath = options.chapelFixturePath;
+    this.chapelPhase0AnchorPath = options.chapelPhase0AnchorPath;
+    mkdirSync(this.worldsDir, { recursive: true });
+  }
+
+  private projectDir(id: string): string {
+    return join(this.worldsDir, assertSafeId(id, 'projectId'));
+  }
+
+  private projectFile(id: string): string {
+    return join(this.projectDir(id), 'project.charter.json');
+  }
+
+  private anchorsDir(id: string): string {
+    return join(this.projectDir(id), 'anchors');
+  }
+
+  private uniqueId(base: string): string {
+    const clean = slugifyId(base, 'world');
+    if (!existsSync(this.projectFile(clean))) return clean;
+    for (let i = 2; i < 1000; i++) {
+      const candidate = `${clean}-${i}`;
+      if (!existsSync(this.projectFile(candidate))) return candidate;
+    }
+    return `${clean}-${Date.now()}`;
+  }
+
+  /** Seed initial offline sample projects on first launch ($0.00). */
+  async ensureSeededWorlds(): Promise<void> {
+    if (this.listProjects().length > 0) return;
+
+    // 1. Starter multi-room walkable town (genre-agnostic town design example)
+    const starterTown = createStarterTownProject('Harbor Crossing', 'low-fantasy frontier');
+    this.saveProject(starterTown);
+
+    // 2. Chapel Threshold imported from world-forge@5.2.0 fixture (+ real Phase 0 nave anchor if present)
+    if (this.chapelFixturePath && existsSync(this.chapelFixturePath)) {
+      try {
+        const wfRaw = JSON.parse(readFileSync(this.chapelFixturePath, 'utf8'));
+        const { project } = importFromWorldForge(wfRaw);
+        this.saveProject(project);
+
+        if (this.chapelPhase0AnchorPath && existsSync(this.chapelPhase0AnchorPath)) {
+          const rawAnchor = readFileSync(this.chapelPhase0AnchorPath);
+          await this.saveRoomAnchor({
+            projectId: project.id,
+            roomId: 'chapel-nave',
+            slot: 'canonical',
+            imageBuffer: rawAnchor,
+            architecturalOnly: true,
+            provenanceKind: 'pinned-walk-frame',
+            providerId: 'genie-4',
+            synthIdWatermarked: true,
+          });
+          await this.saveRoomAnchor({
+            projectId: project.id,
+            roomId: 'chapel-nave',
+            slot: 'architectural',
+            imageBuffer: rawAnchor,
+            architecturalOnly: true,
+            provenanceKind: 'pinned-walk-frame',
+            providerId: 'genie-4',
+            synthIdWatermarked: true,
+          });
+        }
+      } catch {
+        // Non-fatal: starter town is already seeded
+      }
+    }
+  }
+
+  listProjects(): ProjectSummary[] {
+    if (!existsSync(this.worldsDir)) return [];
+    const entries = readdirSync(this.worldsDir, { withFileTypes: true });
+    const summaries: ProjectSummary[] = [];
+
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !SAFE_ID_RE.test(entry.name)) continue;
+      const pFile = this.projectFile(entry.name);
+      if (!existsSync(pFile)) continue;
+      try {
+        const raw = JSON.parse(readFileSync(pFile, 'utf8'));
+        const project = WalkWorldProjectSchema.parse(raw);
+        const st = statSync(pFile);
+        const anchoredRoomCount = project.rooms.filter((r) => Boolean(r.neural.canonicalAnchor)).length;
+        summaries.push({
+          id: project.id,
+          name: project.name,
+          genre: project.genre,
+          roomCount: project.rooms.length,
+          anchoredRoomCount,
+          exitCount: project.exits.length,
+          buildingCount: project.buildings.length,
+          updatedAt: st.mtime.toISOString(),
+          importedFromWorldForge: project.importedFrom?.format === 'world-forge',
+        });
+      } catch {
+        // Skip corrupt folder rather than crashing the studio list
+      }
+    }
+
+    return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  getProject(id: string): WalkWorldProject | null {
+    if (!SAFE_ID_RE.test(id)) return null;
+    const pFile = this.projectFile(id);
+    if (!existsSync(pFile)) return null;
+    const raw = JSON.parse(readFileSync(pFile, 'utf8'));
+    return WalkWorldProjectSchema.parse(raw);
+  }
+
+  saveProject(input: unknown): WalkWorldProject {
+    const project = WalkWorldProjectSchema.parse(input);
+    const dir = this.projectDir(project.id);
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(this.anchorsDir(project.id), { recursive: true });
+    atomicWriteJson(this.projectFile(project.id), project);
+    return project;
+  }
+
+  createProject(params: { kind: 'room' | 'town'; name: string; genre?: string }): WalkWorldProject {
+    const base =
+      params.kind === 'room'
+        ? createBlankRoomProject(params.name, params.genre)
+        : createStarterTownProject(params.name, params.genre);
+    const uniqueProjectId = this.uniqueId(base.id);
+    return this.saveProject({ ...base, id: uniqueProjectId });
+  }
+
+  deleteProject(id: string): boolean {
+    if (!SAFE_ID_RE.test(id)) return false;
+    const dir = this.projectDir(id);
+    if (!existsSync(dir)) return false;
+    rmSync(dir, { recursive: true, force: true });
+    return true;
+  }
+
+  importWorldForge(params: {
+    wfJson: unknown;
+    targetProjectId?: string;
+  }): {
+    project: WalkWorldProject;
+    report: FidelityReport;
+    preservedAnchors: number;
+    preservedOverrides: number;
+  } {
+    if (params.targetProjectId) {
+      const existing = this.getProject(params.targetProjectId);
+      if (existing) {
+        const merged = mergeWorldForgeReimport(existing, params.wfJson);
+        const saved = this.saveProject(merged.project);
+        return {
+          project: saved,
+          report: merged.report,
+          preservedAnchors: merged.preservedAnchors,
+          preservedOverrides: merged.preservedOverrides,
+        };
+      }
+    }
+
+    const imported = importFromWorldForge(params.wfJson);
+    const uniqueProjectId = this.uniqueId(imported.project.id);
+    const saved = this.saveProject({ ...imported.project, id: uniqueProjectId });
+    return {
+      project: saved,
+      report: imported.report,
+      preservedAnchors: 0,
+      preservedOverrides: 0,
+    };
+  }
+
+  async saveRoomAnchor(params: {
+    projectId: string;
+    roomId: string;
+    slot: AnchorSlot;
+    imageBuffer: Buffer;
+    architecturalOnly?: boolean;
+    provenanceKind?: 'manual-upload' | 'still-pregen' | 'pinned-walk-frame';
+    providerId?: string;
+    synthIdWatermarked?: boolean;
+  }): Promise<{
+    project: WalkWorldProject;
+    anchorRef: AnchorImageRef;
+    qualityUsed: number;
+  }> {
+    const project = this.getProject(params.projectId);
+    if (!project) throw new Error(`Project "${params.projectId}" not found`);
+    const room = project.rooms.find((r) => r.id === params.roomId);
+    if (!room) throw new Error(`Room "${params.roomId}" not found in project "${params.projectId}"`);
+
+    const encoded = await encodeAnchorJpeg(params.imageBuffer, ANCHOR_MAX_BYTES);
+    const safeRoom = slugifyId(params.roomId, 'room');
+    const safeSlot =
+      params.slot === 'canonical'
+        ? 'canonical'
+        : params.slot === 'architectural'
+          ? 'architectural'
+          : `entry-${slugifyId(params.slot.slice('entry:'.length), 'from')}`;
+    const filename = `${safeRoom}.${safeSlot}.jpg`;
+
+    const aDir = this.anchorsDir(project.id);
+    mkdirSync(aDir, { recursive: true });
+    writeFileSync(join(aDir, filename), encoded.buffer);
+
+    const anchorRef: AnchorImageRef = {
+      relativePath: `anchors/${filename}`,
+      mimeType: 'image/jpeg',
+      width: encoded.payload.width,
+      height: encoded.payload.height,
+      byteLength: encoded.payload.byteLength,
+      sha256: encoded.sha256,
+      architecturalOnly:
+        params.architecturalOnly ?? (params.slot === 'architectural'),
+      provenance: {
+        kind: params.provenanceKind ?? 'manual-upload',
+        providerId: params.providerId,
+        capturedAt: new Date().toISOString(),
+        synthIdWatermarked: params.synthIdWatermarked ?? false,
+      },
+    };
+
+    if (params.slot === 'canonical') {
+      room.neural.canonicalAnchor = anchorRef;
+    } else if (params.slot === 'architectural') {
+      room.neural.architecturalAnchor = anchorRef;
+    } else if (params.slot.startsWith('entry:')) {
+      const fromRoomId = params.slot.slice('entry:'.length);
+      room.neural.entryAnchors = {
+        ...(room.neural.entryAnchors ?? {}),
+        [fromRoomId]: anchorRef,
+      };
+    }
+
+    const saved = this.saveProject(project);
+    return { project: saved, anchorRef, qualityUsed: encoded.qualityUsed };
+  }
+
+  deleteRoomAnchor(params: {
+    projectId: string;
+    roomId: string;
+    slot: AnchorSlot;
+  }): WalkWorldProject {
+    const project = this.getProject(params.projectId);
+    if (!project) throw new Error(`Project "${params.projectId}" not found`);
+    const room = project.rooms.find((r) => r.id === params.roomId);
+    if (!room) throw new Error(`Room "${params.roomId}" not found`);
+
+    let removedPath: string | undefined;
+    if (params.slot === 'canonical') {
+      removedPath = room.neural.canonicalAnchor?.relativePath;
+      delete room.neural.canonicalAnchor;
+    } else if (params.slot === 'architectural') {
+      removedPath = room.neural.architecturalAnchor?.relativePath;
+      delete room.neural.architecturalAnchor;
+    } else if (params.slot.startsWith('entry:')) {
+      const fromRoomId = params.slot.slice('entry:'.length);
+      removedPath = room.neural.entryAnchors?.[fromRoomId]?.relativePath;
+      if (room.neural.entryAnchors) {
+        delete room.neural.entryAnchors[fromRoomId];
+      }
+    }
+
+    const saved = this.saveProject(project);
+    if (removedPath) {
+      const filename = removedPath.replace(/^anchors\//, '');
+      if (SAFE_FILENAME_RE.test(filename)) {
+        const diskPath = join(this.anchorsDir(project.id), filename);
+        if (existsSync(diskPath)) {
+          rmSync(diskPath, { force: true });
+        }
+      }
+    }
+    return saved;
+  }
+
+  readAnchorBuffer(projectId: string, filename: string): Buffer | null {
+    if (!SAFE_ID_RE.test(projectId) || !SAFE_FILENAME_RE.test(filename)) return null;
+    const diskPath = join(this.anchorsDir(projectId), filename);
+    if (!existsSync(diskPath)) return null;
+    return readFileSync(diskPath);
+  }
+}

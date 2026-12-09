@@ -1,5 +1,5 @@
 // src/shared/anchor-codec.ts
-// 1280x720 16:9 JPEG anchor encoder enforcing <= 46,000 byte WebRTC SCTP budget + WAV/similarity utilities.
+// 1280x720 16:9 JPEG anchor encoder enforcing <= 44,000 byte WebRTC SCTP budget + WAV/similarity utilities.
 
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';

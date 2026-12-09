@@ -2,11 +2,13 @@
 
 export interface WorldModelCapabilities {
   providerId: 'stub' | 'genie-4' | (string & {});
+  paradigm: 'pixel-stream' | 'greybox-neural-stream' | 'static-splat-3d' | 'stub';
   renderSurfaceKind: 'video-stream' | 'canvas-frames';
   requiresSeedImage: boolean; // false for genie-4; true for many future local models
-  maxSeedImageBytes?: number; // 46_000 budget (<48 KB WebRTC SCTP limit) for genie-4
+  maxSeedImageBytes?: number; // 44_000 budget (<48 KB WebRTC SCTP limit w/ 6.8 KB prompt headroom)
   supportsMidSessionTextSteering: boolean; // true for genie-4
   supportsCausalPromptRules: boolean; // true for genie-4 ('Rule:' syntax)
+  supportsContinuousMouseYawPitch: boolean; // false for genie-4; true for local 3D/Matrix-Game models
   nativeAudioOutput: boolean; // true for genie-4; false triggers local WebAudio Foley
   supportsNativePause: boolean; // false for genie-4 (uses Burst + Freeze-Frame cutover)
   maxSessionDurationSec: number | null; // 120 for genie-4; null for stub

@@ -675,6 +675,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     }
   }
 
+  const sourceHash = computeDeterministicSourceHash(JSON.stringify(wf));
   const report: FidelityReport = { kept, simplified, dropped };
 
   const project: WalkWorldProject = WalkWorldProjectSchema.parse({
@@ -693,6 +694,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     importedFrom: {
       format: 'world-forge',
       sourceProjectId: wf.id ?? 'unknown',
+      sourceHash,
       worldForgeVersion: wf.schemaVersion ?? '5.2.0',
       importedAt: new Date().toISOString(),
       fidelity: report,
@@ -700,4 +702,82 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   });
 
   return { project, report };
+}
+
+/** Pure browser+Node deterministic 64-bit FNV-1a hex hash for non-destructive re-import tracking. */
+function computeDeterministicSourceHash(input: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    const c = input.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193) >>> 0;
+    h2 ^= c + (i & 0xff);
+    h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+/**
+ * Non-destructive world-forge re-import: updates structural rooms/exits/districts from the new
+ * .wfproject.json while preserving existing pinned anchors (canonical/architectural/entry/variant),
+ * custom causal rules, and locked manualPromptOverrides (`lockOverride === true`).
+ */
+export function mergeWorldForgeReimport(
+  existing: WalkWorldProject,
+  wfRaw: unknown,
+): WfImportResult & { preservedAnchors: number; preservedOverrides: number } {
+  const { project: fresh, report } = importFromWorldForge(wfRaw);
+  const existingById = new Map(existing.rooms.map((r) => [r.id, r]));
+  let preservedAnchors = 0;
+  let preservedOverrides = 0;
+
+  const mergedRooms = fresh.rooms.map((freshRoom) => {
+    const prev = existingById.get(freshRoom.id);
+    if (!prev) return freshRoom;
+
+    const hasAnchors = Boolean(
+      prev.neural.canonicalAnchor ||
+        prev.neural.architecturalAnchor ||
+        (prev.neural.entryAnchors && Object.keys(prev.neural.entryAnchors).length > 0) ||
+        (prev.neural.variantAnchors && Object.keys(prev.neural.variantAnchors).length > 0),
+    );
+    if (hasAnchors) preservedAnchors += 1;
+
+    const keepOverride = Boolean(prev.neural.lockOverride && prev.neural.manualPromptOverride?.trim());
+    if (keepOverride) preservedOverrides += 1;
+
+    return {
+      ...freshRoom,
+      neural: {
+        ...freshRoom.neural,
+        canonicalAnchor: prev.neural.canonicalAnchor,
+        architecturalAnchor: prev.neural.architecturalAnchor,
+        entryAnchors: prev.neural.entryAnchors,
+        variantAnchors: prev.neural.variantAnchors,
+        negativePromptHints: prev.neural.negativePromptHints ?? freshRoom.neural.negativePromptHints,
+        causalRules: prev.neural.causalRules.length > 0 ? prev.neural.causalRules : freshRoom.neural.causalRules,
+        ...(keepOverride
+          ? {
+              manualPromptOverride: prev.neural.manualPromptOverride,
+              lockOverride: true,
+            }
+          : {}),
+      },
+    };
+  });
+
+  const merged = WalkWorldProjectSchema.parse({
+    ...fresh,
+    id: existing.id,
+    artDirectionPrompt: existing.artDirectionPrompt,
+    rooms: mergedRooms,
+  });
+
+  return {
+    project: merged,
+    report,
+    preservedAnchors,
+    preservedOverrides,
+  };
 }

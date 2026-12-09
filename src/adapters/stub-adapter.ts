@@ -41,11 +41,13 @@ export interface StubSessionTrace {
 export class StubWorldModelAdapter implements WorldModelAdapter {
   readonly capabilities: WorldModelCapabilities = {
     providerId: 'stub',
+    paradigm: 'stub',
     renderSurfaceKind: 'canvas-frames',
     requiresSeedImage: false,
     maxSeedImageBytes: ANCHOR_MAX_BYTES,
     supportsMidSessionTextSteering: true,
     supportsCausalPromptRules: true,
+    supportsContinuousMouseYawPitch: true,
     nativeAudioOutput: false,
     supportsNativePause: true,
     maxSessionDurationSec: null,

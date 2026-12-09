@@ -1,6 +1,6 @@
 {
   "name": "charter-worlds",
-  "version": "0.1.0-phase0",
+  "version": "0.2.0-phase1a",
   "private": true,
   "description": "Walkable neural room & town authoring studio (genie-4 + swappable world models -> @ai-rpg-engine/sidecar)",
   "type": "module",
@@ -8,21 +8,33 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.client.json --noEmit",
+    "typecheck:server": "tsc -p tsconfig.server.json --noEmit",
+    "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "build": "vite build",
+    "dev:server": "tsx watch src/server/cli.ts",
+    "dev:client": "vite",
+    "start": "tsx src/server/cli.ts",
     "spike:stub": "tsx spike/run-spike.ts --backend=stub",
     "spike": "tsx spike/run-spike.ts"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "sharp": "^0.34.5",
     "zod": "^3.24.2"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
+    "vite": "^7.3.8",
     "vitest": "^3.1.2"
   }
 }
