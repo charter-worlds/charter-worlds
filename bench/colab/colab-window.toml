@@ -2,18 +2,18 @@ schema_version = 1
 
 [project]
 repo = "charter-worlds/charter-worlds"
-study = "open-source-world-model-eval"
+study = "open-source-world-model-eval-a100"
 job = "window1_3models_3rooms_4styles"
 line = "charter-worlds-track-b"
-purpose = "Grant CW-TRACKB-W1-003: Window 1 empirical evaluation of Zing-0.5 (Apache-2.0), ABot-World-0.5 Iris-5B (Apache-2.0), and FlashWorld (3DGS ceiling, CC-BY-NC-SA-4.0 weights) across 3 Charter Worlds rooms and 4 stylized art presets"
+purpose = "Grant CW-TRACKB-W1-003 (A100/standard fallback after G4 HTTP 503 @ 0.0 CU): Window 1 empirical evaluation of Zing-0.5 (Apache-2.0), ABot-World-0.5 Iris-5B (Apache-2.0), and FlashWorld (3DGS ceiling, CC-BY-NC-SA-4.0 weights) across 3 Charter Worlds rooms and 4 stylized art presets"
 description = "Scores Return-Gaze Permanence, Action Fidelity, Style Durability, Occupant/Mid-Stream Steering, and 5090 Portability (<=28 GiB BF16, <=12 min setup)"
 
 [compute]
-# Synced verbatim to Orchestrator Grant CW-TRACKB-W1-003 (primary_target: G4/standard)
-card = "G4"
+# Synced verbatim to Orchestrator Grant CW-TRACKB-W1-003 capacity_fallback_single_shot_on_zero_cu_only
+card = "A100"
 shape = "standard"
-max_rate = 12.0
-cap = 14.0
+max_rate = 6.5
+cap = 10.5
 wall_s = 3600
 poll_s = 1.0
 setup_stall_s = 720
