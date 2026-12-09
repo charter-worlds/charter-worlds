@@ -49,6 +49,27 @@ export const AnchorImageRefSchema = z.object({
 });
 export type AnchorImageRef = z.infer<typeof AnchorImageRefSchema>;
 
+export const BakedSplatRefSchema = z.object({
+  relativePath: z.string().min(1), // e.g. 'splats/chapel-nave.spz'
+  format: z.enum(['spz', 'ply']), // Prefer '.spz' (~4-8 MB compressed vs 50-90 MB raw .ply)
+  byteLength: z.number().int().positive(),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  gaussianCount: z.number().int().positive().optional(),
+  spawnPose: z
+    .object({
+      position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+      yawDeg: z.number().finite(),
+      moveRadiusMeters: z.number().positive().max(25), // e.g. 2.5m clamp before single-view disocclusion fringes
+    })
+    .optional(),
+  provenance: z.object({
+    generatorId: z.string().min(1), // e.g. 'flashworld' | 'manual-upload'
+    sourceAnchorSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    bakedAt: z.string().min(1),
+  }),
+});
+export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;
+
 export const CausalRuleSpecSchema = z.object({
   id: z.string().min(1),
   triggerSubject: z.string().min(1),
@@ -111,6 +132,7 @@ export const RoomNodeSchema = z.object({
     architecturalAnchor: AnchorImageRefSchema.optional(),
     entryAnchors: z.record(z.string(), AnchorImageRefSchema).optional(),
     variantAnchors: z.record(z.string(), AnchorImageRefSchema).optional(),
+    bakedSplat: BakedSplatRefSchema.optional(),
     causalRules: z.array(CausalRuleSpecSchema),
     negativePromptHints: z.array(z.string().min(1)).optional(),
     manualPromptOverride: z.string().optional(),
@@ -156,6 +178,7 @@ export const WalkWorldProjectSchema = z
     name: z.string().min(1),
     genre: z.string().min(1),
     tones: z.array(z.string()),
+    artPresetId: z.string().min(1).optional(),
     artDirectionPrompt: z.string().min(1),
     startingRoomId: z.string().min(1),
     districts: z.array(DistrictSpecSchema),

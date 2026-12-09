@@ -17,6 +17,8 @@
     "src/client/**/*.ts",
     "src/client/**/*.tsx",
     "src/shared/schema.ts",
+    "src/shared/art-presets.ts",
+    "src/shared/stage-protocol.ts",
     "src/shared/prompt-compiler.ts",
     "src/shared/wf-importer.ts",
     "src/adapters/world-model-adapter.ts"

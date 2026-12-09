@@ -11,6 +11,9 @@ export interface BootstrapResponse {
   appName: string;
   phase: string;
   csrfToken: string;
+  stageWsPath?: string;
+  defaultOpenSourceWorkerUrl?: string;
+  genie4Configured?: boolean;
   limits: {
     anchorMaxBytes: number;
     webrtcSctpMaxBytes: number;

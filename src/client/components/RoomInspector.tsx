@@ -2,6 +2,7 @@
 // Right Pane: Space / Cast & Rules / <=44 KB Anchors / Live Prompt Compiler & Linter / World Settings.
 
 import React, { useMemo, useRef, useState } from 'react';
+import { ART_STYLE_PRESETS } from '../../shared/art-presets.js';
 import {
   compileRoomSeed,
   lintWorldSeed,
@@ -837,6 +838,50 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   : 'Drop or click to upload Empty Architectural Base Plate'}
               </div>
             </div>
+
+            <div className="subcard">
+              <div className="subcard-header">
+                <span>Baked 3D Splat (.spz / .ply · FlashWorld)</span>
+                {room.neural.bakedSplat ? (
+                  <span className="pill emerald">.{room.neural.bakedSplat.format} Ready</span>
+                ) : (
+                  <span className="pill">Not Baked Yet</span>
+                )}
+              </div>
+              {room.neural.bakedSplat ? (
+                <>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                    <span className="pill sky">
+                      {(room.neural.bakedSplat.byteLength / (1024 * 1024)).toFixed(2)} MB
+                    </span>
+                    {room.neural.bakedSplat.gaussianCount && (
+                      <span className="pill">
+                        {(room.neural.bakedSplat.gaussianCount / 1000).toFixed(0)}k gaussians
+                      </span>
+                    )}
+                    {room.neural.bakedSplat.spawnPose && (
+                      <span className="pill">
+                        Clamp {room.neural.bakedSplat.spawnPose.moveRadiusMeters}m
+                      </span>
+                    )}
+                  </div>
+                  {room.neural.canonicalAnchor &&
+                    room.neural.bakedSplat.provenance.sourceAnchorSha256 &&
+                    room.neural.bakedSplat.provenance.sourceAnchorSha256 !==
+                      room.neural.canonicalAnchor.sha256 && (
+                      <div className="lint-item warning">
+                        <strong>Anchor Updated:</strong> Re-bake FlashWorld splat to match the new
+                        canonical anchor.
+                      </div>
+                    )}
+                </>
+              ) : (
+                <div style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
+                  Bake once (~7s on Colab via <code>bench/colab/</code> FlashWorld lane) → walk at
+                  60–120 FPS in browser at $0/s with 100% 360° geometric permanence.
+                </div>
+              )}
+            </div>
           </>
         )}
 
@@ -1002,6 +1047,43 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 </select>
               </div>
             </div>
+            <div className="field-group">
+              <div className="field-label">
+                <span>Open-Weight “Constraint-Charm” Art Presets</span>
+                <span style={{ color: 'var(--text-muted)' }}>480p–720p friendly</span>
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 8 }}>
+                {ART_STYLE_PRESETS.map((preset) => {
+                  const selected = project.artPresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`room-card ${selected ? 'active' : ''}`}
+                      style={{ padding: '6px 8px' }}
+                      onClick={() =>
+                        onChangeProject({
+                          ...project,
+                          artPresetId: preset.id,
+                          artDirectionPrompt: preset.artDirectionPrompt,
+                          tones: [...preset.tones],
+                        })
+                      }
+                    >
+                      <div>
+                        <div className="room-card-name" style={{ fontSize: 12 }}>
+                          {selected ? '✓ ' : ''}
+                          {preset.name}
+                        </div>
+                        <div className="room-card-meta">{preset.tagline}</div>
+                      </div>
+                      <span className="pill">{preset.recommendedGrain}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="field-group">
               <div className="field-label">Global Art Direction (Safety &amp; Style Lock)</div>
               <textarea

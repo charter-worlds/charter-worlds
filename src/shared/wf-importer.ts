@@ -755,6 +755,7 @@ export function mergeWorldForgeReimport(
         architecturalAnchor: prev.neural.architecturalAnchor,
         entryAnchors: prev.neural.entryAnchors,
         variantAnchors: prev.neural.variantAnchors,
+        bakedSplat: prev.neural.bakedSplat,
         negativePromptHints: prev.neural.negativePromptHints ?? freshRoom.neural.negativePromptHints,
         causalRules: prev.neural.causalRules.length > 0 ? prev.neural.causalRules : freshRoom.neural.causalRules,
         ...(keepOverride

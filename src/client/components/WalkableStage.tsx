@@ -1,56 +1,129 @@
 // src/client/components/WalkableStage.tsx
-// Center Pane: 16:9 First-Person Walkable Stage implementing Live Burst + Still-Frame Freeze ($0/s),
-// Always-Active HUD Exit Plaque (Exp 2A), Dual-Track Subtitles + 10x Impulse Ticker (Exp 4),
-// Continue Gaze vs Fresh Entry hop tracking, and server-side sharp <= 44 KB Frame Pinning.
+// Center Pane: 16:9 First-Person Walkable Stage connected to Unified Binary WS Stage Relay
+// (ws://127.0.0.1:4310/api/stage) across Stub ($0), Open-Source WS Worker (Zing-0.5 / Iris-5B
+// via Colab SSH tunnel or WSL2 5090, $0), and optional Genie 4 Premium Cloud (~$0.10/s).
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ExitEdge, RoomNode, WalkWorldProject } from '../../shared/schema.js';
+import type { LocomotionControl, WorldModelCapabilities } from '../../adapters/world-model-adapter.js';
+import { getArtStylePreset, type GrainOverlayKind } from '../../shared/art-presets.js';
+import type { AnchorImageRef, ExitEdge, RoomNode, WalkWorldProject } from '../../shared/schema.js';
+import type {
+  BackendDescriptor,
+  ServerStageMessage,
+  StageBackendId,
+} from '../../shared/stage-protocol.js';
 import { anchorImageUrl } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
+import { StageClient } from '../stage-client.js';
 
 type StageMode = 'STILL_FREEZE' | 'WARMING_UP' | 'LIVE_BURST';
 
 interface ActiveSubtitle {
   speaker: string;
   text: string;
-  burstProgress: number; // 0..10 simulated 10x @ 150ms impulse packets
+  burstProgress: number;
+  burstTotal: number;
   expiresAt: number;
+}
+
+interface LiveStreamInfo {
+  sessionId: string;
+  backendId: StageBackendId;
+  modelId: string;
+  nativeWidth: number;
+  nativeHeight: number;
+  targetFps: number;
+  gpuName?: string;
+  capabilities: WorldModelCapabilities;
+  estimatedCostPerSecUsd: number;
 }
 
 interface WalkableStageProps {
   project: WalkWorldProject;
   room: RoomNode;
+  csrfToken: string;
+  defaultWorkerUrl: string;
+  genie4Configured: boolean;
   onNavigateRoom(targetRoomId: string, viaExit?: ExitEdge): void;
   onPinCanvasFrame(base64DataUrl: string, slot: 'canonical' | 'architectural'): Promise<void>;
+  onProjectFromServer(project: WalkWorldProject, toastMsg: string): void;
+  onSpendSummaryUpdate(summary: {
+    cumulativeActualUsd: number;
+    maxCumulativeSpendUsd: number;
+    rpdToday: number;
+    dailyRpdLimit: number;
+    sessionCount: number;
+  }): void;
+  onToast(msg: string): void;
 }
 
-const KEY_TO_MOVE: Record<string, 'w' | 'a' | 's' | 'd' | 'up' | 'down' | 'left' | 'right'> = {
-  KeyW: 'w',
-  KeyA: 'a',
-  KeyS: 's',
-  KeyD: 'd',
-  ArrowUp: 'up',
-  ArrowDown: 'down',
-  ArrowLeft: 'left',
-  ArrowRight: 'right',
+const KEY_TO_CONTROL: Record<string, LocomotionControl> = {
+  KeyW: 'move_forward',
+  KeyS: 'move_backward',
+  KeyA: 'strafe_left',
+  KeyD: 'strafe_right',
+  ArrowUp: 'look_up',
+  ArrowDown: 'look_down',
+  ArrowLeft: 'look_left',
+  ArrowRight: 'look_right',
 };
+
+/** 16:9 center-cover blit supporting 1280x720 (Genie 4), 1280x704 (Iris-5B), and 832x480 (Zing-0.5) cleanly. */
+function drawCenterCover(
+  ctx: CanvasRenderingContext2D,
+  source: ImageBitmap | HTMLImageElement,
+  canvasW: number,
+  canvasH: number,
+  zoom: number = 1,
+  offsetX: number = 0,
+  offsetY: number = 0,
+): void {
+  const srcW = source instanceof ImageBitmap ? source.width : source.naturalWidth;
+  const srcH = source instanceof ImageBitmap ? source.height : source.naturalHeight;
+  if (!srcW || !srcH) return;
+
+  const scale = Math.max(canvasW / srcW, canvasH / srcH) * zoom;
+  const drawW = srcW * scale;
+  const drawH = srcH * scale;
+  const x = (canvasW - drawW) / 2 + offsetX;
+  const y = (canvasH - drawH) / 2 + offsetY;
+  ctx.drawImage(source, x, y, drawW, drawH);
+}
 
 export const WalkableStage: React.FC<WalkableStageProps> = ({
   project,
   room,
+  csrfToken,
+  defaultWorkerUrl,
+  genie4Configured,
   onNavigateRoom,
   onPinCanvasFrame,
+  onProjectFromServer,
+  onSpendSummaryUpdate,
+  onToast,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const foleyRef = useRef<LocalFoleySynth | null>(null);
+  const stageClientRef = useRef<StageClient | null>(null);
   const anchorImgRef = useRef<HTMLImageElement | null>(null);
-  const keysHeldRef = useRef<Set<string>>(new Set());
+  const liveBitmapRef = useRef<ImageBitmap | null>(null);
+  const keysHeldRef = useRef<Set<LocomotionControl>>(new Set());
 
-  // Camera state for 24fps stub simulation
+  // Camera state for Stub parallax when backendId === 'stub'
   const camRef = useRef({ x: 0, z: 0, yaw: 0, pitch: 0, phase: 0, stepAccum: 0 });
   const lastActivityRef = useRef<number>(Date.now());
 
+  const [wsConnected, setWsConnected] = useState(false);
+  const [backends, setBackends] = useState<BackendDescriptor[]>([]);
+  const [selectedBackend, setSelectedBackend] = useState<StageBackendId>('stub');
+  const [workerUrl, setWorkerUrl] = useState<string>(defaultWorkerUrl);
+  const [confirmGenieModal, setConfirmGenieModal] = useState<{
+    freshEntry: boolean;
+    narration?: string;
+  } | null>(null);
+
   const [mode, setMode] = useState<StageMode>('STILL_FREEZE');
+  const [liveInfo, setLiveInfo] = useState<LiveStreamInfo | null>(null);
   const [burstDurationSec, setBurstDurationSec] = useState<number>(30);
   const [burstRemainingSec, setBurstRemainingSec] = useState<number>(30);
   const [ttffMode, setTtffMode] = useState<'dev' | 'rehearsal'>('dev');
@@ -62,10 +135,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const [resumeHops, setResumeHops] = useState<number>(0);
   const [pinning, setPinning] = useState<boolean>(false);
   const [subtitle, setSubtitle] = useState<ActiveSubtitle | null>(null);
-  const [impulseCooldownUntil, setImpulseCooldownUntil] = useState<number>(0);
   const [impulseBurstActive, setImpulseBurstActive] = useState<string | null>(null);
   const [activeVisualEffect, setActiveVisualEffect] = useState<string | null>(null);
   const [anchorLoadedTick, setAnchorLoadedTick] = useState<number>(0);
+  const [hasServerFrame, setHasServerFrame] = useState<boolean>(false);
+
+  const presetGrain = getArtStylePreset(project.artPresetId)?.recommendedGrain ?? 'none';
+  const [grainMode, setGrainMode] = useState<GrainOverlayKind>(presetGrain);
+  useEffect(() => {
+    setGrainMode(presetGrain);
+  }, [presetGrain]);
 
   const district = useMemo(
     () => project.districts.find((d) => d.id === room.districtId),
@@ -82,15 +161,135 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       });
   }, [project.exits, project.rooms, room.id]);
 
-  // Initialize local $0 WebAudio Foley synthesizer
+  // Procedural $0 local WebAudio Foley synth
   useEffect(() => {
     foleyRef.current = new LocalFoleySynth();
-    return () => {
-      foleyRef.current?.dispose();
-    };
+    return () => foleyRef.current?.dispose();
   }, []);
 
-  // Load room canonical anchor JPEG whenever room or anchor sha changes
+  // Connect Unified Binary WS Stage Client once per csrfToken
+  const warmupIntervalRef = useRef<number | null>(null);
+  const clearWarmupTimer = () => {
+    if (warmupIntervalRef.current !== null) {
+      window.clearInterval(warmupIntervalRef.current);
+      warmupIntervalRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    if (!csrfToken) return;
+    const client = new StageClient(csrfToken, {
+      onConnectionChange(connected) {
+        setWsConnected(connected);
+        if (!connected) {
+          clearWarmupTimer();
+          setMode('STILL_FREEZE');
+          setLiveInfo(null);
+        }
+      },
+      onVideoBitmap(bmp) {
+        liveBitmapRef.current?.close();
+        liveBitmapRef.current = bmp;
+        setHasServerFrame(true);
+      },
+      onServerMessage(msg: ServerStageMessage) {
+        if (msg.type === 'stage.hello') {
+          setBackends(msg.availableBackends);
+          setWorkerUrl(msg.defaultWorkerUrl);
+          onSpendSummaryUpdate(msg.spendSummary);
+        } else if (msg.type === 'stage.warming_up') {
+          setTransitionNarration(msg.narration);
+          setWarmupProgress(6);
+          setMode('WARMING_UP');
+          clearWarmupTimer();
+          const startTs = performance.now();
+          const est = Math.max(200, msg.estimatedTtffMs);
+          warmupIntervalRef.current = window.setInterval(() => {
+            const pct = Math.min(95, ((performance.now() - startTs) / est) * 100);
+            setWarmupProgress(pct);
+          }, 40);
+        } else if (msg.type === 'stage.live') {
+          clearWarmupTimer();
+          setWarmupProgress(100);
+          setLiveInfo({
+            sessionId: msg.sessionId,
+            backendId: msg.backendId,
+            modelId: msg.modelId,
+            nativeWidth: msg.nativeWidth,
+            nativeHeight: msg.nativeHeight,
+            targetFps: msg.targetFps,
+            gpuName: msg.gpuName,
+            capabilities: msg.capabilities,
+            estimatedCostPerSecUsd: msg.estimatedCostPerSecUsd,
+          });
+          setBurstRemainingSec(msg.maxBurstSec);
+          lastActivityRef.current = Date.now();
+          setMode('LIVE_BURST');
+          // Mute local Foley synth automatically if stream delivers native 48 kHz audio (Genie 4)
+          if (msg.capabilities.nativeAudioOutput) {
+            foleyRef.current?.setMuted(true);
+          }
+        } else if (msg.type === 'stage.impulse_ack') {
+          if (!msg.accepted) {
+            onToast(`Impulse skipped (${msg.reason ?? 'cooldown'})`);
+            return;
+          }
+          if (msg.kind === 'interaction') {
+            setActiveVisualEffect(msg.text);
+          }
+          setImpulseBurstActive(
+            msg.burstTotal > 1
+              ? `${msg.burstTotal}× @ 150ms ${msg.kind === 'npc_speech' ? 'Speech' : 'Action'} Burst`
+              : `1× ${msg.kind === 'npc_speech' ? 'Speech' : 'Action'} Impulse`,
+          );
+          setSubtitle({
+            speaker: msg.speaker ?? 'World Event',
+            text: msg.text,
+            burstProgress: msg.burstTotal,
+            burstTotal: msg.burstTotal,
+            expiresAt: Date.now() + 5200,
+          });
+          window.setTimeout(() => setImpulseBurstActive(null), 1600);
+        } else if (msg.type === 'stage.frozen') {
+          clearWarmupTimer();
+          keysHeldRef.current.clear();
+          setMode('STILL_FREEZE');
+          setIdleCountdownSec(null);
+          onSpendSummaryUpdate(msg.spendSummary);
+          if (msg.receipt.estimatedCostUsd > 0) {
+            onToast(
+              `Frozen ($0/s). Settled ${msg.receipt.framesEmitted} frames ($${msg.receipt.estimatedCostUsd.toFixed(4)}).`,
+            );
+          }
+        } else if (msg.type === 'stage.pinned') {
+          setPinning(false);
+          const ref: AnchorImageRef = msg.anchorRef;
+          onProjectFromServer(
+            msg.project,
+            `Pinned lossless ${msg.slot} anchor (${ref.byteLength.toLocaleString()} B · Q${msg.qualityUsed} · 1280×720 JPEG).`,
+          );
+        } else if (msg.type === 'stage.error') {
+          clearWarmupTimer();
+          setPinning(false);
+          setMode('STILL_FREEZE');
+          onToast(`Stage error [${msg.code}]: ${msg.message}`);
+        }
+      },
+    });
+
+    stageClientRef.current = client;
+    client.connect();
+
+    return () => {
+      clearWarmupTimer();
+      client.dispose();
+      stageClientRef.current = null;
+      liveBitmapRef.current?.close();
+      liveBitmapRef.current = null;
+    };
+  }, [csrfToken, onProjectFromServer, onSpendSummaryUpdate, onToast]);
+
+  // Load room canonical anchor JPEG whenever room or anchor changes
   const anchorSrc = anchorImageUrl(project.id, room.neural.canonicalAnchor);
   useEffect(() => {
     anchorImgRef.current = null;
@@ -119,119 +318,130 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     };
   }, [anchorSrc]);
 
-  // Reset stage cleanly on room switch
+  // Reset camera & live bitmap on room switch
   useEffect(() => {
     camRef.current = { x: 0, z: 0, yaw: 0, pitch: 0, phase: 0, stepAccum: 0 };
     keysHeldRef.current.clear();
+    liveBitmapRef.current?.close();
+    liveBitmapRef.current = null;
+    setHasServerFrame(false);
     setResumeHops(0);
     setActiveVisualEffect(null);
     setSubtitle(null);
     setIdleCountdownSec(null);
   }, [room.id]);
 
-  const freezeStage = useCallback(() => {
+  const freezeStage = useCallback((reason: 'user_freeze' | 'room_exit' | 'idle_timeout' = 'user_freeze') => {
     keysHeldRef.current.clear();
+    stageClientRef.current?.send({ type: 'stage.freeze', reason });
     setMode('STILL_FREEZE');
     setIdleCountdownSec(null);
   }, []);
 
-  const startLiveBurst = useCallback(
-    (freshEntry: boolean, narrationOverride?: string) => {
+  const launchBurstNow = useCallback(
+    (freshEntry: boolean, narrationOverride?: string, confirmPaidSpend?: boolean) => {
+      if (!wsConnected) {
+        onToast('Stage WebSocket is still connecting to 127.0.0.1…');
+        return;
+      }
       if (freshEntry) {
         camRef.current = { x: 0, z: 0, yaw: 0, pitch: 0, phase: 0, stepAccum: 0 };
         setResumeHops(0);
       } else {
         setResumeHops((h) => h + 1);
       }
-
-      const ttffMs = ttffMode === 'dev' ? 380 : 5500;
-      setTransitionNarration(
-        narrationOverride ||
-          `Stepping into ${room.name}. ${room.ambient.lightingPrompt}.`,
-      );
-      setWarmupProgress(0);
-      setMode('WARMING_UP');
       foleyRef.current?.playThresholdLatch();
-
-      const startedAt = performance.now();
-      const interval = window.setInterval(() => {
-        const pct = Math.min(100, ((performance.now() - startedAt) / ttffMs) * 100);
-        setWarmupProgress(pct);
-        if (pct >= 100) {
-          window.clearInterval(interval);
-          lastActivityRef.current = Date.now();
-          setBurstRemainingSec(burstDurationSec);
-          setMode('LIVE_BURST');
-        }
-      }, 40);
+      stageClientRef.current?.send({
+        type: 'stage.start',
+        projectId: project.id,
+        roomId: room.id,
+        backendId: selectedBackend,
+        burstDurationSec,
+        freshEntry,
+        useAnchor: Boolean(room.neural.canonicalAnchor),
+        ttffMode,
+        narration: narrationOverride,
+        workerUrl: selectedBackend === 'open-source-ws' ? workerUrl : undefined,
+        confirmPaidSpend,
+      });
     },
-    [burstDurationSec, room.ambient.lightingPrompt, room.name, ttffMode],
+    [
+      burstDurationSec,
+      onToast,
+      project.id,
+      room.id,
+      room.neural.canonicalAnchor,
+      selectedBackend,
+      ttffMode,
+      workerUrl,
+      wsConnected,
+    ],
+  );
+
+  const requestStartLiveBurst = useCallback(
+    (freshEntry: boolean, narrationOverride?: string) => {
+      if (selectedBackend === 'genie-4-cloud') {
+        setConfirmGenieModal({ freshEntry, narration: narrationOverride });
+        return;
+      }
+      launchBurstNow(freshEntry, narrationOverride, false);
+    },
+    [launchBurstNow, selectedBackend],
   );
 
   const handleExitClick = useCallback(
     (targetId: string, exit: ExitEdge) => {
       const wasLive = mode === 'LIVE_BURST';
-      freezeStage();
+      if (wasLive) freezeStage('room_exit');
       foleyRef.current?.playThresholdLatch();
       onNavigateRoom(targetId, exit);
-      if (wasLive) {
-        // Trigger clean Threshold Crossing Beat into destination room
+      if (wasLive && selectedBackend !== 'genie-4-cloud') {
         window.setTimeout(() => {
-          startLiveBurst(true, exit.transitionNarration);
-        }, 40);
+          launchBurstNow(true, exit.transitionNarration, false);
+        }, 60);
       }
     },
-    [freezeStage, mode, onNavigateRoom, startLiveBurst],
+    [freezeStage, launchBurstNow, mode, onNavigateRoom, selectedBackend],
   );
 
-  // Fire simulated 10x @ 150ms impulse burst + 2.0s cooldown + Dual-Track Subtitle Card (Exp 4)
   const triggerImpulse = useCallback(
     (speaker: string, text: string, kind: 'npc_speech' | 'interaction') => {
-      const now = Date.now();
-      if (now < impulseCooldownUntil) return;
-      lastActivityRef.current = now;
-      setImpulseCooldownUntil(now + 2000);
-      setImpulseBurstActive(kind === 'npc_speech' ? '10× @ 150ms Speech Burst' : '10× @ 150ms Action Burst');
-      if (kind === 'interaction') {
-        setActiveVisualEffect(text);
-      }
-
-      setSubtitle({
-        speaker,
+      lastActivityRef.current = Date.now();
+      const sent = stageClientRef.current?.send({
+        type: 'stage.impulse',
+        kind,
         text,
-        burstProgress: 1,
-        expiresAt: now + 5200,
+        speaker,
       });
-
-      let step = 1;
-      const burstTimer = window.setInterval(() => {
-        step += 1;
-        setSubtitle((prev) => (prev ? { ...prev, burstProgress: Math.min(10, step) } : null));
-        if (step >= 10) {
-          window.clearInterval(burstTimer);
-          setImpulseBurstActive(null);
-        }
-      }, 150);
+      if (!sent) {
+        setSubtitle({
+          speaker,
+          text,
+          burstProgress: 1,
+          burstTotal: 1,
+          expiresAt: Date.now() + 5000,
+        });
+      }
     },
-    [impulseCooldownUntil],
+    [],
   );
 
-  // Burst countdown + optional 15s idle auto-freeze while LIVE_BURST
+  // Burst countdown + idle auto-freeze while LIVE_BURST
   useEffect(() => {
     if (mode !== 'LIVE_BURST') return;
     const tick = window.setInterval(() => {
       setBurstRemainingSec((prev) => {
         if (prev <= 1) {
-          freezeStage();
+          freezeStage('idle_timeout');
           return 0;
         }
         return prev - 1;
       });
 
-      if (autoFreezeEnabled) {
+      if (autoFreezeEnabled || selectedBackend === 'genie-4-cloud') {
         const idleMs = Date.now() - lastActivityRef.current;
         if (idleMs >= 15_000) {
-          freezeStage();
+          freezeStage('idle_timeout');
         } else if (idleMs >= 12_000) {
           setIdleCountdownSec(Math.ceil((15_000 - idleMs) / 1000));
         } else {
@@ -242,7 +452,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       }
     }, 1000);
     return () => window.clearInterval(tick);
-  }, [autoFreezeEnabled, freezeStage, mode]);
+  }, [autoFreezeEnabled, freezeStage, mode, selectedBackend]);
 
   // Clear expired subtitle card
   useEffect(() => {
@@ -252,7 +462,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     return () => window.clearTimeout(t);
   }, [subtitle]);
 
-  // Keyboard bindings (ignored while typing inside form inputs!)
+  // Keyboard bindings
   useEffect(() => {
     const isTyping = (target: EventTarget | null) => {
       if (!(target instanceof HTMLElement)) return false;
@@ -263,18 +473,15 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping(e.target)) return;
 
-      // Space toggles Freeze cleanly
       if (e.code === 'Space') {
         e.preventDefault();
-        if (mode === 'LIVE_BURST') freezeStage();
-        else if (mode === 'STILL_FREEZE') startLiveBurst(false);
+        if (mode === 'LIVE_BURST') freezeStage('user_freeze');
+        else if (mode === 'STILL_FREEZE') requestStartLiveBurst(false);
         return;
       }
 
-      // Numeric hotkeys 1-9 for Always-Active Exit Plaque
       if (e.key >= '1' && e.key <= '9') {
-        const idx = Number(e.key) - 1;
-        const choice = connectedExits[idx];
+        const choice = connectedExits[Number(e.key) - 1];
         if (choice) {
           e.preventDefault();
           handleExitClick(choice.targetId, choice.exit);
@@ -282,7 +489,6 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         }
       }
 
-      // Action hotkeys E / Q / R
       if (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'KeyR') {
         const ia = room.interactables.find((i) => i.actionKey === e.code) ?? room.interactables[0];
         if (ia) {
@@ -296,20 +502,23 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         }
       }
 
-      // Movement / camera look
-      const mapped = KEY_TO_MOVE[e.code];
-      if (mapped && mode === 'LIVE_BURST') {
+      const control = KEY_TO_CONTROL[e.code];
+      if (control && mode === 'LIVE_BURST') {
         e.preventDefault();
-        keysHeldRef.current.add(mapped);
+        if (!keysHeldRef.current.has(control)) {
+          keysHeldRef.current.add(control);
+          stageClientRef.current?.send({ type: 'stage.control', control, state: 'down' });
+        }
         lastActivityRef.current = Date.now();
         setIdleCountdownSec(null);
       }
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      const mapped = KEY_TO_MOVE[e.code];
-      if (mapped) {
-        keysHeldRef.current.delete(mapped);
+      const control = KEY_TO_CONTROL[e.code];
+      if (control && keysHeldRef.current.has(control)) {
+        keysHeldRef.current.delete(control);
+        stageClientRef.current?.send({ type: 'stage.control', control, state: 'up' });
       }
     };
 
@@ -319,9 +528,9 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [connectedExits, freezeStage, handleExitClick, mode, room.interactables, startLiveBurst, triggerImpulse]);
+  }, [connectedExits, freezeStage, handleExitClick, mode, requestStartLiveBurst, room.interactables, triggerImpulse]);
 
-  // 1280x720 24 fps Canvas Renderer (draws pinned 16:9 JPEG anchor OR procedural architectural vista)
+  // 1280x720 24 fps Canvas Renderer with 16:9 center-cover blit + optional canvas/paper grain overlay
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -339,29 +548,31 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       lastDrawMs = ts;
 
       const cam = camRef.current;
-      if (mode === 'LIVE_BURST') {
+      const isStubParallax =
+        mode === 'LIVE_BURST' && (!liveInfo || liveInfo.backendId === 'stub');
+      if (isStubParallax) {
         const held = keysHeldRef.current;
         let moving = false;
-        if (held.has('w')) {
+        if (held.has('move_forward')) {
           cam.z = Math.min(2.6, cam.z + dt * 0.9);
           moving = true;
         }
-        if (held.has('s')) {
+        if (held.has('move_backward')) {
           cam.z = Math.max(-1.0, cam.z - dt * 0.9);
           moving = true;
         }
-        if (held.has('a')) {
+        if (held.has('strafe_left')) {
           cam.x = Math.max(-2.2, cam.x - dt * 0.9);
           moving = true;
         }
-        if (held.has('d')) {
+        if (held.has('strafe_right')) {
           cam.x = Math.min(2.2, cam.x + dt * 0.9);
           moving = true;
         }
-        if (held.has('left')) cam.yaw = Math.max(-1.0, cam.yaw - dt * 1.1);
-        if (held.has('right')) cam.yaw = Math.min(1.0, cam.yaw + dt * 1.1);
-        if (held.has('up')) cam.pitch = Math.max(-0.5, cam.pitch - dt * 0.8);
-        if (held.has('down')) cam.pitch = Math.min(0.5, cam.pitch + dt * 0.8);
+        if (held.has('look_left')) cam.yaw = Math.max(-1.0, cam.yaw - dt * 1.1);
+        if (held.has('look_right')) cam.yaw = Math.min(1.0, cam.yaw + dt * 1.1);
+        if (held.has('look_up')) cam.pitch = Math.max(-0.5, cam.pitch - dt * 0.8);
+        if (held.has('look_down')) cam.pitch = Math.min(0.5, cam.pitch + dt * 0.8);
 
         if (moving) {
           cam.phase += dt * 7;
@@ -372,7 +583,6 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           }
         }
       } else {
-        // Gentle still-frame breathing
         cam.phase += dt * 0.7;
       }
 
@@ -380,19 +590,25 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       const H = 720;
       ctx.clearRect(0, 0, W, H);
 
-      const bobY = mode === 'LIVE_BURST' ? Math.sin(cam.phase) * 4 : Math.sin(cam.phase) * 1.2;
-      const img = anchorImgRef.current;
+      const bobY = isStubParallax ? Math.sin(cam.phase) * 4 : Math.sin(cam.phase) * 1.2;
+      const liveBmp = liveBitmapRef.current;
+      const anchorImg = anchorImgRef.current;
 
-      if (img && img.complete && img.naturalWidth > 0) {
-        // Draw pinned 1280x720 canonical anchor with subtle live walk zoom + yaw/pitch parallax
+      // Priority 1: Live binary JPEG stream from Open-Source WS Worker or Genie 4 (verbatim center-cover!)
+      if (liveBmp && liveInfo && liveInfo.backendId !== 'stub') {
+        drawCenterCover(ctx, liveBmp, W, H, 1.0, 0, 0);
+      } else if (anchorImg && anchorImg.complete && anchorImg.naturalWidth > 0) {
+        // Priority 2: Room's pinned canonical anchor (with subtle Stub WASD parallax when walking)
         const zoom = 1.0 + Math.max(0, cam.z) * 0.14 + (mode === 'STILL_FREEZE' ? 0.015 : 0.04);
-        const drawW = W * zoom;
-        const drawH = H * zoom;
-        const offsetX = (W - drawW) / 2 - (cam.x * 38 + cam.yaw * 110);
-        const offsetY = (H - drawH) / 2 - cam.pitch * 90 + bobY;
-        ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
-
-        // Subtle flare glow when an in-room visual impulse is active
+        drawCenterCover(
+          ctx,
+          anchorImg,
+          W,
+          H,
+          zoom,
+          -(cam.x * 38 + cam.yaw * 110),
+          -cam.pitch * 90 + bobY,
+        );
         if (activeVisualEffect) {
           const glow = ctx.createRadialGradient(W * 0.5, H * 0.44, 40, W * 0.5, H * 0.44, 520);
           glow.addColorStop(0, 'rgba(244, 189, 98, 0.24)');
@@ -401,7 +617,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           ctx.fillRect(0, 0, W, H);
         }
       } else {
-        // Procedural atmospheric architectural room preview (clean $0 unanchored canvas)
+        // Priority 3: Procedural atmospheric room preview (unanchored $0 stage)
         const palette =
           room.ambient.timeOfDay === 'day' || room.ambient.timeOfDay === 'dawn'
             ? ['#1d2a3d', '#344760', '#161b24']
@@ -416,28 +632,22 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         ctx.fillStyle = skyGrad;
         ctx.fillRect(0, 0, W, H);
 
-        // Vanishing point perspective architecture grid
         const vpX = W / 2 - cam.yaw * 220 - cam.x * 55;
         const vpY = H * 0.45 - cam.pitch * 150 + bobY;
         const depthScale = 1 + cam.z * 0.25;
 
         ctx.strokeStyle = 'rgba(224, 160, 69, 0.22)';
         ctx.lineWidth = 1.5;
-
-        // Perspective ceiling & floor rails
         for (let i = -5; i <= 5; i++) {
           ctx.beginPath();
           ctx.moveTo(vpX, vpY);
           ctx.lineTo(vpX + i * 240 * depthScale, H);
           ctx.stroke();
-
           ctx.beginPath();
           ctx.moveTo(vpX, vpY);
           ctx.lineTo(vpX + i * 240 * depthScale, 0);
           ctx.stroke();
         }
-
-        // Depth arches
         for (let d = 1; d <= 5; d++) {
           const factor = (d / 5) * depthScale;
           const rw = 200 * factor * 2.4;
@@ -446,7 +656,6 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           ctx.strokeRect(vpX - rw / 2, vpY - rh / 2, rw, rh);
         }
 
-        // Focal doorway / landmark silhouette at vanishing point
         const archW = 140 * depthScale;
         const archH = 210 * depthScale;
         ctx.fillStyle = activeVisualEffect ? 'rgba(244, 189, 98, 0.22)' : 'rgba(224, 160, 69, 0.1)';
@@ -457,7 +666,6 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         ctx.fill();
         ctx.stroke();
 
-        // Subtle room typography baked cleanly onto the unanchored stub stage
         ctx.fillStyle = 'rgba(232, 237, 245, 0.9)';
         ctx.font = '700 30px "Segoe UI", system-ui, sans-serif';
         ctx.textAlign = 'center';
@@ -471,6 +679,30 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         );
       }
 
+      // Optional subtle canvas/paper texture overlay (turns 480p softness into intentional brushwork charm!)
+      if (grainMode !== 'none') {
+        ctx.save();
+        ctx.strokeStyle =
+          grainMode === 'canvas' ? 'rgba(255, 240, 215, 0.035)' : 'rgba(230, 222, 200, 0.045)';
+        ctx.lineWidth = 1;
+        const step = grainMode === 'canvas' ? 8 : 12;
+        for (let y = 0; y < H; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(W, y);
+          ctx.stroke();
+        }
+        if (grainMode === 'canvas') {
+          for (let x = 0; x < W; x += step) {
+            ctx.beginPath();
+            ctx.moveTo(x, 0);
+            ctx.lineTo(x, H);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+
       // Vignette
       const vig = ctx.createRadialGradient(W / 2, H / 2, W * 0.3, W / 2, H / 2, W * 0.65);
       vig.addColorStop(0, 'rgba(0,0,0,0)');
@@ -478,7 +710,6 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       ctx.fillStyle = vig;
       ctx.fillRect(0, 0, W, H);
 
-      // Subtle crosshair + camera telemetry when LIVE_BURST
       if (mode === 'LIVE_BURST') {
         ctx.strokeStyle = 'rgba(255,255,255,0.45)';
         ctx.lineWidth = 1.5;
@@ -493,16 +724,26 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
     rafId = window.requestAnimationFrame(renderFrame);
     return () => window.cancelAnimationFrame(rafId);
-  }, [activeVisualEffect, anchorLoadedTick, mode, room]);
+  }, [activeVisualEffect, anchorLoadedTick, grainMode, liveInfo, mode, room]);
 
   const handlePinFrame = async (slot: 'canonical' | 'architectural') => {
-    const canvas = canvasRef.current;
-    if (!canvas || pinning) return;
+    if (pinning) return;
     setPinning(true);
     try {
+      // Lossless server-side RAM pin when a streamed backend frame exists; fallback to <canvas> capture
+      if (hasServerFrame && liveInfo && liveInfo.backendId !== 'stub') {
+        const sent = stageClientRef.current?.send({ type: 'stage.pin_frame', slot });
+        if (sent) return;
+      }
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        setPinning(false);
+        return;
+      }
       const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
       await onPinCanvasFrame(dataUrl, slot);
-    } finally {
+      setPinning(false);
+    } catch {
       setPinning(false);
     }
   };
@@ -511,7 +752,12 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     const next = !foleyMuted;
     setFoleyMuted(next);
     foleyRef.current?.setMuted(next);
+    stageClientRef.current?.setNativeAudioMuted(next);
   };
+
+  const estGenieBurstCost = (burstDurationSec * 0.1008 + 0.0336).toFixed(2);
+  const genieBackendMeta = backends.find((b) => b.id === 'genie-4-cloud');
+  const genieReady = genieBackendMeta ? genieBackendMeta.available : genie4Configured;
 
   return (
     <section className="stage-pane">
@@ -526,46 +772,89 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               Anchor {(room.neural.canonicalAnchor.byteLength / 1024).toFixed(1)} / 44 KB
             </span>
           ) : (
-            <span className="pill warn">Unanchored (Procedural Stub)</span>
+            <span className="pill warn">Unanchored</span>
+          )}
+          {room.neural.bakedSplat && (
+            <span className="pill sky">
+              3DGS .{room.neural.bakedSplat.format} (60–120 FPS ready)
+            </span>
           )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <select
-            style={{ width: 92 }}
+            style={{ width: 206 }}
+            value={selectedBackend}
+            disabled={mode !== 'STILL_FREEZE'}
+            onChange={(e) => setSelectedBackend(e.target.value as StageBackendId)}
+            aria-label="World Model Backend"
+            title="Choose Stub ($0), Open-Source WS Worker (Colab/5090 $0), or Genie 4 Premium Cloud (~$0.10/s)"
+          >
+            <option value="stub">Stub (Offline · $0/s)</option>
+            <option value="open-source-ws">Open-Source Worker ($0 · Zing/Iris)</option>
+            <option value="genie-4-cloud" disabled={!genieReady}>
+              Genie 4 Cloud (~$0.10/s){genieReady ? '' : ' [No Key]'}
+            </option>
+          </select>
+
+          {selectedBackend === 'open-source-ws' && (
+            <input
+              type="text"
+              style={{ width: 170 }}
+              value={workerUrl}
+              disabled={mode !== 'STILL_FREEZE'}
+              onChange={(e) => setWorkerUrl(e.target.value)}
+              placeholder="ws://127.0.0.1:8090"
+              title="Loopback WebSocket URL for Colab SSH tunnel or local WSL2 GPU worker"
+            />
+          )}
+
+          <select
+            style={{ width: 84 }}
             value={burstDurationSec}
             onChange={(e) => setBurstDurationSec(Number(e.target.value))}
             title="Live Burst duration ceiling"
           >
-            <option value={15}>15s burst</option>
-            <option value={30}>30s burst</option>
-            <option value={60}>60s burst</option>
+            <option value={15}>15s</option>
+            <option value={30}>30s</option>
+            <option value={60} disabled={selectedBackend === 'genie-4-cloud'}>
+              60s
+            </option>
           </select>
+
+          {selectedBackend === 'stub' && (
+            <select
+              style={{ width: 112 }}
+              value={ttffMode}
+              onChange={(e) => setTtffMode(e.target.value as 'dev' | 'rehearsal')}
+              title="Stub warmup delay: fast dev vs realistic 5.5s TTFF rehearsal"
+            >
+              <option value="dev">0.22s Dev</option>
+              <option value="rehearsal">5.5s TTFF</option>
+            </select>
+          )}
 
           <select
-            style={{ width: 126 }}
-            value={ttffMode}
-            onChange={(e) => setTtffMode(e.target.value as 'dev' | 'rehearsal')}
-            title="Stub warmup delay: fast dev vs realistic 5.5s Genie 4 TTFF rehearsal"
+            style={{ width: 92 }}
+            value={grainMode}
+            onChange={(e) => setGrainMode(e.target.value as GrainOverlayKind)}
+            title="Subtle canvas/paper texture overlay that turns 480p softness into brushwork charm"
           >
-            <option value="dev">0.38s Dev TTFF</option>
-            <option value="rehearsal">5.5s Genie TTFF</option>
+            <option value="none">Grain: Off</option>
+            <option value="canvas">Canvas</option>
+            <option value="paper">Paper</option>
           </select>
 
-          <button
-            className="sm"
-            onClick={toggleFoley}
-            title="Toggle $0 procedural local WebAudio physical Foley"
-          >
-            {foleyMuted ? '🔇 Foley Off' : '🔊 Foley On'}
+          <button className="sm" onClick={toggleFoley} title="Toggle audio (Local WebAudio Foley or Native PCM)">
+            {foleyMuted ? '🔇 Audio Off' : '🔊 Audio On'}
           </button>
 
           <button
             className="sm"
             onClick={() => setAutoFreezeEnabled((v) => !v)}
-            title="Toggle 15s idle auto-freeze safety rehearsal"
+            title="Toggle 15s idle auto-freeze safety"
           >
-            {autoFreezeEnabled ? '⏱ Auto-Freeze 15s' : '∞ Idle Hold'}
+            {autoFreezeEnabled ? '⏱ 15s Idle' : '∞ Hold'}
           </button>
         </div>
       </div>
@@ -580,7 +869,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {mode === 'STILL_FREEZE' && (
                 <span className="hud-badge-dark" style={{ color: '#3ec28d' }}>
-                  <span className="dot" /> FROZEN STAGE · $0.00/s
+                  <span className="dot" /> FROZEN STAGE · $0.00/s · {wsConnected ? 'WS Ready' : 'Connecting…'}
                 </span>
               )}
               {mode === 'WARMING_UP' && (
@@ -588,9 +877,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   <span className="dot" /> WARMING UP THRESHOLD…
                 </span>
               )}
-              {mode === 'LIVE_BURST' && (
+              {mode === 'LIVE_BURST' && liveInfo && (
                 <span className="hud-badge-dark" style={{ color: '#f4bd62' }}>
-                  <span className="dot" /> LIVE WALK (STUB 24 FPS · $0.00/s) · {burstRemainingSec}s
+                  <span className="dot" /> LIVE · {liveInfo.modelId} ({liveInfo.nativeWidth}×
+                  {liveInfo.nativeHeight} @ {liveInfo.targetFps}fps ·{' '}
+                  {liveInfo.estimatedCostPerSecUsd > 0
+                    ? `~$${liveInfo.estimatedCostPerSecUsd.toFixed(2)}/s`
+                    : '$0.00/s'}
+                  ) · {burstRemainingSec}s
                 </span>
               )}
               {resumeHops > 0 && (
@@ -616,23 +910,29 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
             <div style={{ display: 'flex', gap: 6 }}>
               {mode === 'LIVE_BURST' ? (
-                <button className="emerald sm" onClick={freezeStage}>
+                <button className="emerald sm" onClick={() => freezeStage('user_freeze')}>
                   <span className="kbd">Space</span> Freeze ($0/s)
                 </button>
               ) : (
                 <>
                   <button
                     className="primary sm"
-                    onClick={() => startLiveBurst(true)}
-                    disabled={mode === 'WARMING_UP'}
+                    onClick={() => requestStartLiveBurst(true)}
+                    disabled={mode === 'WARMING_UP' || !wsConnected}
                   >
-                    ▶ Walk Room ({burstDurationSec}s · $0 Stub)
+                    ▶ Walk Room (
+                    {selectedBackend === 'genie-4-cloud'
+                      ? `${burstDurationSec}s · ~$${estGenieBurstCost}`
+                      : selectedBackend === 'open-source-ws'
+                        ? `${burstDurationSec}s · Open-Source`
+                        : `${burstDurationSec}s · $0 Stub`}
+                    )
                   </button>
                   {resumeHops > 0 && (
                     <button
                       className="sm"
-                      onClick={() => startLiveBurst(false)}
-                      disabled={mode === 'WARMING_UP'}
+                      onClick={() => requestStartLiveBurst(false)}
+                      disabled={mode === 'WARMING_UP' || !wsConnected}
                     >
                       Continue Gaze
                     </button>
@@ -643,7 +943,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 className="sm"
                 onClick={() => void handlePinFrame('canonical')}
                 disabled={pinning || mode === 'WARMING_UP'}
-                title="Capture current 1280x720 frame and compress via sharp to <= 44,000 B canonical anchor JPEG"
+                title="Capture current frame and compress via sharp to <= 44,000 B 1280x720 canonical anchor JPEG"
               >
                 {pinning ? 'Pinning…' : '📌 Pin Frame (≤44 KB)'}
               </button>
@@ -659,26 +959,25 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 <div className="progress-fill" style={{ width: `${warmupProgress}%` }} />
               </div>
               <div style={{ fontSize: 11, color: '#9aa7bd' }}>
-                Seeding 1280×720 stage ({room.neural.canonicalAnchor ? 'Canonical Anchor' : 'Text Prompt'})…
+                Seeding via {selectedBackend} ({room.neural.canonicalAnchor ? 'Canonical Anchor' : 'Text Prompt'})…
               </div>
             </div>
           )}
 
-          {/* Dual-Track RPG Subtitle Card (Exp 4 exact authored caption alongside diegetic voice) */}
+          {/* Dual-Track RPG Subtitle Card */}
           {subtitle && (
             <div className="subtitle-card">
               <div className="subtitle-speaker">{subtitle.speaker}</div>
               <div className="subtitle-text">“{subtitle.text}”</div>
               <div className="subtitle-meta">
-                Exact HUD Caption · Impulse {subtitle.burstProgress}/10 @ 150ms · 2.0s cooldown
+                Exact HUD Caption · Impulse {subtitle.burstProgress}/{subtitle.burstTotal} · 2.0s cooldown
               </div>
             </div>
           )}
         </div>
 
-        {/* Always-Active HUD Plaques (Work in BOTH $0/s Frozen Stage AND Live Burst!) */}
+        {/* Always-Active HUD Plaques */}
         <div className="controls-strip">
-          {/* Always-Active Exit Plaque (Exp 2A rule: never gate transitions on physics door collision) */}
           <div className="plaque-row">
             <div className="plaque-group">
               <span className="plaque-label">Exits (Active Frozen or Live)</span>
@@ -706,7 +1005,6 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             </div>
           </div>
 
-          {/* Interactables & Occupants Impulse Bar */}
           <div className="plaque-row">
             <div className="plaque-group">
               <span className="plaque-label">Room Actions &amp; Cast</span>
@@ -743,13 +1041,44 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               ))}
               {room.interactables.length === 0 && room.occupants.length === 0 && (
                 <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                  Add interactables or cast members in the right inspector to test 10× impulses.
+                  Add interactables or cast members in the right inspector to test impulses.
                 </span>
               )}
             </div>
           </div>
         </div>
       </div>
+
+      {/* Explicit Paid-Spend Confirmation Gate for Genie 4 Premium Cloud */}
+      {confirmGenieModal && (
+        <div className="modal-backdrop" onClick={() => setConfirmGenieModal(null)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">Confirm Premium Cloud Burst (Genie 4)</h3>
+            <p style={{ color: 'var(--text-secondary)', marginTop: 0 }}>
+              Genie 4 bills at <strong>~$0.1008/sec</strong> on your Google AI Studio credits. This{' '}
+              <strong>{burstDurationSec}s</strong> burst reserves up to{' '}
+              <strong>~${estGenieBurstCost}</strong> (including the +8 frame flush tail) and cuts
+              off automatically via Node WS Relay + SpendGuard.
+            </p>
+            <div className="modal-actions">
+              <button type="button" onClick={() => setConfirmGenieModal(null)}>
+                Cancel ($0)
+              </button>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  const cfg = confirmGenieModal;
+                  setConfirmGenieModal(null);
+                  launchBurstNow(cfg.freshEntry, cfg.narration, true);
+                }}
+              >
+                Start Paid Genie 4 Burst (~${estGenieBurstCost})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 };

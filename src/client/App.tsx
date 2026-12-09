@@ -230,6 +230,23 @@ export const App: React.FC = () => {
     showToast(`Exported Phase 2 split (${project.id}.content-pack.json + stage.neural.json).`);
   };
 
+  const handleProjectFromServer = useCallback(
+    (updated: WalkWorldProject, toastMsg: string) => {
+      setProject(updated);
+      setDirty(false);
+      void refreshSummaries();
+      showToast(toastMsg);
+    },
+    [refreshSummaries, showToast],
+  );
+
+  const handleSpendSummaryUpdate = useCallback(
+    (summary: BootstrapResponse['spendSummary']) => {
+      setBootstrap((prev) => (prev ? { ...prev, spendSummary: summary } : prev));
+    },
+    [],
+  );
+
   if (loadError) {
     return (
       <div style={{ padding: 32 }}>
@@ -380,6 +397,9 @@ export const App: React.FC = () => {
         <WalkableStage
           project={project}
           room={activeRoom}
+          csrfToken={bootstrap?.csrfToken ?? ''}
+          defaultWorkerUrl={bootstrap?.defaultOpenSourceWorkerUrl ?? 'ws://127.0.0.1:8090'}
+          genie4Configured={Boolean(bootstrap?.genie4Configured)}
           onNavigateRoom={(targetId) => setSelectedRoomId(targetId)}
           onPinCanvasFrame={(dataUrl, slot) =>
             handleUploadAnchor(
@@ -390,6 +410,9 @@ export const App: React.FC = () => {
               'pinned-walk-frame',
             )
           }
+          onProjectFromServer={handleProjectFromServer}
+          onSpendSummaryUpdate={handleSpendSummaryUpdate}
+          onToast={showToast}
         />
 
         <RoomInspector

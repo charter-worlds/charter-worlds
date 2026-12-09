@@ -20,6 +20,7 @@ import {
 } from '../shared/schema.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
 import { SpendGuard, getPacificDateKey } from './spend-guard.js';
+import { attachStageRelay } from './stage-relay.js';
 
 const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024; // Supports up to ~10 MB image uploads before sharp <=44 KB compression
 
@@ -42,6 +43,8 @@ export interface StudioServerOptions {
   port?: number;
   worldsDir: string;
   ledgerPath: string;
+  activeRescuePath?: string;
+  defaultOpenSourceWorkerUrl?: string;
   maxCumulativeSpendUsd?: number;
   dailyRpdLimit?: number;
   chapelFixturePath?: string;
@@ -229,15 +232,21 @@ export async function createStudioServer(
       if (method === 'GET' && pathname === '/api/bootstrap') {
         sendJson(res, 200, {
           appName: 'Charter Worlds',
-          phase: 'Phase 1A ($0 Offline Studio)',
+          phase: 'Track A — Unified Binary Stage (Open-Source First + Premium Cloud)',
           csrfToken,
+          stageWsPath: '/api/stage',
+          defaultOpenSourceWorkerUrl:
+            options.defaultOpenSourceWorkerUrl ??
+            process.env.CHARTER_OS_WORKER_URL ??
+            'ws://127.0.0.1:8090',
+          genie4Configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
           limits: {
             anchorMaxBytes: ANCHOR_MAX_BYTES,
             webrtcSctpMaxBytes: WEBRTC_SCTP_MAX_BYTES,
           },
           backend: {
             ...stubAdapter.capabilities,
-            liveEnabled: false,
+            liveEnabled: Boolean(process.env.GEMINI_API_KEY?.trim()),
           },
           spendSummary: readSpendSummary(),
         });
@@ -460,6 +469,21 @@ export async function createStudioServer(
     }
   });
 
+  const relay = attachStageRelay({
+    server,
+    store,
+    csrfToken,
+    ledgerPath: options.ledgerPath,
+    activeRescuePath:
+      options.activeRescuePath ?? resolve(options.worldsDir, '../active-genie4-session.json'),
+    defaultOpenSourceWorkerUrl: options.defaultOpenSourceWorkerUrl,
+    maxCumulativeSpendUsd,
+    dailyRpdLimit,
+  });
+
+  // Crash-recovery sweep on startup: cleanly completes any orphaned Genie 4 session on disk ($0 when none)
+  await relay.rescueOrphanedGenie4Sessions().catch(() => 0);
+
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
     server.listen(options.port ?? 4310, host, () => {
@@ -477,9 +501,11 @@ export async function createStudioServer(
     csrfToken,
     port: actualPort,
     url: `http://${host}:${actualPort}`,
-    close: () =>
-      new Promise<void>((resolveClose, rejectClose) => {
+    close: async () => {
+      await relay.close();
+      await new Promise<void>((resolveClose, rejectClose) => {
         server.close((err) => (err ? rejectClose(err) : resolveClose()));
-      }),
+      });
+    },
   };
 }

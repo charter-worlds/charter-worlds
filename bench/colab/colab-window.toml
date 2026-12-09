@@ -1,0 +1,54 @@
+schema_version = 1
+
+[project]
+repo = "charter-worlds/charter-worlds"
+study = "open-source-world-model-eval"
+job = "window1_3models_3rooms_4styles"
+line = "charter-worlds-track-b"
+purpose = "Window 1 empirical evaluation of Apache-2.0 Zing-0.5, ABot-World-0.5 Iris-5B, and FlashWorld 3DGS across 3 Charter Worlds rooms and 4 stylized art presets"
+description = "Scores Return-Gaze Permanence, Action Fidelity, 385-frame Style Durability, Occupant/Mid-Stream Steering, and 5090 Portability (<=28 GiB BF16, <=12 min setup)"
+
+[compute]
+# Primary Window-1 target: A100 40GB (standard, ~5.3 CU/hr, independent from T4 pool).
+# For Blackwell FP8 parity, launch with G4 override (--cap 12 --max-rate 12.0; G4 catalog min_rate=10.05).
+card = "A100"
+shape = "standard"
+max_rate = 7.0
+cap = 8.0
+wall_s = 3600
+poll_s = 1.0
+setup_stall_s = 720
+progress_stall_s = 600
+
+[inputs]
+root = "."
+files = [
+  { src = "eval-matrix.json", dst = "eval-matrix.json" },
+  { src = "run_eval.py", dst = "run_eval.py" },
+  { src = "ws_worker.py", dst = "ws_worker.py" },
+]
+
+[job]
+setup = [
+  "python3 run_eval.py --mode validate-setup",
+]
+run = [
+  "python3 run_eval.py --mode gpu --matrix eval-matrix.json",
+]
+cpu_dry_run = [
+  "python3 run_eval.py --mode local-cpu --matrix eval-matrix.json",
+]
+progress_glob = "progress/cell_*"
+
+[outputs]
+collect = [
+  "eval_summary.json",
+  "cell_results.jsonl",
+  "report.md",
+  "setup.log",
+]
+salvage = [
+  "setup.log",
+  "cell_results.jsonl",
+  "eval_summary.json",
+]
