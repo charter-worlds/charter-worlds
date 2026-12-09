@@ -1,8 +1,28 @@
 {
   "name": "charter-worlds",
-  "version": "0.2.0-phase1a",
+  "version": "0.2.0",
   "private": true,
-  "description": "Walkable neural room & town authoring studio (genie-4 + swappable world models -> @ai-rpg-engine/sidecar)",
+  "license": "MIT",
+  "description": "Walkable neural room & town authoring studio — open-source world models first (Zing-0.5 / Iris-5B / FlashWorld), Genie 4 premium cloud option, and @ai-rpg-engine/sidecar seam",
+  "homepage": "https://github.com/charter-worlds/charter-worlds",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/charter-worlds/charter-worlds.git"
+  },
+  "bugs": {
+    "url": "https://github.com/charter-worlds/charter-worlds/issues"
+  },
+  "keywords": [
+    "charter-worlds",
+    "world-model",
+    "walkable-worlds",
+    "room-builder",
+    "town-builder",
+    "ai-rpg-engine",
+    "gaussian-splatting",
+    "genie-4",
+    "open-source"
+  ],
   "type": "module",
   "engines": {
     "node": ">=22.0.0"
