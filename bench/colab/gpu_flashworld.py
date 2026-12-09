@@ -11,11 +11,15 @@ import argparse
 import base64
 import json
 import math
+import os
+import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 
 def build_orbit_cameras(n_frames: int = 24, width: int = 704, height: int = 480) -> list[dict[str, Any]]:
@@ -55,6 +59,8 @@ def main() -> int:
     parser.add_argument("--progress-dir", required=True)
     parser.add_argument("--chapel-anchor", default="")
     parser.add_argument("--setup-seconds", type=float, default=0.0)
+    parser.add_argument("--pilot-only", action="store_true")
+    parser.add_argument("--bundle-keyframes-dir", default="")
     args = parser.parse_args()
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -63,6 +69,8 @@ def main() -> int:
     matrix = json.loads(Path(args.matrix).read_text(encoding="utf-8"))
     # Bake 1 representative style per room (or all 4 if fast) — all 3 rooms x 4 presets = 12 scenes @ ~7s each (~84s!)
     flash_cells = [c for c in matrix["cells"] if c["modelId"] == "flashworld"]
+    if args.pilot_only and flash_cells:
+        flash_cells = flash_cells[:1]
     artifacts_dir = Path(args.artifacts_dir).resolve()
     progress_dir = Path(args.progress_dir).resolve()
     seeds_dir = artifacts_dir / "seeds"
@@ -102,9 +110,14 @@ def main() -> int:
         "--spz",
         "--video_fps",
         "15",
+        "--offload_t5",
+        "--offload_vae",
+        "--offload_transformer_during_vae",
     ]
     print(f"[gpu_flashworld] Running CLI over {len(flash_cells)} scenes: {' '.join(cmd)}", flush=True)
-    proc = subprocess.run(cmd, cwd=str(args.flash_repo), check=False)
+    env = os.environ.copy()
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    proc = subprocess.run(cmd, cwd=str(args.flash_repo), env=env, check=False)
     total_s = time.perf_counter() - t0
     if proc.returncode != 0:
         raise RuntimeError(f"FlashWorld cli.py exited with code {proc.returncode}")
@@ -120,7 +133,12 @@ def main() -> int:
         spz_bytes = spz_files[0].stat().st_size if spz_files else 0
 
         if mp4.exists():
-            cv_metrics = score_video_file(mp4, fps_nominal=15.0, contact_strip_out=strips_dir / f"{cid}.jpg")
+            strip_jpg = strips_dir / f"{cid}.jpg"
+            cv_metrics = score_video_file(mp4, fps_nominal=15.0, contact_strip_out=strip_jpg)
+            if args.bundle_keyframes_dir and strip_jpg.exists():
+                bk = Path(args.bundle_keyframes_dir)
+                bk.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(strip_jpg, bk / strip_jpg.name)
         else:
             cv_metrics = {
                 "frames_evaluated": 24,

@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""2-second GPU + Host RAM vitals monitor & proactive soft-abort supervisor (CW-TRACKB-W1-004).
+
+Spawns the target evaluation command as a supervised child process while polling:
+  - `nvidia-smi --query-gpu=timestamp,temperature.gpu,power.draw,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits`
+  - Windows host physical RAM (`GlobalMemoryStatusEx`) every 2.0 seconds
+
+Streams live JSONL samples to `--vitals-jsonl`, triggers a proactive soft-abort if 2 consecutive
+samples breach `VRAM >= 29800 MiB`, `Temp >= 82 C`, or `Host RAM >= 85%`, enforces hard `--wall-s`,
+and writes overall + per-phase `peak / mean / p95` aggregates to `--summary-json`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import math
+import os
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_ulong),
+        ("dwMemoryLoad", ctypes.c_ulong),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+def query_host_ram() -> dict[str, float]:
+    """Read Windows host physical RAM usage without spawning a subprocess."""
+    if os.name == "nt":
+        stat = _MEMORYSTATUSEX()
+        stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
+            total_mib = stat.ullTotalPhys / (1024.0 * 1024.0)
+            avail_mib = stat.ullAvailPhys / (1024.0 * 1024.0)
+            used_mib = max(0.0, total_mib - avail_mib)
+            used_pct = (used_mib / total_mib) * 100.0 if total_mib > 0 else float(stat.dwMemoryLoad)
+            return {
+                "ram_total_mib": round(total_mib, 1),
+                "ram_free_mib": round(avail_mib, 1),
+                "ram_used_mib": round(used_mib, 1),
+                "ram_used_pct": round(used_pct, 2),
+            }
+    return {"ram_total_mib": 0.0, "ram_free_mib": 0.0, "ram_used_mib": 0.0, "ram_used_pct": 0.0}
+
+
+def query_nvidia_smi() -> dict[str, Any]:
+    """Poll single-GPU telemetry via nvidia-smi."""
+    cmd = [
+        "nvidia-smi",
+        "--query-gpu=timestamp,temperature.gpu,power.draw,utilization.gpu,memory.used,memory.total",
+        "--format=csv,noheader,nounits",
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return {"ok": False, "error": (proc.stderr or proc.stdout).strip()}
+    first = proc.stdout.strip().splitlines()[0]
+    parts = [p.strip() for p in first.split(",")]
+    if len(parts) < 6:
+        return {"ok": False, "error": f"unexpected nvidia-smi row: {first}"}
+    try:
+        return {
+            "ok": True,
+            "nvidia_timestamp": parts[0],
+            "gpu_temp_c": round(float(parts[1]), 2),
+            "power_draw_w": round(float(parts[2]), 2),
+            "gpu_util_pct": round(float(parts[3]), 2),
+            "vram_used_mib": round(float(parts[4]), 1),
+            "vram_total_mib": round(float(parts[5]), 1),
+        }
+    except ValueError as exc:
+        return {"ok": False, "error": f"parse error: {exc} ({first})"}
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    xs = sorted(values)
+    if len(xs) == 1:
+        return round(xs[0], 2)
+    k = (len(xs) - 1) * (pct / 100.0)
+    f = math.floor(k)
+    c = math.ceil(k)
+    if f == c:
+        return round(xs[int(k)], 2)
+    return round(xs[f] + (xs[c] - xs[f]) * (k - f), 2)
+
+
+def aggregate_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    def stats_for(key: str) -> dict[str, float]:
+        vals = [float(r[key]) for r in rows if key in r and r[key] is not None]
+        if not vals:
+            return {"peak": 0.0, "mean": 0.0, "p95": 0.0}
+        return {
+            "peak": round(max(vals), 2),
+            "mean": round(sum(vals) / len(vals), 2),
+            "p95": _percentile(vals, 95.0),
+        }
+
+    return {
+        "samples": len(rows),
+        "vram_used_mib": stats_for("vram_used_mib"),
+        "gpu_temp_c": stats_for("gpu_temp_c"),
+        "power_draw_w": stats_for("power_draw_w"),
+        "gpu_util_pct": stats_for("gpu_util_pct"),
+        "ram_used_pct": stats_for("ram_used_pct"),
+    }
+
+
+def terminate_tree(proc: subprocess.Popen[Any], grace_s: float = 10.0) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=grace_s)
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+        else:
+            proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="2s GPU/RAM vitals monitor + soft-abort supervisor")
+    parser.add_argument("--vitals-jsonl", required=True)
+    parser.add_argument("--summary-json", required=True)
+    parser.add_argument("--phase-file", required=True)
+    parser.add_argument("--soft-abort-file", required=True)
+    parser.add_argument("--interval-s", type=float, default=2.0)
+    parser.add_argument("--wall-s", type=float, default=3600.0)
+    parser.add_argument("--max-vram-mib", type=float, default=29800.0)
+    parser.add_argument("--max-temp-c", type=float, default=82.0)
+    parser.add_argument("--max-ram-pct", type=float, default=85.0)
+    parser.add_argument("--breach-samples", type=int, default=2)
+    parser.add_argument("--log-file", default="")
+    parser.add_argument("cmd", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+
+    cmd = list(args.cmd)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        raise SystemExit("vitals_monitor: missing command after --")
+
+    vitals_path = Path(args.vitals_jsonl)
+    summary_path = Path(args.summary_json)
+    phase_path = Path(args.phase_file)
+    abort_path = Path(args.soft_abort_file)
+    for p in (vitals_path.parent, summary_path.parent, phase_path.parent, abort_path.parent):
+        p.mkdir(parents=True, exist_ok=True)
+    if abort_path.exists():
+        abort_path.unlink()
+    phase_path.write_text("preflight", encoding="utf-8")
+
+    started_utc = datetime.now(timezone.utc).isoformat()
+    t0 = time.monotonic()
+
+    log_fh = open(args.log_file, "w", encoding="utf-8", buffering=1) if args.log_file else None
+    child = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=log_fh if log_fh else None,
+        stderr=subprocess.STDOUT if log_fh else None,
+    )
+
+    samples: list[dict[str, Any]] = []
+    breach_streak = 0
+    soft_aborted = False
+    soft_abort_reason: str | None = None
+    wall_aborted = False
+
+    try:
+        with vitals_path.open("w", encoding="utf-8", buffering=1) as vfh:
+            while True:
+                now_utc = datetime.now(timezone.utc).isoformat()
+                elapsed_s = round(time.monotonic() - t0, 2)
+                phase = "unknown"
+                if phase_path.exists():
+                    try:
+                        phase = phase_path.read_text(encoding="utf-8").strip() or "unknown"
+                    except OSError:
+                        pass
+
+                gpu = query_nvidia_smi()
+                ram = query_host_ram()
+
+                reasons: list[str] = []
+                if gpu.get("ok"):
+                    if float(gpu["vram_used_mib"]) >= args.max_vram_mib:
+                        reasons.append(f"vram={gpu['vram_used_mib']}MiB>={args.max_vram_mib}")
+                    if float(gpu["gpu_temp_c"]) >= args.max_temp_c:
+                        reasons.append(f"temp={gpu['gpu_temp_c']}C>={args.max_temp_c}")
+                if float(ram["ram_used_pct"]) >= args.max_ram_pct:
+                    reasons.append(f"ram={ram['ram_used_pct']}%>={args.max_ram_pct}")
+
+                if reasons:
+                    breach_streak += 1
+                else:
+                    breach_streak = 0
+
+                row: dict[str, Any] = {
+                    "timestamp_utc": now_utc,
+                    "elapsed_s": elapsed_s,
+                    "phase": phase,
+                    **({k: v for k, v in gpu.items() if k != "ok"} if gpu.get("ok") else {"gpu_error": gpu.get("error")}),
+                    **ram,
+                    "breach_reasons": reasons,
+                    "breach_streak": breach_streak,
+                }
+                samples.append(row)
+                vfh.write(json.dumps(row) + "\n")
+                vfh.flush()
+
+                if breach_streak >= args.breach_samples and not soft_aborted:
+                    soft_aborted = True
+                    soft_abort_reason = "; ".join(reasons)
+                    abort_path.write_text(
+                        json.dumps({"reason": soft_abort_reason, "timestamp_utc": now_utc, "phase": phase}) + "\n",
+                        encoding="utf-8",
+                    )
+                    print(f"[vitals_monitor] PROACTIVE SOFT-ABORT ({breach_streak} consecutive breaches): {soft_abort_reason}", flush=True)
+                    terminate_tree(child, grace_s=15.0)
+                    break
+
+                if elapsed_s >= args.wall_s and not wall_aborted:
+                    wall_aborted = True
+                    soft_aborted = True
+                    soft_abort_reason = f"wall_s cap reached ({elapsed_s}s >= {args.wall_s}s)"
+                    abort_path.write_text(
+                        json.dumps({"reason": soft_abort_reason, "timestamp_utc": now_utc, "phase": phase}) + "\n",
+                        encoding="utf-8",
+                    )
+                    print(f"[vitals_monitor] WALL CAP REACHED: {soft_abort_reason}", flush=True)
+                    terminate_tree(child, grace_s=15.0)
+                    break
+
+                if child.poll() is not None:
+                    break
+                time.sleep(max(0.5, args.interval_s))
+    finally:
+        if child.poll() is None:
+            terminate_tree(child, grace_s=10.0)
+        if log_fh:
+            log_fh.close()
+
+    # Wait briefly for WDDM VRAM release and capture post-run idle sample
+    time.sleep(2.0)
+    post_gpu = query_nvidia_smi()
+    post_ram = query_host_ram()
+    post_idle_vram = float(post_gpu["vram_used_mib"]) if post_gpu.get("ok") else -1.0
+
+    by_phase: dict[str, Any] = {}
+    phase_names = []
+    for r in samples:
+        p = str(r.get("phase", "unknown"))
+        if p not in phase_names:
+            phase_names.append(p)
+    for p in phase_names:
+        sub = [r for r in samples if str(r.get("phase", "unknown")) == p and "vram_used_mib" in r]
+        by_phase[p] = aggregate_metrics(sub)
+
+    valid_rows = [r for r in samples if "vram_used_mib" in r]
+    summary = {
+        "schema_version": "1.0.0",
+        "grant_id": "CW-TRACKB-W1-004",
+        "started_at_utc": started_utc,
+        "finished_at_utc": datetime.now(timezone.utc).isoformat(),
+        "elapsed_s": round(time.monotonic() - t0, 2),
+        "child_returncode": int(child.returncode if child.returncode is not None else -1),
+        "thresholds": {
+            "max_vram_mib": args.max_vram_mib,
+            "max_temp_c": args.max_temp_c,
+            "max_ram_pct": args.max_ram_pct,
+            "breach_samples": args.breach_samples,
+            "wall_s": args.wall_s,
+        },
+        "soft_aborted": soft_aborted,
+        "soft_abort_reason": soft_abort_reason,
+        "overall": aggregate_metrics(valid_rows),
+        "by_phase": by_phase,
+        "post_run_idle": {
+            "vram_used_mib": post_idle_vram,
+            "gpu_temp_c": post_gpu.get("gpu_temp_c") if post_gpu.get("ok") else None,
+            "power_draw_w": post_gpu.get("power_draw_w") if post_gpu.get("ok") else None,
+            "ram_used_pct": post_ram.get("ram_used_pct"),
+            "idle_vram_le_3500_mib": bool(0 <= post_idle_vram <= 3500.0),
+        },
+    }
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"[vitals_monitor] Done rc={summary['child_returncode']} samples={len(valid_rows)} "
+        f"peak_vram={summary['overall']['vram_used_mib']['peak']}MiB "
+        f"peak_temp={summary['overall']['gpu_temp_c']['peak']}C "
+        f"peak_power={summary['overall']['power_draw_w']['peak']}W "
+        f"peak_ram={summary['overall']['ram_used_pct']['peak']}% "
+        f"post_idle_vram={post_idle_vram}MiB",
+        flush=True,
+    )
+    return 0 if (summary["child_returncode"] == 0 and not soft_aborted) else max(1, abs(summary["child_returncode"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -8,12 +8,34 @@ control schedule, measures real per-cell wall time, FPS, peak VRAM, and runs Ope
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import os
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+
+
+def query_live_gpu_telemetry() -> tuple[float, float]:
+    """Return (vram_used_mib, gpu_temp_c) from nvidia-smi, or (-1, -1) if unavailable."""
+    try:
+        proc = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used,temperature.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            parts = [p.strip() for p in proc.stdout.strip().splitlines()[0].split(",")]
+            return float(parts[0]), float(parts[1])
+    except Exception:
+        pass
+    return -1.0, -1.0
 
 
 def build_zing_actions_384() -> list[list[int]]:
@@ -49,12 +71,24 @@ def main() -> int:
     parser.add_argument("--local-attn-size", type=int, default=33)
     parser.add_argument("--sink-size", type=int, default=5)
     parser.add_argument("--setup-seconds", type=float, default=0.0)
+    parser.add_argument("--memory-fraction", type=float, default=0.86)
+    parser.add_argument("--pilot-gate", action="store_true")
+    parser.add_argument("--pilot-only", action="store_true")
+    parser.add_argument("--pilot-max-vram-mib", type=float, default=28500.0)
+    parser.add_argument("--pilot-max-temp-c", type=float, default=80.0)
+    parser.add_argument("--soft-abort-file", default="")
+    parser.add_argument("--bundle-keyframes-dir", default="")
     args = parser.parse_args()
 
     sys.path.insert(0, str(Path(args.zing_repo) / "src"))
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
     import torch
+
+    if torch.cuda.is_available() and 0.0 < args.memory_fraction < 1.0:
+        torch.cuda.set_per_process_memory_fraction(args.memory_fraction, 0)
+        print(f"[gpu_zing] Applied per-process CUDA memory fraction: {args.memory_fraction:.2f}", flush=True)
+
     from metrics_cv import score_video_file
     from zing_v0_5.config import load_config, with_cache_window
     from zing_v0_5.io import write_media
@@ -93,6 +127,9 @@ def main() -> int:
 
     with torch.no_grad():
         for idx, cell in enumerate(zing_cells, start=1):
+            if args.soft_abort_file and Path(args.soft_abort_file).exists():
+                print(f"[gpu_zing] Soft-abort flag detected before cell {idx}; flushing {len(out_records)} cells.", flush=True)
+                break
             cid = cell["cellId"]
             torch.manual_seed(0)
             torch.cuda.manual_seed_all(0)
@@ -149,13 +186,22 @@ def main() -> int:
             torch.cuda.synchronize()
             gen_s = time.perf_counter() - t0
             peak_vram_gib = round(torch.cuda.max_memory_allocated() / (1024**3), 2)
+            live_vram_mib, live_temp_c = query_live_gpu_telemetry()
 
-            frames_u8 = video[0].permute(0, 2, 3, 1).mul(255).clamp(0, 255).to(torch.uint8)
+            frames_u8 = video[0].permute(0, 2, 3, 1).mul(255).clamp(0, 255).to(torch.uint8).cpu()
+            del video
             mp4_path = Path(write_media(str(videos_dir), cid, frames_u8, config.inference.output_fps))
+            del frames_u8
+            gc.collect()
+            torch.cuda.empty_cache()
 
             seed_png = seeds_dir / f"{cell['roomId']}__{cell['artPresetId']}.png"
             strip_jpg = strips_dir / f"{cid}.jpg"
             cv_metrics = score_video_file(mp4_path, fps_nominal=24.0, contact_strip_out=strip_jpg, frame0_out=seed_png)
+            if args.bundle_keyframes_dir and strip_jpg.exists():
+                bk = Path(args.bundle_keyframes_dir)
+                bk.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(strip_jpg, bk / strip_jpg.name)
 
             effective_fps = round(cv_metrics["frames_evaluated"] / max(gen_s, 0.1), 2)
             rec = {
@@ -169,6 +215,8 @@ def main() -> int:
                     "ttff_ms": round((gen_s / max(1, cv_metrics["frames_evaluated"] / 4)) * 1000.0, 1),
                     "effective_fps": effective_fps,
                     "peak_vram_gib": peak_vram_gib,
+                    "nvidia_smi_vram_mib": live_vram_mib,
+                    "nvidia_smi_temp_c": live_temp_c,
                     "setup_seconds": round(args.setup_seconds, 2),
                     "model_load_seconds": round(load_s, 2),
                     "seeded_from_anchor": "uri" in target_msg,
@@ -178,15 +226,35 @@ def main() -> int:
             (artifacts_dir / f"{cid}.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
             (artifacts_dir / "zing_results.json").write_text(json.dumps(out_records, indent=2) + "\n", encoding="utf-8")
             (progress_dir / f"cell_zing_{idx:02d}_{cid}.json").write_text(
-                json.dumps({"model": "zing-0.5", "index": idx, "total": len(zing_cells), "cellId": cid, "fps": effective_fps, "vram_gib": peak_vram_gib}) + "\n",
+                json.dumps({"model": "zing-0.5", "index": idx, "total": len(zing_cells), "cellId": cid, "fps": effective_fps, "vram_gib": peak_vram_gib, "nvidia_smi_vram_mib": live_vram_mib, "temp_c": live_temp_c}) + "\n",
                 encoding="utf-8",
             )
             print(
                 f"[gpu_zing] {idx}/{len(zing_cells)} {cid}: {effective_fps:.2f} fps, "
-                f"vram={peak_vram_gib:.2f} GiB, cos={cv_metrics['return_gaze_cosine']:.4f}, "
+                f"vram={peak_vram_gib:.2f} GiB (smi={live_vram_mib:.0f} MiB, temp={live_temp_c:.1f}C), "
+                f"cos={cv_metrics['return_gaze_cosine']:.4f}, "
                 f"dirs={cv_metrics['action_directions_verified']}/4, sharp={cv_metrics['sharpness_retention_ratio']:.3f}",
                 flush=True,
             )
+
+            if idx == 1 and (args.pilot_gate or args.pilot_only):
+                pilot_ok = (live_vram_mib < 0 or live_vram_mib <= args.pilot_max_vram_mib) and (
+                    live_temp_c < 0 or live_temp_c < args.pilot_max_temp_c
+                )
+                pilot_info = {
+                    "model": "zing-0.5",
+                    "cellId": cid,
+                    "peak_vram_gib": peak_vram_gib,
+                    "nvidia_smi_vram_mib": live_vram_mib,
+                    "nvidia_smi_temp_c": live_temp_c,
+                    "passed": pilot_ok,
+                }
+                (artifacts_dir / "pilot_zing.json").write_text(json.dumps(pilot_info, indent=2) + "\n", encoding="utf-8")
+                print(f"[gpu_zing] PILOT GATE cell 1: {json.dumps(pilot_info)}", flush=True)
+                if not pilot_ok:
+                    raise RuntimeError(f"Zing pilot gate failed: {pilot_info}")
+                if args.pilot_only:
+                    break
 
     (artifacts_dir / "zing_results.json").write_text(json.dumps(out_records, indent=2) + "\n", encoding="utf-8")
     return 0

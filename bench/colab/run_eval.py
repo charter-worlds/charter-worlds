@@ -137,20 +137,114 @@ def ensure_flash_attn_shim_dir(work_root: Path) -> Path:
     shim_pkg = work_root / "shims" / "flash_attn"
     shim_pkg.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "flash_attn_shim.py", shim_pkg / "__init__.py")
+    shutil.copyfile(ROOT / "flash_attn_shim.py", shim_pkg / "flash_attn_interface.py")
     return work_root / "shims"
 
 
-def create_isolated_venv(venv_dir: Path, packages: list[str], timeout_s: int = 240) -> Path:
-    """Create a lightweight venv sharing Colab's preinstalled CUDA PyTorch (--system-site-packages)."""
+def venv_python(venv_dir: Path) -> Path:
+    if os.name == "nt":
+        return venv_dir / "Scripts" / "python.exe"
+    return venv_dir / "bin" / "python"
+
+
+def venv_site_packages(venv_dir: Path) -> Path:
+    if os.name == "nt":
+        return venv_dir / "Lib" / "site-packages"
+    py_dirs = sorted((venv_dir / "lib").glob("python*"))
+    if py_dirs:
+        return py_dirs[0] / "site-packages"
+    return venv_dir / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"
+
+
+def prepend_pythonpath(entry: Path, existing: str) -> str:
+    return f"{entry}{os.pathsep}{existing}" if existing else str(entry)
+
+
+def create_isolated_venv(
+    venv_dir: Path,
+    packages: list[str],
+    timeout_s: int = 240,
+    *,
+    base_python: str | None = None,
+    inherit_site_packages: Path | None = None,
+    only_binary: bool = False,
+) -> Path:
+    """Create an isolated venv sharing CUDA PyTorch without mutating the source venv."""
+    py_exe = base_python or sys.executable
     if not venv_dir.exists():
-        run_cmd([sys.executable, "-m", "venv", "--system-site-packages", str(venv_dir)], timeout=60)
-    vpy = venv_dir / "bin" / "python"
+        run_cmd([py_exe, "-m", "venv", "--system-site-packages", str(venv_dir)], timeout=120)
+    vpy = venv_python(venv_dir)
+    pth_file = venv_site_packages(venv_dir) / "zz_inherited_site.pth"
+    # Remove any inherited .pth BEFORE pip install so pip can never uninstall/mutate the parent venv
+    if pth_file.exists():
+        pth_file.unlink()
     if packages:
-        run_cmd(
-            [str(vpy), "-m", "pip", "install", "--quiet", "--no-cache-dir", "--upgrade-strategy", "only-if-needed", *packages],
-            timeout=timeout_s,
-        )
+        pip_cmd = [str(vpy), "-m", "pip", "install", "--quiet", "--no-cache-dir", "--upgrade-strategy", "only-if-needed"]
+        if only_binary:
+            pip_cmd.extend(["--only-binary", ":all:"])
+        pip_cmd.extend(packages)
+        run_cmd(pip_cmd, timeout=timeout_s)
+    if inherit_site_packages is not None:
+        pth_file.parent.mkdir(parents=True, exist_ok=True)
+        pth_file.write_text(str(inherit_site_packages.resolve()) + "\n", encoding="utf-8")
     return vpy
+
+
+def verify_watchdog_preflight(
+    phase_label: str,
+    watchdog_script: str,
+    watchdog_config: str,
+    watchdog_tripped_file: str,
+) -> None:
+    """Enforce Watchdog health check + no TRIPPED marker before starting a GPU phase."""
+    if watchdog_tripped_file and Path(watchdog_tripped_file).exists():
+        raise RuntimeError(f"[{phase_label}] Aborting: Watchdog TRIPPED marker exists at {watchdog_tripped_file}")
+    if watchdog_script and watchdog_config:
+        pwsh = shutil.which("pwsh") or shutil.which("powershell")
+        if not pwsh:
+            raise RuntimeError(f"[{phase_label}] Aborting: pwsh/powershell not found for Watchdog pre-flight")
+        proc = subprocess.run(
+            [pwsh, "-NoProfile", "-File", watchdog_script, "status", "-ConfigPath", watchdog_config],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        print(f"[watchdog:{phase_label}] rc={proc.returncode} {(proc.stdout or proc.stderr).strip()}", flush=True)
+        if proc.returncode != 0:
+            raise RuntimeError(f"[{phase_label}] Watchdog pre-flight failed with rc={proc.returncode}")
+
+
+def assert_gpu_idle_vram(phase_label: str, max_idle_mib: float = 3500.0, wait_s: float = 20.0) -> float:
+    """Wait up to wait_s for WDDM VRAM reclamation between phases and assert <= max_idle_mib."""
+    deadline = time.monotonic() + wait_s
+    last_mib = -1.0
+    while True:
+        try:
+            proc = subprocess.run(
+                ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                last_mib = float(proc.stdout.strip().splitlines()[0].strip())
+                if last_mib <= max_idle_mib:
+                    print(f"[vram-idle:{phase_label}] OK: {last_mib:.0f} MiB <= {max_idle_mib:.0f} MiB", flush=True)
+                    return last_mib
+        except Exception:
+            return -1.0
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"[{phase_label}] Inter-phase VRAM failed to drop below {max_idle_mib:.0f} MiB (still {last_mib:.0f} MiB)"
+            )
+        time.sleep(2.0)
+
+
+def set_phase_marker(phase_file: str, label: str) -> None:
+    if phase_file:
+        p = Path(phase_file)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(label, encoding="utf-8")
 
 
 def has_native_flash_attn(vpy: Path) -> bool:
@@ -165,14 +259,21 @@ def clone_repo(url: str, dest: Path) -> None:
     run_cmd(["git", "clone", "--depth", "1", url, str(dest)], timeout=180)
 
 
-def download_hf_repo(vpy: Path, repo_id: str, local_dir: Path, allow_patterns: list[str] | None = None) -> None:
+def download_hf_repo(
+    vpy: Path,
+    repo_id: str,
+    local_dir: Path,
+    allow_patterns: list[str] | None = None,
+    *,
+    env: dict[str, str] | None = None,
+) -> None:
     local_dir.mkdir(parents=True, exist_ok=True)
     code = (
         "from huggingface_hub import snapshot_download; "
         f"snapshot_download(repo_id={repo_id!r}, local_dir={str(local_dir)!r}, "
         f"allow_patterns={allow_patterns!r})"
     )
-    run_cmd([str(vpy), "-c", code], timeout=420)
+    run_cmd([str(vpy), "-c", code], env=env, timeout=720)
 
 
 def run_local_cpu_cell(
@@ -241,22 +342,45 @@ def run_gpu_phases(
     setup_seconds: float,
     artifacts_dir: Path,
     progress_dir: Path,
+    *,
+    args: argparse.Namespace,
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Execute Phases 1 (Zing-0.5), 2 (Iris-5B), and 3 (FlashWorld) in isolated venvs."""
-    work_root = Path("/content/cw_work") if Path("/content").exists() else Path.cwd() / "_work"
+    if args.work_root:
+        work_root = Path(args.work_root).resolve()
+    elif Path("/content").exists():
+        work_root = Path("/content/cw_work")
+    else:
+        work_root = (ROOT.parents[1] / "_work").resolve()
     work_root.mkdir(parents=True, exist_ok=True)
     shim_dir = ensure_flash_attn_shim_dir(work_root)
     chapel_anchor = Path.cwd() / "chapel-nave-anchor.jpg"
-    chapel_anchor_arg = str(chapel_anchor) if chapel_anchor.exists() else ""
+    if not chapel_anchor.exists():
+        chapel_anchor = ROOT / "chapel-nave-anchor.jpg"
+    chapel_anchor_arg = str(chapel_anchor.resolve()) if chapel_anchor.exists() else ""
+
+    inherit_site = Path(args.inherit_site_packages).resolve() if args.inherit_site_packages else None
+    base_python = args.base_python or sys.executable
+    enabled_phases = {p.strip().lower() for p in args.phases.split(",") if p.strip()}
+
+    base_env = os.environ.copy()
+    base_env["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
+    base_env["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
+    if args.hf_home:
+        base_env["HF_HOME"] = args.hf_home
+        Path(args.hf_home).mkdir(parents=True, exist_ok=True)
 
     models_by_id = {m["id"]: m for m in matrix["models"]}
     thresholds = matrix["rubricThresholds"]
     all_records: list[dict[str, Any]] = []
     phase_errors: dict[str, str] = {}
 
-    bundle_out = Path("bundle_out")
+    bundle_out = Path("bundle_out").resolve()
     bundle_keyframes = bundle_out / "keyframes"
     bundle_keyframes.mkdir(parents=True, exist_ok=True)
+
+    def soft_aborted() -> bool:
+        return bool(args.soft_abort_file and Path(args.soft_abort_file).exists())
 
     def sync_incremental_bundle() -> None:
         """Keep bundle_out continuously salvage-ready after every phase."""
@@ -283,45 +407,52 @@ def run_gpu_phases(
         sync_incremental_bundle()
 
     # ── PHASE 1: seedleap/zing-0.5 (Apache-2.0) ─────────────────────────────
-    try:
-        p1_t0 = time.perf_counter()
-        zing_repo = work_root / "repos" / "zing-world-model"
-        zing_model = work_root / "models" / "Zing-0.5"
-        clone_repo("https://github.com/seedleap/zing-world-model.git", zing_repo)
-        zing_py = create_isolated_venv(
-            work_root / "venvs" / "zing",
-            [
-                "huggingface_hub>=0.29.0",
+    if "zing" in enabled_phases and not soft_aborted():
+        try:
+            set_phase_marker(args.phase_file, "phase1_zing_setup")
+            verify_watchdog_preflight("phase1_zing", args.watchdog_script, args.watchdog_config, args.watchdog_tripped_file)
+            p1_t0 = time.perf_counter()
+            zing_repo = work_root / "repos" / "zing-world-model"
+            zing_model = work_root / "models" / "Zing-0.5"
+            clone_repo("https://github.com/seedleap/zing-world-model.git", zing_repo)
+            zing_pkgs = [
+                "huggingface_hub>=0.29.0,<1.0.0",
                 "diffusers==0.35.0",
                 "transformers==4.56.0",
-                "accelerate==1.13.0",
+                "tokenizers>=0.21.0,<0.23.0",
                 "safetensors>=0.4.5",
                 "sentencepiece>=0.2.0",
                 "av>=13.1.0",
                 "PyYAML>=6.0.2",
                 "opencv-python-headless>=4.10.0",
                 "imageio[ffmpeg]>=2.34.0",
-            ],
-            timeout_s=240,
-        )
-        (progress_dir / "cell_000_phase1_zing_venv.json").write_text(
-            json.dumps({"phase": "zing-0.5", "status": "venv_ready"}) + "\n", encoding="utf-8"
-        )
-        download_hf_repo(zing_py, "seedleap/zing-0.5", zing_model)
-        p1_setup_s = setup_seconds + (time.perf_counter() - p1_t0)
-        (progress_dir / "cell_000_phase1_zing_ready.json").write_text(
-            json.dumps({"phase": "zing-0.5", "status": "ready", "setup_seconds": round(p1_setup_s, 1)}) + "\n",
-            encoding="utf-8",
-        )
+            ]
+            if inherit_site is None:
+                zing_pkgs.append("accelerate==1.13.0")
+            zing_py = create_isolated_venv(
+                work_root / "venvs" / "zing",
+                zing_pkgs,
+                timeout_s=360,
+                base_python=base_python,
+                inherit_site_packages=inherit_site,
+            )
+            (progress_dir / "cell_000_phase1_zing_venv.json").write_text(
+                json.dumps({"phase": "zing-0.5", "status": "venv_ready"}) + "\n", encoding="utf-8"
+            )
+            download_hf_repo(zing_py, "seedleap/zing-0.5", zing_model, env=base_env)
+            p1_setup_s = setup_seconds + (time.perf_counter() - p1_t0)
+            (progress_dir / "cell_000_phase1_zing_ready.json").write_text(
+                json.dumps({"phase": "zing-0.5", "status": "ready", "setup_seconds": round(p1_setup_s, 1)}) + "\n",
+                encoding="utf-8",
+            )
 
-        env = os.environ.copy()
-        env["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
-        if not has_native_flash_attn(zing_py):
-            print("[phase1:zing] Native flash_attn absent -> enabling zero-compile PyTorch SDPA FlashAttention-2 shim", flush=True)
-            env["PYTHONPATH"] = f"{shim_dir}:{env.get('PYTHONPATH', '')}"
+            env = base_env.copy()
+            if not has_native_flash_attn(zing_py):
+                print("[phase1:zing] Native flash_attn absent -> enabling zero-compile PyTorch SDPA FlashAttention-2 shim", flush=True)
+                env["PYTHONPATH"] = prepend_pythonpath(shim_dir, env.get("PYTHONPATH", ""))
 
-        run_cmd(
-            [
+            set_phase_marker(args.phase_file, "phase1_zing_gpu")
+            zing_cmd = [
                 str(zing_py),
                 str(ROOT / "gpu_zing.py"),
                 "--zing-repo",
@@ -342,58 +473,86 @@ def run_gpu_phases(
                 "5",
                 "--setup-seconds",
                 f"{p1_setup_s:.2f}",
-            ],
-            env=env,
-            timeout=1500,
-        )
-        ingest_results_file(artifacts_dir / "zing_results.json")
-    except Exception as exc:
-        phase_errors["zing-0.5"] = f"{type(exc).__name__}: {exc}"
-        print(f"[phase1:zing] ERROR: {phase_errors['zing-0.5']}", flush=True)
-        sync_incremental_bundle()
+                "--memory-fraction",
+                str(args.memory_fraction),
+                "--bundle-keyframes-dir",
+                str(bundle_keyframes),
+            ]
+            if args.pilot_gate:
+                zing_cmd.append("--pilot-gate")
+            if args.pilot_only:
+                zing_cmd.append("--pilot-only")
+            if args.soft_abort_file:
+                zing_cmd.extend(["--soft-abort-file", args.soft_abort_file])
+
+            run_cmd(zing_cmd, env=env, timeout=1800)
+            ingest_results_file(artifacts_dir / "zing_results.json")
+        except Exception as exc:
+            ingest_results_file(artifacts_dir / "zing_results.json")
+            phase_errors["zing-0.5"] = f"{type(exc).__name__}: {exc}"
+            print(f"[phase1:zing] ERROR: {phase_errors['zing-0.5']}", flush=True)
+            sync_incremental_bundle()
+        if args.assert_idle_vram:
+            assert_gpu_idle_vram("post_phase1_zing")
 
     # ── PHASE 2: acvlab/ABot-World-0-5-5B-Iris (Apache-2.0) ─────────────────
-    try:
-        p2_t0 = time.perf_counter()
-        iris_repo = work_root / "repos" / "ABot-World"
-        iris_ckpt = iris_repo / "checkpoints" / "ABot-World-0-5-5B-Iris"
-        clone_repo("https://github.com/amap-cvlab/ABot-World.git", iris_repo)
-        iris_py = create_isolated_venv(
-            work_root / "venvs" / "iris",
-            [
-                "huggingface_hub>=0.29.0",
-                "diffusers==0.37.0",
-                "transformers==5.4.0",
-                "tokenizers==0.22.2",
-                "accelerate==1.13.0",
-                "easydict>=1.13",
-                "omegaconf>=2.3.0",
-                "einops>=0.8.0",
-                "ftfy>=6.2.0",
-                "sentencepiece>=0.2.0",
-                "av>=13.1.0",
-                "imageio[ffmpeg]>=2.34.0",
-                "opencv-python-headless>=4.10.0",
-                "pydantic>=2.10.0",
-            ],
-            timeout_s=240,
-        )
-        (progress_dir / "cell_000_phase2_iris_venv.json").write_text(
-            json.dumps({"phase": "abot-world-0.5-iris-5b", "status": "venv_ready"}) + "\n", encoding="utf-8"
-        )
-        download_hf_repo(iris_py, "acvlab/ABot-World-0-5-5B-Iris", iris_ckpt)
-        p2_setup_s = setup_seconds + (time.perf_counter() - p2_t0)
-        (progress_dir / "cell_000_phase2_iris_ready.json").write_text(
-            json.dumps({"phase": "abot-world-0.5-iris-5b", "status": "ready", "setup_seconds": round(p2_setup_s, 1)}) + "\n",
-            encoding="utf-8",
-        )
+    if "iris" in enabled_phases and not soft_aborted():
+        try:
+            set_phase_marker(args.phase_file, "phase2_iris_setup")
+            verify_watchdog_preflight("phase2_iris", args.watchdog_script, args.watchdog_config, args.watchdog_tripped_file)
+            p2_t0 = time.perf_counter()
+            iris_repo = work_root / "repos" / "ABot-World"
+            iris_ckpt = iris_repo / "checkpoints" / "ABot-World-0-5-5B-Iris"
+            clone_repo("https://github.com/amap-cvlab/ABot-World.git", iris_repo)
+            if inherit_site is not None:
+                # Inherit torch 2.10+cu128, diffusers 0.37.x, transformers 5.x, accelerate 1.13.0, pydantic cleanly
+                iris_pkgs = [
+                    "easydict>=1.13",
+                    "omegaconf>=2.3.0",
+                    "einops>=0.8.0",
+                    "ftfy>=6.2.0",
+                    "av>=13.1.0",
+                    "imageio[ffmpeg]>=2.34.0",
+                    "opencv-python-headless>=4.10.0",
+                ]
+            else:
+                iris_pkgs = [
+                    "huggingface_hub>=0.29.0",
+                    "diffusers==0.37.0",
+                    "transformers==5.4.0",
+                    "tokenizers==0.22.2",
+                    "accelerate==1.13.0",
+                    "easydict>=1.13",
+                    "omegaconf>=2.3.0",
+                    "einops>=0.8.0",
+                    "ftfy>=6.2.0",
+                    "sentencepiece>=0.2.0",
+                    "av>=13.1.0",
+                    "imageio[ffmpeg]>=2.34.0",
+                    "opencv-python-headless>=4.10.0",
+                    "pydantic>=2.10.0",
+                ]
+            iris_py = create_isolated_venv(
+                work_root / "venvs" / "iris",
+                iris_pkgs,
+                timeout_s=360,
+                base_python=base_python,
+                inherit_site_packages=inherit_site,
+            )
+            (progress_dir / "cell_000_phase2_iris_venv.json").write_text(
+                json.dumps({"phase": "abot-world-0.5-iris-5b", "status": "venv_ready"}) + "\n", encoding="utf-8"
+            )
+            download_hf_repo(iris_py, "acvlab/ABot-World-0-5-5B-Iris", iris_ckpt, env=base_env)
+            p2_setup_s = setup_seconds + (time.perf_counter() - p2_t0)
+            (progress_dir / "cell_000_phase2_iris_ready.json").write_text(
+                json.dumps({"phase": "abot-world-0.5-iris-5b", "status": "ready", "setup_seconds": round(p2_setup_s, 1)}) + "\n",
+                encoding="utf-8",
+            )
 
-        # Iris natively resolves PyTorch SDPA when flash_attn is absent (do NOT inject flash_attn shim)
-        env = os.environ.copy()
-        env["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
-
-        run_cmd(
-            [
+            # Iris natively resolves PyTorch SDPA when flash_attn is absent (do NOT inject flash_attn shim)
+            env = base_env.copy()
+            set_phase_marker(args.phase_file, "phase2_iris_gpu")
+            iris_cmd = [
                 str(iris_py),
                 str(ROOT / "gpu_iris.py"),
                 "--iris-repo",
@@ -408,52 +567,81 @@ def run_gpu_phases(
                 chapel_anchor_arg,
                 "--setup-seconds",
                 f"{p2_setup_s:.2f}",
-            ],
-            env=env,
-            timeout=1500,
-        )
-        ingest_results_file(artifacts_dir / "iris_results.json")
-    except Exception as exc:
-        phase_errors["abot-world-0.5-iris-5b"] = f"{type(exc).__name__}: {exc}"
-        print(f"[phase2:iris] ERROR: {phase_errors['abot-world-0.5-iris-5b']}", flush=True)
-        sync_incremental_bundle()
+                "--memory-fraction",
+                str(args.memory_fraction),
+                "--bundle-keyframes-dir",
+                str(bundle_keyframes),
+            ]
+            if args.pilot_gate:
+                iris_cmd.append("--pilot-gate")
+            if args.pilot_only:
+                iris_cmd.append("--pilot-only")
+            if args.soft_abort_file:
+                iris_cmd.extend(["--soft-abort-file", args.soft_abort_file])
+
+            run_cmd(iris_cmd, env=env, timeout=1800)
+            ingest_results_file(artifacts_dir / "iris_results.json")
+        except Exception as exc:
+            ingest_results_file(artifacts_dir / "iris_results.json")
+            phase_errors["abot-world-0.5-iris-5b"] = f"{type(exc).__name__}: {exc}"
+            print(f"[phase2:iris] ERROR: {phase_errors['abot-world-0.5-iris-5b']}", flush=True)
+            sync_incremental_bundle()
+        if args.assert_idle_vram:
+            assert_gpu_idle_vram("post_phase2_iris")
 
     # ── PHASE 3: imlixinyang/FlashWorld (3DGS ceiling, non-commercial weights) ──
-    try:
-        p3_t0 = time.perf_counter()
-        flash_repo = work_root / "repos" / "FlashWorld"
-        clone_repo("https://github.com/imlixinyang/FlashWorld.git", flash_repo)
-        flash_py = create_isolated_venv(
-            work_root / "venvs" / "flashworld",
-            [
-                "huggingface_hub>=0.29.0",
-                "transformers>=4.49.0,<5.0.0",
-                "accelerate>=1.0.0",
-                "omegaconf",
-                "einops",
-                "plyfile",
-                "ftfy",
-                "jaxtyping",
-                "rich",
-                "uvicorn",
-                "fastapi",
-                "gradio",
-                "imageio[ffmpeg]>=2.34.0",
-                "opencv-python-headless>=4.10.0",
-                "git+https://github.com/huggingface/diffusers.git@447e8322f76efea55d4769cd67c372edbf0715b8",
-                "gsplat>=1.5.0",
-                "git+https://github.com/nianticlabs/spz.git@a4fc69e7948c7152e807e6501d73ddc9c149ce37",
-            ],
-            timeout_s=360,
-        )
-        p3_setup_s = setup_seconds + (time.perf_counter() - p3_t0)
-        (progress_dir / "cell_000_phase3_flashworld_ready.json").write_text(
-            json.dumps({"phase": "flashworld", "status": "ready", "setup_seconds": round(p3_setup_s, 1)}) + "\n",
-            encoding="utf-8",
-        )
+    if "flashworld" in enabled_phases and not soft_aborted():
+        try:
+            set_phase_marker(args.phase_file, "phase3_flashworld_setup")
+            verify_watchdog_preflight("phase3_flashworld", args.watchdog_script, args.watchdog_config, args.watchdog_tripped_file)
+            p3_t0 = time.perf_counter()
+            flash_repo = work_root / "repos" / "FlashWorld"
+            clone_repo("https://github.com/imlixinyang/FlashWorld.git", flash_repo)
 
-        run_cmd(
-            [
+            if os.name == "nt":
+                # Condition 4 wheel-only guard on Windows: probe prebuilt gsplat wheel only (never invoke nvcc/CUDA installers)
+                flash_py = create_isolated_venv(
+                    work_root / "venvs" / "flashworld",
+                    ["gsplat>=1.5.0"],
+                    timeout_s=90,
+                    base_python=base_python,
+                    inherit_site_packages=inherit_site,
+                    only_binary=True,
+                )
+            else:
+                flash_py = create_isolated_venv(
+                    work_root / "venvs" / "flashworld",
+                    [
+                        "huggingface_hub>=0.29.0",
+                        "transformers>=4.49.0,<5.0.0",
+                        "accelerate>=1.0.0",
+                        "omegaconf",
+                        "einops",
+                        "plyfile",
+                        "ftfy",
+                        "jaxtyping",
+                        "rich",
+                        "uvicorn",
+                        "fastapi",
+                        "gradio",
+                        "imageio[ffmpeg]>=2.34.0",
+                        "opencv-python-headless>=4.10.0",
+                        "git+https://github.com/huggingface/diffusers.git@447e8322f76efea55d4769cd67c372edbf0715b8",
+                        "gsplat>=1.5.0",
+                        "git+https://github.com/nianticlabs/spz.git@a4fc69e7948c7152e807e6501d73ddc9c149ce37",
+                    ],
+                    timeout_s=360,
+                    base_python=base_python,
+                    inherit_site_packages=inherit_site,
+                )
+            p3_setup_s = setup_seconds + (time.perf_counter() - p3_t0)
+            (progress_dir / "cell_000_phase3_flashworld_ready.json").write_text(
+                json.dumps({"phase": "flashworld", "status": "ready", "setup_seconds": round(p3_setup_s, 1)}) + "\n",
+                encoding="utf-8",
+            )
+
+            set_phase_marker(args.phase_file, "phase3_flashworld_gpu")
+            flash_cmd = [
                 str(flash_py),
                 str(ROOT / "gpu_flashworld.py"),
                 "--flash-repo",
@@ -468,15 +656,22 @@ def run_gpu_phases(
                 chapel_anchor_arg,
                 "--setup-seconds",
                 f"{p3_setup_s:.2f}",
-            ],
-            timeout=600,
-        )
-        ingest_results_file(artifacts_dir / "flashworld_results.json")
-    except Exception as exc:
-        phase_errors["flashworld"] = f"{type(exc).__name__}: {exc}"
-        print(f"[phase3:flashworld] ERROR (non-fatal to Phases 1-2): {phase_errors['flashworld']}", flush=True)
-        sync_incremental_bundle()
+                "--bundle-keyframes-dir",
+                str(bundle_keyframes),
+            ]
+            if args.pilot_only:
+                flash_cmd.append("--pilot-only")
+            run_cmd(flash_cmd, env=base_env, timeout=720)
+            ingest_results_file(artifacts_dir / "flashworld_results.json")
+        except Exception as exc:
+            ingest_results_file(artifacts_dir / "flashworld_results.json")
+            phase_errors["flashworld"] = f"{type(exc).__name__}: {exc}"
+            print(f"[phase3:flashworld] ERROR (non-fatal to Phases 1-2): {phase_errors['flashworld']}", flush=True)
+            sync_incremental_bundle()
+        if args.assert_idle_vram:
+            assert_gpu_idle_vram("post_phase3_flashworld")
 
+    set_phase_marker(args.phase_file, "complete")
     return all_records, phase_errors
 
 
@@ -549,6 +744,20 @@ def main() -> int:
     parser.add_argument("--mode", choices=["validate-setup", "local-cpu", "gpu"], required=True)
     parser.add_argument("--matrix", default="eval-matrix.json")
     parser.add_argument("--max-cells", type=int, default=0)
+    parser.add_argument("--work-root", default="")
+    parser.add_argument("--base-python", default="")
+    parser.add_argument("--inherit-site-packages", default="")
+    parser.add_argument("--hf-home", default="")
+    parser.add_argument("--phases", default="zing,iris,flashworld")
+    parser.add_argument("--memory-fraction", type=float, default=0.86)
+    parser.add_argument("--pilot-gate", action="store_true")
+    parser.add_argument("--pilot-only", action="store_true")
+    parser.add_argument("--assert-idle-vram", action="store_true")
+    parser.add_argument("--watchdog-script", default="")
+    parser.add_argument("--watchdog-config", default="")
+    parser.add_argument("--watchdog-tripped-file", default="")
+    parser.add_argument("--phase-file", default="")
+    parser.add_argument("--soft-abort-file", default="")
     args = parser.parse_args()
 
     setup_start = time.perf_counter()
@@ -563,7 +772,7 @@ def main() -> int:
 
     if args.mode == "validate-setup":
         # Verify helper modules parse cleanly on Python 3.11+ before any GPU spend
-        for mod_file in ("flash_attn_shim.py", "metrics_cv.py", "gpu_zing.py", "gpu_iris.py", "gpu_flashworld.py"):
+        for mod_file in ("flash_attn_shim.py", "metrics_cv.py", "gpu_zing.py", "gpu_iris.py", "gpu_flashworld.py", "vitals_monitor.py"):
             p = ROOT / mod_file
             if not p.exists():
                 raise FileNotFoundError(f"Missing required runner module: {p}")
@@ -615,7 +824,7 @@ def main() -> int:
         (keyframes_dir / ".gitkeep").write_text("", encoding="utf-8")
     else:
         results, phase_errors = run_gpu_phases(
-            matrix, matrix_path, hw, setup_seconds, artifacts_dir, progress_dir
+            matrix, matrix_path, hw, setup_seconds, artifacts_dir, progress_dir, args=args
         )
 
     jsonl_path = Path("cell_results.jsonl")
