@@ -16,9 +16,21 @@ export interface ArtStylePreset {
 
 export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
   {
+    id: 'storybook-gouache',
+    name: 'Storybook Gouache',
+    tagline:
+      'Recommended #1 (Zing-0.5 3/3 pass) — Matte opaque gouache pigment with warm bounce light & lived-in charm',
+    artDirectionPrompt:
+      'Warm matte gouache illustration with opaque brushwork, sunlit golden-hour bounce light, tactile timber and brick planes, and gentle atmospheric perspective',
+    recommendedGrain: 'paper',
+    tones: ['lived-in', 'warm', 'inviting'],
+    bestFor: 'Harbor towns, inns, sunlit courtyards, markets',
+  },
+  {
     id: 'chiaroscuro-oil-impasto',
     name: 'Chiaroscuro Oil Impasto',
-    tagline: 'Bold gallery brushwork & amber pools of light — hides 480p softness as tactile canvas texture',
+    tagline:
+      'Recommended #2 (Zing-0.5 3/3 pass) — Bold gallery brushwork & amber pools of light hiding 480p softness as canvas texture',
     artDirectionPrompt:
       'Stylized dark-fantasy oil painting with thick impasto brushwork, rich amber chiaroscuro, bold architectural silhouettes, and deep velvety shadows',
     recommendedGrain: 'canvas',
@@ -34,16 +46,6 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     recommendedGrain: 'paper',
     tones: ['crisp', 'storybook', 'historic'],
     bestFor: 'Town squares, workshops, frontier outposts',
-  },
-  {
-    id: 'storybook-gouache',
-    name: 'Storybook Gouache',
-    tagline: 'Matte opaque gouache pigment with warm bounce light — inviting lived-in charm',
-    artDirectionPrompt:
-      'Warm matte gouache illustration with opaque brushwork, sunlit golden-hour bounce light, tactile timber and brick planes, and gentle atmospheric perspective',
-    recommendedGrain: 'paper',
-    tones: ['lived-in', 'warm', 'inviting'],
-    bestFor: 'Harbor towns, inns, sunlit courtyards, markets',
   },
   {
     id: 'weathered-fresco',

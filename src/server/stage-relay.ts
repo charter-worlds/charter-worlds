@@ -282,12 +282,12 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
       },
       {
         id: 'open-source-ws',
-        label: 'Open-Source Worker (Zing-0.5 / Iris-5B)',
+        label: 'Zing-0.5 Open-Source Worker (Recommended · $0/s)',
         tier: 'open-source',
         available: true,
         estimatedCostPerSecUsd: 0,
         defaultBurstSec: 60,
-        notes: `Apache-2.0 open-weight worker over ${defaultWorkerUrl} (Colab SSH tunnel or local WSL2 5090).`,
+        notes: `Promoted Apache-2.0 Zing-0.5 causal streaming backend (832x480, live WASD + mid-stream text steering) over ${defaultWorkerUrl} (native Windows SM120 / WSL2 RTX 5090 or Colab SSH tunnel; Iris-5B low-RAM supported).`,
       },
       {
         id: 'genie-4-cloud',

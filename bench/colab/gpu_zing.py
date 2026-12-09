@@ -63,7 +63,7 @@ def build_zing_actions_384() -> list[list[int]]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--zing-repo", required=True)
-    parser.add_argument("--model-dir", required=True)
+    parser.add_argument("--model-dir", default="")
     parser.add_argument("--matrix", required=True)
     parser.add_argument("--artifacts-dir", required=True)
     parser.add_argument("--progress-dir", required=True)
@@ -72,6 +72,11 @@ def main() -> int:
     parser.add_argument("--sink-size", type=int, default=5)
     parser.add_argument("--setup-seconds", type=float, default=0.0)
     parser.add_argument("--memory-fraction", type=float, default=0.86)
+    parser.add_argument("--precision", choices=["bf16", "fp8-sm120"], default="bf16")
+    parser.add_argument("--chunked-vae", action="store_true")
+    parser.add_argument("--zero-sync-attn", action="store_true")
+    parser.add_argument("--fp8-ffn-only", action="store_true")
+    parser.add_argument("--cell-filter", default="")
     parser.add_argument("--pilot-gate", action="store_true")
     parser.add_argument("--pilot-only", action="store_true")
     parser.add_argument("--pilot-max-vram-mib", type=float, default=28500.0)
@@ -102,6 +107,11 @@ def main() -> int:
 
     matrix = json.loads(Path(args.matrix).read_text(encoding="utf-8"))
     zing_cells = [c for c in matrix["cells"] if c["modelId"] == "zing-0.5"]
+    if args.cell_filter:
+        wanted = {s.strip() for s in args.cell_filter.split(",") if s.strip()}
+        zing_cells = [c for c in zing_cells if c["cellId"] in wanted]
+        if not zing_cells:
+            raise ValueError(f"--cell-filter matched 0 Zing cells: {args.cell_filter}")
     artifacts_dir = Path(args.artifacts_dir)
     progress_dir = Path(args.progress_dir)
     seeds_dir = artifacts_dir / "seeds"
@@ -115,13 +125,43 @@ def main() -> int:
     config = with_cache_window(config, args.local_attn_size, args.sink_size)
     torch.set_grad_enabled(False)
 
-    pretrained_dir = str(Path(args.model_dir) / "pretrained")
-    checkpoint = str(Path(args.model_dir) / "generator" / "model.pt")
+    if args.model_dir and (Path(args.model_dir) / "generator" / "model.pt").exists():
+        model_root = Path(args.model_dir)
+    else:
+        from huggingface_hub import snapshot_download
+
+        try:
+            model_root = Path(snapshot_download(repo_id="seedleap/zing-0.5", local_files_only=True))
+        except Exception:
+            model_root = Path(snapshot_download(repo_id="seedleap/zing-0.5"))
+
+    pretrained_dir = str(model_root / "pretrained")
+    checkpoint = str(model_root / "generator" / "model.pt")
     load_t0 = time.perf_counter()
     pipeline = InferencePipeline(config, pretrained_dir, checkpoint)
+    optim_notes: list[str] = []
+    if args.zero_sync_attn:
+        from zing_optim import patch_zing_zero_sync_attention
+
+        attn_info = patch_zing_zero_sync_attention(use_sage=True)
+        optim_notes.append(f"zero_sync_attn(sage={attn_info['sageattn_enabled']})")
+    if args.chunked_vae:
+        from zing_optim import install_chunked_vae_decode
+
+        install_chunked_vae_decode(pipeline, chunk_latents=16, overlap_latents=2)
+        optim_notes.append("chunked_tiled_vae(chunk=16,overlap=2)")
+    if args.precision == "fp8-sm120":
+        from zing_optim import apply_sm120_fp8_linear
+
+        fp8_info = apply_sm120_fp8_linear(pipeline.generator, ffn_only=args.fp8_ffn_only)
+        optim_notes.append(f"fp8_sm120(converted={fp8_info['converted']},skipped={fp8_info['skipped']})")
     processor = MessageProcessor(config, pipeline.encode_reference)
     load_s = time.perf_counter() - load_t0
-    print(f"[gpu_zing] Loaded Zing-0.5 in {load_s:.1f}s (local_attn={args.local_attn_size}, sink={args.sink_size})", flush=True)
+    print(
+        f"[gpu_zing] Loaded Zing-0.5 in {load_s:.1f}s (local_attn={args.local_attn_size}, "
+        f"sink={args.sink_size}, precision={args.precision}, optims={optim_notes or ['none']})",
+        flush=True,
+    )
     (progress_dir / "cell_000_phase1_zing_loaded.json").write_text(
         json.dumps({"phase": "zing-0.5", "status": "loaded", "load_seconds": round(load_s, 1)}) + "\n",
         encoding="utf-8",

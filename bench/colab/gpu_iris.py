@@ -57,9 +57,185 @@ def build_iris_block_actions(num_blocks: int = 16) -> list[dict[str, bool]]:
     return out
 
 
+def _resolve_iris_ckpt_dir(iris_root: Path, model_dir: str = "") -> Path:
+    """Resolve ABot-World-0-5-5B-Iris checkpoint dir without duplicating 26 GiB weights."""
+    if model_dir:
+        candidate = Path(model_dir).resolve()
+        if (candidate / "config.json").exists():
+            return candidate
+    local_ckpt = iris_root / "checkpoints" / "ABot-World-0-5-5B-Iris"
+    if (local_ckpt / "config.json").exists():
+        return local_ckpt
+    from huggingface_hub import snapshot_download
+
+    try:
+        snap = snapshot_download(repo_id="acvlab/ABot-World-0-5-5B-Iris", local_files_only=True)
+    except Exception:
+        snap = snapshot_download(repo_id="acvlab/ABot-World-0-5-5B-Iris")
+    return Path(snap).resolve()
+
+
+def _rewrite_config_ckpt_paths(config: Any, ckpt_dir: Path) -> None:
+    """Point relative checkpoints/ABot-World-0-5-5B-Iris paths to resolved snapshot dir."""
+    ckpt_str = str(ckpt_dir)
+    if getattr(config, "model_kwargs", None) is not None:
+        config.model_kwargs.model_name = ckpt_str
+    if getattr(config, "text_encoder_kwargs", None) is not None:
+        config.text_encoder_kwargs.tokenizer_path = str(ckpt_dir / "google" / "umt5-xxl")
+        config.text_encoder_kwargs.encoder_pth_path = str(ckpt_dir / "models_t5_umt5-xxl-enc-bf16.pth")
+    if getattr(config, "vae_kwargs", None) is not None:
+        config.vae_kwargs.pretrained_path = str(ckpt_dir / "Wan2.2_VAE.pth")
+    if hasattr(config, "fantasydecoder_checkpoint") or getattr(config, "vae_type", "") == "fantasydecoder":
+        config.fantasydecoder_checkpoint = str(ckpt_dir / "FantasyDecoder" / "model.pt")
+    config.taew2_2_checkpoint = str(ckpt_dir / "taew2_2.pth")
+    config.lightvae_encoder_checkpoint = str(ckpt_dir / "Wan2.2_VAE.pth")
+
+
+def load_streaming_model_low_ram(
+    cfg_path: Path | None,
+    iris_root: Path,
+    model_dir: str = "",
+) -> tuple[Any, Any, Any]:
+    """Staged low-CPU-RAM Iris-5B loader (<72% host RAM on 64 GB workstations):
+    1) Generator first in bfloat16 -> immediately move to cuda:0 + free CPU RAM.
+    2) Text encoder second via meta-init + torch.load(..., mmap=True) + assign=True + DynamicSwapInstaller.
+    3) VAE + encoder third in bfloat16 -> cuda:0 for decoder.
+    """
+    import torch
+    from abot_world.iris.config import load_iris_config
+    from abot_world.iris.pipeline.causal_inference import CausalInferencePipeline
+    from abot_world.iris.utils.memory import DynamicSwapInstaller
+    from abot_world.iris.utils.misc import set_seed
+    from abot_world.iris.utils.runtime_memory import validate_quantization_device
+    from abot_world.iris.utils.wan_wrapper import (
+        WanDiffusionWrapper,
+        WanTextEncoder,
+        create_vae_from_config,
+        model_kwargs_with_relative_rope,
+    )
+    from abot_world.iris.wan.modules.helios_kernels import (
+        replace_all_norms_with_flash_norms,
+        replace_rope_with_flash_rope,
+    )
+    from abot_world.iris.wan.modules.t5 import umt5_xxl
+    from abot_world.iris.wan.modules.tokenizers import HuggingfaceTokenizer
+
+    config = load_iris_config(cfg_path)
+    ckpt_dir = _resolve_iris_ckpt_dir(iris_root, model_dir)
+    _rewrite_config_ckpt_paths(config, ckpt_dir)
+    print(f"[gpu_iris] Resolved Iris checkpoints: {ckpt_dir}", flush=True)
+
+    device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    validate_quantization_device(config, device)
+    set_seed(int(config.get("seed", 42)))
+
+    checkpoint = config.get("inference_checkpoint")
+    if checkpoint:
+        config.model_kwargs.inference_checkpoint = checkpoint
+        config.model_kwargs.inference_use_ema = bool(config.get("inference_use_ema", False))
+
+    # Stage (a): Generator FIRST in bfloat16 -> immediate GPU move
+    prev_dtype = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        model_kwargs = model_kwargs_with_relative_rope(config)
+        model_kwargs["local_attn_size"] = model_kwargs.get(
+            "local_attn_size", getattr(config, "local_attn_size", -1)
+        )
+        if not checkpoint:
+            model_kwargs.setdefault("torch_dtype", torch.bfloat16)
+            model_kwargs.setdefault("low_cpu_mem_usage", True)
+        generator = WanDiffusionWrapper(
+            **model_kwargs,
+            is_causal=True,
+            model_type=config.model_type,
+        )
+        generator.to(device=device, dtype=torch.bfloat16)
+        replace_all_norms_with_flash_norms(generator.model)
+        replace_rope_with_flash_rope()
+        if config.get("use_fp8_gemm", False):
+            from abot_world.iris.quantizer import apply_fp8_quantization
+
+            apply_fp8_quantization(
+                generator.model,
+                quant_type=config.get("quant_type", "fp8-per-token"),
+            )
+    finally:
+        torch.set_default_dtype(prev_dtype)
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    print("[gpu_iris] Stage (a) Generator loaded onto GPU in bfloat16", flush=True)
+
+    # Stage (b): Text Encoder SECOND via meta-init + mmap=True + assign=True (zero duplicate dicts)
+    t5_model = (
+        umt5_xxl(
+            encoder_only=True,
+            return_tokenizer=False,
+            dtype=torch.bfloat16,
+            device=torch.device("meta"),
+        )
+        .eval()
+        .requires_grad_(False)
+    )
+    enc_pth = str(config.text_encoder_kwargs.encoder_pth_path)
+    try:
+        t5_sd = torch.load(enc_pth, map_location="cpu", mmap=True, weights_only=True)
+    except Exception:
+        t5_sd = torch.load(enc_pth, map_location="cpu", mmap=True, weights_only=False)
+    t5_model.load_state_dict(t5_sd, assign=True)
+    del t5_sd
+    gc.collect()
+
+    text_encoder = WanTextEncoder.__new__(WanTextEncoder)
+    torch.nn.Module.__init__(text_encoder)
+    text_encoder.text_encoder = t5_model
+    text_encoder.tokenizer = HuggingfaceTokenizer(
+        name=str(config.text_encoder_kwargs.tokenizer_path),
+        seq_len=512,
+        clean="whitespace",
+    )
+    DynamicSwapInstaller.install_model(text_encoder, device=device)
+    print("[gpu_iris] Stage (b) TextEncoder (uMT5-XXL) mmap-loaded on CPU with DynamicSwap", flush=True)
+
+    # Stage (c): VAE THIRD in bfloat16 on GPU
+    prev_dtype = torch.get_default_dtype()
+    torch.set_default_dtype(torch.bfloat16)
+    try:
+        vae = create_vae_from_config(config)
+        if vae is not None:
+            vae.to(device=device, dtype=torch.bfloat16)
+        pipeline = CausalInferencePipeline(
+            config,
+            device=device,
+            generator=generator,
+            text_encoder=text_encoder,
+            vae=vae,
+        )
+        if getattr(pipeline, "encoder", None) is not None:
+            pipeline.encoder.to(dtype=torch.bfloat16)
+        if pipeline.vae is not None:
+            pipeline.vae.to(device=device, dtype=torch.bfloat16)
+    finally:
+        torch.set_default_dtype(prev_dtype)
+    pipeline.eval().requires_grad_(False)
+    from abot_world.iris.utils.inference_text import InferenceText
+    from abot_world.iris.utils.runtime_memory import prepare_cpu_encoder
+
+    # Keep uMT5-XXL encoding on CPU so it never spikes GPU VRAM past 28.5 GiB alongside Generator+KV cache
+    prepare_cpu_encoder(pipeline.text_encoder)
+    pipeline._inference_text = InferenceText(pipeline.text_encoder, torch.device("cpu"))
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+    print("[gpu_iris] Stage (c) VAE + CausalInferencePipeline ready", flush=True)
+    return pipeline, config, device
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--iris-repo", required=True)
+    parser.add_argument("--model-dir", default="")
     parser.add_argument("--matrix", required=True)
     parser.add_argument("--artifacts-dir", required=True)
     parser.add_argument("--progress-dir", required=True)
@@ -86,8 +262,7 @@ def main() -> int:
     if torch.cuda.is_available() and 0.0 < args.memory_fraction < 1.0:
         torch.cuda.set_per_process_memory_fraction(args.memory_fraction, 0)
         print(f"[gpu_iris] Applied per-process CUDA memory fraction: {args.memory_fraction:.2f}", flush=True)
-    from abot_world.iris.config import DEFAULT_STREAM_CONFIG, STREAM_HEIGHT, STREAM_WIDTH, VIDEO_FPS
-    from abot_world.iris.utils.inference_loader import load_streaming_model
+    from abot_world.iris.config import DEFAULT_STREAM_CONFIG, VIDEO_FPS
     from abot_world.iris.utils.misc import set_seed
     from metrics_cv import score_video_file
 
@@ -105,7 +280,7 @@ def main() -> int:
     load_t0 = time.perf_counter()
     # Use FantasyDecoder overlay if present; falls back cleanly to default taew2_2
     cfg_path = DEFAULT_STREAM_CONFIG if DEFAULT_STREAM_CONFIG.exists() else None
-    pipeline, config, device = load_streaming_model(cfg_path)
+    pipeline, config, device = load_streaming_model_low_ram(cfg_path, iris_root, args.model_dir)
     load_s = time.perf_counter() - load_t0
     fpb = int(config.num_frame_per_block)
     _, _, channels, latent_h, latent_w = config.image_or_video_shape
