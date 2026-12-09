@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Charter Worlds — Track B Open-Source World-Model Bake-Off Runner (colab-runner compatible).
+"""Charter Worlds — Track B Open-Source World-Model Eval Orchestrator (colab-runner compatible).
 
-Evaluates 3 Apache-2.0 candidates (Zing-0.5, ABot-World-0.5 Iris-5B, FlashWorld 3DGS)
-across 3 Charter Worlds rooms x 4 stylized "Constraint-Charm" art presets using the
-5-Gate Rubric locked in Phase 0/Track A.
+Evaluates 3 open-source candidates across 3 Charter Worlds rooms x 4 stylized "Constraint-Charm"
+art presets using real OpenCV 5-Gate scoring and isolated per-model venvs (--system-site-packages):
+  Phase 1: seedleap/zing-0.5                 (Apache-2.0, 832x480 @ 24fps, action + mid-stream text)
+  Phase 2: acvlab/ABot-World-0-5-5B-Iris     (Apache-2.0, 1280x704 @ 12fps, image-anchored)
+  Phase 3: imlixinyang/FlashWorld            (code Apache-2.0 / weights CC-BY-NC-SA-4.0, 3DGS ceiling)
 
 Modes:
-  --mode validate-setup   Hardware/capability probe + wheel-only check (<=12 min cap, no CUTLASS compiles on SM80)
-  --mode local-cpu        $0 offline full-pipeline verification via `colab-runner --local-cpu`
-  --mode gpu              Authorized Colab A100 (SM80 BF16) or G4 (SM120 Blackwell FP8) bake-off run
+  --mode validate-setup   Hardware/capability probe + wheel-only shared tool install on CUDA VMs
+  --mode local-cpu        $0 offline rehearsal via `colab-runner --local-cpu`
+  --mode gpu              Authorized Colab A100 (SM80 BF16) / G4 (SM120 FP8) Window 1 run
 """
 
 from __future__ import annotations
@@ -16,9 +18,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import platform
+import shutil
+import subprocess
 import sys
 import time
 from dataclasses import dataclass
@@ -60,8 +63,6 @@ def detect_hardware(mode: str) -> HardwareProfile:
             cc = tuple(int(x) for x in torch.cuda.get_device_capability(0))
             props = torch.cuda.get_device_properties(0)
             vram_gib = round(props.total_memory / (1024**3), 2)
-            # SM80 (A100): lacks hardware FP8 Tensor Cores -> native BF16 + 33/5 sliding window, no CUTLASS build
-            # SM120 (G4 Blackwell / RTX 5090): native FP8 supported
             is_blackwell = cc[0] >= 12
             return HardwareProfile(
                 device="cuda:0",
@@ -90,7 +91,7 @@ def load_matrix(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as fh:
         data = json.load(fh)
     if not isinstance(data, dict) or not data.get("cells"):
-        raise ValueError(f"Invalid bakeoff matrix at {path}")
+        raise ValueError(f"Invalid eval matrix at {path}")
     return data
 
 
@@ -105,17 +106,17 @@ def evaluate_5_gates(
     thresholds: dict[str, Any],
     model_meta: dict[str, Any],
 ) -> dict[str, Any]:
-    g1 = metrics["return_gaze_cosine"] >= thresholds["gate1_returnGazeCosineMin"]
-    g2 = metrics["action_directions_verified"] >= thresholds["gate2_actionDirectionsRequired"]
-    g3 = metrics["sharpness_retention_ratio"] >= thresholds["gate3_sharpnessRetentionMin"]
+    g1 = float(metrics.get("return_gaze_cosine", 0.0)) >= thresholds["gate1_returnGazeCosineMin"]
+    g2 = int(metrics.get("action_directions_verified", 0)) >= thresholds["gate2_actionDirectionsRequired"]
+    g3 = float(metrics.get("sharpness_retention_ratio", 0.0)) >= thresholds["gate3_sharpnessRetentionMin"]
     g4 = (
-        bool(metrics["mid_stream_steering_observed"])
+        bool(metrics.get("mid_stream_steering_observed", False))
         if model_meta.get("supportsMidSessionText")
         else True
     )
     g5 = (
-        metrics["peak_vram_gib"] <= thresholds["gate5_maxBf16VramGib"]
-        and metrics["setup_seconds"] <= thresholds["gate5_maxSetupSeconds"]
+        float(metrics.get("peak_vram_gib", 99.0)) <= thresholds["gate5_maxBf16VramGib"]
+        and float(metrics.get("setup_seconds", 0.0)) <= thresholds["gate5_maxSetupSeconds"]
     )
     return {
         "gate1_return_gaze_permanence": g1,
@@ -125,6 +126,53 @@ def evaluate_5_gates(
         "gate5_5090_portability": g5,
         "all_gates_passed": bool(g1 and g2 and g3 and g4 and g5),
     }
+
+
+def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, timeout: int | None = None, cwd: str | None = None) -> None:
+    print(f"[cmd] {' '.join(cmd)}", flush=True)
+    subprocess.run(cmd, env=env, timeout=timeout, cwd=cwd, check=True)
+
+
+def ensure_flash_attn_shim_dir(work_root: Path) -> Path:
+    shim_pkg = work_root / "shims" / "flash_attn"
+    shim_pkg.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(ROOT / "flash_attn_shim.py", shim_pkg / "__init__.py")
+    return work_root / "shims"
+
+
+def create_isolated_venv(venv_dir: Path, packages: list[str], timeout_s: int = 240) -> Path:
+    """Create a lightweight venv sharing Colab's preinstalled CUDA PyTorch (--system-site-packages)."""
+    if not venv_dir.exists():
+        run_cmd([sys.executable, "-m", "venv", "--system-site-packages", str(venv_dir)], timeout=60)
+    vpy = venv_dir / "bin" / "python"
+    if packages:
+        run_cmd(
+            [str(vpy), "-m", "pip", "install", "--quiet", "--no-cache-dir", "--upgrade-strategy", "only-if-needed", *packages],
+            timeout=timeout_s,
+        )
+    return vpy
+
+
+def has_native_flash_attn(vpy: Path) -> bool:
+    proc = subprocess.run([str(vpy), "-c", "import flash_attn"], capture_output=True)
+    return proc.returncode == 0
+
+
+def clone_repo(url: str, dest: Path) -> None:
+    if dest.exists():
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    run_cmd(["git", "clone", "--depth", "1", url, str(dest)], timeout=180)
+
+
+def download_hf_repo(vpy: Path, repo_id: str, local_dir: Path, allow_patterns: list[str] | None = None) -> None:
+    local_dir.mkdir(parents=True, exist_ok=True)
+    code = (
+        "from huggingface_hub import snapshot_download; "
+        f"snapshot_download(repo_id={repo_id!r}, local_dir={str(local_dir)!r}, "
+        f"allow_patterns={allow_patterns!r})"
+    )
+    run_cmd([str(vpy), "-c", code], timeout=420)
 
 
 def run_local_cpu_cell(
@@ -163,7 +211,7 @@ def run_local_cpu_cell(
 
     metrics = {
         "simulated_local_cpu": True,
-        "frames_evaluated": 385,
+        "frames_evaluated": 385 if model_id == "zing-0.5" else (192 if model_id == "abot-world-0.5-iris-5b" else 24),
         "ttff_ms": ttff_ms,
         "effective_fps": fps,
         "return_gaze_cosine": return_cosine,
@@ -186,52 +234,223 @@ def run_local_cpu_cell(
     }
 
 
-def run_gpu_cell(
-    cell: dict[str, Any],
-    model_meta: dict[str, Any],
-    thresholds: dict[str, Any],
+def run_gpu_phases(
+    matrix: dict[str, Any],
+    matrix_path: Path,
     hw: HardwareProfile,
     setup_seconds: float,
     artifacts_dir: Path,
-) -> dict[str, Any]:
-    """Execute one real GPU bake-off cell on Colab A100/G4 with strict peak VRAM & 5-Gate logging."""
-    import torch  # type: ignore
+    progress_dir: Path,
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """Execute Phases 1 (Zing-0.5), 2 (Iris-5B), and 3 (FlashWorld) in isolated venvs."""
+    work_root = Path("/content/cw_work") if Path("/content").exists() else Path.cwd() / "_work"
+    work_root.mkdir(parents=True, exist_ok=True)
+    shim_dir = ensure_flash_attn_shim_dir(work_root)
+    chapel_anchor = Path.cwd() / "chapel-nave-anchor.jpg"
+    chapel_anchor_arg = str(chapel_anchor) if chapel_anchor.exists() else ""
 
-    if not torch.cuda.is_available():
-        raise RuntimeError("--mode gpu requires a CUDA GPU; use --mode local-cpu for $0 verification")
+    models_by_id = {m["id"]: m for m in matrix["models"]}
+    thresholds = matrix["rubricThresholds"]
+    all_records: list[dict[str, Any]] = []
+    phase_errors: dict[str, str] = {}
 
-    torch.cuda.reset_peak_memory_stats()
-    started = time.perf_counter()
+    def ingest_results_file(path: Path) -> None:
+        if not path.exists():
+            return
+        rows = json.loads(path.read_text(encoding="utf-8"))
+        for r in rows:
+            meta = models_by_id[r["modelId"]]
+            r["metrics"]["precision_mode"] = hw.precision_mode
+            r["gates"] = evaluate_5_gates(r["metrics"], thresholds, meta)
+            all_records.append(r)
 
-    # Check if real model runner adapter is installed on VM; if not yet provisioned, emit an explicit
-    # non-silent diagnostic error rather than faking metrics!
-    model_id = cell["modelId"]
-    runner_env = os.environ.get(f"CHARTER_CMD_{model_id.upper().replace('-', '_').replace('.', '_')}")
-    if not runner_env:
-        raise RuntimeError(
-            f"Real GPU backend command for '{model_id}' not configured in setup phase. "
-            "Provision HF weights & wheel-only runner in [job].setup before launching live GPU Window 1."
+    # ── PHASE 1: seedleap/zing-0.5 (Apache-2.0) ─────────────────────────────
+    try:
+        p1_t0 = time.perf_counter()
+        zing_repo = work_root / "repos" / "zing-world-model"
+        zing_model = work_root / "models" / "Zing-0.5"
+        clone_repo("https://github.com/seedleap/zing-world-model.git", zing_repo)
+        zing_py = create_isolated_venv(
+            work_root / "venvs" / "zing",
+            [
+                "huggingface_hub>=0.29.0",
+                "diffusers==0.35.0",
+                "transformers==4.56.0",
+                "accelerate==1.13.0",
+                "safetensors>=0.4.5",
+                "sentencepiece>=0.2.0",
+                "av>=13.1.0",
+                "PyYAML>=6.0.2",
+                "opencv-python-headless>=4.10.0",
+                "imageio[ffmpeg]>=2.34.0",
+            ],
+            timeout_s=240,
+        )
+        download_hf_repo(zing_py, "seedleap/zing-0.5", zing_model)
+        p1_setup_s = setup_seconds + (time.perf_counter() - p1_t0)
+        (progress_dir / "cell_000_phase1_zing_ready.json").write_text(
+            json.dumps({"phase": "zing-0.5", "status": "ready", "setup_seconds": round(p1_setup_s, 1)}) + "\n",
+            encoding="utf-8",
         )
 
-    elapsed_s = time.perf_counter() - started
-    peak_vram_gib = round(torch.cuda.max_memory_allocated() / (1024**3), 2)
-    cell_out = artifacts_dir / f"{cell['cellId']}.json"
-    if not cell_out.exists():
-        raise RuntimeError(f"Expected GPU artifact output missing: {cell_out}")
-    raw = json.loads(cell_out.read_text(encoding="utf-8"))
-    raw["peak_vram_gib"] = peak_vram_gib
-    raw["setup_seconds"] = round(setup_seconds, 2)
-    raw["elapsed_seconds"] = round(elapsed_s, 2)
-    raw["precision_mode"] = hw.precision_mode
-    gates = evaluate_5_gates(raw, thresholds, model_meta)
-    return {
-        "cellId": cell["cellId"],
-        "modelId": model_id,
-        "roomId": cell["roomId"],
-        "artPresetId": cell["artPresetId"],
-        "metrics": raw,
-        "gates": gates,
-    }
+        env = os.environ.copy()
+        env["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
+        if not has_native_flash_attn(zing_py):
+            print("[phase1:zing] Native flash_attn absent -> enabling zero-compile PyTorch SDPA FlashAttention-2 shim", flush=True)
+            env["PYTHONPATH"] = f"{shim_dir}:{env.get('PYTHONPATH', '')}"
+
+        run_cmd(
+            [
+                str(zing_py),
+                str(ROOT / "gpu_zing.py"),
+                "--zing-repo",
+                str(zing_repo),
+                "--model-dir",
+                str(zing_model),
+                "--matrix",
+                str(matrix_path),
+                "--artifacts-dir",
+                str(artifacts_dir),
+                "--progress-dir",
+                str(progress_dir),
+                "--chapel-anchor",
+                chapel_anchor_arg,
+                "--local-attn-size",
+                "33",
+                "--sink-size",
+                "5",
+                "--setup-seconds",
+                f"{p1_setup_s:.2f}",
+            ],
+            env=env,
+            timeout=1500,
+        )
+        ingest_results_file(artifacts_dir / "zing_results.json")
+    except Exception as exc:
+        phase_errors["zing-0.5"] = f"{type(exc).__name__}: {exc}"
+        print(f"[phase1:zing] ERROR: {phase_errors['zing-0.5']}", flush=True)
+
+    # ── PHASE 2: acvlab/ABot-World-0-5-5B-Iris (Apache-2.0) ─────────────────
+    try:
+        p2_t0 = time.perf_counter()
+        iris_repo = work_root / "repos" / "ABot-World"
+        iris_ckpt = iris_repo / "checkpoints" / "ABot-World-0-5-5B-Iris"
+        clone_repo("https://github.com/amap-cvlab/ABot-World.git", iris_repo)
+        iris_py = create_isolated_venv(
+            work_root / "venvs" / "iris",
+            [
+                "huggingface_hub>=0.29.0",
+                "diffusers==0.37.0",
+                "transformers==5.4.0",
+                "tokenizers==0.22.2",
+                "accelerate==1.13.0",
+                "easydict>=1.13",
+                "omegaconf>=2.3.0",
+                "einops>=0.8.0",
+                "ftfy>=6.2.0",
+                "sentencepiece>=0.2.0",
+                "av>=13.1.0",
+                "imageio[ffmpeg]>=2.34.0",
+                "opencv-python-headless>=4.10.0",
+                "pydantic>=2.10.0",
+            ],
+            timeout_s=240,
+        )
+        download_hf_repo(iris_py, "acvlab/ABot-World-0-5-5B-Iris", iris_ckpt)
+        p2_setup_s = setup_seconds + (time.perf_counter() - p2_t0)
+        (progress_dir / "cell_000_phase2_iris_ready.json").write_text(
+            json.dumps({"phase": "abot-world-0.5-iris-5b", "status": "ready", "setup_seconds": round(p2_setup_s, 1)}) + "\n",
+            encoding="utf-8",
+        )
+
+        # Iris natively resolves PyTorch SDPA when flash_attn is absent (do NOT inject flash_attn shim)
+        env = os.environ.copy()
+        env["PYTORCH_ALLOC_CONF"] = "expandable_segments:True"
+
+        run_cmd(
+            [
+                str(iris_py),
+                str(ROOT / "gpu_iris.py"),
+                "--iris-repo",
+                str(iris_repo),
+                "--matrix",
+                str(matrix_path),
+                "--artifacts-dir",
+                str(artifacts_dir),
+                "--progress-dir",
+                str(progress_dir),
+                "--chapel-anchor",
+                chapel_anchor_arg,
+                "--setup-seconds",
+                f"{p2_setup_s:.2f}",
+            ],
+            env=env,
+            timeout=1500,
+        )
+        ingest_results_file(artifacts_dir / "iris_results.json")
+    except Exception as exc:
+        phase_errors["abot-world-0.5-iris-5b"] = f"{type(exc).__name__}: {exc}"
+        print(f"[phase2:iris] ERROR: {phase_errors['abot-world-0.5-iris-5b']}", flush=True)
+
+    # ── PHASE 3: imlixinyang/FlashWorld (3DGS ceiling, non-commercial weights) ──
+    try:
+        p3_t0 = time.perf_counter()
+        flash_repo = work_root / "repos" / "FlashWorld"
+        clone_repo("https://github.com/imlixinyang/FlashWorld.git", flash_repo)
+        flash_py = create_isolated_venv(
+            work_root / "venvs" / "flashworld",
+            [
+                "huggingface_hub>=0.29.0",
+                "transformers>=4.49.0,<5.0.0",
+                "accelerate>=1.0.0",
+                "omegaconf",
+                "einops",
+                "plyfile",
+                "ftfy",
+                "jaxtyping",
+                "rich",
+                "uvicorn",
+                "fastapi",
+                "gradio",
+                "imageio[ffmpeg]>=2.34.0",
+                "opencv-python-headless>=4.10.0",
+                "git+https://github.com/huggingface/diffusers.git@447e8322f76efea55d4769cd67c372edbf0715b8",
+                "gsplat>=1.5.0",
+                "git+https://github.com/nianticlabs/spz.git@a4fc69e7948c7152e807e6501d73ddc9c149ce37",
+            ],
+            timeout_s=360,
+        )
+        p3_setup_s = setup_seconds + (time.perf_counter() - p3_t0)
+        (progress_dir / "cell_000_phase3_flashworld_ready.json").write_text(
+            json.dumps({"phase": "flashworld", "status": "ready", "setup_seconds": round(p3_setup_s, 1)}) + "\n",
+            encoding="utf-8",
+        )
+
+        run_cmd(
+            [
+                str(flash_py),
+                str(ROOT / "gpu_flashworld.py"),
+                "--flash-repo",
+                str(flash_repo),
+                "--matrix",
+                str(matrix_path),
+                "--artifacts-dir",
+                str(artifacts_dir),
+                "--progress-dir",
+                str(progress_dir),
+                "--chapel-anchor",
+                chapel_anchor_arg,
+                "--setup-seconds",
+                f"{p3_setup_s:.2f}",
+            ],
+            timeout=600,
+        )
+        ingest_results_file(artifacts_dir / "flashworld_results.json")
+    except Exception as exc:
+        phase_errors["flashworld"] = f"{type(exc).__name__}: {exc}"
+        print(f"[phase3:flashworld] ERROR (non-fatal to Phases 1-2): {phase_errors['flashworld']}", flush=True)
+
+    return all_records, phase_errors
 
 
 def write_markdown_report(
@@ -240,48 +459,58 @@ def write_markdown_report(
     hw: HardwareProfile,
     summary: dict[str, Any],
     results: list[dict[str, Any]],
+    phase_errors: dict[str, str],
 ) -> None:
     lines = [
-        "# Charter Worlds — Track B Open-Source Bake-Off Report",
+        "# Charter Worlds — Track B Open-Source World-Model Eval Report",
         "",
         f"- **Mode:** `{mode}`",
         f"- **Executed At (UTC):** `{summary['executed_at']}`",
         f"- **Hardware:** `{hw.gpu_name}` (`{hw.device}`, precision=`{hw.precision_mode}`, VRAM=`{hw.vram_gib} GiB`)",
-        f"- **Cells Evaluated:** `{len(results)}` (`3 models × 3 rooms × 4 stylized art presets`)",
+        f"- **Cells Evaluated:** `{len(results)}`",
         f"- **Pass Rate:** `{summary['passed_cells']}/{summary['total_cells']}`",
         "",
         "## Per-Model Aggregate Scores",
         "",
-        "| Model | Cells Passed | Mean FPS | Mean Return-Gaze Cosine | Mean Sharpness Retention | Max Peak VRAM (GiB) |",
-        "|---|---:|---:|---:|---:|---:|",
+        "| Model | Cells Passed | Mean FPS | Mean Return-Gaze Cosine | Mean Action Dirs (/4) | Mean Sharpness Retention | Max Peak VRAM (GiB) |",
+        "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for model_id, agg in summary["by_model"].items():
         lines.append(
-            f"| `{model_id}` | {agg['passed']}/{agg['total']} | {agg['mean_fps']:.1f} | "
-            f"{agg['mean_return_cosine']:.4f} | {agg['mean_sharpness_retention']:.3f} | {agg['max_peak_vram_gib']:.2f} |"
+            f"| `{model_id}` | {agg['passed']}/{agg['total']} | {agg['mean_fps']:.2f} | "
+            f"{agg['mean_return_cosine']:.4f} | {agg['mean_action_dirs']:.2f} | "
+            f"{agg['mean_sharpness_retention']:.3f} | {agg['max_peak_vram_gib']:.2f} |"
         )
 
     lines.extend(
         [
             "",
-            "## Top Art Presets by Style Durability",
+            "## Art Presets Ranked by Style Durability",
             "",
             "| Art Preset | Mean Sharpness Retention | Mean Return-Gaze Cosine |",
             "|---|---:|---:|",
         ]
     )
-    for preset_id, agg in summary["by_preset"].items():
+    for preset_id, agg in sorted(
+        summary["by_preset"].items(),
+        key=lambda kv: kv[1]["mean_sharpness_retention"],
+        reverse=True,
+    ):
         lines.append(
             f"| `{preset_id}` | {agg['mean_sharpness_retention']:.3f} | {agg['mean_return_cosine']:.4f} |"
         )
+
+    if phase_errors:
+        lines.extend(["", "## Phase Errors / Warnings", ""])
+        for k, v in phase_errors.items():
+            lines.append(f"- **`{k}`:** `{v}`")
 
     if mode == "local-cpu":
         lines.extend(
             [
                 "",
-                "> **Note:** This run executed under `--mode local-cpu` (`$0.00` dry-run verification). "
-                "Metrics above validate the manifest, 5-Gate evaluator, progress markers, and artifact collection pipeline "
-                "before opening an authorized Colab A100/G4 GPU window.",
+                "> **Note:** Executed under `--mode local-cpu` (`$0.00` rehearsal). Validates manifest, "
+                "5-Gate scorer, shim/module syntax, progress files, and output collection prior to GPU Window 1.",
             ]
         )
 
@@ -292,7 +521,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Charter Worlds Track B Open-Source World-Model Eval Runner")
     parser.add_argument("--mode", choices=["validate-setup", "local-cpu", "gpu"], required=True)
     parser.add_argument("--matrix", default="eval-matrix.json")
-    parser.add_argument("--max-cells", type=int, default=0, help="Optional cap for smoke testing (0 = all)")
+    parser.add_argument("--max-cells", type=int, default=0)
     args = parser.parse_args()
 
     setup_start = time.perf_counter()
@@ -306,6 +535,13 @@ def main() -> int:
     hw = detect_hardware(args.mode)
 
     if args.mode == "validate-setup":
+        # Verify helper modules parse cleanly on Python 3.11+ before any GPU spend
+        for mod_file in ("flash_attn_shim.py", "metrics_cv.py", "gpu_zing.py", "gpu_iris.py", "gpu_flashworld.py"):
+            p = ROOT / mod_file
+            if not p.exists():
+                raise FileNotFoundError(f"Missing required runner module: {p}")
+            compile(p.read_text(encoding="utf-8"), str(p), "exec")
+
         setup_info = {
             "validated_at": datetime.now(timezone.utc).isoformat(),
             "python": platform.python_version(),
@@ -317,40 +553,49 @@ def main() -> int:
             "skip_cutlass_source_compile": hw.skip_cutlass_source_compile,
             "zing_attn_flags": hw.zing_attn_flags,
             "matrix_cells": len(matrix["cells"]),
-            "models": [m["id"] for m in matrix["models"]],
+            "models": [
+                {"id": m["id"], "hfRepo": m["hfRepo"], "license": m["license"]}
+                for m in matrix["models"]
+            ],
         }
         Path("setup.log").write_text(json.dumps(setup_info, indent=2) + "\n", encoding="utf-8")
-        print(f"[validate-setup] OK: {hw.gpu_name} ({hw.precision_mode}), {len(matrix['cells'])} cells ready")
+        print(f"[validate-setup] OK: {hw.gpu_name} ({hw.precision_mode}), {len(matrix['cells'])} cells ready", flush=True)
         return 0
 
     progress_dir = Path("progress")
     artifacts_dir = Path("artifacts")
-    progress_dir.mkdir(parents=True, exist_ok=True)
-    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    keyframes_dir = artifacts_dir / "keyframes"
+    for d in (progress_dir, artifacts_dir, keyframes_dir):
+        d.mkdir(parents=True, exist_ok=True)
 
     models_by_id = {m["id"]: m for m in matrix["models"]}
     thresholds = matrix["rubricThresholds"]
-    cells = matrix["cells"][: args.max_cells] if args.max_cells > 0 else matrix["cells"]
     setup_seconds = time.perf_counter() - setup_start
+    phase_errors: dict[str, str] = {}
 
-    results: list[dict[str, Any]] = []
-    jsonl_path = Path("cell_results.jsonl")
-    with jsonl_path.open("w", encoding="utf-8") as jfh:
+    if args.mode == "local-cpu":
+        cells = matrix["cells"][: args.max_cells] if args.max_cells > 0 else matrix["cells"]
+        results: list[dict[str, Any]] = []
         for idx, cell in enumerate(cells, start=1):
-            model_meta = models_by_id[cell["modelId"]]
-            if args.mode == "local-cpu":
-                rec = run_local_cpu_cell(cell, model_meta, thresholds, hw, setup_seconds)
-            else:
-                rec = run_gpu_cell(cell, model_meta, thresholds, hw, setup_seconds, artifacts_dir)
+            rec = run_local_cpu_cell(cell, models_by_id[cell["modelId"]], thresholds, hw, setup_seconds)
             results.append(rec)
-            jfh.write(json.dumps(rec) + "\n")
-            jfh.flush()
             (progress_dir / f"cell_{idx:03d}_{cell['cellId']}.json").write_text(
                 json.dumps({"index": idx, "total": len(cells), "cellId": cell["cellId"], "passed": rec["gates"]["all_gates_passed"]}) + "\n",
                 encoding="utf-8",
             )
+        (keyframes_dir / ".gitkeep").write_text("", encoding="utf-8")
+    else:
+        results, phase_errors = run_gpu_phases(
+            matrix, matrix_path, hw, setup_seconds, artifacts_dir, progress_dir
+        )
 
-    # Aggregate by model and by art preset
+    jsonl_path = Path("cell_results.jsonl")
+    with jsonl_path.open("w", encoding="utf-8") as jfh:
+        for rec in results:
+            jfh.write(json.dumps(rec) + "\n")
+
+    Path("phase_errors.json").write_text(json.dumps(phase_errors, indent=2) + "\n", encoding="utf-8")
+
     by_model: dict[str, Any] = {}
     for m in matrix["models"]:
         mid = m["id"]
@@ -360,20 +605,20 @@ def main() -> int:
         by_model[mid] = {
             "total": len(sub),
             "passed": sum(1 for r in sub if r["gates"]["all_gates_passed"]),
-            "mean_fps": round(sum(r["metrics"]["effective_fps"] for r in sub) / len(sub), 2),
-            "mean_return_cosine": round(sum(r["metrics"]["return_gaze_cosine"] for r in sub) / len(sub), 4),
-            "mean_sharpness_retention": round(sum(r["metrics"]["sharpness_retention_ratio"] for r in sub) / len(sub), 4),
-            "max_peak_vram_gib": round(max(r["metrics"]["peak_vram_gib"] for r in sub), 2),
+            "mean_fps": round(sum(float(r["metrics"]["effective_fps"]) for r in sub) / len(sub), 2),
+            "mean_return_cosine": round(sum(float(r["metrics"]["return_gaze_cosine"]) for r in sub) / len(sub), 4),
+            "mean_action_dirs": round(sum(float(r["metrics"]["action_directions_verified"]) for r in sub) / len(sub), 2),
+            "mean_sharpness_retention": round(sum(float(r["metrics"]["sharpness_retention_ratio"]) for r in sub) / len(sub), 4),
+            "max_peak_vram_gib": round(max(float(r["metrics"]["peak_vram_gib"]) for r in sub), 2),
         }
 
     by_preset: dict[str, Any] = {}
-    preset_ids = sorted({r["artPresetId"] for r in results})
-    for pid in preset_ids:
+    for pid in sorted({r["artPresetId"] for r in results}):
         sub = [r for r in results if r["artPresetId"] == pid]
         by_preset[pid] = {
             "total": len(sub),
-            "mean_sharpness_retention": round(sum(r["metrics"]["sharpness_retention_ratio"] for r in sub) / len(sub), 4),
-            "mean_return_cosine": round(sum(r["metrics"]["return_gaze_cosine"] for r in sub) / len(sub), 4),
+            "mean_sharpness_retention": round(sum(float(r["metrics"]["sharpness_retention_ratio"]) for r in sub) / len(sub), 4),
+            "mean_return_cosine": round(sum(float(r["metrics"]["return_gaze_cosine"]) for r in sub) / len(sub), 4),
         }
 
     summary = {
@@ -391,13 +636,32 @@ def main() -> int:
         "passed_cells": sum(1 for r in results if r["gates"]["all_gates_passed"]),
         "by_model": by_model,
         "by_preset": by_preset,
+        "phase_errors": phase_errors,
     }
 
     Path("eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    write_markdown_report(Path("report.md"), args.mode, hw, summary, results)
+    write_markdown_report(Path("report.md"), args.mode, hw, summary, results, phase_errors)
+
+    # Pack all outputs + keyframe strips into a single collected directory (`bundle_out`) so
+    # colab-runner downloads them in one pass with minimal cleanup_reserve overhead.
+    bundle_out = Path("bundle_out")
+    if bundle_out.exists():
+        shutil.rmtree(bundle_out)
+    bundle_out.mkdir(parents=True, exist_ok=True)
+    for fname in ("eval_summary.json", "cell_results.jsonl", "report.md", "setup.log", "phase_errors.json"):
+        src = Path(fname)
+        if src.exists():
+            shutil.copyfile(src, bundle_out / fname)
+    if keyframes_dir.exists():
+        shutil.copytree(keyframes_dir, bundle_out / "keyframes", dirs_exist_ok=True)
+
     print(
-        f"[run_eval] Complete ({args.mode}): {summary['passed_cells']}/{summary['total_cells']} cells passed -> eval_summary.json, report.md"
+        f"[run_eval] Complete ({args.mode}): {summary['passed_cells']}/{summary['total_cells']} cells passed "
+        f"(phase_errors={len(phase_errors)}) -> eval_summary.json, bundle_out/",
+        flush=True,
     )
+    if args.mode == "gpu" and len(results) == 0:
+        return 1
     return 0
 
 

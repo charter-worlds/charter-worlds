@@ -5,16 +5,15 @@ repo = "charter-worlds/charter-worlds"
 study = "open-source-world-model-eval"
 job = "window1_3models_3rooms_4styles"
 line = "charter-worlds-track-b"
-purpose = "Window 1 empirical evaluation of Apache-2.0 Zing-0.5, ABot-World-0.5 Iris-5B, and FlashWorld 3DGS across 3 Charter Worlds rooms and 4 stylized art presets"
-description = "Scores Return-Gaze Permanence, Action Fidelity, 385-frame Style Durability, Occupant/Mid-Stream Steering, and 5090 Portability (<=28 GiB BF16, <=12 min setup)"
+purpose = "Grant CW-TRACKB-W1-001: Window 1 empirical evaluation of Zing-0.5 (Apache-2.0), ABot-World-0.5 Iris-5B (Apache-2.0), and FlashWorld (3DGS ceiling, CC-BY-NC-SA-4.0 weights) across 3 Charter Worlds rooms and 4 stylized art presets"
+description = "Scores Return-Gaze Permanence, Action Fidelity, Style Durability, Occupant/Mid-Stream Steering, and 5090 Portability (<=28 GiB BF16, <=12 min setup)"
 
 [compute]
-# Primary Window-1 target: A100 40GB (standard, ~5.3 CU/hr, independent from T4 pool).
-# For Blackwell FP8 parity, launch with G4 override (--cap 12 --max-rate 12.0; G4 catalog min_rate=10.05).
+# Synced verbatim to Orchestrator Grant CW-TRACKB-W1-001
 card = "A100"
 shape = "standard"
-max_rate = 7.0
-cap = 8.0
+max_rate = 6.5
+cap = 10.5
 wall_s = 3600
 poll_s = 1.0
 setup_stall_s = 720
@@ -25,7 +24,13 @@ root = "."
 files = [
   { src = "eval-matrix.json", dst = "eval-matrix.json" },
   { src = "run_eval.py", dst = "run_eval.py" },
+  { src = "flash_attn_shim.py", dst = "flash_attn_shim.py" },
+  { src = "metrics_cv.py", dst = "metrics_cv.py" },
+  { src = "gpu_zing.py", dst = "gpu_zing.py" },
+  { src = "gpu_iris.py", dst = "gpu_iris.py" },
+  { src = "gpu_flashworld.py", dst = "gpu_flashworld.py" },
   { src = "ws_worker.py", dst = "ws_worker.py" },
+  { src = "chapel-nave-anchor.jpg", dst = "chapel-nave-anchor.jpg" },
 ]
 
 [job]
@@ -43,12 +48,12 @@ progress_glob = "progress/cell_*"
 [outputs]
 collect = [
   "eval_summary.json",
-  "cell_results.jsonl",
-  "report.md",
-  "setup.log",
+  "bundle_out",
 ]
 salvage = [
   "setup.log",
   "cell_results.jsonl",
   "eval_summary.json",
+  "phase_errors.json",
+  "report.md",
 ]

@@ -1,10 +1,11 @@
 {
   "schemaVersion": "1.0.0",
-  "generatedAt": "2026-12-09T03:20:15.428Z",
+  "generatedAt": "2026-12-09T03:51:27.873Z",
   "models": [
     {
       "id": "zing-0.5",
       "hfRepo": "seedleap/zing-0.5",
+      "githubRepo": "https://github.com/seedleap/zing-world-model.git",
       "license": "Apache-2.0",
       "paradigm": "pixel-stream",
       "nativeWidth": 832,
@@ -22,22 +23,25 @@
     {
       "id": "abot-world-0.5-iris-5b",
       "hfRepo": "acvlab/ABot-World-0-5-5B-Iris",
+      "githubRepo": "https://github.com/amap-cvlab/ABot-World.git",
       "license": "Apache-2.0",
       "paradigm": "pixel-stream",
       "nativeWidth": 1280,
       "nativeHeight": 704,
-      "targetFps": 18,
+      "targetFps": 12,
       "supportsMidSessionText": false,
       "requiresSeedImage": true,
       "sm80Flags": []
     },
     {
       "id": "flashworld",
-      "hfRepo": "FlashWorld-3DGS",
-      "license": "Apache-2.0",
+      "hfRepo": "imlixinyang/FlashWorld",
+      "baseHfRepo": "Wan-AI/Wan2.2-TI2V-5B-Diffusers",
+      "githubRepo": "https://github.com/imlixinyang/FlashWorld.git",
+      "license": "Apache-2.0 (code) / CC-BY-NC-SA-4.0 (weights - research ceiling only)",
       "paradigm": "static-splat-3d",
-      "nativeWidth": 1280,
-      "nativeHeight": 720,
+      "nativeWidth": 704,
+      "nativeHeight": 480,
       "targetFps": 60,
       "supportsMidSessionText": false,
       "requiresSeedImage": true,
