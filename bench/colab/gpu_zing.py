@@ -83,6 +83,11 @@ def main() -> int:
     sys.path.insert(0, str(Path(args.zing_repo) / "src"))
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+    # Guard against diffusers==0.35.0 torchao_quantizer + xformers clash with inherited site-packages
+    sys.modules["torchao"] = None  # type: ignore[assignment]
+    sys.modules["xformers"] = None  # type: ignore[assignment]
+    sys.modules["xformers.ops"] = None  # type: ignore[assignment]
+
     import torch
 
     if torch.cuda.is_available() and 0.0 < args.memory_fraction < 1.0:

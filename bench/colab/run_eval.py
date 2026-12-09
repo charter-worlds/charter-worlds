@@ -137,7 +137,9 @@ def ensure_flash_attn_shim_dir(work_root: Path) -> Path:
     shim_pkg = work_root / "shims" / "flash_attn"
     shim_pkg.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(ROOT / "flash_attn_shim.py", shim_pkg / "__init__.py")
-    shutil.copyfile(ROOT / "flash_attn_shim.py", shim_pkg / "flash_attn_interface.py")
+    stale_iface = shim_pkg / "flash_attn_interface.py"
+    if stale_iface.exists():
+        stale_iface.unlink()
     return work_root / "shims"
 
 
