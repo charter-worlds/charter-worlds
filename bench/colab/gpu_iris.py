@@ -79,6 +79,10 @@ def main() -> int:
     _, _, channels, latent_h, latent_w = config.image_or_video_shape
     height, width = latent_h * 16, latent_w * 16
     print(f"[gpu_iris] Loaded Iris-5B in {load_s:.1f}s (fpb={fpb}, {width}x{height})", flush=True)
+    (progress_dir / "cell_000_phase2_iris_loaded.json").write_text(
+        json.dumps({"phase": "abot-world-0.5-iris-5b", "status": "loaded", "load_seconds": round(load_s, 1)}) + "\n",
+        encoding="utf-8",
+    )
 
     block_actions = build_iris_block_actions(16)
     out_records: list[dict[str, Any]] = []
@@ -161,6 +165,7 @@ def main() -> int:
             }
             out_records.append(rec)
             (artifacts_dir / f"{cid}.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            (artifacts_dir / "iris_results.json").write_text(json.dumps(out_records, indent=2) + "\n", encoding="utf-8")
             (progress_dir / f"cell_iris_{idx:02d}_{cid}.json").write_text(
                 json.dumps({"model": "abot-world-0.5-iris-5b", "index": idx, "total": len(iris_cells), "cellId": cid, "fps": effective_fps, "vram_gib": peak_vram_gib}) + "\n",
                 encoding="utf-8",

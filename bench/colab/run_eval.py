@@ -254,6 +254,22 @@ def run_gpu_phases(
     all_records: list[dict[str, Any]] = []
     phase_errors: dict[str, str] = {}
 
+    bundle_out = Path("bundle_out")
+    bundle_keyframes = bundle_out / "keyframes"
+    bundle_keyframes.mkdir(parents=True, exist_ok=True)
+
+    def sync_incremental_bundle() -> None:
+        """Keep bundle_out continuously salvage-ready after every phase."""
+        with (bundle_out / "cell_results.jsonl").open("w", encoding="utf-8") as jfh:
+            for rec in all_records:
+                jfh.write(json.dumps(rec) + "\n")
+        (bundle_out / "phase_errors.json").write_text(json.dumps(phase_errors, indent=2) + "\n", encoding="utf-8")
+        if Path("setup.log").exists():
+            shutil.copyfile(Path("setup.log"), bundle_out / "setup.log")
+        src_kf = artifacts_dir / "keyframes"
+        if src_kf.exists():
+            shutil.copytree(src_kf, bundle_keyframes, dirs_exist_ok=True)
+
     def ingest_results_file(path: Path) -> None:
         if not path.exists():
             return
@@ -261,8 +277,10 @@ def run_gpu_phases(
         for r in rows:
             meta = models_by_id[r["modelId"]]
             r["metrics"]["precision_mode"] = hw.precision_mode
+            r["metrics"]["gpu_total_vram_gib"] = hw.vram_gib
             r["gates"] = evaluate_5_gates(r["metrics"], thresholds, meta)
             all_records.append(r)
+        sync_incremental_bundle()
 
     # ── PHASE 1: seedleap/zing-0.5 (Apache-2.0) ─────────────────────────────
     try:
@@ -285,6 +303,9 @@ def run_gpu_phases(
                 "imageio[ffmpeg]>=2.34.0",
             ],
             timeout_s=240,
+        )
+        (progress_dir / "cell_000_phase1_zing_venv.json").write_text(
+            json.dumps({"phase": "zing-0.5", "status": "venv_ready"}) + "\n", encoding="utf-8"
         )
         download_hf_repo(zing_py, "seedleap/zing-0.5", zing_model)
         p1_setup_s = setup_seconds + (time.perf_counter() - p1_t0)
@@ -329,6 +350,7 @@ def run_gpu_phases(
     except Exception as exc:
         phase_errors["zing-0.5"] = f"{type(exc).__name__}: {exc}"
         print(f"[phase1:zing] ERROR: {phase_errors['zing-0.5']}", flush=True)
+        sync_incremental_bundle()
 
     # ── PHASE 2: acvlab/ABot-World-0-5-5B-Iris (Apache-2.0) ─────────────────
     try:
@@ -355,6 +377,9 @@ def run_gpu_phases(
                 "pydantic>=2.10.0",
             ],
             timeout_s=240,
+        )
+        (progress_dir / "cell_000_phase2_iris_venv.json").write_text(
+            json.dumps({"phase": "abot-world-0.5-iris-5b", "status": "venv_ready"}) + "\n", encoding="utf-8"
         )
         download_hf_repo(iris_py, "acvlab/ABot-World-0-5-5B-Iris", iris_ckpt)
         p2_setup_s = setup_seconds + (time.perf_counter() - p2_t0)
@@ -391,6 +416,7 @@ def run_gpu_phases(
     except Exception as exc:
         phase_errors["abot-world-0.5-iris-5b"] = f"{type(exc).__name__}: {exc}"
         print(f"[phase2:iris] ERROR: {phase_errors['abot-world-0.5-iris-5b']}", flush=True)
+        sync_incremental_bundle()
 
     # ── PHASE 3: imlixinyang/FlashWorld (3DGS ceiling, non-commercial weights) ──
     try:
@@ -449,6 +475,7 @@ def run_gpu_phases(
     except Exception as exc:
         phase_errors["flashworld"] = f"{type(exc).__name__}: {exc}"
         print(f"[phase3:flashworld] ERROR (non-fatal to Phases 1-2): {phase_errors['flashworld']}", flush=True)
+        sync_incremental_bundle()
 
     return all_records, phase_errors
 
@@ -559,6 +586,8 @@ def main() -> int:
             ],
         }
         Path("setup.log").write_text(json.dumps(setup_info, indent=2) + "\n", encoding="utf-8")
+        Path("bundle_out").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(Path("setup.log"), Path("bundle_out") / "setup.log")
         print(f"[validate-setup] OK: {hw.gpu_name} ({hw.precision_mode}), {len(matrix['cells'])} cells ready", flush=True)
         return 0
 

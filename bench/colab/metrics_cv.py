@@ -80,6 +80,30 @@ def _flow_segment_stats(frames: list[np.ndarray], start_idx: int, end_idx: int) 
     }
 
 
+def _read_video_frames_rgb(video_path: Path) -> list[np.ndarray]:
+    """Read MP4 frames as RGB uint8 arrays using OpenCV first, falling back to imageio."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(video_path))
+    frames: list[np.ndarray] = []
+    if cap.isOpened():
+        try:
+            while True:
+                ok, bgr = cap.read()
+                if not ok or bgr is None:
+                    break
+                frames.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        finally:
+            cap.release()
+    if frames:
+        return frames
+
+    import imageio.v3 as iio
+
+    frames_arr = iio.imread(str(video_path))
+    return [frames_arr[i] for i in range(frames_arr.shape[0])]
+
+
 def score_video_file(
     video_path: Path,
     fps_nominal: float,
@@ -88,10 +112,8 @@ def score_video_file(
 ) -> dict[str, Any]:
     """Read MP4 frames and compute empirical Gate 1-4 metrics + export visual audit strips."""
     import cv2
-    import imageio.v3 as iio
 
-    frames_arr = iio.imread(str(video_path))
-    frames = [frames_arr[i] for i in range(frames_arr.shape[0])]
+    frames = _read_video_frames_rgb(video_path)
     total_frames = len(frames)
     if total_frames < 8:
         raise RuntimeError(f"Video {video_path} has too few frames ({total_frames})")

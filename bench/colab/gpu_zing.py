@@ -83,6 +83,10 @@ def main() -> int:
     processor = MessageProcessor(config, pipeline.encode_reference)
     load_s = time.perf_counter() - load_t0
     print(f"[gpu_zing] Loaded Zing-0.5 in {load_s:.1f}s (local_attn={args.local_attn_size}, sink={args.sink_size})", flush=True)
+    (progress_dir / "cell_000_phase1_zing_loaded.json").write_text(
+        json.dumps({"phase": "zing-0.5", "status": "loaded", "load_seconds": round(load_s, 1)}) + "\n",
+        encoding="utf-8",
+    )
 
     actions_384 = build_zing_actions_384()
     out_records: list[dict[str, Any]] = []
@@ -172,6 +176,7 @@ def main() -> int:
             }
             out_records.append(rec)
             (artifacts_dir / f"{cid}.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            (artifacts_dir / "zing_results.json").write_text(json.dumps(out_records, indent=2) + "\n", encoding="utf-8")
             (progress_dir / f"cell_zing_{idx:02d}_{cid}.json").write_text(
                 json.dumps({"model": "zing-0.5", "index": idx, "total": len(zing_cells), "cellId": cid, "fps": effective_fps, "vram_gib": peak_vram_gib}) + "\n",
                 encoding="utf-8",
