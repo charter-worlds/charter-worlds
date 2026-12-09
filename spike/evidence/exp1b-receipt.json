@@ -1,0 +1,92 @@
+{
+  "schemaVersion": "1.0.0",
+  "backend": "genie-4",
+  "executedAt": "2026-12-09T02:10:54.698Z",
+  "fixture": "spike/fixtures/chapel-threshold.json",
+  "importedRooms": [
+    "chapel-entrance",
+    "chapel-nave",
+    "chapel-alcove",
+    "vestry-door",
+    "crypt-chamber"
+  ],
+  "startingRoomId": "chapel-entrance",
+  "importFidelity": {
+    "kept": [
+      "zones (5) -> rooms[] preserving 1:1 Zone.id and gridX/gridY/gridWidth/gridHeight",
+      "startingRoomId (chapel-entrance) via playerTemplate.spawnPointId -> spawnPoints[].zoneId",
+      "connections (4) -> exits[] enriched with zone.exits[] labels",
+      "landmarks (1)",
+      "ambientLayers (1) -> AmbientSpec weather & Foley"
+    ],
+    "simplified": [
+      "districts (2) -> DistrictSpec (dropped economyProfile & numeric sliders)",
+      "entityPlacements (4) -> RoomOccupant[] (stats/AI deferred to Phase 2 sidecar)",
+      "dialogues (1) -> occupant greetingDialogue (full trees deferred to sidecar)"
+    ],
+    "dropped": [
+      "buildCatalog",
+      "progressionTrees",
+      "encounterAnchors",
+      "factionPresences",
+      "pressureHotspots"
+    ]
+  },
+  "compiledAutoSeeds": [
+    {
+      "roomId": "chapel-entrance",
+      "lintOk": true,
+      "issueCount": 0
+    },
+    {
+      "roomId": "chapel-nave",
+      "lintOk": true,
+      "issueCount": 0
+    },
+    {
+      "roomId": "chapel-alcove",
+      "lintOk": true,
+      "issueCount": 0
+    },
+    {
+      "roomId": "vestry-door",
+      "lintOk": true,
+      "issueCount": 0
+    },
+    {
+      "roomId": "crypt-chamber",
+      "lintOk": true,
+      "issueCount": 0
+    }
+  ],
+  "experiments": {
+    "exp1b": {
+      "interactionId": "v1_ChdyN2dZYTkyUk1ZT1M1Tm9QNjZYSHNRWRIXcjdnWWE5MlJNWU9TNU5vUDY2WEhzUVk",
+      "workerFramesBeforeKill": 48,
+      "probe1RestCancel": {
+        "status": 400,
+        "ok": false,
+        "body": "{\"error\":{\"message\":\"Cancelling this interaction is not supported.\",\"code\":\"invalid_request\"}}"
+      },
+      "probe2Rescue": {
+        "connected": true,
+        "retriedAfter5s": false,
+        "framesBeforeComplete": 120,
+        "terminalEventType": "interaction.completed",
+        "outputTokens": 28800
+      },
+      "probe3ZeroGetVerify": {
+        "passed": false,
+        "connected": true,
+        "framesObserved": 5,
+        "outputTokens": 5760
+      },
+      "actualCostUsd": 0.504225
+    }
+  },
+  "spendSummary": {
+    "cumulativeEstimatedUsd": 1.512,
+    "cumulativeActualUsd": 1.512225,
+    "sessionCount": 2
+  }
+}

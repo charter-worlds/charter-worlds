@@ -1,0 +1,28 @@
+{
+  "name": "charter-worlds",
+  "version": "0.1.0-phase0",
+  "private": true,
+  "description": "Walkable neural room & town authoring studio (genie-4 + swappable world models -> @ai-rpg-engine/sidecar)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "spike:stub": "tsx spike/run-spike.ts --backend=stub",
+    "spike": "tsx spike/run-spike.ts"
+  },
+  "dependencies": {
+    "@google/genai": "^3.8.0",
+    "sharp": "^0.34.5",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.2"
+  }
+}
