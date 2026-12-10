@@ -429,5 +429,40 @@ describe('Phase 8C — Pure-TS COLMAP Pose-Health Gate (inspect colmap)', () => 
     expect(parsed.action).toBe('inspect-colmap');
     expect(parsed.status).toBe('ok');
     expect(parsed.mode).toBe('front-hemisphere');
+
+    // Human-readable output (with findings on a 2-camera txt model + missing points3D)
+    const txtDir = join(root, 'txt-sparse');
+    mkdirSync(txtDir, { recursive: true });
+    writeFileSync(join(txtDir, 'cameras.txt'), '1 PINHOLE 1280 720 900 900 640 360\n', 'utf8');
+    writeFileSync(
+      join(txtDir, 'images.txt'),
+      '1 1 0 0 0 0 0 0 99 f0.png\n\n2 1 0 0 0 -1 0 0 99 f1.png\n\n',
+      'utf8',
+    );
+    const txtReport = inspectColmapDir(txtDir);
+    expect(txtReport.status).toBe('warn');
+    expect(txtReport.findings.some((f) => f.code === 'FEW_CAMERAS')).toBe(true);
+    expect(txtReport.findings.some((f) => f.code === 'MISSING_POINTS3D')).toBe(true);
+    expect(txtReport.metrics.medianFocalPx).toBe(900); // fallback when cameraId 99 not in cameras
+
+    logged.length = 0;
+    const origLog2 = console.log;
+    console.log = (...args: unknown[]) => logged.push(args.map(String).join(' '));
+    try {
+      await runCli(['inspect', 'colmap', txtDir]);
+    } finally {
+      console.log = origLog2;
+    }
+    expect(logged.join('\n')).toContain('COLMAP Pose-Health: WARN');
+    expect(logged.join('\n')).toContain('FEW_CAMERAS');
+
+    // Error branches: missing dir, missing images, empty images
+    expect(() => inspectColmapDir(join(root, 'does-not-exist'))).toThrow(/not found/i);
+    const emptyDir = join(root, 'empty-dir');
+    mkdirSync(emptyDir, { recursive: true });
+    expect(() => inspectColmapDir(emptyDir)).toThrow(/images\.bin or images\.txt/i);
+    expect(() =>
+      analyzeColmapPoseHealth({ cameras: [], images: [], points3D: [] }),
+    ).toThrow(/zero registered images/i);
   });
 });

@@ -33,7 +33,13 @@ import {
   type BakeSubprocessExecutor,
   type SubprocessInvocation,
 } from '../src/server/bake-runner.js';
-import { parseBakeArgs, runCli } from '../src/server/cli.js';
+import {
+  CliExitError,
+  parseBakeArgs,
+  parseDoctorArgs,
+  parseInspectArgs,
+  runCli,
+} from '../src/server/cli.js';
 import { initCharterWorkspace } from '../src/server/project-init.js';
 import { ProjectStore } from '../src/server/project-store.js';
 import { sampleWalkGridFloorY } from '../src/shared/walk-grid-runtime.js';
@@ -474,7 +480,7 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
       }),
     ).rejects.toMatchObject({ code: 'BAKE_MISSING_FFMPEG' });
 
-    // 5. Doctor reports structured Apache-2.0 readiness
+    // 5. Doctor reports structured Apache-2.0 readiness (missing tools, all ready, and partial python-only)
     const doc = await runBakeDoctor({
       env: { PATH: '' },
       _testSubprocessRunner: async () => ({ exitCode: 1, stdout: '', stderr: '' }),
@@ -483,6 +489,215 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
     expect(doc.commercialLicense).toBe('Apache-2.0');
     expect(doc.modelId).toBe(BAKE_MAPANYTHING_MODEL_ID);
     expect(doc.recommendations.length).toBeGreaterThan(0);
+
+    const ffName = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+    writeFileSync(join(fakeBinDir, ffName), 'stub');
+    const docReady = await runBakeDoctor({
+      env: { PATH: fakeBinDir },
+      _testSubprocessRunner: async (inv) => {
+        if (inv.tool === 'python' && inv.argv[0] === '--version') {
+          return { exitCode: 0, stdout: 'Python 3.12.5\n', stderr: '' };
+        }
+        if (inv.tool === 'python' && inv.argv[0] === '-c') {
+          return { exitCode: 0, stdout: '{"mapanything":true,"cuda":true}\n', stderr: '' };
+        }
+        if (inv.tool === 'brush') {
+          return { exitCode: 0, stdout: 'brush 0.3.0\n', stderr: '' };
+        }
+        return { exitCode: 0, stdout: 'ffmpeg version 7.1\n', stderr: '' };
+      },
+    });
+    expect(docReady.ready).toBe(true);
+    expect(docReady.checks.mapAnythingApache.cudaAvailable).toBe(true);
+    expect(docReady.checks.ffmpeg.found).toBe(true);
+
+    const docBadProbe = await runBakeDoctor({
+      env: { PATH: fakeBinDir },
+      _testSubprocessRunner: async (inv) => {
+        if (inv.tool === 'python' && inv.argv[0] === '-c') {
+          return { exitCode: 0, stdout: 'not-json', stderr: '' };
+        }
+        return { exitCode: 1, stdout: '', stderr: 'err' };
+      },
+    });
+    expect(docBadProbe.ready).toBe(false);
+    expect(docBadProbe.checks.mapAnythingApache.ready).toBe(false);
+  });
+
+  it('covers bake error paths, input validation edges, CLI parsers, and human-readable CLI outputs', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'cw-8c-branches-'));
+    tempDirs.push(root);
+    const wsDir = join(root, 'ws');
+    await initCharterWorkspace({ targetDir: wsDir, demo: true, force: true });
+    const store = new ProjectStore({ worldsDir: join(wsDir, 'worlds') });
+
+    // Input validation edges
+    expect(() => validateBakeInput('')).toThrow(BakeRunnerError);
+    expect(() => validateBakeInput(join(root, 'missing-dir'))).toThrow(/not found/i);
+    const badExt = join(root, 'notes.txt');
+    writeFileSync(badExt, 'hello');
+    expect(() => validateBakeInput(badExt)).toThrow(/Unsupported bake input/i);
+
+    const oneFrameDir = join(root, 'one-frame');
+    mkdirSync(oneFrameDir, { recursive: true });
+    writeFileSync(join(oneFrameDir, 'only.png'), Buffer.from([1, 2, 3]));
+    expect(() => validateBakeInput(oneFrameDir)).toThrow(/at least 2/i);
+
+    const dashChildDir = join(root, 'dash-child');
+    mkdirSync(dashChildDir, { recursive: true });
+    writeFileSync(join(dashChildDir, '-bad.png'), Buffer.from([1, 2, 3]));
+    expect(() => validateBakeInput(dashChildDir)).toThrow(/dash-prefixed/i);
+
+    // Binary allowlist edges
+    expect(() => validateAllowedBinaryPath('python', '')).toThrow(BakeRunnerError);
+    expect(() => validateAllowedBinaryPath('python', '-flag')).toThrow(BakeRunnerError);
+    expect(() => validateAllowedBinaryPath('brush', join(root, 'brush.exe'))).toThrow(/does not exist/i);
+    const fakeBrushDir = join(root, 'brush');
+    mkdirSync(fakeBrushDir, { recursive: true });
+    expect(() => validateAllowedBinaryPath('brush', fakeBrushDir)).toThrow(/not a regular file/i);
+
+    // Dry-run on video input + missing project/room errors + subprocess failures
+    const framesDir = join(root, 'ok-frames');
+    mkdirSync(framesDir, { recursive: true });
+    writeFileSync(join(framesDir, 'a.png'), Buffer.from([137, 80, 78, 71]));
+    writeFileSync(join(framesDir, 'b.png'), Buffer.from([137, 80, 78, 71]));
+    const videoFile = join(root, 'clip.mp4');
+    writeFileSync(videoFile, Buffer.from('mp4'));
+
+    const vidDry = await bakeRoomLocal({
+      store,
+      inputPath: videoFile,
+      roomId: 'chapel-nave',
+      dryRun: true,
+    });
+    expect(vidDry.dryRun).toBe(true);
+    if (vidDry.dryRun) {
+      expect(vidDry.plannedSteps[0]!.step).toBe('ffmpeg-extract-frames');
+    }
+
+    await expect(
+      bakeRoomLocal({ store, inputPath: framesDir, roomId: 'chapel-nave', projectId: 'missing-proj' }),
+    ).rejects.toMatchObject({ code: 'BAKE_PROJECT_NOT_FOUND' });
+    await expect(
+      bakeRoomLocal({ store, inputPath: framesDir, roomId: 'missing-room' }),
+    ).rejects.toMatchObject({ code: 'BAKE_ROOM_NOT_FOUND' });
+
+    const progressMsgs: string[] = [];
+    await expect(
+      bakeRoomLocal({
+        store,
+        inputPath: framesDir,
+        roomId: 'chapel-nave',
+        onProgress: (m) => progressMsgs.push(m),
+        _testSubprocessRunner: async () => ({ exitCode: 2, stdout: '', stderr: 'boom' }),
+      }),
+    ).rejects.toMatchObject({ code: 'BAKE_SUBPROCESS_FAILED' });
+    expect(progressMsgs.length).toBeGreaterThan(0);
+
+    await expect(
+      bakeRoomLocal({
+        store,
+        inputPath: videoFile,
+        roomId: 'chapel-nave',
+        _testSubprocessRunner: async (inv) => {
+          if (inv.argv.includes('-frames:v')) return { exitCode: 1, stdout: '', stderr: 'bad codec' };
+          return { exitCode: 0, stdout: '', stderr: '' };
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'BAKE_SUBPROCESS_FAILED' });
+
+    await expect(
+      bakeRoomLocal({
+        store,
+        inputPath: videoFile,
+        roomId: 'chapel-nave',
+        _testSubprocessRunner: async () => ({ exitCode: 0, stdout: '', stderr: '' }),
+      }),
+    ).rejects.toMatchObject({ code: 'BAKE_INSUFFICIENT_FRAMES' });
+
+    // Brush exits 0 without writing room.ply -> BAKE_MISSING_OUTPUT_PLY
+    await expect(
+      bakeRoomLocal({
+        store,
+        inputPath: framesDir,
+        roomId: 'chapel-nave',
+        _testSubprocessRunner: async (inv) => {
+          if (inv.tool === 'python') {
+            const outDir = inv.argv[inv.argv.indexOf('--output-dir') + 1]!;
+            writeFakeColmapScene(join(outDir, 'sparse', '0'), false);
+          }
+          return { exitCode: 0, stdout: '', stderr: '' };
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'BAKE_MISSING_OUTPUT_PLY' });
+
+    // Brush exits non-zero -> BAKE_SUBPROCESS_FAILED
+    await expect(
+      bakeRoomLocal({
+        store,
+        inputPath: framesDir,
+        roomId: 'chapel-nave',
+        _testSubprocessRunner: async (inv) => {
+          if (inv.tool === 'python') {
+            const outDir = inv.argv[inv.argv.indexOf('--output-dir') + 1]!;
+            writeFakeColmapScene(join(outDir, 'sparse', '0'), false);
+            return { exitCode: 0, stdout: '', stderr: '' };
+          }
+          return { exitCode: 1, stdout: '', stderr: 'vulkan error' };
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'BAKE_SUBPROCESS_FAILED' });
+
+    // CLI parser branch coverage (inspect / doctor / bake flags & errors)
+    expect(parseInspectArgs(['other'])).toBeNull();
+    expect(() => parseInspectArgs(['inspect', 'bad'])).toThrow(CliExitError);
+    expect(() => parseInspectArgs(['inspect', 'colmap', '--unknown'])).toThrow(CliExitError);
+    expect(() => parseInspectArgs(['inspect', 'colmap'])).toThrow(CliExitError);
+    expect(parseInspectArgs(['inspect', 'colmap', '--', './dir'])?.dirPath).toContain('dir');
+
+    expect(parseDoctorArgs(['other'])).toBeNull();
+    expect(() => parseDoctorArgs(['doctor', '--bogus'])).toThrow(CliExitError);
+    expect(parseDoctorArgs(['doctor', '--bake', '--json'])).toEqual({ kind: 'doctor-bake', json: true });
+
+    expect(parseBakeArgs(['other'])).toBeNull();
+    expect(() => parseBakeArgs(['bake'])).toThrow(CliExitError);
+    expect(() => parseBakeArgs(['bake', framesDir])).toThrow(CliExitError);
+    expect(() => parseBakeArgs(['bake', framesDir, '--room'])).toThrow(CliExitError);
+    expect(() => parseBakeArgs(['bake', framesDir, '--room', 'r1', '--preset', 'ultra'])).toThrow(CliExitError);
+    expect(() => parseBakeArgs(['bake', framesDir, '--room', 'r1', '--bogus'])).toThrow(CliExitError);
+    const parsedEq = parseBakeArgs([
+      'bake',
+      framesDir,
+      '--room=chapel-nave',
+      '--project=cloister-chapel-demo',
+      `--data-dir=${wsDir}`,
+      '--preset=balanced-10k',
+      '--force-collapse',
+      '--dry-run',
+    ]);
+    expect(parsedEq?.preset).toBe('balanced-10k');
+    expect(parsedEq?.forceCollapse).toBe(true);
+
+    // Human-readable CLI outputs & error mapping
+    const logged: string[] = [];
+    const origLog = console.log;
+    console.log = (...args: unknown[]) => logged.push(args.map(String).join(' '));
+    try {
+      await runCli(['bake', '--help']);
+      await runCli(['doctor', '--bake']);
+      await runCli(['doctor', '--bake', '--json']);
+      await runCli(['bake', framesDir, '--room', 'chapel-nave', '--data-dir', wsDir, '--dry-run']);
+    } finally {
+      console.log = origLog;
+    }
+    const outText = logged.join('\n');
+    expect(outText).toContain('Charter Worlds Local Bake Doctor');
+    expect(outText).toContain('Dry-run bake plan');
+
+    await expect(runCli(['inspect', 'colmap', join(root, 'missing')])).rejects.toThrow(CliExitError);
+    await expect(
+      runCli(['bake', framesDir, '--room', 'missing-room', '--data-dir', wsDir, '--dry-run']),
+    ).rejects.toThrow(CliExitError);
   });
 
   it('enforces hard module isolation (studio-server.ts never imports bake-runner.ts) and keeps dist/player < 28 KiB gz', () => {
