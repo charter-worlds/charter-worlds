@@ -186,17 +186,30 @@ export const App: React.FC = () => {
     }
   }, [project, refreshSummaries, saving, showToast]);
 
-  // Ctrl+S / Cmd+S shortcut
+  // Ctrl+S / Cmd+S shortcut and Escape modal dismissal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void handleSave();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (bundleModalOpen) {
+          e.preventDefault();
+          setBundleModalOpen(false);
+        } else if (workerModalOpen) {
+          e.preventDefault();
+          setWorkerModalOpen(false);
+        } else if (newModalKind) {
+          e.preventDefault();
+          setNewModalKind(null);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSave]);
+  }, [bundleModalOpen, handleSave, newModalKind, workerModalOpen]);
 
   const handleChangeProject = useCallback((next: WalkWorldProject) => {
     setProject(next);
@@ -591,21 +604,24 @@ export const App: React.FC = () => {
 
   if (loadError) {
     return (
-      <div style={{ padding: 32 }}>
-        <h2>Charter Worlds Studio failed to connect to local server</h2>
-        <p style={{ color: 'var(--danger)' }}>{loadError}</p>
+      <main style={{ padding: 32 }}>
+        <h1>Charter Worlds Studio failed to connect to local server</h1>
+        <p role="alert" style={{ color: 'var(--danger)' }}>
+          {loadError}
+        </p>
         <p style={{ color: 'var(--text-secondary)' }}>
           Start the local loopback server with <code>npm start</code> (or <code>npm run dev:server</code>).
         </p>
-      </div>
+      </main>
     );
   }
 
   if (!project) {
     return (
-      <div style={{ padding: 32, color: 'var(--text-secondary)' }}>
+      <main style={{ padding: 32, color: 'var(--text-secondary)' }} aria-live="polite">
+        <h1 className="sr-only">Charter Worlds Studio</h1>
         Loading Charter Worlds Studio ($0 Offline Stub)…
-      </div>
+      </main>
     );
   }
 
@@ -618,10 +634,12 @@ export const App: React.FC = () => {
       {/* Top Studio Header */}
       <header className="topbar">
         <div className="topbar-left">
-          <div className="brand">
-            <span className="brand-mark">C</span>
+          <h1 className="brand">
+            <span className="brand-mark" aria-hidden="true">
+              C
+            </span>
             <span>Charter Worlds</span>
-          </div>
+          </h1>
 
           <select
             className="project-select"
@@ -637,6 +655,7 @@ export const App: React.FC = () => {
           </select>
 
           <button
+            type="button"
             className="sm"
             onClick={() => {
               setNewModalKind('town');
@@ -646,6 +665,7 @@ export const App: React.FC = () => {
             + New Town
           </button>
           <button
+            type="button"
             className="sm"
             onClick={() => {
               setNewModalKind('room');
@@ -659,6 +679,8 @@ export const App: React.FC = () => {
             ref={wfFileInputRef}
             type="file"
             accept=".json,application/json"
+            aria-label="Import world-forge JSON file"
+            tabIndex={-1}
             style={{ display: 'none' }}
             onChange={(e) => {
               void handleImportWfFile(e.target.files?.[0]);
@@ -666,6 +688,7 @@ export const App: React.FC = () => {
             }}
           />
           <button
+            type="button"
             className="sm"
             onClick={() => {
               setReimportIntoCurrent(false);
@@ -677,6 +700,7 @@ export const App: React.FC = () => {
           </button>
           {project.importedFrom?.format === 'world-forge' && (
             <button
+              type="button"
               className="sm"
               onClick={() => {
                 setReimportIntoCurrent(true);
@@ -694,6 +718,8 @@ export const App: React.FC = () => {
             ref={bundleFileInputRef}
             type="file"
             accept=".tgz,.gz,application/gzip"
+            aria-label="Import portable .cwbundle.tgz archive"
+            tabIndex={-1}
             style={{ display: 'none' }}
             onChange={(e) => {
               void handleImportBundleFile(e.target.files?.[0]);
@@ -701,6 +727,7 @@ export const App: React.FC = () => {
             }}
           />
           <button
+            type="button"
             className="sm"
             onClick={() => bundleFileInputRef.current?.click()}
             title="Import a verified portable .cwbundle.tgz world archive"
@@ -708,6 +735,7 @@ export const App: React.FC = () => {
             Import .cwbundle
           </button>
           <button
+            type="button"
             className="sm"
             onClick={() => setBundleModalOpen(true)}
             title="Export portable SHA-256 verified .cwbundle.tgz archive with license provenance manifest"
@@ -715,6 +743,7 @@ export const App: React.FC = () => {
             Export .cwbundle
           </button>
           <button
+            type="button"
             className="sm"
             onClick={() => downloadJsonFile(`${project.id}.charter.json`, project)}
             title="Download single durable .charter.json project file"
@@ -722,6 +751,7 @@ export const App: React.FC = () => {
             Export JSON
           </button>
           <button
+            type="button"
             className="sm"
             onClick={() => void handleExportSplit()}
             title="Export signed Phase 2 @ai-rpg-engine/content-schema 4.5.0 pack + manifest.json + stage.neural.json"
@@ -729,6 +759,7 @@ export const App: React.FC = () => {
             Export Phase 2 Split
           </button>
           <button
+            type="button"
             className={dirty ? 'primary sm' : 'sm'}
             onClick={() => void handleSave()}
             disabled={!dirty || saving}
@@ -745,7 +776,7 @@ export const App: React.FC = () => {
             onClick={() => setWorkerModalOpen(true)}
             title="Inspect local open-source GPU worker status (ws://127.0.0.1:8090)"
           >
-            <span className="dot" />
+            <span className="dot" aria-hidden="true" />
             {workerProbe?.online
               ? workerProbe.busy
                 ? `Worker: Streaming (${workerProbe.worker?.modelId ?? 'GPU'})`
@@ -767,7 +798,7 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main 3-Pane Studio */}
-      <main className="workspace-grid">
+      <div className="workspace-grid">
         <TownGraphPane
           project={project}
           selectedRoomId={activeRoom.id}
@@ -821,13 +852,21 @@ export const App: React.FC = () => {
           onUploadSplat={handleUploadSplat}
           onDeleteSplat={handleDeleteSplat}
         />
-      </main>
+      </div>
 
       {/* Export Portable .cwbundle.tgz Modal */}
       {bundleModalOpen && (
         <div className="modal-backdrop" onClick={() => setBundleModalOpen(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3 className="modal-title">Export Portable World Bundle (.cwbundle.tgz)</h3>
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bundle-export-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="bundle-export-modal-title" className="modal-title">
+              Export Portable World Bundle (.cwbundle.tgz)
+            </h2>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
               Packs <code>project.charter.json</code>, all room anchors, baked 3DGS splats, and a
               SHA-256 verified <code>bundle-manifest.json</code> into a standard{' '}
@@ -836,6 +875,7 @@ export const App: React.FC = () => {
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
               <input
                 type="checkbox"
+                autoFocus
                 checked={bundleCommercialOnly}
                 onChange={(e) => {
                   setBundleCommercialOnly(e.target.checked);
@@ -874,15 +914,23 @@ export const App: React.FC = () => {
       {/* Local Open-Source GPU Worker Probe Modal */}
       {workerModalOpen && (
         <div className="modal-backdrop" onClick={() => setWorkerModalOpen(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3 className="modal-title">Open-Source World-Model Worker Probe</h3>
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="worker-probe-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="worker-probe-modal-title" className="modal-title">
+              Open-Source World-Model Worker Probe
+            </h2>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
               <span
                 className={`pill ${
                   workerProbe?.online ? (workerProbe.busy ? 'sky' : 'emerald') : 'warn'
                 }`}
               >
-                <span className="dot" />
+                <span className="dot" aria-hidden="true" />
                 {workerProbe?.online
                   ? workerProbe.busy
                     ? 'Online (Active Stream)'
@@ -905,7 +953,13 @@ export const App: React.FC = () => {
             </div>
             <div className="field-group">
               <div className="field-label">Local Launch Command (Zero-CUDA Probe Safe)</div>
-              <div className="mono-box" style={{ maxHeight: 90 }}>
+              <div
+                className="mono-box"
+                tabIndex={0}
+                role="region"
+                aria-label="Local open-source worker launch command"
+                style={{ maxHeight: 90 }}
+              >
                 {workerProbe?.launchCommand ??
                   'python bench/colab/ws_worker.py --backend zing-0.5 --host 127.0.0.1 --port 8090'}
               </div>
@@ -937,7 +991,7 @@ export const App: React.FC = () => {
               >
                 {probingWorker ? 'Probing…' : 'Re-probe :8090'}
               </button>
-              <button type="button" onClick={() => setWorkerModalOpen(false)}>
+              <button type="button" autoFocus onClick={() => setWorkerModalOpen(false)}>
                 Close
               </button>
             </div>
@@ -950,15 +1004,21 @@ export const App: React.FC = () => {
         <div className="modal-backdrop" onClick={() => setNewModalKind(null)}>
           <form
             className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="create-world-modal-title"
             onClick={(e) => e.stopPropagation()}
             onSubmit={(e) => void handleCreateSubmit(e)}
           >
-            <h3 className="modal-title">
+            <h2 id="create-world-modal-title" className="modal-title">
               Create New Walkable {newModalKind === 'room' ? 'Room' : 'Town'} ($0 Offline)
-            </h3>
+            </h2>
             <div className="field-group">
-              <div className="field-label">World Title</div>
+              <label className="field-label" htmlFor="create-world-title-input">
+                World Title
+              </label>
               <input
+                id="create-world-title-input"
                 type="text"
                 placeholder={newModalKind === 'room' ? 'e.g. Rainy Noir Office' : 'e.g. Redstone Outpost'}
                 value={newTitle}
@@ -967,8 +1027,11 @@ export const App: React.FC = () => {
               />
             </div>
             <div className="field-group">
-              <div className="field-label">Genre / Aesthetic</div>
+              <label className="field-label" htmlFor="create-world-genre-input">
+                Genre / Aesthetic
+              </label>
               <input
+                id="create-world-genre-input"
                 type="text"
                 placeholder="e.g. sci-fi station, dark fantasy, frontier noir..."
                 value={newGenre}
@@ -987,7 +1050,11 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {toast && <div className="toast">{toast}</div>}
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 };

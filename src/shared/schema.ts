@@ -4,6 +4,9 @@
 import { z } from 'zod';
 import { selectDefaultArtPreset } from './art-presets.js';
 
+// Disable Zod v4's `new Function("")` JIT eval probe so strict CSP (`script-src 'self'`) emits zero violations.
+z.config({ jitless: true });
+
 export const ANCHOR_MAX_BYTES = 44_000;
 export const WEBRTC_SCTP_MAX_BYTES = 65_536;
 export const ANCHOR_WIDTH = 1280 as const;

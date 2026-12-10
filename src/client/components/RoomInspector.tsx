@@ -257,41 +257,93 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   const warnCount = livePreview.lint.issues.filter((i) => i.severity === 'warning').length;
 
   return (
-    <aside className="pane">
-      <div className="tabs">
-        <button className={`tab-btn ${tab === 'space' ? 'active' : ''}`} onClick={() => setTab('space')}>
+    <aside className="pane" aria-label="Room Inspector">
+      <h2 className="sr-only">Room Inspector</h2>
+      <div className="tabs" role="tablist" aria-label="Inspector Sections">
+        <button
+          type="button"
+          role="tab"
+          id="inspector-tab-space"
+          aria-selected={tab === 'space'}
+          aria-controls="inspector-panel-space"
+          className={`tab-btn ${tab === 'space' ? 'active' : ''}`}
+          onClick={() => setTab('space')}
+        >
           Space
         </button>
-        <button className={`tab-btn ${tab === 'cast' ? 'active' : ''}`} onClick={() => setTab('cast')}>
+        <button
+          type="button"
+          role="tab"
+          id="inspector-tab-cast"
+          aria-selected={tab === 'cast'}
+          aria-controls="inspector-panel-cast"
+          className={`tab-btn ${tab === 'cast' ? 'active' : ''}`}
+          onClick={() => setTab('cast')}
+        >
           Cast &amp; Rules
         </button>
-        <button className={`tab-btn ${tab === 'anchors' ? 'active' : ''}`} onClick={() => setTab('anchors')}>
+        <button
+          type="button"
+          role="tab"
+          id="inspector-tab-anchors"
+          aria-selected={tab === 'anchors'}
+          aria-controls="inspector-panel-anchors"
+          className={`tab-btn ${tab === 'anchors' ? 'active' : ''}`}
+          onClick={() => setTab('anchors')}
+        >
           Anchors
         </button>
-        <button className={`tab-btn ${tab === 'prompt' ? 'active' : ''}`} onClick={() => setTab('prompt')}>
+        <button
+          type="button"
+          role="tab"
+          id="inspector-tab-prompt"
+          aria-selected={tab === 'prompt'}
+          aria-controls="inspector-panel-prompt"
+          className={`tab-btn ${tab === 'prompt' ? 'active' : ''}`}
+          onClick={() => setTab('prompt')}
+        >
           Prompt {errorCount > 0 ? `(${errorCount}!)` : warnCount > 0 ? `(${warnCount})` : '✓'}
         </button>
-        <button className={`tab-btn ${tab === 'world' ? 'active' : ''}`} onClick={() => setTab('world')}>
+        <button
+          type="button"
+          role="tab"
+          id="inspector-tab-world"
+          aria-selected={tab === 'world'}
+          aria-controls="inspector-panel-world"
+          className={`tab-btn ${tab === 'world' ? 'active' : ''}`}
+          onClick={() => setTab('world')}
+        >
           World
         </button>
       </div>
 
-      <div className="pane-scroll">
+      <div
+        className="pane-scroll"
+        role="tabpanel"
+        id={`inspector-panel-${tab}`}
+        aria-labelledby={`inspector-tab-${tab}`}
+      >
         {/* TAB 1: SPACE */}
         {tab === 'space' && (
           <>
             <div className="field-row">
               <div className="field-group">
-                <div className="field-label">Room Name</div>
+                <label className="field-label" htmlFor="room-name-input">
+                  Room Name
+                </label>
                 <input
+                  id="room-name-input"
                   type="text"
                   value={room.name}
                   onChange={(e) => updateRoom((r) => ({ ...r, name: e.target.value }))}
                 />
               </div>
               <div className="field-group">
-                <div className="field-label">Scale Kind</div>
+                <label className="field-label" htmlFor="room-scale-select">
+                  Scale Kind
+                </label>
                 <select
+                  id="room-scale-select"
                   value={room.scaleKind}
                   onChange={(e) =>
                     updateRoom((r) => ({ ...r, scaleKind: e.target.value as RoomNode['scaleKind'] }))
@@ -308,8 +360,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="field-row">
               <div className="field-group">
-                <div className="field-label">District</div>
+                <label className="field-label" htmlFor="room-district-select">
+                  District
+                </label>
                 <select
+                  id="room-district-select"
                   value={room.districtId ?? ''}
                   onChange={(e) =>
                     updateRoom((r) => ({ ...r, districtId: e.target.value || undefined }))
@@ -324,8 +379,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 </select>
               </div>
               <div className="field-group">
-                <div className="field-label">Time of Day</div>
+                <label className="field-label" htmlFor="room-tod-select">
+                  Time of Day
+                </label>
                 <select
+                  id="room-tod-select"
                   value={room.ambient.timeOfDay}
                   onChange={(e) =>
                     updateRoom((r) => ({
@@ -348,10 +406,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="field-group">
               <div className="field-label">
-                <span>POV Opening Clause</span>
+                <label htmlFor="room-pov-input">POV Opening Clause</label>
                 <span style={{ color: 'var(--text-muted)' }}>Must start “First-person POV”</span>
               </div>
               <input
+                id="room-pov-input"
                 type="text"
                 value={room.povOpeningClause}
                 onChange={(e) => updateRoom((r) => ({ ...r, povOpeningClause: e.target.value }))}
@@ -359,8 +418,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             </div>
 
             <div className="field-group">
-              <div className="field-label">Architecture &amp; Materials</div>
+              <label className="field-label" htmlFor="room-arch-textarea">
+                Architecture &amp; Materials
+              </label>
               <textarea
+                id="room-arch-textarea"
                 value={room.architectureAndMaterials}
                 onChange={(e) =>
                   updateRoom((r) => ({ ...r, architectureAndMaterials: e.target.value }))
@@ -369,8 +431,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             </div>
 
             <div className="field-group">
-              <div className="field-label">Lighting Prompt</div>
+              <label className="field-label" htmlFor="room-lighting-input">
+                Lighting Prompt
+              </label>
               <input
+                id="room-lighting-input"
                 type="text"
                 value={room.ambient.lightingPrompt}
                 onChange={(e) =>
@@ -383,8 +448,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             </div>
 
             <div className="field-group">
-              <div className="field-label">Weather / Atmosphere (Optional)</div>
+              <label className="field-label" htmlFor="room-weather-input">
+                Weather / Atmosphere (Optional)
+              </label>
               <input
+                id="room-weather-input"
                 type="text"
                 placeholder="e.g. Light coastal drizzle misting the flagstones"
                 value={room.ambient.weatherPrompt ?? ''}
@@ -406,6 +474,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 5 }}>
                   <input
                     type="text"
+                    aria-label={`Physical Foley audio cue ${idx + 1}`}
                     value={cue}
                     onChange={(e) => {
                       const next = [...room.ambient.foleyAudioCues];
@@ -414,7 +483,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     }}
                   />
                   <button
+                    type="button"
                     className="ghost sm"
+                    aria-label={`Remove Foley audio cue ${idx + 1}`}
                     disabled={room.ambient.foleyAudioCues.length <= 1}
                     onClick={() =>
                       updateRoom((r) => ({
@@ -433,11 +504,13 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               <div style={{ display: 'flex', gap: 6 }}>
                 <input
                   type="text"
+                  aria-label="Add physical Foley audio cue"
                   placeholder="Add Foley cue (e.g. dripping water on limestone)"
                   value={newFoleyCue}
                   onChange={(e) => setNewFoleyCue(e.target.value)}
                 />
                 <button
+                  type="button"
                   className="sm"
                   onClick={() => {
                     const clean = newFoleyCue.trim();
@@ -461,7 +534,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
           <>
             <div className="subcard-header">
               <span>Occupants ({room.occupants.length})</span>
-              <button className="sm" onClick={addOccupant}>
+              <button type="button" className="sm" onClick={addOccupant}>
                 + Occupant
               </button>
             </div>
@@ -470,7 +543,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <div className="subcard-header">
                   <span>{occ.name}</span>
                   <button
+                    type="button"
                     className="ghost sm"
+                    aria-label={`Remove occupant ${occ.name}`}
                     onClick={() =>
                       updateRoom((r) => ({ ...r, occupants: r.occupants.filter((_, i) => i !== idx) }))
                     }
@@ -481,6 +556,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <div className="field-row" style={{ marginBottom: 6 }}>
                   <input
                     type="text"
+                    aria-label={`Occupant ${idx + 1} name`}
                     value={occ.name}
                     onChange={(e) =>
                       updateRoom((r) => ({
@@ -492,6 +568,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     }
                   />
                   <select
+                    aria-label={`Occupant ${idx + 1} role`}
                     value={occ.role}
                     onChange={(e) =>
                       updateRoom((r) => ({
@@ -510,8 +587,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   </select>
                 </div>
                 <div className="field-group">
-                  <div className="field-label">Visual Appearance</div>
+                  <label className="field-label" htmlFor={`occ-app-${occ.id}`}>
+                    Visual Appearance
+                  </label>
                   <textarea
+                    id={`occ-app-${occ.id}`}
                     style={{ minHeight: 46 }}
                     value={occ.appearancePrompt}
                     onChange={(e) =>
@@ -525,8 +605,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   />
                 </div>
                 <div className="field-group">
-                  <div className="field-label">Greeting Line (HUD Subtitle + Diegetic Prompt)</div>
+                  <label className="field-label" htmlFor={`occ-greet-${occ.id}`}>
+                    Greeting Line (HUD Subtitle + Diegetic Prompt)
+                  </label>
                   <input
+                    id={`occ-greet-${occ.id}`}
                     type="text"
                     value={occ.greetingDialogue ?? ''}
                     onChange={(e) =>
@@ -559,7 +642,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="subcard-header" style={{ marginTop: 12 }}>
               <span>Causal Rules ({room.neural.causalRules.length})</span>
-              <button className="sm" onClick={addRule}>
+              <button type="button" className="sm" onClick={addRule}>
                 + Rule
               </button>
             </div>
@@ -585,7 +668,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     Rule: Approaching…
                   </label>
                   <button
+                    type="button"
                     className="ghost sm"
+                    aria-label={`Remove causal rule ${idx + 1}`}
                     onClick={() =>
                       updateRoom((r) => ({
                         ...r,
@@ -600,8 +685,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   </button>
                 </div>
                 <div className="field-group">
-                  <div className="field-label">Trigger Subject</div>
+                  <label className="field-label" htmlFor={`rule-subj-${rule.id}`}>
+                    Trigger Subject
+                  </label>
                   <input
+                    id={`rule-subj-${rule.id}`}
                     type="text"
                     value={rule.triggerSubject}
                     onChange={(e) =>
@@ -618,8 +706,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   />
                 </div>
                 <div className="field-group">
-                  <div className="field-label">Physical Effect</div>
+                  <label className="field-label" htmlFor={`rule-eff-${rule.id}`}>
+                    Physical Effect
+                  </label>
                   <textarea
+                    id={`rule-eff-${rule.id}`}
                     style={{ minHeight: 44 }}
                     value={rule.effectDescription}
                     onChange={(e) =>
@@ -640,7 +731,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="subcard-header" style={{ marginTop: 12 }}>
               <span>Interactables ({room.interactables.length})</span>
-              <button className="sm" onClick={addInteractable}>
+              <button type="button" className="sm" onClick={addInteractable}>
                 + Prop
               </button>
             </div>
@@ -649,7 +740,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <div className="subcard-header">
                   <span>{ia.name}</span>
                   <button
+                    type="button"
                     className="ghost sm"
+                    aria-label={`Remove interactable ${ia.name}`}
                     onClick={() =>
                       updateRoom((r) => ({
                         ...r,
@@ -663,6 +756,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <div className="field-row" style={{ marginBottom: 6 }}>
                   <input
                     type="text"
+                    aria-label={`Interactable ${idx + 1} HUD label`}
                     value={ia.actionLabel ?? ia.name}
                     placeholder="HUD Button Label"
                     onChange={(e) =>
@@ -675,6 +769,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     }
                   />
                   <select
+                    aria-label={`Interactable ${idx + 1} hotkey`}
                     value={ia.actionKey ?? ''}
                     onChange={(e) =>
                       updateRoom((r) => ({
@@ -698,6 +793,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 </div>
                 <input
                   type="text"
+                  aria-label={`Interactable ${idx + 1} impulse prompt`}
                   placeholder="Mid-session 10x impulse prompt text"
                   value={ia.impulsePrompt ?? ''}
                   onChange={(e) =>
@@ -714,7 +810,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="subcard-header" style={{ marginTop: 12 }}>
               <span>Landmarks ({room.landmarks.length})</span>
-              <button className="sm" onClick={addLandmark}>
+              <button type="button" className="sm" onClick={addLandmark}>
                 + Landmark
               </button>
             </div>
@@ -723,7 +819,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <div className="subcard-header">
                   <span>{lm.name}</span>
                   <button
+                    type="button"
                     className="ghost sm"
+                    aria-label={`Remove landmark ${lm.name}`}
                     onClick={() =>
                       updateRoom((r) => ({
                         ...r,
@@ -736,6 +834,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 </div>
                 <input
                   type="text"
+                  aria-label={`Landmark ${idx + 1} name`}
                   style={{ marginBottom: 5 }}
                   value={lm.name}
                   onChange={(e) =>
@@ -749,6 +848,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 />
                 <input
                   type="text"
+                  aria-label={`Landmark ${idx + 1} visual prompt`}
                   value={lm.visualPrompt}
                   onChange={(e) =>
                     updateRoom((r) => ({
@@ -772,7 +872,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     {ex.transitionLabel} ({ex.kind})
                   </span>
                   <button
+                    type="button"
                     className="ghost sm"
+                    aria-label={`Remove exit ${ex.transitionLabel}`}
                     onClick={() =>
                       onChangeProject({
                         ...project,
@@ -784,8 +886,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   </button>
                 </div>
                 <div className="field-group">
-                  <div className="field-label">Visual Portal Prompt</div>
+                  <label className="field-label" htmlFor={`exit-portal-${ex.id}`}>
+                    Visual Portal Prompt
+                  </label>
                   <input
+                    id={`exit-portal-${ex.id}`}
                     type="text"
                     value={ex.visualPortalPrompt}
                     onChange={(e) =>
@@ -799,8 +904,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   />
                 </div>
                 <div className="field-group" style={{ marginBottom: 0 }}>
-                  <div className="field-label">Threshold Transition Beat Narration</div>
+                  <label className="field-label" htmlFor={`exit-narr-${ex.id}`}>
+                    Threshold Transition Beat Narration
+                  </label>
                   <input
+                    id={`exit-narr-${ex.id}`}
                     type="text"
                     value={ex.transitionNarration ?? ''}
                     onChange={(e) =>
@@ -888,13 +996,16 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 ref={canonicalInputRef}
                 type="file"
                 accept="image/*"
+                aria-label="Upload canonical room anchor image"
+                tabIndex={-1}
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   void handleFileSelected('canonical', e.target.files?.[0]);
                   e.target.value = '';
                 }}
               />
-              <div
+              <button
+                type="button"
                 className="dropzone"
                 onClick={() => canonicalInputRef.current?.click()}
                 onDragOver={(e) => e.preventDefault()}
@@ -906,7 +1017,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 {uploadingSlot === 'canonical'
                   ? 'Compressing via sharp (≤44,000 B)…'
                   : 'Drop 16:9 concept image or click to upload (Canonical Anchor)'}
-              </div>
+              </button>
             </div>
 
             <div className="subcard">
@@ -914,6 +1025,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <span>Architectural Base Plate ($0 Zero-Ghost Fallback)</span>
                 {room.neural.architecturalAnchor && (
                   <button
+                    type="button"
                     className="danger sm"
                     onClick={() => void onDeleteAnchor(room.id, 'architectural')}
                   >
@@ -948,13 +1060,16 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 ref={archInputRef}
                 type="file"
                 accept="image/*"
+                aria-label="Upload architectural base plate anchor image"
+                tabIndex={-1}
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   void handleFileSelected('architectural', e.target.files?.[0]);
                   e.target.value = '';
                 }}
               />
-              <div
+              <button
+                type="button"
                 className="dropzone"
                 onClick={() => archInputRef.current?.click()}
                 onDragOver={(e) => e.preventDefault()}
@@ -966,7 +1081,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 {uploadingSlot === 'architectural'
                   ? 'Compressing via sharp (≤44,000 B)…'
                   : 'Drop or click to upload Empty Architectural Base Plate'}
-              </div>
+              </button>
             </div>
 
             <div className="subcard">
@@ -993,7 +1108,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                       </div>
                     </div>
                     <button
+                      type="button"
                       className="danger sm"
+                      aria-label={`Remove directional entry anchor from ${srcName}`}
                       onClick={() => void onDeleteAnchor(room.id, `entry:${srcRoomId}`)}
                     >
                       ✕
@@ -1020,6 +1137,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     ref={entryInputRef}
                     type="file"
                     accept="image/*"
+                    aria-label="Upload directional entry anchor image"
+                    tabIndex={-1}
                     style={{ display: 'none' }}
                     onChange={(e) => {
                       if (effectiveEntryFromId) {
@@ -1029,6 +1148,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     }}
                   />
                   <button
+                    type="button"
                     className="sm"
                     style={{ whiteSpace: 'nowrap' }}
                     disabled={uploadingSlot === `entry:${effectiveEntryFromId}`}
@@ -1079,7 +1199,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     </div>
                   </div>
                   <button
+                    type="button"
                     className="danger sm"
+                    aria-label={`Remove state variant anchor ${vKey}`}
                     onClick={() => void onDeleteAnchor(room.id, `variant:${vKey}`)}
                   >
                     ✕
@@ -1098,6 +1220,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   ref={variantInputRef}
                   type="file"
                   accept="image/*"
+                  aria-label="Upload state variant anchor image"
+                  tabIndex={-1}
                   style={{ display: 'none' }}
                   onChange={(e) => {
                     void handleFileSelected(`variant:${targetVariantKey}`, e.target.files?.[0]);
@@ -1105,6 +1229,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   }}
                 />
                 <button
+                  type="button"
                   className="sm"
                   style={{ whiteSpace: 'nowrap' }}
                   disabled={uploadingSlot === `variant:${targetVariantKey}`}
@@ -1123,6 +1248,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     <>
                       <span className="pill emerald">.{room.neural.bakedSplat.format} Ready</span>
                       <button
+                        type="button"
                         className="danger sm"
                         disabled={uploadingSplat}
                         onClick={() => void onDeleteSplat(room.id)}
@@ -1182,7 +1308,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                               {pose.yawDeg.toFixed(0)}°
                             </span>
                             <button
+                              type="button"
                               className="ghost sm"
+                              aria-label={`Remove directional entry pose from ${srcId}`}
                               onClick={() =>
                                 updateRoom((r) => {
                                   if (!r.neural.bakedSplat?.entryPoses) return r;
@@ -1210,10 +1338,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     )}
                   <div className="field-group" style={{ marginBottom: 8 }}>
                     <div className="field-label">
-                      <span>Spawn Clamp Radius</span>
+                      <label htmlFor="splat-clamp-radius">Spawn Clamp Radius</label>
                       <span>{(room.neural.bakedSplat.spawnPose?.moveRadiusMeters ?? 3.5).toFixed(1)} m</span>
                     </div>
                     <input
+                      id="splat-clamp-radius"
                       type="range"
                       min={0.5}
                       max={15}
@@ -1261,6 +1390,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 ref={splatInputRef}
                 type="file"
                 accept=".ply,.spz"
+                aria-label="Upload baked .spz or .ply 3DGS splat file"
+                tabIndex={-1}
                 style={{ display: 'none' }}
                 onChange={(e) => {
                   void handleSplatFileSelected(e.target.files?.[0]);
@@ -1269,6 +1400,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               />
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button
+                  type="button"
                   className="sm"
                   disabled={uploadingSplat}
                   onClick={() => splatInputRef.current?.click()}
@@ -1276,6 +1408,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   {uploadingSplat ? 'Uploading…' : '⬆ Upload .spz / .ply'}
                 </button>
                 <button
+                  type="button"
                   className="emerald sm"
                   disabled={uploadingSplat}
                   onClick={() => void handleLoadSampleSplat()}
@@ -1337,7 +1470,14 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="field-group">
               <div className="field-label">Compiled world_setup Prompt</div>
-              <div className="mono-box">{livePreview.seed.compiledPrompt}</div>
+              <div
+                className="mono-box"
+                tabIndex={0}
+                role="region"
+                aria-label="Compiled world_setup prompt preview"
+              >
+                {livePreview.seed.compiledPrompt}
+              </div>
             </div>
 
             {livePreview.lint.issues.length > 0 && (
@@ -1376,6 +1516,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 </label>
               </div>
               <textarea
+                aria-label="Manual prompt override"
                 placeholder="Leave blank to auto-compile from Space, Cast, Exits & Rules..."
                 value={room.neural.manualPromptOverride ?? ''}
                 onChange={(e) =>
@@ -1391,8 +1532,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             </div>
 
             <div className="field-group">
-              <div className="field-label">Negative Prompt Exclusions (comma-separated)</div>
+              <label className="field-label" htmlFor="room-negative-prompts">
+                Negative Prompt Exclusions (comma-separated)
+              </label>
               <input
+                id="room-negative-prompts"
                 type="text"
                 value={(room.neural.negativePromptHints ?? [...DEFAULT_NEGATIVE_PROMPT_HINTS]).join(
                   ', ',
@@ -1418,8 +1562,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
         {tab === 'world' && (
           <>
             <div className="field-group">
-              <div className="field-label">World Title</div>
+              <label className="field-label" htmlFor="world-title-input">
+                World Title
+              </label>
               <input
+                id="world-title-input"
                 type="text"
                 value={project.name}
                 onChange={(e) => onChangeProject({ ...project, name: e.target.value })}
@@ -1427,16 +1574,22 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             </div>
             <div className="field-row">
               <div className="field-group">
-                <div className="field-label">Genre</div>
+                <label className="field-label" htmlFor="world-genre-input">
+                  Genre
+                </label>
                 <input
+                  id="world-genre-input"
                   type="text"
                   value={project.genre}
                   onChange={(e) => onChangeProject({ ...project, genre: e.target.value })}
                 />
               </div>
               <div className="field-group">
-                <div className="field-label">Starting Room</div>
+                <label className="field-label" htmlFor="world-start-room-select">
+                  Starting Room
+                </label>
                 <select
+                  id="world-start-room-select"
                   value={project.startingRoomId}
                   onChange={(e) =>
                     onChangeProject({ ...project, startingRoomId: e.target.value })
@@ -1462,6 +1615,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     <button
                       key={preset.id}
                       type="button"
+                      aria-pressed={selected}
                       className={`room-card ${selected ? 'active' : ''}`}
                       style={{ padding: '6px 8px' }}
                       onClick={() =>
@@ -1488,8 +1642,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             </div>
 
             <div className="field-group">
-              <div className="field-label">Global Art Direction (Safety &amp; Style Lock)</div>
+              <label className="field-label" htmlFor="world-art-direction-textarea">
+                Global Art Direction (Safety &amp; Style Lock)
+              </label>
               <textarea
+                id="world-art-direction-textarea"
                 value={project.artDirectionPrompt}
                 onChange={(e) =>
                   onChangeProject({ ...project, artDirectionPrompt: e.target.value })
@@ -1497,8 +1654,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               />
             </div>
             <div className="field-group">
-              <div className="field-label">Tones (comma-separated)</div>
+              <label className="field-label" htmlFor="world-tones-input">
+                Tones (comma-separated)
+              </label>
               <input
+                id="world-tones-input"
                 type="text"
                 value={project.tones.join(', ')}
                 onChange={(e) =>
@@ -1516,6 +1676,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             <div className="subcard-header" style={{ marginTop: 12 }}>
               <span>Districts ({project.districts.length})</span>
               <button
+                type="button"
                 className="sm"
                 onClick={() =>
                   onChangeProject({
@@ -1542,6 +1703,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 <div className="field-row" style={{ marginBottom: 6 }}>
                   <input
                     type="text"
+                    aria-label={`District ${idx + 1} name`}
                     value={d.name}
                     onChange={(e) =>
                       onChangeProject({
@@ -1553,6 +1715,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     }
                   />
                   <select
+                    aria-label={`District ${idx + 1} safety`}
                     value={d.safety}
                     onChange={(e) =>
                       onChangeProject({
@@ -1572,6 +1735,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 </div>
                 <input
                   type="text"
+                  aria-label={`District ${idx + 1} mood prompt`}
                   value={d.moodPrompt}
                   onChange={(e) =>
                     onChangeProject({
@@ -1595,7 +1759,9 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     <div className="subcard-header">
                       <span>{b.name}</span>
                       <button
+                        type="button"
                         className="ghost sm"
+                        aria-label={`Remove building ${b.name}`}
                         onClick={() =>
                           onChangeProject({
                             ...project,
@@ -1611,6 +1777,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     </div>
                     <input
                       type="text"
+                      aria-label={`Facade visual prompt for ${b.name}`}
                       value={b.facadeVisualPrompt}
                       onChange={(e) =>
                         onChangeProject({

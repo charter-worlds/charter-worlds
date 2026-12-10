@@ -276,19 +276,23 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
   };
 
   return (
-    <aside className="pane">
+    <aside className="pane" aria-label="Town and Room Graph">
       <div className="pane-header">
-        <span className="pane-title">Town &amp; Room Graph</span>
+        <h2 className="pane-title">Town &amp; Room Graph</h2>
         <div style={{ display: 'flex', gap: 4 }}>
           <button
+            type="button"
             className="sm"
+            aria-expanded={addPanel === 'room'}
             onClick={() => setAddPanel(addPanel === 'room' ? 'none' : 'room')}
             title="Add a new walkable room or street"
           >
             + Room
           </button>
           <button
+            type="button"
             className="sm"
+            aria-expanded={addPanel === 'exit'}
             onClick={() => {
               setExitToRoomId(project.rooms.find((r) => r.id !== selectedRoomId)?.id ?? '');
               setAddPanel(addPanel === 'exit' ? 'none' : 'exit');
@@ -299,7 +303,9 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             + Exit
           </button>
           <button
+            type="button"
             className="sm"
+            aria-expanded={addPanel === 'building'}
             onClick={() => {
               setBldgExteriorId(selectedRoomId);
               setBldgInteriorId(project.rooms.find((r) => r.id !== selectedRoomId)?.id ?? '');
@@ -318,6 +324,8 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
         <svg
           ref={svgRef}
           className="graph-svg"
+          role="group"
+          aria-label="Interactive town and room schematic graph"
           viewBox="0 0 284 266"
           onPointerMove={handlePointerMove}
           onPointerUp={() => setDraggingId(null)}
@@ -333,13 +341,13 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             const mx = (a.x + b.x) / 2;
             const my = (a.y + b.y) / 2;
             return (
-              <g key={ex.id}>
+              <g key={ex.id} aria-hidden="true">
                 <line
                   x1={a.x}
                   y1={a.y}
                   x2={b.x}
                   y2={b.y}
-                  stroke={isTouchingSelected ? '#e0a045' : '#3d4c68'}
+                  stroke={isTouchingSelected ? '#eab054' : '#4a5b7a'}
                   strokeWidth={isTouchingSelected ? 2.2 : 1.4}
                   strokeDasharray={ex.bidirectional ? undefined : '4 3'}
                 />
@@ -357,7 +365,7 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
                   x={mx}
                   y={my + 2.5}
                   textAnchor="middle"
-                  fill="#8fa0bd"
+                  fill="#aebed8"
                   fontSize="7.5"
                   fontFamily="var(--font-mono)"
                 >
@@ -378,12 +386,24 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             return (
               <g
                 key={room.id}
+                className="graph-node"
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                aria-label={`Select room ${room.name}${isStart ? ' (starting room)' : ''}${hasAnchor ? ', anchor pinned' : ''}`}
                 transform={`translate(${pos.x}, ${pos.y})`}
                 style={{ cursor: draggingId === room.id ? 'grabbing' : 'grab' }}
                 onPointerDown={(ev) => {
                   ev.stopPropagation();
                   onSelectRoom(room.id);
                   setDraggingId(room.id);
+                }}
+                onKeyDown={(ev) => {
+                  if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    onSelectRoom(room.id);
+                  }
                 }}
               >
                 <rect
@@ -393,7 +413,7 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
                   height={30}
                   rx={6}
                   fill={isSelected ? '#272219' : '#18202e'}
-                  stroke={isSelected ? '#e0a045' : '#3a4863'}
+                  stroke={isSelected ? '#eab054' : '#465775'}
                   strokeWidth={isSelected ? 2 : 1.1}
                 />
                 {/* Anchor indicator dot */}
@@ -401,19 +421,19 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
                   cx={-39}
                   cy={0}
                   r={3.5}
-                  fill={hasAnchor ? '#3ec28d' : '#4a576f'}
+                  fill={hasAnchor ? '#4fd9a2' : '#657594'}
                 />
                 <text
                   x={-31}
                   y={3}
-                  fill={isSelected ? '#f6d49b' : '#dce4f2'}
+                  fill={isSelected ? '#f8dba4' : '#e4ebf7'}
                   fontSize="9"
                   fontWeight={isSelected ? 700 : 500}
                 >
                   {label}
                 </text>
                 {isStart && (
-                  <text x={39} y={-5} textAnchor="end" fill="#e0a045" fontSize="8">
+                  <text x={39} y={-5} textAnchor="end" fill="#eab054" fontSize="8">
                     ★
                   </text>
                 )}
@@ -421,21 +441,38 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             );
           })}
         </svg>
-        <div className="graph-hint">Drag nodes to arrange · ● green = ≤44 KB anchor pinned · ★ start</div>
+        <div className="graph-hint">Drag or Tab+Enter nodes · ● green = ≤44 KB anchor · ★ start</div>
       </div>
 
       <div className="pane-scroll">
         {addPanel === 'room' && (
-          <form className="subcard" onSubmit={handleAddRoom}>
+          <form
+            className="subcard"
+            onSubmit={handleAddRoom}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setAddPanel('none');
+              }
+            }}
+          >
             <div className="subcard-header">
               <span>Add Room / Street</span>
-              <button type="button" className="ghost sm" onClick={() => setAddPanel('none')}>
+              <button
+                type="button"
+                className="ghost sm"
+                aria-label="Close Add Room form"
+                onClick={() => setAddPanel('none')}
+              >
                 ✕
               </button>
             </div>
             <div className="field-group">
-              <div className="field-label">Room Name</div>
+              <label className="field-label" htmlFor="add-room-name-input">
+                Room Name
+              </label>
               <input
+                id="add-room-name-input"
                 type="text"
                 placeholder="e.g. Watchtower Courtyard"
                 value={newRoomName}
@@ -444,8 +481,11 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
               />
             </div>
             <div className="field-group">
-              <div className="field-label">Scale Kind</div>
+              <label className="field-label" htmlFor="add-room-scale-select">
+                Scale Kind
+              </label>
               <select
+                id="add-room-scale-select"
                 value={newRoomKind}
                 onChange={(e) => setNewRoomKind(e.target.value as RoomNode['scaleKind'])}
               >
@@ -463,16 +503,36 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
         )}
 
         {addPanel === 'exit' && (
-          <form className="subcard" onSubmit={handleAddExit}>
+          <form
+            className="subcard"
+            onSubmit={handleAddExit}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setAddPanel('none');
+              }
+            }}
+          >
             <div className="subcard-header">
               <span>Link Exit From Active Room</span>
-              <button type="button" className="ghost sm" onClick={() => setAddPanel('none')}>
+              <button
+                type="button"
+                className="ghost sm"
+                aria-label="Close Add Exit form"
+                onClick={() => setAddPanel('none')}
+              >
                 ✕
               </button>
             </div>
             <div className="field-group">
-              <div className="field-label">Destination Room</div>
-              <select value={exitToRoomId} onChange={(e) => setExitToRoomId(e.target.value)}>
+              <label className="field-label" htmlFor="add-exit-dest-select">
+                Destination Room
+              </label>
+              <select
+                id="add-exit-dest-select"
+                value={exitToRoomId}
+                onChange={(e) => setExitToRoomId(e.target.value)}
+              >
                 {project.rooms
                   .filter((r) => r.id !== selectedRoomId)
                   .map((r) => (
@@ -484,8 +544,11 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             </div>
             <div className="field-row">
               <div className="field-group">
-                <div className="field-label">Portal Kind</div>
+                <label className="field-label" htmlFor="add-exit-kind-select">
+                  Portal Kind
+                </label>
                 <select
+                  id="add-exit-kind-select"
                   value={exitKind}
                   onChange={(e) => setExitKind(e.target.value as ExitEdge['kind'])}
                 >
@@ -509,8 +572,11 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
               </div>
             </div>
             <div className="field-group">
-              <div className="field-label">HUD Button Label</div>
+              <label className="field-label" htmlFor="add-exit-label-input">
+                HUD Button Label
+              </label>
               <input
+                id="add-exit-label-input"
                 type="text"
                 placeholder="e.g. Open Oak Doors"
                 value={exitLabel}
@@ -524,16 +590,33 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
         )}
 
         {addPanel === 'building' && (
-          <form className="subcard" onSubmit={handleAddBuilding}>
+          <form
+            className="subcard"
+            onSubmit={handleAddBuilding}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                setAddPanel('none');
+              }
+            }}
+          >
             <div className="subcard-header">
               <span>Bind Building (Street ↔ Interior)</span>
-              <button type="button" className="ghost sm" onClick={() => setAddPanel('none')}>
+              <button
+                type="button"
+                className="ghost sm"
+                aria-label="Close Bind Building form"
+                onClick={() => setAddPanel('none')}
+              >
                 ✕
               </button>
             </div>
             <div className="field-group">
-              <div className="field-label">Building Name</div>
+              <label className="field-label" htmlFor="add-bldg-name-input">
+                Building Name
+              </label>
               <input
+                id="add-bldg-name-input"
                 type="text"
                 placeholder="e.g. Old Apothecary"
                 value={bldgName}
@@ -542,8 +625,14 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
               />
             </div>
             <div className="field-group">
-              <div className="field-label">Exterior Street / Courtyard</div>
-              <select value={bldgExteriorId} onChange={(e) => setBldgExteriorId(e.target.value)}>
+              <label className="field-label" htmlFor="add-bldg-ext-select">
+                Exterior Street / Courtyard
+              </label>
+              <select
+                id="add-bldg-ext-select"
+                value={bldgExteriorId}
+                onChange={(e) => setBldgExteriorId(e.target.value)}
+              >
                 {project.rooms.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name}
@@ -552,8 +641,14 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
               </select>
             </div>
             <div className="field-group">
-              <div className="field-label">Interior Room</div>
-              <select value={bldgInteriorId} onChange={(e) => setBldgInteriorId(e.target.value)}>
+              <label className="field-label" htmlFor="add-bldg-int-select">
+                Interior Room
+              </label>
+              <select
+                id="add-bldg-int-select"
+                value={bldgInteriorId}
+                onChange={(e) => setBldgInteriorId(e.target.value)}
+              >
                 {project.rooms
                   .filter((r) => r.id !== bldgExteriorId)
                   .map((r) => (
@@ -576,57 +671,53 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
           </span>
         </div>
 
-        <div className="room-list">
-          {project.rooms.map((room) => {
-            const isSelected = room.id === selectedRoomId;
-            const anchor = room.neural.canonicalAnchor;
-            return (
-              <div
-                key={room.id}
-                className={`room-card ${isSelected ? 'active' : ''}`}
-                role="button"
-                tabIndex={0}
-                onClick={() => onSelectRoom(room.id)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') onSelectRoom(room.id);
-                }}
-              >
-                <div style={{ minWidth: 0 }}>
-                  <div className="room-card-name">
-                    {room.id === project.startingRoomId ? '★ ' : ''}
-                    {room.name}
-                  </div>
-                  <div className="room-card-meta">
-                    {room.scaleKind} · {room.occupants.length} cast · {room.neural.causalRules.length}{' '}
-                    rules
-                  </div>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                  {anchor ? (
-                    <span className="pill emerald" title={`Pinned ${anchor.byteLength} B JPEG`}>
-                      {(anchor.byteLength / 1024).toFixed(1)} KB
-                    </span>
-                  ) : (
-                    <span className="pill">Text</span>
-                  )}
+        <nav aria-label="Town Rooms">
+          <ul className="room-list">
+            {project.rooms.map((room) => {
+              const isSelected = room.id === selectedRoomId;
+              const anchor = room.neural.canonicalAnchor;
+              return (
+                <li key={room.id} className={`room-card ${isSelected ? 'active' : ''}`}>
+                  <button
+                    type="button"
+                    className="room-card-select"
+                    aria-current={isSelected ? 'page' : undefined}
+                    onClick={() => onSelectRoom(room.id)}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div className="room-card-name">
+                        {room.id === project.startingRoomId ? '★ ' : ''}
+                        {room.name}
+                      </div>
+                      <div className="room-card-meta">
+                        {room.scaleKind} · {room.occupants.length} cast ·{' '}
+                        {room.neural.causalRules.length} rules
+                      </div>
+                    </div>
+                    {anchor ? (
+                      <span className="pill emerald" title={`Pinned ${anchor.byteLength} B JPEG`}>
+                        {(anchor.byteLength / 1024).toFixed(1)} KB
+                      </span>
+                    ) : (
+                      <span className="pill">Text</span>
+                    )}
+                  </button>
                   {project.rooms.length > 1 && (
                     <button
                       type="button"
                       className="ghost sm"
+                      aria-label={`Delete room ${room.name}`}
                       title={`Delete ${room.name}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteRoom(room.id);
-                      }}
+                      onClick={() => handleDeleteRoom(room.id)}
                     >
                       ✕
                     </button>
                   )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
+                </li>
+              );
+            })}
+          </ul>
+        </nav>
       </div>
     </aside>
   );
