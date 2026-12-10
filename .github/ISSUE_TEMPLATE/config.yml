@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/charter-worlds/charter-worlds/security/advisories/new
+    about: Privately report a security vulnerability through GitHub Security Advisories

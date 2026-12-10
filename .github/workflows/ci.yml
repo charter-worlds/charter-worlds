@@ -1,0 +1,67 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: build-and-test (${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Dependency vulnerability audit
+        run: npm audit --audit-level=high
+
+      - name: TypeScript typecheck (server + client)
+        run: npm run typecheck
+
+      - name: Run Vitest suite
+        run: npm test
+
+      - name: Build client production bundle
+        run: npm run build
+
+      - name: Client bundle secret & server-import check
+        run: |
+          if grep -rnE --exclude='*.map' "GEMINI_API_KEY|GOOGLE_API_KEY|node:child_process" dist/client; then
+            echo "ERROR: Server secret or Node built-in leaked into dist/client"
+            exit 1
+          fi
+
+      - name: Python Track B syntax & offline CPU dry-run
+        if: matrix.node-version == 24
+        run: |
+          python3 -m py_compile bench/colab/*.py
+          mkdir -p /tmp/cw-ci-eval
+          (cd /tmp/cw-ci-eval && python3 "$GITHUB_WORKSPACE/bench/colab/run_eval.py" --mode local-cpu --matrix "$GITHUB_WORKSPACE/bench/colab/eval-matrix.json" --max-cells 4 --work-root /tmp/cw-ci-eval)
+          rm -rf /tmp/cw-ci-eval

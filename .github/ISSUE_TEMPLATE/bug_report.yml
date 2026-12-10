@@ -1,0 +1,31 @@
+name: Bug Report
+description: Report a reproducible bug in Charter Worlds
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting a bug! Please avoid posting secrets or API keys. For security vulnerabilities, use **Report a security vulnerability** instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, world fixture, or UI steps needed to trigger the issue.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      description: OS, Node.js version (`node -v`), and backend mode (`stub`, `zing-0.5`, `iris-5b`, or `genie-4`).
+      placeholder: "Windows 11 / Ubuntu 22.04, Node 22.x, stub"
+    validations:
+      required: true

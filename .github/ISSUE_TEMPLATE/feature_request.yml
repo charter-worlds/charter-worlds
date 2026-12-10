@@ -1,0 +1,29 @@
+name: Feature Request
+description: Propose an enhancement or backend integration for Charter Worlds
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or authoring workflow need
+      description: What capability or workflow gap does this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: High-level design, protocol impact, or UX behavior.
+    validations:
+      required: true
+  - type: dropdown
+    id: compute_tier
+    attributes:
+      label: Compute / licensing tier
+      options:
+        - "$0 CPU / Browser only"
+        - "Open-weight local/cloud GPU (Apache-2.0 / MIT)"
+        - "Opt-in cloud API (SpendGuard gated)"
+    validations:
+      required: true

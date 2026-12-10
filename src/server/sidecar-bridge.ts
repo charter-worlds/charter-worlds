@@ -29,7 +29,10 @@ import {
 } from '../shared/schema.js';
 import { buildSignedPhase2Bundle } from './phase2-manifest.js';
 
-export const DEFAULT_AI_RPG_ENGINE_CLI_PATH = 'E:/AI/ai-rpg-engine/packages/cli/dist/bin.js';
+export const DEFAULT_AI_RPG_ENGINE_CLI_PATH = resolve(
+  process.cwd(),
+  '../../ai-rpg-engine/packages/cli/dist/bin.js',
+);
 
 export class SidecarNotFoundError extends Error {
   readonly code = 'SIDECAR_NOT_FOUND';
@@ -42,7 +45,16 @@ export class SidecarNotFoundError extends Error {
 }
 
 export function resolveAiRpgEngineCliPath(): string {
-  return resolve(process.env.AI_RPG_ENGINE_CLI_PATH?.trim() || DEFAULT_AI_RPG_ENGINE_CLI_PATH);
+  const configured = process.env.AI_RPG_ENGINE_CLI_PATH?.trim();
+  if (configured) return resolve(configured);
+  for (const rel of [
+    '../ai-rpg-engine/packages/cli/dist/bin.js',
+    '../../ai-rpg-engine/packages/cli/dist/bin.js',
+  ]) {
+    const candidate = resolve(process.cwd(), rel);
+    if (existsSync(candidate)) return candidate;
+  }
+  return DEFAULT_AI_RPG_ENGINE_CLI_PATH;
 }
 
 /** Byte-exact LSP Content-Length encoder (UTF-8 byte length, never string.length). */
