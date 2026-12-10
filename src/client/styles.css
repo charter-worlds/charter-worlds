@@ -90,6 +90,7 @@ button.primary {
   color: #13110c;
   border-color: #f0b75e;
   font-weight: 600;
+  transition: border-color 0.12s ease, transform 0.06s ease;
 }
 
 button.primary:hover:not(:disabled) {

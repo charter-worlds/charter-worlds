@@ -115,12 +115,19 @@ jobs:
             "SHA256SUMS"
             "charter-worlds-${PKG_VERSION}.sigstore.json"
           )
-          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "GitHub Release ${RELEASE_TAG} already exists; uploading attested assets."
-            gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
-          else
-            gh release create "${RELEASE_TAG}" "${ASSETS[@]}" \
+          if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "Creating draft GitHub Release ${RELEASE_TAG} (atomic draft-publish for Immutable Releases)."
+            gh release create "${RELEASE_TAG}" \
+              --draft \
               --title "charter-worlds ${RELEASE_TAG}" \
               --generate-notes \
               --verify-tag
+          fi
+          IS_DRAFT=$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft')
+          if [ "${IS_DRAFT}" = "true" ]; then
+            echo "Uploading attested assets to draft release ${RELEASE_TAG} and publishing atomically."
+            gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
+            gh release edit "${RELEASE_TAG}" --draft=false
+          else
+            echo "GitHub Release ${RELEASE_TAG} is already published/sealed; skipping asset upload."
           fi
