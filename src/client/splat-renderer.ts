@@ -7,6 +7,7 @@
 
 import type { DecodedSplatCloud } from '../shared/splat-codec.js';
 import {
+  DEFAULT_SPLAT_FOV_Y_DEG,
   clampPositionToSpawnRadius,
   composeSplatModelMatrix,
   composeSplatRotationMatrix3,
@@ -260,6 +261,8 @@ export class BakedSplatRenderer {
     moveRadiusMeters: 3.5,
   };
   private camera: SplatCameraState = { x: 0, y: 1.65, z: 3.2, yawRad: 0, pitchRad: 0 };
+  private fovYDeg = DEFAULT_SPLAT_FOV_Y_DEG;
+  private onAfterRenderCb: (() => void) | null = null;
   private atClampBoundary = false;
   private distanceFromSpawn = 0;
 
@@ -404,6 +407,33 @@ export class BakedSplatRenderer {
     composeSplatModelMatrix(this.transform, this.modelMat);
     composeSplatRotationMatrix3(this.transform, this.modelRotMat);
     this.lastSortKey = '';
+  }
+
+  /** Live-updates vertical field of view in degrees (used by PortalOverlayController 62°->58° transition nudge). */
+  setFovYDeg(fovYDeg: number): void {
+    if (!Number.isFinite(fovYDeg)) return;
+    this.fovYDeg = Math.max(35, Math.min(110, fovYDeg));
+  }
+
+  getFovYDeg(): number {
+    return this.fovYDeg;
+  }
+
+  getViewMatrix(): Float32Array {
+    return this.viewMat;
+  }
+
+  getCameraPosition(): [number, number, number] {
+    return [this.camera.x, this.camera.y, this.camera.z];
+  }
+
+  getAspect(): number {
+    return this.canvas.width / Math.max(1, this.canvas.height);
+  }
+
+  /** Registers a lightweight frame-locked callback invoked immediately after render() for 60 FPS overlay sync. */
+  setOnAfterRender(cb: (() => void) | null): void {
+    this.onAfterRenderCb = cb;
   }
 
   /** Live-updates non-destructive SplatTransform at 60 FPS with zero GPU texture re-upload. */
@@ -642,7 +672,7 @@ export class BakedSplatRenderer {
 
     const W = this.canvas.width;
     const H = this.canvas.height;
-    const fovYRad = (62 * Math.PI) / 180;
+    const fovYRad = (this.fovYDeg * Math.PI) / 180;
     const tanHalfY = Math.tan(fovYRad * 0.5);
     const tanHalfX = tanHalfY * (W / Math.max(1, H));
     const focalY = (0.5 * H) / tanHalfY;
@@ -655,6 +685,7 @@ export class BakedSplatRenderer {
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       if (this.visibleCount === 0 || !this.posTex || !this.scaleTex || !this.rotTex || !this.colorTex) {
+        this.onAfterRenderCb?.();
         return;
       }
 
@@ -680,6 +711,7 @@ export class BakedSplatRenderer {
       gl.bindVertexArray(this.vao);
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.visibleCount);
       gl.bindVertexArray(null);
+      this.onAfterRenderCb?.();
       return;
     }
 
@@ -716,6 +748,7 @@ export class BakedSplatRenderer {
         ctx.fill();
       }
     }
+    this.onAfterRenderCb?.();
   }
 
   getTelemetry(fps: number): SplatTelemetry {
@@ -765,6 +798,7 @@ export class BakedSplatRenderer {
   }
 
   dispose(): void {
+    this.onAfterRenderCb = null;
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost, false);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
     this.disposeGpuResources();

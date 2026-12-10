@@ -82,6 +82,17 @@ export const App: React.FC = () => {
   const [reimportIntoCurrent, setReimportIntoCurrent] = useState(false);
   const wfFileInputRef = useRef<HTMLInputElement | null>(null);
   const bundleFileInputRef = useRef<HTMLInputElement | null>(null);
+  const splatPoseReaderRef = useRef<(() => SplatSpawnPose | null) | null>(null);
+  const handleRegisterSplatPoseReader = useCallback(
+    (reader: (() => SplatSpawnPose | null) | null) => {
+      splatPoseReaderRef.current = reader;
+    },
+    [],
+  );
+  const readCurrentSplatPose = useCallback(
+    () => splatPoseReaderRef.current?.() ?? null,
+    [],
+  );
   const [bundleModalOpen, setBundleModalOpen] = useState(false);
   const [bundleCommercialOnly, setBundleCommercialOnly] = useState(false);
   const [bundleStripNc, setBundleStripNc] = useState(false);
@@ -823,6 +834,7 @@ export const App: React.FC = () => {
           onSaveRpg={handleSaveRpg}
           onNavigateRoom={(targetId) => handleNavigateRoom(targetId)}
           onCaptureEntryPose={handleCaptureEntryPose}
+          onRegisterSplatPoseReader={handleRegisterSplatPoseReader}
           onPinCanvasFrame={(dataUrl, slot) =>
             handleUploadAnchor(
               activeRoom.id,
@@ -851,6 +863,7 @@ export const App: React.FC = () => {
           onDeleteAnchor={handleDeleteAnchor}
           onUploadSplat={handleUploadSplat}
           onDeleteSplat={handleDeleteSplat}
+          getCurrentSplatPose={readCurrentSplatPose}
         />
       </div>
 
