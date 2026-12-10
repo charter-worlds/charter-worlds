@@ -80,11 +80,58 @@ export interface ExportBundleResult {
   sha256: string;
 }
 
-export interface ImportBundleOptions {
-  projectId?: string;
-  overwrite?: boolean;
+export interface CollectedProjectAsset {
+  data: Buffer;
+  license: SpdxAssetLicense;
+  commercialUseAllowed: boolean;
+}
+
+export interface CollectedProjectExport {
+  project: WalkWorldProject;
+  projectBuf: Buffer;
+  assetEntries: Map<string, CollectedProjectAsset>;
+  manifest: BundleManifest;
+  manifestBuf: Buffer;
+  entries: TarEntryInput[];
+}
+
+export interface VerifyBundleOptions {
   maxCompressedBytes?: number;
   maxDecompressedBytes?: number;
+}
+
+export interface DecodedProjectBundle {
+  project: WalkWorldProject;
+  manifest: BundleManifest;
+  files: Map<string, Buffer>;
+  sha256: string;
+  compressedBytes: number;
+  totalDecompressedBytes: number;
+}
+
+export interface InspectBundleResult {
+  projectId: string;
+  name: string;
+  genre: string;
+  roomCount: number;
+  exitCount: number;
+  bakedSplatCount: number;
+  anchorCount: number;
+  portalAnchorCount: number;
+  fileCount: number;
+  compressedBytes: number;
+  totalDecompressedBytes: number;
+  sha256: string;
+  commercialOnly: boolean;
+  commercialSafe: boolean;
+  nonCommercialAssets: Array<{ path: string; license: SpdxAssetLicense }>;
+  omittedAssets: BundleOmittedAsset[];
+  manifest: BundleManifest;
+}
+
+export interface ImportBundleOptions extends VerifyBundleOptions {
+  projectId?: string;
+  overwrite?: boolean;
 }
 
 export interface ImportBundleResult {
@@ -324,14 +371,14 @@ function isNonCommercialAsset(prov: { license: SpdxAssetLicense; commercialUseAl
 }
 
 /**
- * Exports a Charter Worlds project and all referenced anchors/splats into a deterministic
- * `.cwbundle.tgz` archive with SHA-256 manifest and commercial-license gate enforcement.
+ * Collects and license-validates a Charter Worlds project and all referenced anchors/splats
+ * into deterministic archive entries + manifest. Reused by both `.cwbundle.tgz` and static Web Player export.
  */
-export function exportProjectBundle(
+export function collectExportProjectAssets(
   store: ProjectStore,
   projectId: string,
   options?: ExportBundleOptions,
-): ExportBundleResult {
+): CollectedProjectExport {
   const source = store.getProject(projectId);
   if (!source) {
     throw new TarBundleError('PROJECT_NOT_FOUND', `Project "${projectId}" not found`);
@@ -346,10 +393,7 @@ export function exportProjectBundle(
   const omittedAssets: BundleOmittedAsset[] = [];
   const omittedPathSet = new Set<string>();
   const nonCommercialViolations: BundleOmittedAsset[] = [];
-  const assetEntries = new Map<
-    string,
-    { data: Buffer; license: SpdxAssetLicense; commercialUseAllowed: boolean }
-  >();
+  const assetEntries = new Map<string, CollectedProjectAsset>();
 
   const recordViolationOrStrip = (path: string, license: SpdxAssetLicense): boolean => {
     if (!commercialOnly) return false;
@@ -461,7 +505,7 @@ export function exportProjectBundle(
     },
   ];
 
-  const tarEntries: TarEntryInput[] = [{ path: 'project.charter.json', data: projectBuf }];
+  const entries: TarEntryInput[] = [{ path: 'project.charter.json', data: projectBuf }];
 
   const sortedAssetPaths = [...assetEntries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   for (const relPath of sortedAssetPaths) {
@@ -473,7 +517,7 @@ export function exportProjectBundle(
       license: item.license,
       commercialUseAllowed: item.commercialUseAllowed,
     });
-    tarEntries.push({ path: relPath, data: item.data });
+    entries.push({ path: relPath, data: item.data });
   }
 
   manifestFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
@@ -489,27 +533,46 @@ export function exportProjectBundle(
   });
 
   const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  tarEntries.push({ path: 'bundle-manifest.json', data: manifestBuf });
+  entries.push({ path: 'bundle-manifest.json', data: manifestBuf });
 
-  const tarBuf = encodeDeterministicUstar(tarEntries);
+  return {
+    project: normalizedProject,
+    projectBuf,
+    assetEntries,
+    manifest,
+    manifestBuf,
+    entries,
+  };
+}
+
+/**
+ * Exports a Charter Worlds project and all referenced anchors/splats into a deterministic
+ * `.cwbundle.tgz` archive with SHA-256 manifest and commercial-license gate enforcement.
+ */
+export function exportProjectBundle(
+  store: ProjectStore,
+  projectId: string,
+  options?: ExportBundleOptions,
+): ExportBundleResult {
+  const collected = collectExportProjectAssets(store, projectId, options);
+  const tarBuf = encodeDeterministicUstar(collected.entries);
   const tgzBuffer = gzipDeterministic(tarBuf);
   return {
     tgzBuffer,
-    manifest,
+    manifest: collected.manifest,
     sha256: sha256Hex(tgzBuffer),
   };
 }
 
 /**
- * Verifies and atomically imports a `.cwbundle.tgz` archive into `ProjectStore`.
- * Enforces gzip bomb cap (256 MiB), regular-file-only tar entries, strict SHA-256 + byteLength
- * manifest verification, and atomic staging so failed imports leave zero partial writes on disk.
+ * Strictly verifies and decodes a `.cwbundle.tgz` archive entirely in memory (zero disk writes).
+ * Enforces compressed upload cap, gzip bomb cap (256 MiB), regular-file-only tar entries,
+ * allowed asset path whitelist, and SHA-256 + byteLength verification for every file.
  */
-export function importProjectBundle(
-  store: ProjectStore,
+export function verifyAndDecodeProjectBundle(
   tgzBytes: Buffer | Uint8Array,
-  options?: ImportBundleOptions,
-): ImportBundleResult {
+  options?: VerifyBundleOptions,
+): DecodedProjectBundle {
   const maxCompressed = options?.maxCompressedBytes ?? BUNDLE_MAX_COMPRESSED_BYTES;
   const maxDecompressed = options?.maxDecompressedBytes ?? BUNDLE_MAX_DECOMPRESSED_BYTES;
   const rawBuf = Buffer.isBuffer(tgzBytes) ? tgzBytes : Buffer.from(tgzBytes);
@@ -558,6 +621,7 @@ export function importProjectBundle(
   }
 
   const expectedPaths = new Set<string>(['bundle-manifest.json']);
+  let totalDecompressedBytes = manifestRaw.byteLength;
   for (const entry of manifest.files) {
     if (!ALLOWED_BUNDLE_ASSET_RE.test(entry.path)) {
       throw new TarBundleError(
@@ -586,6 +650,7 @@ export function importProjectBundle(
         `SHA-256 verification failed for "${entry.path}" (manifest=${entry.sha256}, actual=${actualSha})`,
       );
     }
+    totalDecompressedBytes += data.byteLength;
   }
 
   for (const actualPath of extracted.keys()) {
@@ -611,6 +676,71 @@ export function importProjectBundle(
       `Invalid project.charter.json: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+
+  return {
+    project: parsedProject,
+    manifest,
+    files: extracted,
+    sha256: sha256Hex(rawBuf),
+    compressedBytes: rawBuf.byteLength,
+    totalDecompressedBytes,
+  };
+}
+
+/**
+ * Inspects a `.cwbundle.tgz` archive purely in memory (zero disk writes), reporting
+ * room/splat/anchor/portal counts, SHA-256 integrity, and commercial-license audit status.
+ */
+export function inspectProjectBundle(
+  tgzBytes: Buffer | Uint8Array,
+  options?: VerifyBundleOptions,
+): InspectBundleResult {
+  const decoded = verifyAndDecodeProjectBundle(tgzBytes, options);
+  const bakedSplatCount = decoded.project.rooms.filter((r) => Boolean(r.neural.bakedSplat)).length;
+  const portalAnchorCount = decoded.project.rooms.reduce(
+    (sum, r) => sum + Object.keys(r.neural.bakedSplat?.portalAnchors ?? {}).length,
+    0,
+  );
+  const anchorCount = decoded.manifest.files.filter((f) => f.path.startsWith('anchors/')).length;
+  const nonCommercialAssets = decoded.manifest.files
+    .filter((f) => isNonCommercialAsset(f))
+    .map((f) => ({ path: f.path, license: f.license }));
+
+  return {
+    projectId: decoded.project.id,
+    name: decoded.project.name,
+    genre: decoded.project.genre,
+    roomCount: decoded.project.rooms.length,
+    exitCount: decoded.project.exits.length,
+    bakedSplatCount,
+    anchorCount,
+    portalAnchorCount,
+    fileCount: decoded.manifest.files.length,
+    compressedBytes: decoded.compressedBytes,
+    totalDecompressedBytes: decoded.totalDecompressedBytes,
+    sha256: decoded.sha256,
+    commercialOnly: decoded.manifest.commercialOnly,
+    commercialSafe: nonCommercialAssets.length === 0,
+    nonCommercialAssets,
+    omittedAssets: decoded.manifest.omittedAssets,
+    manifest: decoded.manifest,
+  };
+}
+
+/**
+ * Verifies and atomically imports a `.cwbundle.tgz` archive into `ProjectStore`.
+ * Enforces gzip bomb cap (256 MiB), regular-file-only tar entries, strict SHA-256 + byteLength
+ * manifest verification, and atomic staging so failed imports leave zero partial writes on disk.
+ */
+export function importProjectBundle(
+  store: ProjectStore,
+  tgzBytes: Buffer | Uint8Array,
+  options?: ImportBundleOptions,
+): ImportBundleResult {
+  const { project: parsedProject, manifest, files: extracted } = verifyAndDecodeProjectBundle(
+    tgzBytes,
+    options,
+  );
 
   const worldsDirReal = store.getWorldsDirReal();
   let targetProjectId: string;

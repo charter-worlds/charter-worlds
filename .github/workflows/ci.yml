@@ -53,10 +53,10 @@ jobs:
         if: matrix.node-version == 24
         run: node scripts/verify-reproducible-build.mjs
 
-      - name: Client bundle secret & server-import check
+      - name: Client & player bundle secret & server-import check
         run: |
-          if grep -rnE --exclude='*.map' "GEMINI_API_KEY|GOOGLE_API_KEY|node:child_process" dist/client; then
-            echo "ERROR: Server secret or Node built-in leaked into dist/client"
+          if grep -rnE --exclude='*.map' "GEMINI_API_KEY|GOOGLE_API_KEY|node:child_process" dist/client dist/player; then
+            echo "ERROR: Server secret or Node built-in leaked into dist/client or dist/player"
             exit 1
           fi
 

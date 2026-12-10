@@ -28,6 +28,7 @@ import {
   verifyCsrfToken,
 } from './path-guard.js';
 import { buildSignedPhase2Bundle } from './phase2-manifest.js';
+import { exportStaticPlayer } from './player-exporter.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
 import { SidecarManager, SidecarNotFoundError } from './sidecar-bridge.js';
 import { SpendGuard, getPacificDateKey } from './spend-guard.js';
@@ -67,6 +68,7 @@ export interface StudioServerOptions {
   chapelFixturePath?: string;
   chapelPhase0AnchorPath?: string;
   staticClientDir?: string;
+  staticPlayerDir?: string;
   splatMaxBytes?: number;
   bundleMaxBytes?: number;
   genie4ClientFactory?: Genie4ClientFactory;
@@ -469,6 +471,37 @@ export async function createStudioServer(
           return;
         }
         sendJson(res, 200, buildSignedPhase2Bundle(project));
+        return;
+      }
+
+      // 5a. Standalone Static Web Player ZIP Export (itch.io ready): GET /api/projects/:id/export/player.zip
+      const playerZipMatch = pathname.match(/^\/api\/projects\/([^/]+)\/export\/player\.zip$/);
+      if (method === 'GET' && playerZipMatch) {
+        const projectId = playerZipMatch[1]!;
+        const commercialOnly =
+          urlObj.searchParams.get('commercialOnly') === '1' ||
+          urlObj.searchParams.get('commercialOnly') === 'true';
+        const stripNc =
+          urlObj.searchParams.get('stripNc') === '1' ||
+          urlObj.searchParams.get('stripNc') === 'true';
+        const exported = exportStaticPlayer(store, projectId, {
+          returnZipBuffer: true,
+          commercialOnly,
+          stripNc,
+          playerDistDir: options.staticPlayerDir,
+        });
+        const zipBuf = exported.zipBuffer!;
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'application/zip',
+          'Content-Length': zipBuf.byteLength,
+          'Content-Disposition': `attachment; filename="${projectId}-player.zip"`,
+          'Cache-Control': 'no-store',
+          'X-Player-Sha256': exported.zipSha256!,
+          'X-Player-Files': String(exported.fileCount),
+          'X-Bundle-Omitted-Count': String(exported.omittedAssets.length),
+        });
+        res.end(zipBuf);
         return;
       }
 

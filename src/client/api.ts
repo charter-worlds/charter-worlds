@@ -390,6 +390,35 @@ export async function downloadProjectBundle(
   return { blob, sha256, omittedCount };
 }
 
+export async function downloadPlayerZip(
+  projectId: string,
+  opts?: { commercialOnly?: boolean; stripNc?: boolean },
+): Promise<{ blob: Blob; sha256: string; fileCount: number; omittedCount: number }> {
+  const qs = new URLSearchParams();
+  if (opts?.commercialOnly) qs.set('commercialOnly', '1');
+  if (opts?.stripNc) qs.set('stripNc', '1');
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/export/player.zip${query}`,
+  );
+  if (!resp.ok) {
+    const errBody = (await resp.json().catch(() => ({}))) as {
+      error?: string;
+      message?: string;
+    };
+    throw new ApiError(
+      errBody.message ?? errBody.error ?? `Web Player export failed (HTTP ${resp.status})`,
+      resp.status,
+      errBody.error,
+    );
+  }
+  const blob = await resp.blob();
+  const sha256 = resp.headers.get('x-player-sha256') ?? '';
+  const fileCount = Number(resp.headers.get('x-player-files') ?? '0');
+  const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
+  return { blob, sha256, fileCount, omittedCount };
+}
+
 export async function importProjectBundleBytes(
   bytes: Uint8Array,
   opts?: { projectId?: string },

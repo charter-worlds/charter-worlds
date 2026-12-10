@@ -105,9 +105,14 @@ export class PortalOverlayController {
 
         const titleSpan = document.createElement('span');
         titleSpan.className = 'portal-plaque-title';
+        const arrowSpan = document.createElement('span');
+        arrowSpan.setAttribute('aria-hidden', 'true');
+        arrowSpan.textContent = '→';
         const distSpan = document.createElement('span');
         distSpan.className = 'portal-plaque-dist';
+        distSpan.setAttribute('aria-hidden', 'true');
         button.appendChild(titleSpan);
+        button.appendChild(arrowSpan);
         button.appendChild(distSpan);
 
         const exitIdCaptured = portal.exitId;
@@ -126,11 +131,7 @@ export class PortalOverlayController {
 
       rec.portal = portal;
       const displayLabel = portal.label.trim() || portal.targetName;
-      rec.titleSpan.textContent = `${displayLabel} →`;
-      rec.button.setAttribute(
-        'aria-label',
-        `Enter ${displayLabel} to ${portal.targetName}`,
-      );
+      rec.titleSpan.textContent = displayLabel;
       rec.button.title = portal.walkThroughEnabled
         ? `${displayLabel} → ${portal.targetName} (click or walk through within ${portal.triggerRadiusMeters.toFixed(2)} m)`
         : `${displayLabel} → ${portal.targetName} (click to enter)`;

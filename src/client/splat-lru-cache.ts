@@ -90,10 +90,27 @@ class SplatWorkerDecoderPool {
       format,
       options,
     };
-    return new Promise<DecodedSplatCloud>((resolveDecode, rejectDecode) => {
-      this.pending.set(id, { resolve: resolveDecode, reject: rejectDecode });
-      worker.postMessage(req, [copy.buffer]);
-    });
+    try {
+      return await new Promise<DecodedSplatCloud>((resolveDecode, rejectDecode) => {
+        this.pending.set(id, { resolve: resolveDecode, reject: rejectDecode });
+        try {
+          worker.postMessage(req, [copy.buffer]);
+        } catch (postErr) {
+          this.pending.delete(id);
+          this.failed = true;
+          worker.terminate();
+          this.worker = null;
+          rejectDecode(postErr);
+        }
+      });
+    } catch (err) {
+      // Strict embedded WebViews / iframe sandboxes may reject Workers asynchronously via worker.onerror:
+      // transparently fall back to in-thread decodeSplatBytes() so loading never hangs.
+      if (this.failed) {
+        return decodeSplatBytes(bytes, format, options);
+      }
+      throw err;
+    }
   }
 }
 

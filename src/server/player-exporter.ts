@@ -1,0 +1,401 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// src/server/player-exporter.ts
+// Static standalone Web Player exporter (folder + itch.io .zip) and read-only loopback player server.
+// Strictly server-side; enforces identical --commercial-only / --strip-nc license gates as .cwbundle.tgz.
+
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { dirname, extname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { BundleManifest, BundleOmittedAsset } from '../shared/schema.js';
+import { PathContainmentError, SECURITY_HEADERS, resolveContainedPath } from './path-guard.js';
+import { ProjectStore } from './project-store.js';
+import {
+  TarBundleError,
+  collectExportProjectAssets,
+  verifyAndDecodeProjectBundle,
+} from './tar-bundle.js';
+import { encodeDeterministicZip, type ZipEntryInput } from './zip-writer.js';
+
+const THIS_DIR = dirname(fileURLToPath(import.meta.url));
+const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
+
+export const PLAYER_SERVER_CSP =
+  "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+
+export const PLAYER_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  ...SECURITY_HEADERS,
+  'Content-Security-Policy': PLAYER_SERVER_CSP,
+});
+
+const PLAYER_MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.spz': 'application/octet-stream',
+  '.ply': 'application/octet-stream',
+};
+
+export interface ExportStaticPlayerOptions {
+  outDir?: string;
+  zipPath?: string;
+  returnZipBuffer?: boolean;
+  commercialOnly?: boolean;
+  stripNc?: boolean;
+  exportedAt?: string;
+  playerDistDir?: string;
+}
+
+export interface ExportStaticPlayerResult {
+  projectId: string;
+  projectName: string;
+  fileCount: number;
+  outDir?: string;
+  zipPath?: string;
+  zipBuffer?: Buffer;
+  zipSha256?: string;
+  zipBytes?: number;
+  manifest: BundleManifest;
+  omittedAssets: BundleOmittedAsset[];
+}
+
+export interface StartPlayerServerOptions {
+  target: string;
+  host?: string;
+  port?: number;
+  dataDir?: string;
+  playerDistDir?: string;
+}
+
+export interface PlayerServerInstance {
+  server: Server;
+  url: string;
+  host: string;
+  port: number;
+  projectId: string;
+  projectName: string;
+  sourceKind: 'bundle' | 'project';
+  close(): Promise<void>;
+}
+
+function sha256Hex(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+export function resolvePlayerDistDir(customDir?: string): string {
+  const dir = resolve(customDir ?? resolve(PACKAGE_ROOT, 'dist/player'));
+  if (!existsSync(dir) || !existsSync(resolve(dir, 'index.html'))) {
+    throw new Error(
+      `Standalone player assets not found at "${dir}". Run "npm run build:player" first.`,
+    );
+  }
+  return realpathSync(dir);
+}
+
+function collectPlayerDistEntries(playerDistReal: string): ZipEntryInput[] {
+  const entries: ZipEntryInput[] = [];
+  const stack: string[] = [playerDistReal];
+
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    const dirEntries = readdirSync(cur, { withFileTypes: true }).sort((a, b) =>
+      a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+    );
+    for (const entry of dirEntries) {
+      const full = join(cur, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else if (entry.isFile()) {
+        if (entry.name.endsWith('.map')) continue;
+        const relPosix = relative(playerDistReal, full).replace(/\\/g, '/');
+        entries.push({ path: relPosix, data: readFileSync(full) });
+      }
+    }
+  }
+
+  entries.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return entries;
+}
+
+/**
+ * Exports a self-contained static Web Player folder (`--out`) and/or itch.io-ready PKZIP archive (`--zip`)
+ * with `index.html` at root and relative `./` asset URLs.
+ */
+export function exportStaticPlayer(
+  store: ProjectStore,
+  projectId: string,
+  options: ExportStaticPlayerOptions,
+): ExportStaticPlayerResult {
+  const collected = collectExportProjectAssets(store, projectId, {
+    commercialOnly: options.commercialOnly,
+    stripNc: options.stripNc,
+    exportedAt: options.exportedAt,
+  });
+
+  const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
+  const playerEntries = collectPlayerDistEntries(playerDistReal);
+
+  const byPath = new Map<string, Buffer>();
+  for (const entry of playerEntries) {
+    byPath.set(entry.path, Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data));
+  }
+  for (const entry of collected.entries) {
+    byPath.set(entry.path, entry.data);
+  }
+
+  const allEntries: ZipEntryInput[] = [...byPath.entries()]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([path, data]) => ({ path, data }));
+
+  let resolvedOutDir: string | undefined;
+  if (options.outDir) {
+    const outTarget = resolve(options.outDir);
+    mkdirSync(outTarget, { recursive: true });
+    const outReal = realpathSync(outTarget);
+    for (const entry of allEntries) {
+      const dest = resolveContainedPath(outReal, entry.path);
+      mkdirSync(dirname(dest), { recursive: true });
+      writeFileSync(dest, entry.data);
+    }
+    resolvedOutDir = outReal;
+  }
+
+  let zipBuffer: Buffer | undefined;
+  let zipSha256: string | undefined;
+  let zipBytes: number | undefined;
+  let resolvedZipPath: string | undefined;
+
+  if (options.zipPath || options.returnZipBuffer) {
+    zipBuffer = encodeDeterministicZip(allEntries);
+    zipSha256 = sha256Hex(zipBuffer);
+    zipBytes = zipBuffer.byteLength;
+    if (options.zipPath) {
+      resolvedZipPath = resolve(options.zipPath);
+      mkdirSync(dirname(resolvedZipPath), { recursive: true });
+      writeFileSync(resolvedZipPath, zipBuffer);
+    }
+  }
+
+  return {
+    projectId: collected.project.id,
+    projectName: collected.project.name,
+    fileCount: allEntries.length,
+    outDir: resolvedOutDir,
+    zipPath: resolvedZipPath,
+    zipBuffer: options.returnZipBuffer ? zipBuffer : undefined,
+    zipSha256,
+    zipBytes,
+    manifest: collected.manifest,
+    omittedAssets: collected.manifest.omittedAssets,
+  };
+}
+
+function sendPlayerResponse(
+  res: ServerResponse,
+  method: string,
+  status: number,
+  contentType: string,
+  body: Buffer | string,
+  extraHeaders?: Record<string, string>,
+): void {
+  const buf = typeof body === 'string' ? Buffer.from(body, 'utf8') : body;
+  res.writeHead(status, {
+    ...PLAYER_SECURITY_HEADERS,
+    'Content-Type': contentType,
+    'Content-Length': buf.byteLength,
+    ...(extraHeaders ?? {}),
+  });
+  if (method === 'HEAD') {
+    res.end();
+    return;
+  }
+  res.end(buf);
+}
+
+/**
+ * Starts a read-only local HTTP server (`127.0.0.1` by default) serving the zero-React Web Player
+ * for either a `.cwbundle.tgz` archive (verified strictly in RAM with zero disk extraction)
+ * or a local workspace project ID.
+ */
+export async function startPlayerServer(
+  options: StartPlayerServerOptions,
+): Promise<PlayerServerInstance> {
+  const host = options.host ?? '127.0.0.1';
+  const port = options.port ?? 4315;
+  const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
+
+  const resolvedCandidate = resolve(options.target);
+  const looksLikeBundleFile =
+    options.target.endsWith('.cwbundle.tgz') ||
+    options.target.endsWith('.tgz') ||
+    (existsSync(resolvedCandidate) && statSync(resolvedCandidate).isFile());
+
+  let sourceKind: 'bundle' | 'project';
+  let projectId: string;
+  let projectName: string;
+  let bundleFiles: Map<string, Buffer> | null = null;
+  let projectStore: ProjectStore | null = null;
+
+  if (looksLikeBundleFile) {
+    if (!existsSync(resolvedCandidate)) {
+      throw new TarBundleError('INVALID_GZIP', `Bundle file not found: ${resolvedCandidate}`);
+    }
+    const decoded = verifyAndDecodeProjectBundle(readFileSync(resolvedCandidate));
+    sourceKind = 'bundle';
+    projectId = decoded.project.id;
+    projectName = decoded.project.name;
+    bundleFiles = decoded.files;
+  } else {
+    const dataDir = resolve(options.dataDir ?? resolve(process.cwd(), 'data'));
+    const store = new ProjectStore({ worldsDir: resolve(dataDir, 'worlds') });
+    const proj = store.getProject(options.target);
+    if (!proj) {
+      throw new TarBundleError(
+        'PROJECT_NOT_FOUND',
+        `Project "${options.target}" not found in "${resolve(dataDir, 'worlds')}"`,
+      );
+    }
+    sourceKind = 'project';
+    projectId = proj.id;
+    projectName = proj.name;
+    projectStore = store;
+  }
+
+  const readWorldAsset = (relPath: string): Buffer | null => {
+    if (bundleFiles) {
+      return bundleFiles.get(relPath) ?? null;
+    }
+    if (!projectStore) return null;
+    if (relPath === 'project.charter.json') {
+      const latest = projectStore.getProject(projectId);
+      if (!latest) return null;
+      return Buffer.from(JSON.stringify(latest, null, 2) + '\n', 'utf8');
+    }
+    if (relPath.startsWith('anchors/')) {
+      const filename = relPath.slice('anchors/'.length);
+      return projectStore.readAnchorBuffer(projectId, filename);
+    }
+    if (relPath.startsWith('splats/')) {
+      const latest = projectStore.getProject(projectId);
+      if (!latest) return null;
+      const room = latest.rooms.find((r) => r.neural.bakedSplat?.relativePath === relPath);
+      if (!room) return null;
+      return projectStore.readRoomSplatBuffer(projectId, room.id)?.buffer ?? null;
+    }
+    return null;
+  };
+
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const method = req.method ?? 'GET';
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendPlayerResponse(
+        res,
+        method,
+        405,
+        'text/plain; charset=utf-8',
+        'Method Not Allowed (read-only player server)',
+        { Allow: 'GET, HEAD' },
+      );
+      return;
+    }
+
+    const rawPathPart = (req.url ?? '/').split('?', 1)[0] ?? '/';
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(rawPathPart);
+    } catch {
+      sendPlayerResponse(res, method, 400, 'text/plain; charset=utf-8', 'Bad Request');
+      return;
+    }
+
+    const relPath = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+    if (
+      relPath.includes('\0') ||
+      relPath.includes('\\') ||
+      relPath.split('/').some((seg) => seg === '..')
+    ) {
+      sendPlayerResponse(res, method, 403, 'text/plain; charset=utf-8', 'Forbidden');
+      return;
+    }
+
+    if (
+      relPath === 'project.charter.json' ||
+      relPath.startsWith('anchors/') ||
+      relPath.startsWith('splats/')
+    ) {
+      const asset = readWorldAsset(relPath);
+      if (!asset) {
+        sendPlayerResponse(res, method, 404, 'text/plain; charset=utf-8', 'Not Found');
+        return;
+      }
+      const mime = PLAYER_MIME_TYPES[extname(relPath).toLowerCase()] ?? 'application/octet-stream';
+      sendPlayerResponse(res, method, 200, mime, asset, { 'Cache-Control': 'no-store' });
+      return;
+    }
+
+    let targetFile: string | null;
+    try {
+      targetFile = resolveContainedPath(playerDistReal, relPath, { mustExist: true });
+    } catch (err) {
+      if (err instanceof PathContainmentError) {
+        sendPlayerResponse(res, method, 403, 'text/plain; charset=utf-8', 'Forbidden');
+        return;
+      }
+      sendPlayerResponse(res, method, 500, 'text/plain; charset=utf-8', 'Internal Server Error');
+      return;
+    }
+
+    if (!targetFile || statSync(targetFile).isDirectory()) {
+      sendPlayerResponse(res, method, 404, 'text/plain; charset=utf-8', 'Not Found');
+      return;
+    }
+
+    const body = readFileSync(targetFile);
+    const mime = PLAYER_MIME_TYPES[extname(targetFile).toLowerCase()] ?? 'application/octet-stream';
+    sendPlayerResponse(res, method, 200, mime, body);
+  });
+
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once('error', rejectListen);
+    server.listen(port, host, () => {
+      server.off('error', rejectListen);
+      resolveListen();
+    });
+  });
+
+  const addr = server.address();
+  const actualPort = typeof addr === 'object' && addr ? addr.port : port;
+  const hostDisplay = host.includes(':') ? `[${host}]` : host;
+
+  return {
+    server,
+    url: `http://${hostDisplay}:${actualPort}`,
+    host,
+    port: actualPort,
+    projectId,
+    projectName,
+    sourceKind,
+    close: () =>
+      new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+      }),
+  };
+}

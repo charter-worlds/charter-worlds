@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'"
+    />
+    <title>Charter Worlds — Walkable Player</title>
+    <link rel="stylesheet" href="./player.css" />
+  </head>
+  <body>
+    <div class="player-shell">
+      <header class="player-topbar">
+        <div class="player-topbar-group">
+          <h1 id="world-title" class="player-brand">Charter Worlds</h1>
+          <span id="room-badge" class="player-pill">Loading…</span>
+        </div>
+        <div class="player-topbar-group">
+          <button
+            id="audio-toggle-btn"
+            type="button"
+            class="player-btn"
+            aria-pressed="false"
+            title="Toggle ambient Foley audio"
+          >
+            Audio: Off
+          </button>
+          <button
+            id="reset-pose-btn"
+            type="button"
+            class="player-btn"
+            title="Reset camera to arrival pose (hotkey: R)"
+          >
+            Reset Pose (R)
+          </button>
+          <button
+            id="fullscreen-btn"
+            type="button"
+            class="player-btn"
+            hidden
+            title="Toggle fullscreen"
+          >
+            Fullscreen
+          </button>
+        </div>
+      </header>
+
+      <main class="player-main" aria-label="Walkable 3D World Stage">
+        <div id="viewport-frame" class="player-viewport">
+          <canvas
+            id="splat-canvas"
+            class="player-canvas"
+            width="1280"
+            height="720"
+            role="img"
+            aria-label="Interactive 3D Gaussian Splat walkable room"
+          ></canvas>
+
+          <div id="anchor-fallback" class="player-anchor-fallback" hidden>
+            <img id="anchor-img" class="player-anchor-img" alt="" hidden />
+            <div class="player-anchor-vignette">
+              <h2 id="anchor-room-name" class="player-anchor-title"></h2>
+              <p id="anchor-room-desc" class="player-anchor-desc"></p>
+            </div>
+          </div>
+
+          <div id="portal-host" class="portal-overlay-host"></div>
+
+          <div id="stage-status" class="player-status" role="status" aria-live="polite">
+            Loading world…
+          </div>
+
+          <div id="touch-pad" class="player-touch-pad" role="group" aria-label="Touch movement controls" hidden>
+            <button type="button" class="player-touch-btn" data-move="forward" aria-label="Walk forward">▲</button>
+            <div class="player-touch-row">
+              <button type="button" class="player-touch-btn" data-move="left" aria-label="Strafe left">◀</button>
+              <button type="button" class="player-touch-btn" data-move="backward" aria-label="Walk backward">▼</button>
+              <button type="button" class="player-touch-btn" data-move="right" aria-label="Strafe right">▶</button>
+            </div>
+          </div>
+
+          <div
+            id="boot-overlay"
+            class="player-boot-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="boot-title"
+          >
+            <div class="player-boot-card">
+              <h2 id="boot-title" class="player-boot-title">Charter Worlds</h2>
+              <p id="boot-subtitle" class="player-boot-subtitle">
+                Drag to look · WASD to walk · Click doorways or press 1–9 to move between rooms.
+              </p>
+              <button id="boot-enter-btn" type="button" class="player-enter-btn">
+                Enter World
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <footer class="player-footer">
+        <nav id="exit-bar" class="player-exit-bar" aria-label="Room Exits"></nav>
+        <div id="narration-bar" class="player-narration" role="status" aria-live="polite"></div>
+      </footer>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
