@@ -37,6 +37,7 @@ import {
   inspectSplatBytes,
   type SplatFormat,
 } from '../shared/splat-codec.js';
+import type { SplatTransform } from '../shared/splat-math.js';
 import {
   importFromWorldForge,
   mergeWorldForgeReimport,
@@ -466,6 +467,7 @@ export class ProjectStore {
       yawDeg: number;
       moveRadiusMeters: number;
     };
+    transform?: SplatTransform;
   }): Promise<{
     project: WalkWorldProject;
     splatRef: BakedSplatRef;
@@ -480,30 +482,30 @@ export class ProjectStore {
     }
 
     const inspected = await inspectSplatBytes(params.buffer, params.formatHint);
+    const safeProjectId = assertSafeId(project.id, 'projectId');
     const safeRoom = slugifyId(params.roomId, 'room');
     const filename = `${safeRoom}.${inspected.format}`;
     const sDir = this.splatsDir(project.id);
     mkdirSync(sDir, { recursive: true });
 
-    // Remove previous splat file if format changed (e.g. .ply -> .spz)
     const prevRel = room.neural.bakedSplat?.relativePath;
-    if (prevRel) {
-      const prevName = prevRel.replace(/^splats\//, '');
-      if (prevName !== filename && SAFE_SPLAT_FILENAME_RE.test(prevName)) {
-        const prevDisk = resolveContainedPath(
-          this.worldsDirReal,
-          `${assertSafeId(project.id, 'projectId')}/splats/${prevName}`,
-          { mustExist: true },
-        );
-        if (prevDisk) rmSync(prevDisk, { force: true });
-      }
-    }
+    const prevName = prevRel ? prevRel.replace(/^splats\//, '') : '';
 
     const destSplatPath = resolveContainedPath(
       this.worldsDirReal,
-      `${assertSafeId(project.id, 'projectId')}/splats/${filename}`,
+      `${safeProjectId}/splats/${filename}`,
     );
-    writeFileSync(destSplatPath, params.buffer);
+    const tmpSplatPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/splats/${filename}.${process.pid}.${Date.now()}.tmp`,
+    );
+    try {
+      writeFileSync(tmpSplatPath, params.buffer);
+      renameSync(tmpSplatPath, destSplatPath);
+    } catch (err) {
+      rmSync(tmpSplatPath, { force: true });
+      throw err;
+    }
     const sha256 = createHash('sha256').update(params.buffer).digest('hex');
 
     const existingPose = room.neural.bakedSplat?.spawnPose;
@@ -536,6 +538,8 @@ export class ProjectStore {
         ? isLicenseCommerciallyPermissive(params.license)
         : inferredSplatLicense.commercialUseAllowed);
 
+    const resolvedTransform = params.transform ?? room.neural.bakedSplat?.transform;
+
     const splatRef: BakedSplatRef = {
       relativePath: `splats/${filename}`,
       format: inspected.format,
@@ -550,6 +554,7 @@ export class ProjectStore {
       ...(room.neural.bakedSplat?.entryPoses
         ? { entryPoses: room.neural.bakedSplat.entryPoses }
         : {}),
+      ...(resolvedTransform ? { transform: resolvedTransform } : {}),
       provenance: {
         generatorId: resolvedGeneratorId,
         sourceAnchorSha256,
@@ -562,6 +567,17 @@ export class ProjectStore {
 
     room.neural.bakedSplat = splatRef;
     const saved = this.saveProject(project);
+
+    // Unlink stale previous splat file ONLY AFTER atomic .tmp -> rename + project save succeed
+    if (prevName && prevName !== filename && SAFE_SPLAT_FILENAME_RE.test(prevName)) {
+      const prevDisk = resolveContainedPath(
+        this.worldsDirReal,
+        `${safeProjectId}/splats/${prevName}`,
+        { mustExist: true },
+      );
+      if (prevDisk) rmSync(prevDisk, { force: true });
+    }
+
     return { project: saved, splatRef };
   }
 
