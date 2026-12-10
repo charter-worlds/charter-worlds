@@ -17,8 +17,8 @@ import {
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { BundleManifest, BundleOmittedAsset } from '../shared/schema.js';
-import { PathContainmentError, SECURITY_HEADERS, resolveContainedPath } from './path-guard.js';
+import type { BundleManifest, BundleOmittedAsset, WalkWorldProject } from '../shared/schema.js';
+import { SECURITY_HEADERS, resolveContainedPath } from './path-guard.js';
 import { ProjectStore } from './project-store.js';
 import {
   TarBundleError,
@@ -230,6 +230,23 @@ function sendPlayerResponse(
   res.end(buf);
 }
 
+function findDeclaredAnchorFilename(project: WalkWorldProject, relPath: string): string | null {
+  for (const room of project.rooms) {
+    const candidates = [
+      room.neural.canonicalAnchor,
+      room.neural.architecturalAnchor,
+      ...Object.values(room.neural.entryAnchors ?? {}),
+      ...Object.values(room.neural.variantAnchors ?? {}),
+    ];
+    for (const anchor of candidates) {
+      if (anchor?.relativePath === relPath && anchor.relativePath.startsWith('anchors/')) {
+        return anchor.relativePath.slice('anchors/'.length);
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Starts a read-only local HTTP server (`127.0.0.1` by default) serving the zero-React Web Player
  * for either a `.cwbundle.tgz` archive (verified strictly in RAM with zero disk extraction)
@@ -241,6 +258,12 @@ export async function startPlayerServer(
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 4315;
   const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
+  const staticDistAssets = new Map<string, { data: Buffer; mime: string }>();
+  for (const entry of collectPlayerDistEntries(playerDistReal)) {
+    const buf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
+    const mime = PLAYER_MIME_TYPES[extname(entry.path).toLowerCase()] ?? 'application/octet-stream';
+    staticDistAssets.set(entry.path, { data: buf, mime });
+  }
 
   const resolvedCandidate = resolve(options.target);
   const looksLikeBundleFile =
@@ -290,8 +313,11 @@ export async function startPlayerServer(
       return Buffer.from(JSON.stringify(latest, null, 2) + '\n', 'utf8');
     }
     if (relPath.startsWith('anchors/')) {
-      const filename = relPath.slice('anchors/'.length);
-      return projectStore.readAnchorBuffer(projectId, filename);
+      const latest = projectStore.getProject(projectId);
+      if (!latest) return null;
+      const declaredFilename = findDeclaredAnchorFilename(latest, relPath);
+      if (!declaredFilename) return null;
+      return projectStore.readAnchorBuffer(projectId, declaredFilename);
     }
     if (relPath.startsWith('splats/')) {
       const latest = projectStore.getProject(projectId);
@@ -351,26 +377,12 @@ export async function startPlayerServer(
       return;
     }
 
-    let targetFile: string | null;
-    try {
-      targetFile = resolveContainedPath(playerDistReal, relPath, { mustExist: true });
-    } catch (err) {
-      if (err instanceof PathContainmentError) {
-        sendPlayerResponse(res, method, 403, 'text/plain; charset=utf-8', 'Forbidden');
-        return;
-      }
-      sendPlayerResponse(res, method, 500, 'text/plain; charset=utf-8', 'Internal Server Error');
-      return;
-    }
-
-    if (!targetFile || statSync(targetFile).isDirectory()) {
+    const staticAsset = staticDistAssets.get(relPath);
+    if (!staticAsset) {
       sendPlayerResponse(res, method, 404, 'text/plain; charset=utf-8', 'Not Found');
       return;
     }
-
-    const body = readFileSync(targetFile);
-    const mime = PLAYER_MIME_TYPES[extname(targetFile).toLowerCase()] ?? 'application/octet-stream';
-    sendPlayerResponse(res, method, 200, mime, body);
+    sendPlayerResponse(res, method, 200, staticAsset.mime, staticAsset.data);
   });
 
   await new Promise<void>((resolveListen, rejectListen) => {
