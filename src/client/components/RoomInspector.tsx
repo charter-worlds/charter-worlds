@@ -87,7 +87,7 @@ interface RoomInspectorProps {
   onDeleteAnchor(roomId: string, slot: ClientAnchorSlot): Promise<void>;
   onUploadSplat(
     roomId: string,
-    bytes: Uint8Array,
+    bytes: Uint8Array | Blob,
     format?: SplatFormat,
     generatorId?: string,
   ): Promise<void>;
@@ -178,14 +178,13 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
     if (!file) return;
     setUploadingSplat(true);
     try {
-      const buf = new Uint8Array(await file.arrayBuffer());
       const lower = file.name.toLowerCase();
       const fmt: SplatFormat | undefined = lower.endsWith('.spz')
         ? 'spz'
         : lower.endsWith('.ply')
           ? 'ply'
           : undefined;
-      await onUploadSplat(room.id, buf, fmt, 'manual-upload');
+      await onUploadSplat(room.id, file, fmt, 'manual-upload');
     } finally {
       setUploadingSplat(false);
     }
@@ -1637,7 +1636,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 </>
               ) : (
                 <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 8 }}>
-                  Upload a baked <code>.spz</code> or <code>.ply</code> Gaussian Splat (or load the built-in synthetic chapel sample) to walk this room at 60–120 FPS in WebGL2 at $0/s with 360° permanence.
+                  Upload a baked <code>.spz</code> or <code>.ply</code> Gaussian Splat (up to 256 MiB raw <code>.ply</code> auto-compacted to SH0 <code>.spz</code> v3) or load the built-in synthetic chapel sample to walk this room at 60–120 FPS in WebGL2 at $0/s.
                 </div>
               )}
               <input

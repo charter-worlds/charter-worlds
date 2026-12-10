@@ -304,17 +304,31 @@ export function roomSplatUrl(projectId: string, roomId: string, ref?: BakedSplat
   return `/api/projects/${encodeURIComponent(projectId)}/rooms/${encodeURIComponent(roomId)}/splat?h=${ref.sha256.slice(0, 8)}`;
 }
 
+export interface ClientSplatIngestReport {
+  originalFormat: SplatFormat;
+  originalBytes: number;
+  storedFormat: SplatFormat;
+  storedBytes: number;
+  shDegreeIn: number;
+  shDegreeOut: number;
+  compressionRatio: number;
+  compacted: boolean;
+  axisNormalized: 'rdf-to-rub' | 'unchanged';
+}
+
 export async function uploadRoomSplat(params: {
   projectId: string;
   roomId: string;
-  bytes: Uint8Array;
+  bytes: Uint8Array | Blob;
   format?: SplatFormat;
+  compact?: 'auto' | 'spz' | 'keep-ply';
   generatorId?: string;
   moveRadiusMeters?: number;
   sourceAnchorSha256?: string;
-}): Promise<ProjectBundleResponse & { splatRef: BakedSplatRef }> {
+}): Promise<ProjectBundleResponse & { splatRef: BakedSplatRef; ingestReport?: ClientSplatIngestReport }> {
   const qs = new URLSearchParams();
   if (params.format) qs.set('format', params.format);
+  if (params.compact) qs.set('compact', params.compact);
   if (params.generatorId) qs.set('generatorId', params.generatorId);
   if (params.moveRadiusMeters !== undefined) qs.set('moveRadiusMeters', String(params.moveRadiusMeters));
   if (params.sourceAnchorSha256 !== undefined) qs.set('sourceAnchorSha256', params.sourceAnchorSha256);
@@ -324,13 +338,27 @@ export async function uploadRoomSplat(params: {
     headers.set('X-Charter-Token', cachedCsrfToken);
   }
   const query = qs.toString() ? `?${qs.toString()}` : '';
-  const body = new Uint8Array(params.bytes.byteLength);
-  body.set(params.bytes);
+  let body: BodyInit;
+  if (params.bytes instanceof Blob) {
+    // Stream File/Blob directly without reading or cloning into a second browser heap buffer
+    body = params.bytes;
+  } else if (
+    params.bytes.byteOffset === 0 &&
+    params.bytes.byteLength === params.bytes.buffer.byteLength &&
+    params.bytes.buffer instanceof ArrayBuffer
+  ) {
+    body = params.bytes.buffer;
+  } else {
+    body = params.bytes.slice();
+  }
   const resp = await fetch(
     `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/splat${query}`,
     { method: 'POST', headers, body },
   );
-  const data = (await resp.json()) as (ProjectBundleResponse & { splatRef: BakedSplatRef }) & {
+  const data = (await resp.json()) as (ProjectBundleResponse & {
+    splatRef: BakedSplatRef;
+    ingestReport?: ClientSplatIngestReport;
+  }) & {
     error?: string;
     message?: string;
   };

@@ -345,31 +345,44 @@ export const App: React.FC = () => {
 
   const handleUploadSplat = async (
     roomId: string,
-    bytes: Uint8Array,
+    bytes: Uint8Array | Blob,
     format?: SplatFormat,
     generatorId?: string,
   ) => {
     if (!project) return;
-    if (dirty) {
-      await saveProject(project);
-      setDirty(false);
+    try {
+      if (dirty) {
+        await saveProject(project);
+        setDirty(false);
+      }
+      const res = await uploadRoomSplat({
+        projectId: project.id,
+        roomId,
+        bytes,
+        format,
+        generatorId,
+      });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      const gLabel = res.splatRef.gaussianCount
+        ? ` · ${res.splatRef.gaussianCount.toLocaleString()} gaussians`
+        : '';
+      const rep = res.ingestReport;
+      if (rep?.compacted) {
+        const origMb = (rep.originalBytes / (1024 * 1024)).toFixed(1);
+        const storedMb = (rep.storedBytes / (1024 * 1024)).toFixed(2);
+        showToast(
+          `Compacted ${origMb} MiB SH${rep.shDegreeIn} .${rep.originalFormat} → ${storedMb} MiB SH0 .${rep.storedFormat} v3 (${rep.compressionRatio}× smaller${gLabel}).`,
+        );
+      } else {
+        showToast(
+          `Uploaded .${res.splatRef.format} 3DGS splat (${(res.splatRef.byteLength / 1024).toFixed(1)} KB${gLabel}).`,
+        );
+      }
+    } catch (err) {
+      showToast(`Splat upload failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const res = await uploadRoomSplat({
-      projectId: project.id,
-      roomId,
-      bytes,
-      format,
-      generatorId,
-    });
-    setProject(res.project);
-    setCompiledRooms(res.compiledRooms);
-    await refreshSummaries();
-    const gLabel = res.splatRef.gaussianCount
-      ? ` · ${res.splatRef.gaussianCount.toLocaleString()} gaussians`
-      : '';
-    showToast(
-      `Uploaded .${res.splatRef.format} 3DGS splat (${(res.splatRef.byteLength / 1024).toFixed(1)} KB${gLabel}).`,
-    );
   };
 
   const handleDeleteSplat = async (roomId: string) => {
