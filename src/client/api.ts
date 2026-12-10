@@ -16,6 +16,7 @@ import type {
   BakedSplatRef,
   BundleManifest,
   BundleOmittedAsset,
+  CaptureEnvelope,
   WalkWorldProject,
 } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
@@ -376,6 +377,60 @@ export async function deleteRoomSplat(params: {
     `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/splat`,
     { method: 'DELETE' },
   );
+}
+
+export async function importRoomPoses(params: {
+  projectId: string;
+  roomId: string;
+  bytes: Uint8Array;
+  filename?: string;
+  contentType?: string;
+  applyCamera0Spawn?: boolean;
+}): Promise<
+  ProjectBundleResponse & {
+    captureEnvelope: CaptureEnvelope;
+    importedCameraCount: number;
+    camera0Name: string;
+    format: 'colmap-images-bin' | 'colmap-images-txt' | 'capture-json';
+    yawSpanDeg: number;
+  }
+> {
+  const qs = new URLSearchParams();
+  if (params.filename) qs.set('filename', params.filename);
+  if (params.applyCamera0Spawn === false) qs.set('applyCamera0Spawn', '0');
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const headers = new Headers({
+    'Content-Type':
+      params.contentType ??
+      (params.filename?.toLowerCase().endsWith('.json')
+        ? 'application/json'
+        : params.filename?.toLowerCase().endsWith('.txt')
+          ? 'text/plain'
+          : 'application/octet-stream'),
+  });
+  if (cachedCsrfToken) {
+    headers.set('X-Charter-Token', cachedCsrfToken);
+  }
+  const body = new Uint8Array(params.bytes.byteLength);
+  body.set(params.bytes);
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/import-poses${query}`,
+    { method: 'POST', headers, body },
+  );
+  const data = (await resp.json()) as (ProjectBundleResponse & {
+    captureEnvelope: CaptureEnvelope;
+    importedCameraCount: number;
+    camera0Name: string;
+    format: 'colmap-images-bin' | 'colmap-images-txt' | 'capture-json';
+    yawSpanDeg: number;
+  }) & {
+    error?: string;
+    message?: string;
+  };
+  if (!resp.ok) {
+    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
+  }
+  return data;
 }
 
 export async function fetchRoomSplatBytes(

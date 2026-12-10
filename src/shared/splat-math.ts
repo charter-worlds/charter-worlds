@@ -19,6 +19,7 @@ export interface SplatTransform {
 export const SPLAT_TRANSFORM_MIN_SCALE = 0.001;
 export const SPLAT_TRANSFORM_MAX_SCALE = 1000;
 export const DEFAULT_SPLAT_FOV_Y_DEG = 62;
+export const DEFAULT_FRONT_HEMISPHERE_YAW_DEG = 55;
 export const DEFAULT_PORTAL_TRIGGER_RADIUS = 0.75;
 export const PORTAL_REARM_DEADBAND = 0.45;
 export const PORTAL_MIN_REARM_RADIUS = 1.2;
@@ -34,6 +35,19 @@ export const DEFAULT_SPLAT_TRANSFORM: Readonly<SplatTransform> = Object.freeze({
 export interface SplatCropBox {
   min: [number, number, number];
   max: [number, number, number];
+}
+
+export interface CaptureArcBounds {
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
+export interface CaptureEnvelope {
+  mode: '360-room' | 'front-hemisphere';
+  camera0Pose: SplatSpawnPose;
+  arcBoundsRub?: CaptureArcBounds;
+  maxYawDeviationDeg?: number;
+  lockYawToEnvelope?: boolean;
 }
 
 export interface SplatAtmosphere {
@@ -125,6 +139,7 @@ export function resolveDirectionalSplatPose(
   splat: {
     spawnPose?: SplatSpawnPose;
     entryPoses?: Record<string, SplatSpawnPose>;
+    captureEnvelope?: CaptureEnvelope;
   } | null | undefined,
   fromRoomId?: string,
 ): ResolvedSplatPose {
@@ -140,8 +155,8 @@ export function resolveDirectionalSplatPose(
       fromRoomId,
     };
   }
-  if (splat?.spawnPose) {
-    const sp = splat.spawnPose;
+  const sp = splat?.spawnPose ?? splat?.captureEnvelope?.camera0Pose;
+  if (sp) {
     return {
       pose: {
         position: [sp.position[0], sp.position[1], sp.position[2]],
@@ -622,9 +637,106 @@ export interface HotspotLikeAnchor {
 }
 
 /**
- * Co-transforms optional spawnPose, entryPoses, 3D portalAnchors, and 3D hotspotAnchors together
- * by ΔM = M_new * M_old^-1 so re-leveling or rescaling a room keeps authored doorways, hotspots,
- * and arrival poses rigidly locked to geometry.
+ * Converts a Charter Worlds RUB unit forward direction vector (where yaw=0 faces -Z, +yaw turns left toward -X)
+ * into `{ yawDeg, pitchDeg }`. Exact inverse of `forwardFromYawPitch`.
+ */
+export function yawPitchFromForward(
+  fwd: readonly [number, number, number],
+): { yawDeg: number; pitchDeg: number } {
+  const len = Math.hypot(fwd[0], fwd[1], fwd[2]);
+  if (!Number.isFinite(len) || len < 1e-8) {
+    return { yawDeg: 0, pitchDeg: 0 };
+  }
+  const fx = fwd[0] / len;
+  const fy = Math.max(-1, Math.min(1, fwd[1] / len));
+  const fz = fwd[2] / len;
+  const pitchRad = Math.asin(fy);
+  const horiz = Math.hypot(fx, fz);
+  const yawRad = horiz >= 1e-6 ? Math.atan2(-fx, -fz) : 0;
+  return {
+    yawDeg: roundTo(normalizeAngleDeg((yawRad * 180) / Math.PI), 2),
+    pitchDeg: roundTo((pitchRad * 180) / Math.PI, 2),
+  };
+}
+
+/**
+ * Converts `{ yawDeg, pitchDeg }` back into a unit RUB forward direction vector.
+ * Exact round-trip with `yawPitchFromForward`.
+ */
+export function forwardFromYawPitch(yawDeg: number, pitchDeg = 0): [number, number, number] {
+  const yawRad = (yawDeg * Math.PI) / 180;
+  const pitchRad = (pitchDeg * Math.PI) / 180;
+  const cosP = Math.cos(pitchRad);
+  return [-Math.sin(yawRad) * cosP, Math.sin(pitchRad), -Math.cos(yawRad) * cosP];
+}
+
+/** Derives natural camera-0 walk radius from capture arc bounds half-extent, clamped strictly to [1.2, 6.0] m. */
+export function deriveMoveRadiusFromArcBounds(
+  arcBounds?: CaptureArcBounds | null,
+  fallback = 2.0,
+): number {
+  if (!arcBounds) {
+    return roundTo(clampFinite(fallback, 1.2, 6.0, 2.0), 2);
+  }
+  const halfX = 0.5 * Math.abs(arcBounds.max[0] - arcBounds.min[0]);
+  const halfZ = 0.5 * Math.abs(arcBounds.max[2] - arcBounds.min[2]);
+  const half = Math.max(halfX, halfZ);
+  return roundTo(clampFinite(half, 1.2, 6.0, fallback), 2);
+}
+
+/** Soft-clamps `yawRad` within `±maxDevRad` around `centerYawRad` on the shortest circular arc. */
+export function clampRelativeYawRad(
+  yawRad: number,
+  centerYawRad: number,
+  maxDevRad: number,
+): number {
+  const limit = Math.max(0.05, Math.min(Math.PI, maxDevRad));
+  let diff = yawRad - centerYawRad;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  if (diff > limit) return centerYawRad + limit;
+  if (diff < -limit) return centerYawRad - limit;
+  return yawRad;
+}
+
+/** Applies rigid similarity delta ΔM = M_new * M_old^-1 to all 8 AABB corners and returns the enclosing AABB. */
+export function coTransformBoundsAabb(
+  bounds: CaptureArcBounds,
+  oldTransform?: Partial<SplatTransform> | null,
+  newTransform?: Partial<SplatTransform> | null,
+): CaptureArcBounds {
+  const deltaM = mulMat4(
+    composeSplatModelMatrix(newTransform),
+    invertSplatModelMatrix(oldTransform),
+  );
+  const xs = [bounds.min[0], bounds.max[0]];
+  const ys = [bounds.min[1], bounds.max[1]];
+  const zs = [bounds.min[2], bounds.max[2]];
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (const x of xs) {
+    for (const y of ys) {
+      for (const z of zs) {
+        const [nx, ny, nz] = transformPointMat4(deltaM, [x, y, z]);
+        if (nx < minX) minX = nx;
+        if (ny < minY) minY = ny;
+        if (nz < minZ) minZ = nz;
+        if (nx > maxX) maxX = nx;
+        if (ny > maxY) maxY = ny;
+        if (nz > maxZ) maxZ = nz;
+      }
+    }
+  }
+  return {
+    min: [roundTo(minX, 4), roundTo(minY, 4), roundTo(minZ, 4)],
+    max: [roundTo(maxX, 4), roundTo(maxY, 4), roundTo(maxZ, 4)],
+  };
+}
+
+/**
+ * Co-transforms optional spawnPose, entryPoses, 3D portalAnchors, 3D hotspotAnchors, and captureEnvelope
+ * together by ΔM = M_new * M_old^-1 so re-leveling or rescaling a room keeps authored doorways, hotspots,
+ * capture camera-0, and arrival poses rigidly locked to geometry.
  */
 export function coTransformPoseAndPortals<
   TPortal extends PortalLikeAnchor,
@@ -635,6 +747,7 @@ export function coTransformPoseAndPortals<
     entryPoses?: Record<string, SplatSpawnPose>;
     portalAnchors?: Record<string, TPortal>;
     hotspotAnchors?: Record<string, THotspot>;
+    captureEnvelope?: CaptureEnvelope;
   },
   oldTransform?: Partial<SplatTransform> | null,
   newTransform?: Partial<SplatTransform> | null,
@@ -643,6 +756,7 @@ export function coTransformPoseAndPortals<
   entryPoses?: Record<string, SplatSpawnPose>;
   portalAnchors?: Record<string, TPortal>;
   hotspotAnchors?: Record<string, THotspot>;
+  captureEnvelope?: CaptureEnvelope;
 } {
   const oldT = normalizeSplatTransform(oldTransform);
   const newT = normalizeSplatTransform(newTransform);
@@ -688,7 +802,26 @@ export function coTransformPoseAndPortals<
     }
   }
 
-  return { spawnPose, entryPoses, portalAnchors, hotspotAnchors };
+  let captureEnvelope: CaptureEnvelope | undefined;
+  if (input.captureEnvelope) {
+    const nextArc = input.captureEnvelope.arcBoundsRub
+      ? coTransformBoundsAabb(input.captureEnvelope.arcBoundsRub, oldT, newT)
+      : undefined;
+    const nextCam0 = coTransformPose(input.captureEnvelope.camera0Pose, oldT, newT);
+    const derivedRad = nextArc
+      ? deriveMoveRadiusFromArcBounds(nextArc, nextCam0.moveRadiusMeters)
+      : clampFinite(nextCam0.moveRadiusMeters, 1.2, 6.0, nextCam0.moveRadiusMeters);
+    captureEnvelope = {
+      ...input.captureEnvelope,
+      camera0Pose: {
+        ...nextCam0,
+        moveRadiusMeters: derivedRad,
+      },
+      ...(nextArc ? { arcBoundsRub: nextArc } : {}),
+    };
+  }
+
+  return { spawnPose, entryPoses, portalAnchors, hotspotAnchors, captureEnvelope };
 }
 
 function percentileSorted(sorted: Float32Array, p: number): number {

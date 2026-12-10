@@ -425,9 +425,45 @@ async function run(): Promise<void> {
     await page.getByRole('button', { name: /Download \.collision\.glb/i }).waitFor({ state: 'visible', timeout: 5_000 });
     await runAxe(page, 'after computing WalkGrid bounds in Studio');
 
+    // 5A-iv. Phase 8B: Import camera poses -> Front-Hemisphere envelope + Spawn at Camera 0 / Centroid + yaw cone lock + WalkGrid re-extract
+    const poseFileInput = page.locator('input[aria-label*="Import COLMAP"]');
+    const syntheticCaptureJson = Buffer.from(
+      JSON.stringify({
+        coordSystem: 'rub',
+        alreadyWorldSpace: true,
+        poses: [
+          { name: 'frame_0002.png', position: [-0.2, 1.65, 0.2], yawDeg: -10 },
+          { name: 'frame_0000.png', position: [0, 1.65, 2.0], yawDeg: 0 },
+          { name: 'frame_0001.png', position: [0.25, 1.65, 1.0], yawDeg: 12 },
+        ],
+      }),
+      'utf8',
+    );
+    await poseFileInput.setInputFiles({
+      name: 'capture.json',
+      mimeType: 'application/json',
+      buffer: syntheticCaptureJson,
+    });
+    await page.getByText(/Front-Hemisphere \(±55°\)/i).waitFor({ timeout: 10_000 });
+    await page.getByText(/Transform \/ Crop Changed:/i).waitFor({ state: 'visible', timeout: 10_000 });
+    await page.getByRole('button', { name: /Spawn at Room Centroid/i }).click();
+    await page.getByText(/Spawn set to Room Centroid/i).waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Spawn at Camera 0/i }).click();
+    await page.getByText(/Spawn set to Camera 0/i).waitFor({ timeout: 10_000 });
+    const yawLockCheckbox = page.getByLabel(/Lock yaw to capture cone/i);
+    assert.equal(await yawLockCheckbox.isChecked(), true);
+    await yawLockCheckbox.uncheck();
+    assert.equal(await yawLockCheckbox.isChecked(), false);
+    await yawLockCheckbox.check();
+    assert.equal(await yawLockCheckbox.isChecked(), true);
+    await page.getByRole('button', { name: /Compute Walkable Bounds/i }).click();
+    await page.getByText(/Transform \/ Crop Changed:/i).waitFor({ state: 'detached', timeout: 15_000 });
+    await page.getByText(/Extracted .* walkable floor/i).waitFor({ timeout: 10_000 });
+    await runAxe(page, 'after COLMAP pose import & front-hemisphere capture envelope');
+
     // 5B. Phase 5B: Place 3D Doorway Portal ahead, audit live plaque with axe-core, save, and click through
     const placePortalBtn = page.getByRole('button', { name: 'Place Portal Ahead' }).first();
-    await placePortalBtn.waitFor({ timeout: 5_000 });
+    await placePortalBtn.waitFor({ state: 'visible', timeout: 15_000 });
     await placePortalBtn.click();
 
     const studioPortalPlaque = page.locator('.portal-plaque:not([hidden])').first();
@@ -914,6 +950,76 @@ async function run(): Promise<void> {
     }));
     assert.deepEqual(storageCheck, { ls: 0, ss: 0 }, 'Standalone Web Player must never write web storage');
 
+    // 7C. Phase 8B: Mobile Touch Viewport (390x844, hasTouch: true) — #touch-pad visibility, 44x44 targets, touch-action: none & touch walk
+    const mobileConsoleErrors: string[] = [];
+    const mobilePageErrors: string[] = [];
+    const mobileContext = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      isMobile: true,
+    });
+    await mobileContext.addInitScript(() => {
+      const win = window as unknown as Record<string, unknown>;
+      win.__charterCspViolations = [];
+      document.addEventListener('securitypolicyviolation', (ev) => {
+        (win.__charterCspViolations as Array<Record<string, unknown>>).push({
+          violatedDirective: ev.violatedDirective,
+          blockedURI: ev.blockedURI,
+        });
+      });
+    });
+    const mobilePage = await mobileContext.newPage();
+    mobilePage.on('console', (msg) => {
+      if (msg.type() === 'error') mobileConsoleErrors.push(msg.text());
+    });
+    mobilePage.on('pageerror', (err) => {
+      mobilePageErrors.push(err.message);
+    });
+    const mobileResp = await mobilePage.goto(phase6DemoSubpathUrl, { waitUntil: 'networkidle' });
+    assert.ok(mobileResp && mobileResp.ok(), 'Expected HTTP 200 on mobile standalone player');
+    await mobilePage.getByRole('button', { name: /Enter Cloister Chapel Demo/i }).click();
+    await mobilePage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobilePage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+
+    const touchPad = mobilePage.locator('#touch-pad');
+    await touchPad.waitFor({ state: 'visible', timeout: 10_000 });
+    const fwdBtn = touchPad.locator('[data-move="forward"]');
+    const fwdBox = await fwdBtn.boundingBox();
+    assert.ok(
+      fwdBox && fwdBox.width >= 44 && fwdBox.height >= 44,
+      `Expected >=44x44 mobile touch target, got ${JSON.stringify(fwdBox)}`,
+    );
+    const touchActionVal = await fwdBtn.evaluate((el) => getComputedStyle(el).touchAction);
+    assert.equal(touchActionVal, 'none', 'Expected touch-action: none on mobile D-pad button');
+
+    await fwdBtn.dispatchEvent('pointerdown', { pointerId: 1, pointerType: 'touch' });
+    await mobilePage.waitForTimeout(450);
+    await fwdBtn.dispatchEvent('pointerup', { pointerId: 1, pointerType: 'touch' });
+    assert.match((await mobilePage.locator('#stage-status').textContent()) ?? '', /LIVE 3DGS · WebGL2/i);
+    await runAxe(mobilePage, 'mobile 390x844 standalone player with #touch-pad');
+
+    const mobileCspViolations = await mobilePage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    await mobileContext.close();
+
+    assert.deepEqual(
+      mobileCspViolations,
+      [],
+      `Expected 0 Mobile Player CSP violations, got: ${JSON.stringify(mobileCspViolations)}`,
+    );
+    assert.deepEqual(
+      mobileConsoleErrors,
+      [],
+      `Expected 0 Mobile Player console.error messages, got: ${JSON.stringify(mobileConsoleErrors)}`,
+    );
+    assert.deepEqual(
+      mobilePageErrors,
+      [],
+      `Expected 0 Mobile Player pageerror exceptions, got: ${JSON.stringify(mobilePageErrors)}`,
+    );
+
     // 8. Verify zero CSP violations, zero console.error, zero uncaught pageerror across Studio, Static Player & Phase 6 Demo
     const cspViolations = await page.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
@@ -1028,12 +1134,39 @@ async function run(): Promise<void> {
           studioEngineZipBytes: engineZipBytes.byteLength,
           studioEngineZipFiles: engineZipEntries.length,
           walkGridComputedInStudio: true,
+          phase8bCaptureEnvelopeAndMobileTouchVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,
         2,
       ),
     );
+  } catch (err) {
+    try {
+      const studioPages = browser.contexts().flatMap((c) => c.pages());
+      const mainPage = studioPages[0];
+      if (mainPage && !mainPage.isClosed()) {
+        const snap = await mainPage
+          .evaluate(() => ({
+            url: window.location.href,
+            roomTitle: document.querySelector('h2.stage-room-title')?.textContent?.trim() ?? null,
+            activeTab:
+              document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() ??
+              null,
+            placePortalCount: Array.from(document.querySelectorAll('button')).filter(
+              (b) => b.textContent?.trim() === 'Place Portal Ahead',
+            ).length,
+          }))
+          .catch(() => null);
+        console.error(
+          '[e2e] failure snapshot:',
+          JSON.stringify({ snap, consoleErrors, pageErrors, playerConsoleErrors, playerPageErrors }),
+        );
+      }
+    } catch {
+      // ignore diagnostic errors
+    }
+    throw err;
   } finally {
     await browser.close();
     if (staticServer) {

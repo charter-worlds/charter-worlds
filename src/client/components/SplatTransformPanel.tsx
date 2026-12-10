@@ -3,9 +3,10 @@
 // src/client/components/SplatTransformPanel.tsx
 // Strictly prop-driven non-destructive 3DGS SplatTransform & Auto-Center/Floor authoring sub-panel.
 
-import React from 'react';
+import React, { useRef } from 'react';
 import type { RoomNode } from '../../shared/schema.js';
 import {
+  DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
   normalizeSplatAtmosphere,
   normalizeSplatCropBox,
   normalizeSplatTransform,
@@ -38,12 +39,16 @@ export interface SplatTransformPanelProps {
   room: RoomNode;
   aligningSplat: boolean;
   uploadingSplat: boolean;
+  importingPoses?: boolean;
   lockPosesToGeometry: boolean;
   alignNotice: string | null;
   onToggleLockPoses: (locked: boolean) => void;
   onUpdateTransform: (updater: (current: SplatTransform) => SplatTransform | undefined) => void;
   onPatchRoom?: (updater: (room: RoomNode) => RoomNode) => void;
   onAutoCenterAndFloor: () => void;
+  onImportPosesFile?: (file: File | undefined) => void;
+  onSpawnAtCamera0?: () => void;
+  onSpawnAtCentroid?: () => void;
   onResetNotice: (msg: string) => void;
 }
 
@@ -51,20 +56,26 @@ export const SplatTransformPanel: React.FC<SplatTransformPanelProps> = ({
   room,
   aligningSplat,
   uploadingSplat,
+  importingPoses = false,
   lockPosesToGeometry,
   alignNotice,
   onToggleLockPoses,
   onUpdateTransform,
   onPatchRoom,
   onAutoCenterAndFloor,
+  onImportPosesFile,
+  onSpawnAtCamera0,
+  onSpawnAtCentroid,
   onResetNotice,
 }) => {
+  const poseInputRef = useRef<HTMLInputElement | null>(null);
   const bakedSplat = room.neural.bakedSplat;
   if (!bakedSplat) return null;
 
   const activeTransform = normalizeSplatTransform(bakedSplat.transform);
   const activeAtmosphere = normalizeSplatAtmosphere(bakedSplat.atmosphere);
   const activeCropBox = normalizeSplatCropBox(bakedSplat.cropBox);
+  const captureEnvelope = bakedSplat.captureEnvelope;
 
   const patchAtmosphere = (
     updater: (cur: SplatAtmosphere) => SplatAtmosphere | undefined,
@@ -361,6 +372,135 @@ export const SplatTransformPanel: React.FC<SplatTransformPanelProps> = ({
           style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 6 }}
         >
           {alignNotice}
+        </div>
+      )}
+
+      {(onImportPosesFile || captureEnvelope) && (
+        <div
+          style={{
+            marginTop: 10,
+            paddingTop: 8,
+            borderTop: '1px solid var(--border)',
+          }}
+        >
+          <div className="subcard-header" style={{ marginBottom: 6 }}>
+            <span>Capture Envelope &amp; Camera-0 Spawn</span>
+            {captureEnvelope && (
+              <span
+                className={
+                  captureEnvelope.mode === 'front-hemisphere' ? 'pill sky' : 'pill emerald'
+                }
+              >
+                {captureEnvelope.mode === 'front-hemisphere'
+                  ? `Front-Hemisphere (±${captureEnvelope.maxYawDeviationDeg ?? DEFAULT_FRONT_HEMISPHERE_YAW_DEG}°)`
+                  : '360° Room'}
+              </span>
+            )}
+          </div>
+
+          {captureEnvelope ? (
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 6 }}>
+              Camera 0: (
+              <code>
+                {captureEnvelope.camera0Pose.position[0].toFixed(2)},{' '}
+                {captureEnvelope.camera0Pose.position[1].toFixed(2)},{' '}
+                {captureEnvelope.camera0Pose.position[2].toFixed(2)}
+              </code>
+              ) · yaw <code>{captureEnvelope.camera0Pose.yawDeg.toFixed(0)}°</code> · radius{' '}
+              <code>{captureEnvelope.camera0Pose.moveRadiusMeters.toFixed(1)} m</code>
+            </div>
+          ) : (
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
+              Import COLMAP <code>images.bin</code>, <code>images.txt</code>, or{' '}
+              <code>capture.json</code> to anchor Camera 0 and derive an oriented WalkGrid envelope.
+            </div>
+          )}
+
+          {onImportPosesFile && (
+            <input
+              ref={poseInputRef}
+              type="file"
+              accept=".bin,.txt,.json"
+              aria-label="Import COLMAP images.bin, images.txt, or capture.json poses"
+              tabIndex={-1}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                onImportPosesFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          )}
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+            {onImportPosesFile && (
+              <button
+                type="button"
+                className="sm"
+                disabled={importingPoses || uploadingSplat}
+                onClick={() => poseInputRef.current?.click()}
+              >
+                {importingPoses ? 'Importing Poses…' : 'Import COLMAP Poses'}
+              </button>
+            )}
+            {captureEnvelope && onSpawnAtCamera0 && (
+              <button
+                type="button"
+                className="emerald sm"
+                disabled={aligningSplat}
+                onClick={onSpawnAtCamera0}
+              >
+                Spawn at Camera 0
+              </button>
+            )}
+            {captureEnvelope && onSpawnAtCentroid && (
+              <button
+                type="button"
+                className="sm"
+                disabled={aligningSplat}
+                onClick={onSpawnAtCentroid}
+              >
+                Spawn at Room Centroid
+              </button>
+            )}
+          </div>
+
+          {captureEnvelope?.mode === 'front-hemisphere' && onPatchRoom && (
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={captureEnvelope.lockYawToEnvelope !== false}
+                onChange={(e) => {
+                  const locked = e.target.checked;
+                  onPatchRoom((r) => {
+                    const cur = r.neural.bakedSplat;
+                    if (!cur?.captureEnvelope) return r;
+                    return {
+                      ...r,
+                      neural: {
+                        ...r.neural,
+                        bakedSplat: {
+                          ...cur,
+                          captureEnvelope: {
+                            ...cur.captureEnvelope,
+                            lockYawToEnvelope: locked,
+                          },
+                        },
+                      },
+                    };
+                  });
+                }}
+              />
+              Lock yaw to capture cone (±
+              {captureEnvelope.maxYawDeviationDeg ?? DEFAULT_FRONT_HEMISPHERE_YAW_DEG}°)
+            </label>
+          )}
         </div>
       )}
 

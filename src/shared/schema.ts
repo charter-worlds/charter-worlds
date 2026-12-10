@@ -216,6 +216,25 @@ export const SplatCropBoxSchema = z
   });
 export type SplatCropBox = z.infer<typeof SplatCropBoxSchema>;
 
+export const CaptureArcBoundsSchema = z
+  .object({
+    min: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+    max: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+  })
+  .refine((b) => b.max[0] >= b.min[0] && b.max[1] >= b.min[1] && b.max[2] >= b.min[2], {
+    message: 'captureEnvelope.arcBoundsRub must satisfy max >= min on all axes (X, Y, Z)',
+  });
+export type CaptureArcBounds = z.infer<typeof CaptureArcBoundsSchema>;
+
+export const CaptureEnvelopeSchema = z.object({
+  mode: z.enum(['360-room', 'front-hemisphere']),
+  camera0Pose: SplatSpawnPoseSchema,
+  arcBoundsRub: CaptureArcBoundsSchema.optional(),
+  maxYawDeviationDeg: z.number().finite().min(10).max(175).optional(),
+  lockYawToEnvelope: z.boolean().optional(),
+});
+export type CaptureEnvelope = z.infer<typeof CaptureEnvelopeSchema>;
+
 export const SplatAtmosphereSchema = z.object({
   exposure: z.number().finite().min(0.25).max(4.0).default(1.0),
   tint: z
@@ -281,6 +300,8 @@ export const BakedSplatRefSchema = z.object({
   cropBox: SplatCropBoxSchema.optional(),
   /** Optional non-destructive shader exposure, RGB tint, and exponential depth fog grading. */
   atmosphere: SplatAtmosphereSchema.optional(),
+  /** Optional capture camera-0 pose & parallax arc envelope (front-hemisphere vs 360-room). */
+  captureEnvelope: CaptureEnvelopeSchema.optional(),
   provenance: SplatProvenanceSchema,
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;

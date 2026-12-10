@@ -9,6 +9,7 @@ import type { DecodedSplatCloud } from '../shared/splat-codec.js';
 import {
   DEFAULT_SPLAT_FOV_Y_DEG,
   clampPositionToSpawnRadius,
+  clampRelativeYawRad,
   composeSplatModelMatrix,
   composeSplatRotationMatrix3,
   computeViewMatrix,
@@ -41,6 +42,11 @@ export {
   type SplatSpawnPose,
   type SplatTransform,
 };
+
+export interface SplatYawLock {
+  centerYawDeg: number;
+  maxDeviationDeg: number;
+}
 
 export interface SplatTelemetry {
   fps: number;
@@ -303,6 +309,7 @@ export class BakedSplatRenderer {
   private atmosphere: SplatAtmosphere = normalizeSplatAtmosphere();
   private cropBox: SplatCropBox | null = null;
   private walkGrid: DecodedWalkGrid | null = null;
+  private yawLock: { centerRad: number; maxDevRad: number } | null = null;
   private targetEyeHeight = 1.65;
   private targetCameraY = 1.65;
   private spawnPose: SplatSpawnPose = {
@@ -514,6 +521,23 @@ export class BakedSplatRenderer {
     this.recomputeTargetEyeHeight();
   }
 
+  /** Soft-clamps camera yaw around a front-hemisphere capture cone center (null disables). */
+  setYawLock(lock?: SplatYawLock | null): void {
+    this.yawLock = lock
+      ? {
+          centerRad: (lock.centerYawDeg * Math.PI) / 180,
+          maxDevRad: (Math.max(10, Math.min(175, lock.maxDeviationDeg)) * Math.PI) / 180,
+        }
+      : null;
+    if (this.yawLock) {
+      this.camera.yawRad = clampRelativeYawRad(
+        this.camera.yawRad,
+        this.yawLock.centerRad,
+        this.yawLock.maxDevRad,
+      );
+    }
+  }
+
   private recomputeTargetEyeHeight(): void {
     const [sx, sy, sz] = this.spawnPose.position;
     if (this.walkGrid) {
@@ -536,6 +560,7 @@ export class BakedSplatRenderer {
       walkGrid?: DecodedWalkGrid | null;
       atmosphere?: Partial<SplatAtmosphere> | null;
       cropBox?: SplatCropBox | null;
+      yawLock?: SplatYawLock | null;
     },
   ): void {
     this.cloud = cloud;
@@ -550,6 +575,7 @@ export class BakedSplatRenderer {
     if (options && 'walkGrid' in options) {
       this.walkGrid = options.walkGrid ?? null;
     }
+    this.setYawLock(options?.yawLock ?? null);
     this.spawnPose = spawnPose ?? {
       position: [0, 1.65, 3.2],
       yawDeg: 0,
@@ -654,11 +680,15 @@ export class BakedSplatRenderer {
 
   resetCameraToSpawn(): void {
     const [sx, sy, sz] = this.spawnPose.position;
+    let yawRad = (this.spawnPose.yawDeg * Math.PI) / 180;
+    if (this.yawLock) {
+      yawRad = clampRelativeYawRad(yawRad, this.yawLock.centerRad, this.yawLock.maxDevRad);
+    }
     this.camera = {
       x: sx,
       y: sy,
       z: sz,
-      yawRad: (this.spawnPose.yawDeg * Math.PI) / 180,
+      yawRad,
       pitchRad: 0,
     };
     this.recomputeTargetEyeHeight();
@@ -676,6 +706,13 @@ export class BakedSplatRenderer {
     dtSec: number;
   }): void {
     this.camera.yawRad += input.yawDeltaRad;
+    if (this.yawLock) {
+      this.camera.yawRad = clampRelativeYawRad(
+        this.camera.yawRad,
+        this.yawLock.centerRad,
+        this.yawLock.maxDevRad,
+      );
+    }
     this.camera.pitchRad = Math.max(-1.15, Math.min(1.15, this.camera.pitchRad + input.pitchDeltaRad));
 
     const speed = Math.min(2.4, Math.max(0.45, this.spawnPose.moveRadiusMeters * 0.5)); // meters / sec scaled to room radius

@@ -92,6 +92,7 @@ interface RoomInspectorProps {
     generatorId?: string,
   ): Promise<void>;
   onDeleteSplat(roomId: string): Promise<void>;
+  onImportPoses?(roomId: string, file: File): Promise<void>;
   getCurrentSplatPose?(): SplatSpawnPose | null;
 }
 
@@ -107,12 +108,14 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   onDeleteAnchor,
   onUploadSplat,
   onDeleteSplat,
+  onImportPoses,
   getCurrentSplatPose,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('space');
   const [previewArchOnly, setPreviewArchOnly] = useState(false);
   const [uploadingSlot, setUploadingSlot] = useState<ClientAnchorSlot | null>(null);
   const [uploadingSplat, setUploadingSplat] = useState(false);
+  const [importingPoses, setImportingPoses] = useState(false);
   const [aligningSplat, setAligningSplat] = useState(false);
   const [alignNotice, setAlignNotice] = useState<string | null>(null);
   const [computingWalkGrid, setComputingWalkGrid] = useState(false);
@@ -216,6 +219,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               entryPoses: splat.entryPoses,
               portalAnchors: splat.portalAnchors,
               hotspotAnchors: splat.hotspotAnchors,
+              captureEnvelope: splat.captureEnvelope,
             },
             oldTransform,
             nextNormalized,
@@ -225,6 +229,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             entryPoses: splat.entryPoses,
             portalAnchors: splat.portalAnchors,
             hotspotAnchors: splat.hotspotAnchors,
+            captureEnvelope: splat.captureEnvelope,
           };
 
       return {
@@ -238,6 +243,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             entryPoses: coTransformed.entryPoses,
             portalAnchors: coTransformed.portalAnchors,
             hotspotAnchors: coTransformed.hotspotAnchors,
+            captureEnvelope: coTransformed.captureEnvelope,
           },
         },
       };
@@ -283,6 +289,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 entryPoses: cur.entryPoses,
                 portalAnchors: cur.portalAnchors,
                 hotspotAnchors: cur.hotspotAnchors,
+                captureEnvelope: cur.captureEnvelope,
               },
               curTransform,
               res.transform,
@@ -291,7 +298,12 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               entryPoses: cur.entryPoses,
               portalAnchors: cur.portalAnchors,
               hotspotAnchors: cur.hotspotAnchors,
+              captureEnvelope: cur.captureEnvelope,
             };
+        const nextSpawnPose =
+          coAuto.captureEnvelope?.mode === 'front-hemisphere'
+            ? coAuto.captureEnvelope.camera0Pose
+            : res.spawnPose;
         return {
           ...r,
           neural: {
@@ -299,10 +311,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             bakedSplat: {
               ...cur,
               transform: res.transform,
-              spawnPose: res.spawnPose,
+              spawnPose: nextSpawnPose,
               entryPoses: coAuto.entryPoses,
               portalAnchors: coAuto.portalAnchors,
               hotspotAnchors: coAuto.hotspotAnchors,
+              captureEnvelope: coAuto.captureEnvelope,
             },
           },
         };
@@ -312,6 +325,96 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
       );
     } catch (err) {
       setAlignNotice(`Auto-center failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAligningSplat(false);
+    }
+  };
+
+  const handleImportPosesFile = async (file: File | undefined) => {
+    if (!file || !onImportPoses) return;
+    setImportingPoses(true);
+    setAlignNotice(null);
+    try {
+      await onImportPoses(room.id, file);
+    } finally {
+      setImportingPoses(false);
+    }
+  };
+
+  const handleSpawnAtCamera0 = () => {
+    const cam0 = room.neural.bakedSplat?.captureEnvelope?.camera0Pose;
+    if (!cam0) return;
+    updateRoom((r) => {
+      const cur = r.neural.bakedSplat;
+      if (!cur) return r;
+      return {
+        ...r,
+        neural: {
+          ...r.neural,
+          bakedSplat: {
+            ...cur,
+            spawnPose: {
+              position: [cam0.position[0], cam0.position[1], cam0.position[2]],
+              yawDeg: cam0.yawDeg,
+              moveRadiusMeters: cam0.moveRadiusMeters,
+            },
+          },
+        },
+      };
+    });
+    setAlignNotice(
+      `Spawn set to Camera 0 (${cam0.position[0].toFixed(2)}, ${cam0.position[1].toFixed(2)}, ${cam0.position[2].toFixed(2)}, yaw ${cam0.yawDeg.toFixed(0)}°).`,
+    );
+  };
+
+  const handleSpawnAtCentroid = async () => {
+    const splat = room.neural.bakedSplat;
+    if (!splat || aligningSplat) return;
+    setAligningSplat(true);
+    setAlignNotice(null);
+    try {
+      const cacheKey = `${project.id}:${room.id}:${splat.sha256}`;
+      let cloud = sharedSplatLruCache.get(cacheKey);
+      if (!cloud) {
+        const bytes = await fetchRoomSplatBytes(project.id, room.id, splat);
+        cloud = await decodeSplatOffThread(bytes, splat.format, {
+          maxSplats: 262_144,
+          minAlpha: 10,
+        });
+        sharedSplatLruCache.set(cacheKey, cloud);
+      }
+      const curTransform = normalizeSplatTransform(splat.transform);
+      const res = computeAutoCenterAndFloor(
+        cloud.positions,
+        cloud.colors,
+        curTransform.preset,
+        curTransform.scale,
+      );
+      // Map the auto-centered spawn [0, 1.65, 0] back into the current transform space without moving geometry
+      const centroidPose = coTransformPoseAndPortals(
+        { spawnPose: res.spawnPose },
+        res.transform,
+        curTransform,
+      ).spawnPose!;
+      updateRoom((r) => {
+        const cur = r.neural.bakedSplat;
+        if (!cur) return r;
+        return {
+          ...r,
+          neural: {
+            ...r.neural,
+            bakedSplat: {
+              ...cur,
+              spawnPose: centroidPose,
+            },
+          },
+        };
+      });
+      setAlignNotice(
+        `Spawn set to Room Centroid (${centroidPose.position[0].toFixed(2)}, ${centroidPose.position[1].toFixed(2)}, ${centroidPose.position[2].toFixed(2)}).`,
+      );
+    } catch (err) {
+      setAlignNotice(`Room centroid spawn failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setAligningSplat(false);
     }
@@ -341,6 +444,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
         entryPoses: splat.entryPoses,
         portalAnchors: splat.portalAnchors,
         walkOverrides: splat.walkOverrides,
+        captureEnvelope: splat.captureEnvelope,
       });
       updateRoom((r) => {
         const cur = r.neural.bakedSplat;
@@ -1593,12 +1697,18 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     room={room}
                     aligningSplat={aligningSplat}
                     uploadingSplat={uploadingSplat}
+                    importingPoses={importingPoses}
                     lockPosesToGeometry={lockPosesToGeometry}
                     alignNotice={alignNotice}
                     onToggleLockPoses={setLockPosesToGeometry}
                     onUpdateTransform={applySplatTransformUpdate}
                     onPatchRoom={updateRoom}
                     onAutoCenterAndFloor={() => void handleAutoCenterAndFloor()}
+                    onImportPosesFile={
+                      onImportPoses ? (file) => void handleImportPosesFile(file) : undefined
+                    }
+                    onSpawnAtCamera0={handleSpawnAtCamera0}
+                    onSpawnAtCentroid={() => void handleSpawnAtCentroid()}
                     onResetNotice={setAlignNotice}
                   />
 

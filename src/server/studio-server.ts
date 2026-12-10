@@ -23,6 +23,13 @@ import {
 import { SPLAT_MAX_BYTES, type SplatFormat } from '../shared/splat-codec.js';
 import type { SplatTransform } from '../shared/splat-math.js';
 import {
+  ColmapParseError,
+  POSE_IMPORT_MAX_BYTES,
+  deriveCaptureEnvelopeFromPoses,
+  parsePosePayload,
+  type ColmapParseErrorCode,
+} from './colmap-parser.js';
+import {
   DEFAULT_STREAM_TIMEOUT_MS,
   RAW_PLY_INGEST_MAX_BYTES,
   SplatIngestError,
@@ -71,6 +78,14 @@ const TAR_BUNDLE_PUBLIC_MESSAGES: Record<TarBundleErrorCode, string> = {
   PROJECT_ALREADY_EXISTS: 'Target project ID already exists.',
 };
 
+const COLMAP_PARSE_PUBLIC_MESSAGES: Record<ColmapParseErrorCode, string> = {
+  INVALID_COLMAP_BINARY: 'Invalid or truncated COLMAP binary pose file.',
+  INVALID_COLMAP_TEXT: 'Invalid or malformed COLMAP text pose file.',
+  INVALID_CAPTURE_JSON: 'Invalid capture.json pose schema.',
+  EMPTY_POSE_SET: 'Pose upload contained zero registered camera poses.',
+  PAYLOAD_TOO_LARGE: 'Pose upload exceeds the 16 MiB size limit.',
+};
+
 const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024; // Supports up to ~10 MB image uploads before sharp <=44 KB compression
 
 const STATIC_MIME_TYPES: Record<string, string> = {
@@ -103,6 +118,7 @@ export interface StudioServerOptions {
   splatMaxBytes?: number;
   splatStreamIngestMaxBytes?: number;
   splatIngestTimeoutMs?: number;
+  poseImportMaxBytes?: number;
   bundleMaxBytes?: number;
   genie4ClientFactory?: Genie4ClientFactory;
   genie4ImpulseIntervalMs?: number;
@@ -259,6 +275,10 @@ export async function createStudioServer(
         ? splatMaxBytes
         : RAW_PLY_INGEST_MAX_BYTES;
   const splatIngestTimeoutMs = options.splatIngestTimeoutMs ?? DEFAULT_STREAM_TIMEOUT_MS;
+  const poseImportMaxBytes = Math.min(
+    POSE_IMPORT_MAX_BYTES,
+    Math.max(1024, options.poseImportMaxBytes ?? POSE_IMPORT_MAX_BYTES),
+  );
   const splatIngestMutex = createSplatIngestMutex();
   const bundleMaxBytes = Math.min(
     BUNDLE_MAX_COMPRESSED_BYTES,
@@ -967,7 +987,18 @@ export async function createStudioServer(
             if (err instanceof PathContainmentError) {
               throw err;
             }
-            if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+            if (err instanceof ColmapParseError) {
+        const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+        if (status === 413) {
+          res.setHeader('Connection', 'close');
+        }
+        sendJson(res, status, {
+          error: err.code,
+          message: COLMAP_PARSE_PUBLIC_MESSAGES[err.code] ?? 'Invalid camera pose payload.',
+        });
+        return;
+      }
+      if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
               throw err;
             }
             sendJson(res, 400, {
@@ -977,6 +1008,82 @@ export async function createStudioServer(
           }
           return;
         }
+      }
+
+      // 8c. Camera Pose Import (COLMAP images.bin / images.txt / capture.json):
+      //     POST /api/projects/:id/rooms/:roomId/import-poses
+      const importPosesMatch = pathname.match(
+        /^\/api\/projects\/([^/]+)\/rooms\/([^/]+)\/import-poses$/,
+      );
+      if (method === 'POST' && importPosesMatch) {
+        const [, projectId, roomId] = importPosesMatch;
+        const existingProject = store.getProject(projectId!);
+        if (!existingProject) {
+          sendJson(res, 404, {
+            error: 'PROJECT_NOT_FOUND',
+            message: 'Requested project was not found.',
+          });
+          return;
+        }
+        const targetRoom = existingProject.rooms.find((r) => r.id === roomId);
+        if (!targetRoom) {
+          sendJson(res, 404, {
+            error: 'ROOM_NOT_FOUND',
+            message: 'Requested room was not found.',
+          });
+          return;
+        }
+        const existingSplat = targetRoom.neural.bakedSplat;
+        if (!existingSplat) {
+          sendJson(res, 409, {
+            error: 'SPLAT_REQUIRED',
+            message: 'Upload a baked 3DGS splat for this room before importing camera poses.',
+          });
+          return;
+        }
+
+        const rawBuf = await readRawBody(req, poseImportMaxBytes);
+        const contentType = String(req.headers['content-type'] ?? '');
+        const filename = urlObj.searchParams.get('filename') ?? undefined;
+        const applyCamera0Spawn = urlObj.searchParams.get('applyCamera0Spawn') !== '0';
+
+        const parsed = parsePosePayload(rawBuf, { contentType, filename });
+        const derived = deriveCaptureEnvelopeFromPoses(parsed.poses, {
+          storedFormat: existingSplat.format,
+          transform: existingSplat.transform,
+          modeOverride: parsed.modeOverride,
+          maxYawDeviationDegOverride: parsed.maxYawDeviationDegOverride,
+        });
+
+        const updatedProject: WalkWorldProject = {
+          ...existingProject,
+          rooms: existingProject.rooms.map((r) =>
+            r.id === roomId
+              ? {
+                  ...r,
+                  neural: {
+                    ...r.neural,
+                    bakedSplat: {
+                      ...existingSplat,
+                      captureEnvelope: derived.captureEnvelope,
+                      ...(applyCamera0Spawn ? { spawnPose: derived.captureEnvelope.camera0Pose } : {}),
+                    },
+                  },
+                }
+              : r,
+          ),
+        };
+        const savedProject = store.saveProject(updatedProject);
+        sendJson(res, 200, {
+          project: savedProject,
+          captureEnvelope: derived.captureEnvelope,
+          importedCameraCount: derived.importedCameraCount,
+          camera0Name: derived.camera0Name,
+          format: parsed.format,
+          yawSpanDeg: derived.yawSpanDeg,
+          compiledRooms: compileProjectDiagnostics(savedProject, store),
+        });
+        return;
       }
 
       if (pathname.startsWith('/api/')) {
@@ -1056,6 +1163,17 @@ export async function createStudioServer(
           error: err.code,
           message: TAR_BUNDLE_PUBLIC_MESSAGES[err.code] ?? 'Bundle operation failed.',
           ...(err.offendingAssets ? { offendingAssets: err.offendingAssets } : {}),
+        });
+        return;
+      }
+      if (err instanceof ColmapParseError) {
+        const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+        if (status === 413) {
+          res.setHeader('Connection', 'close');
+        }
+        sendJson(res, status, {
+          error: err.code,
+          message: COLMAP_PARSE_PUBLIC_MESSAGES[err.code] ?? 'Invalid camera pose payload.',
         });
         return;
       }
