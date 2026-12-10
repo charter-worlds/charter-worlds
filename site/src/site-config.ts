@@ -3,7 +3,7 @@ import type { SiteConfig } from '@mcptoolshop/site-theme';
 export const config: SiteConfig = {
   title: 'Charter Worlds',
   description:
-    'Walkable neural & 3DGS room studio — normalize any .spz/.ply scan, place walkable 3D doorways & inspectable hotspots with soft-lock auditing, publish a 23.8 KB zero-React standalone Web Player with SVG Town Map & live /demo/, and run open-source world models or @ai-rpg-engine/sidecar.',
+    'Walkable 3DGS & neural room studio — normalize any .spz/.ply scan, extract 10 cm walkable collision & shader depth fog, publish a 26.0 KB zero-React standalone Web Player, and export 1-click packs for Godot 4, Unity 6, Unreal Engine 5, and glTF.',
   logoBadge: 'CW',
   brandName: 'charter-worlds',
   repoUrl: 'https://github.com/charter-worlds/charter-worlds',
@@ -12,19 +12,19 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v0.5.0 · MIT',
+    badge: 'v0.6.0 · MIT',
     headline: 'Walkable 3DGS worlds,',
-    headlineAccent: 'playable anywhere.',
+    headlineAccent: 'shipped to every engine.',
     description:
-      'Import any Polycam, Scaniverse, PostShot, Brush, Nerfstudio, or FlashWorld .spz/.ply scan, level it non-destructively at 60 FPS, wire walkable 3D doorways and inspectable hotspots checked by a fixpoint Town Audit, and publish a 23.8 KB zero-React standalone Web Player with an interactive live /demo/.',
+      'Import any Polycam, Scaniverse, PostShot, Brush, Nerfstudio, or FlashWorld .spz/.ply scan, level and grade it at 60 FPS with depth fog & AABB crop, extract ceiling-immune 10 cm walkable collision, publish a 26.0 KB standalone Web Player, or export 1-click packs for Godot 4, Unity 6, UE5, and glTF.',
     primaryCta: { href: './demo/', label: 'Try Live Demo →' },
-    secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
+    secondaryCta: { href: 'handbook/engine-exports/', label: 'Multi-Engine Guide' },
     previews: [
       { label: 'Init Demo', code: 'charter-worlds init ./my-world --demo' },
-      { label: 'Studio', code: 'npx charter-worlds --data-dir ./my-world' },
-      { label: 'Play', code: 'charter-worlds play cloister-chapel-demo --data-dir ./my-world' },
-      { label: 'Export itch.io', code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only' },
-      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.5.0.tgz --repo charter-worlds/charter-worlds' },
+      { label: 'Play Web', code: 'charter-worlds play cloister-chapel-demo --data-dir ./my-world' },
+      { label: 'Export Godot', code: 'charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only' },
+      { label: 'Export glTF', code: 'charter-worlds export engine ./my-world --target gltf --zip ./world-gltf.zip --commercial-only' },
+      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.6.0.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -32,39 +32,39 @@ export const config: SiteConfig = {
     {
       kind: 'features',
       id: 'features',
-      title: 'Why Charter Worlds v0.5.0',
-      subtitle: 'One cohesive creator-to-player loop: normalize any 3DGS capture, author interactive hotspots & doorways with soft-lock auditing, and publish zero-chrome playable worlds.',
+      title: 'Why Charter Worlds v0.6.0',
+      subtitle: 'One cohesive creator-to-engine loop: normalize any 3DGS capture, extract walkable collision & shader mood, and export cleanly to Web, Godot 4, Unity 6, UE5, and glTF 2.0.',
       features: [
         {
-          title: 'Universal 3DGS Normalization (SplatTransform + FLAG_ANTIALIASED)',
-          desc: 'Non-destructive Y-Up (.SPZ/Scaniverse), Y-Down (.PLY/COLMAP/PostShot/Polycam), and Z-Up (Blender/Nerfstudio) presets, live 60 FPS sliders, Niantic SPZ Mip-Splatting antialiasing, rigid ΔM portal/hotspot locking, and floater-resistant [Auto-Center & Floor].',
+          title: '10 cm Walkable Geometry (WalkGrid + room.collision.glb)',
+          desc: 'Ceiling-immune 2.5D heightfield extraction with Studio 2D blocker/bridge overrides, smooth sliding-capsule wall containment and step climbing in the Web Player, and binary glTF 2.0 collision + CW_Spawn/Portal/Hotspot markers.',
         },
         {
-          title: '3D Doorway Portals, Hotspots & Fixpoint Town Audit',
-          desc: 'Place per-room 3D doorway plaques and inspectable 3D hotspots with lightweight discovery flags (setsFlag/requiresFlag/lockedMessage), guarded by PortalTriggerGuard hysteresis and a joint monotone fixpoint soft-lock auditor in Studio and bundle inspect.',
+          title: '1-Click Multi-Engine Export (Godot 4 · Unity 6 · UE5 · glTF)',
+          desc: 'SH0-honest normalization baker emitting canonical .spz v3 (RUB), COLMAP .ply (RDF), and ratified KHR_gaussian_splatting .splat.glb paired with co-registered .collision.glb, world.cw.json, and compile-safe glue scripts.',
         },
         {
-          title: '23.8 KB Zero-React Standalone Web Player & Live /demo/',
-          desc: 'Export any town to GitHub Pages or an itch.io .zip (write-only PKZIP) with XSS-safe Lore Cards, fog-of-war SVG Town Map (M), opt-in FPS Pointer-Lock (L) + reticle [E], 64k/262k/524k Quality presets, #room= deep-links, acoustic room Foley, and 2D anchor fallback.',
+          title: 'Shader Depth Fog, Grading, AABB Crop & 26.0 KB Web Player',
+          desc: 'Premultiplied-alpha-safe exposure, RGB tint, exponential depth fog, and AABB floater crop alongside XSS-safe Lore Cards, SVG Town Map (M), FPS Pointer-Lock (L), quality presets, acoustic room Foley, and live /demo/.',
         },
         {
-          title: 'OpenSSF Grade B (8.2 / 191%), 0 CodeQL Alerts & 18-Audit Chromium CI',
-          desc: '18 WCAG 2.1 AA axe audits across Studio, subpath Player, and the live 3-room /demo/ walkthrough (0 CSP/console errors), 7 fast-check fuzz suites, 94.3%/83.7% coverage, reproducible builds, CycloneDX SBOM, and Immutable Releases.',
+          title: 'OpenSSF Grade B (8.2 / 191%), 0 CodeQL Alerts & 21-Audit Chromium CI',
+          desc: '21 WCAG 2.1 AA axe audits across Studio, WalkGrid, Atmosphere, Engine Export, subpath Player, and live 3-room /demo/ (0 CSP/console errors), 8 fast-check fuzz suites, 94.4%/83.7% coverage, reproducible builds, and Immutable Releases.',
         },
       ],
     },
     {
       kind: 'code-cards',
       id: 'usage',
-      title: 'Author, Play & Publish',
+      title: 'Author, Walk & Export Anywhere',
       cards: [
         {
           title: 'Scaffold the 3-Room MIT Demo & Play Locally ($0)',
           code: 'npx charter-worlds init ./my-world --demo\nnpx charter-worlds play cloister-chapel-demo --data-dir ./my-world\nnpx charter-worlds --data-dir ./my-world',
         },
         {
-          title: 'Export Static Web Player + itch.io .zip (Commercial-Safe)',
-          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only --strip-nc\ncharter-worlds bundle inspect ./chapel-threshold.cwbundle.tgz',
+          title: 'Export Static Web Player or Co-Registered Engine Packs',
+          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --zip ./gltf-pack.zip --commercial-only',
         },
       ],
     },

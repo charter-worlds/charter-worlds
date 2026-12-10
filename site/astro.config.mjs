@@ -11,7 +11,7 @@ export default defineConfig({
     starlight({
       title: 'Charter Worlds',
       description:
-        'Walkable neural room & town authoring studio — open-source world models first (Zing-0.5 / Iris-5B), Genie 4 cloud option, and @ai-rpg-engine/sidecar Play Mode.',
+        'Walkable 3DGS & neural room studio — 10 cm walkable collision, shader depth fog & grading, 26.0 KB Web Player, and 1-click multi-engine packs for Godot 4, Unity 6, UE5, and glTF.',
       disable404Route: true,
       logo: {
         src: './src/assets/logo.png',

@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-description: Scaffold the 3-room MIT demo with charter-worlds init --demo, walk and author 3D hotspots and portals in Studio, and export a 23.8 KB standalone Web Player in Charter Worlds v0.5.0.
+description: Scaffold the 3-room MIT demo with charter-worlds init --demo, walk with WalkGrid collision and room depth fog, author in Studio, and export to Web, Godot 4, Unity 6, UE5, or glTF in Charter Worlds v0.6.0.
 sidebar:
   order: 1
 ---
@@ -25,10 +25,12 @@ Or open it directly in the authoring Studio (`http://127.0.0.1:4310`):
 npx charter-worlds --data-dir ./my-world
 ```
 
-You can also export a static Web Player folder (GitHub Pages) and root-`index.html` `.zip` (itch.io) straight from the initialized folder:
+You can also export a static Web Player folder (GitHub Pages), root-`index.html` `.zip` (itch.io), or 1-click co-registered game engine pack straight from the initialized folder:
 
 ```bash
 npx charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
+npx charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only
+npx charter-worlds export engine ./my-world --target gltf --zip ./gltf-pack.zip --commercial-only
 ```
 
 ## 60-Second Studio Walkthrough (`$0`)
@@ -48,7 +50,7 @@ npm run test:coverage
 node scripts/verify-reproducible-build.mjs
 ```
 
-To run the full `18`-audit headless Chromium + `@axe-core/playwright` E2E suite (Studio + subpath Player + 3-room `/charter-worlds/demo/` walkthrough):
+To run the full `21`-audit headless Chromium + `@axe-core/playwright` E2E suite (Studio + WalkGrid + Atmosphere/Crop + Engine Export + subpath Player + 3-room `/charter-worlds/demo/` walkthrough):
 
 ```bash
 ./node_modules/.bin/playwright install chromium

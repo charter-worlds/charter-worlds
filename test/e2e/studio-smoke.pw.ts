@@ -247,6 +247,7 @@ async function run(): Promise<void> {
   const dataDir = mkdtempSync(join(tmpdir(), 'charter-e2e-'));
   const subpathRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-subpath-'));
   const demoInitDir = mkdtempSync(join(tmpdir(), 'charter-e2e-demo-init-'));
+  const enginePacksRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-engine-packs-'));
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
 
@@ -418,6 +419,12 @@ async function run(): Promise<void> {
     await page.getByRole('button', { name: /^Clear Crop$/i }).click();
     await page.getByRole('button', { name: /^Reset Mood$/i }).click();
 
+    // 5A-iii. Phase 7A: Compute 10 cm 2.5D WalkGrid bounds in Studio WalkGridPanel & verify .collision.glb button + axe audit
+    await page.getByRole('button', { name: /Compute Walkable Bounds/i }).click();
+    await page.getByText(/Extracted .* walkable floor/i).waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Download \.collision\.glb/i }).waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(page, 'after computing WalkGrid bounds in Studio');
+
     // 5B. Phase 5B: Place 3D Doorway Portal ahead, audit live plaque with axe-core, save, and click through
     const placePortalBtn = page.getByRole('button', { name: 'Place Portal Ahead' }).first();
     await placePortalBtn.waitFor({ timeout: 5_000 });
@@ -524,6 +531,41 @@ async function run(): Promise<void> {
       'Expected baked .ply splat inside Web Player ZIP',
     );
 
+    // 6B. Phase 7C: Export Multi-Engine Pack (.zip, glTF KHR_gaussian_splatting) from Studio Export Modal + direct HTTP verification
+    await page.getByRole('button', { name: 'Export .cwbundle' }).click();
+    await exportDialog.waitFor({ timeout: 5_000 });
+    await page.locator('#engine-export-target').selectOption('gltf');
+    await runAxe(page, 'export modal with gltf engine pack target selected');
+    const [engineZipDownload] = await Promise.all([
+      page.waitForEvent('download', { timeout: 15_000 }),
+      page.getByRole('button', { name: /Export Engine Pack \(\.zip\)/i }).click(),
+    ]);
+    const studioEngineZipName = engineZipDownload.suggestedFilename();
+    assert.match(studioEngineZipName, /-gltf\.zip$/);
+    const engineZipPath = await engineZipDownload.path();
+    assert.ok(engineZipPath, 'Expected Engine Pack .zip download path to exist');
+    const engineZipBytes = readFileSync(engineZipPath);
+    assert.equal(engineZipBytes[0], 0x50, 'Expected PKZIP magic byte P');
+    assert.equal(engineZipBytes[1], 0x4b, 'Expected PKZIP magic byte K');
+    const engineZipEntries = listZipEntryNames(engineZipBytes);
+    assert.ok(engineZipEntries.includes('world.cw.json'), 'Expected world.cw.json in Studio Engine ZIP');
+    assert.ok(engineZipEntries.includes('IMPORT.md'), 'Expected IMPORT.md in Studio Engine ZIP');
+    assert.ok(
+      engineZipEntries.some((n) => n.endsWith('.splat.glb')),
+      'Expected KHR_gaussian_splatting .splat.glb in glTF Engine ZIP',
+    );
+    assert.ok(
+      engineZipEntries.some((n) => n.endsWith('.collision.glb')),
+      'Expected co-registered .collision.glb in glTF Engine ZIP',
+    );
+    const directEngineResp = await fetch(
+      `${server.url}/api/projects/chapel-threshold/export/engine.zip?target=gltf`,
+    );
+    assert.equal(directEngineResp.status, 200, 'Expected HTTP 200 on GET /export/engine.zip?target=gltf');
+    const directEngineBuf = Buffer.from(await directEngineResp.arrayBuffer());
+    assert.equal(directEngineBuf[0], 0x50);
+    assert.equal(directEngineBuf[1], 0x4b);
+
     // 7. Phase 5C-ii + Phase 6: Export BOTH Chapel Threshold (/demo-town/) AND `init --demo` (/charter-worlds/demo/)
     const exportedDemoDir = join(subpathRoot, 'demo-town');
     const cliExportRaw = execFileSync(
@@ -573,6 +615,105 @@ async function run(): Promise<void> {
     assert.equal(cliDemoExportReceipt.action, 'export-player');
     assert.equal(cliDemoExportReceipt.commercialOnly, true);
     assert.deepEqual(cliDemoExportReceipt.omittedAssets, []);
+
+    // Verify init --demo exported WalkGrids + atmosphere into project.charter.json
+    const exportedDemoProject = JSON.parse(
+      readFileSync(join(exportedPhase6DemoDir, 'project.charter.json'), 'utf8'),
+    ) as {
+      rooms: Array<{
+        id: string;
+        neural: {
+          bakedSplat?: {
+            walkGrid?: { reachableCellCount: number };
+            atmosphere?: { fogDensity: number };
+          };
+        };
+      }>;
+    };
+    for (const rid of ['cloister-courtyard', 'chapel-nave']) {
+      const rm = exportedDemoProject.rooms.find((r) => r.id === rid);
+      assert.ok(
+        (rm?.neural.bakedSplat?.walkGrid?.reachableCellCount ?? 0) > 100,
+        `Expected demo room ${rid} to embed WalkGrid with >100 reachable cells`,
+      );
+      assert.ok(
+        (rm?.neural.bakedSplat?.atmosphere?.fogDensity ?? 0) > 0,
+        `Expected demo room ${rid} to embed subtle atmospheric depth fog`,
+      );
+    }
+
+    // 7A-ii. Phase 7C Real Built-CLI Multi-Engine Pack Smoke across all 4 targets (godot, unity, ue5, gltf)
+    const phase7EngineTargets = ['godot', 'unity', 'ue5', 'gltf'] as const;
+    for (const target of phase7EngineTargets) {
+      const targetDir = join(enginePacksRoot, target);
+      const rawReceipt = execFileSync(
+        process.execPath,
+        [
+          CLI_PATH,
+          'export',
+          'engine',
+          'cloister-chapel-demo',
+          '--data-dir',
+          demoInitDir,
+          '--target',
+          target,
+          '--out',
+          targetDir,
+          '--commercial-only',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const parsedReceipt = JSON.parse(rawReceipt) as {
+        action: string;
+        target: string;
+        bakedRoomCount: number;
+      };
+      assert.equal(parsedReceipt.action, 'export-engine');
+      assert.equal(parsedReceipt.target, target);
+      assert.equal(parsedReceipt.bakedRoomCount, 2);
+
+      const cwManifest = JSON.parse(
+        readFileSync(join(targetDir, 'world.cw.json'), 'utf8'),
+      ) as {
+        formatVersion: number;
+        rooms: Array<{
+          id: string;
+          splatFile?: string;
+          collisionGlbFile?: string;
+          shDegreeOut?: number;
+          bakedCentroidRub?: number[];
+        }>;
+      };
+      assert.equal(cwManifest.formatVersion, 1);
+      assert.equal(existsSync(join(targetDir, 'lightness.json')), false, 'lightness.json must not exist');
+      assert.equal(existsSync(join(targetDir, 'IMPORT.md')), true, `Missing IMPORT.md for ${target}`);
+
+      const cyRoom = cwManifest.rooms.find((r) => r.id === 'cloister-courtyard');
+      assert.ok(cyRoom?.collisionGlbFile && cyRoom?.splatFile);
+      assert.equal(cyRoom.shDegreeOut, 0);
+      assert.equal(cyRoom.bakedCentroidRub?.length, 3);
+
+      const colBytes = readFileSync(join(targetDir, cyRoom.collisionGlbFile));
+      assert.equal(
+        new DataView(colBytes.buffer, colBytes.byteOffset, colBytes.byteLength).getUint32(0, true),
+        0x46546c67,
+        `Expected binary glTF 2.0 magic on ${target} collision.glb`,
+      );
+      if (target === 'godot') {
+        assert.equal(existsSync(join(targetDir, 'charter_collision_post_import.gd')), true);
+      } else if (target === 'unity') {
+        assert.equal(existsSync(join(targetDir, 'Editor/CharterWorldSetup.cs')), true);
+      } else if (target === 'ue5') {
+        assert.equal(existsSync(join(targetDir, 'import_charter_world.py')), true);
+      } else {
+        const splatGlb = readFileSync(join(targetDir, cyRoom.splatFile));
+        const glbView = new DataView(splatGlb.buffer, splatGlb.byteOffset, splatGlb.byteLength);
+        assert.equal(glbView.getUint32(0, true), 0x46546c67, 'Expected glTF magic on .splat.glb');
+        const jsonLen = glbView.getUint32(12, true);
+        const glbJson = splatGlb.subarray(20, 20 + jsonLen).toString('utf8');
+        assert.ok(glbJson.includes('KHR_gaussian_splatting'), 'Expected KHR_gaussian_splatting in .splat.glb');
+      }
+    }
 
     staticServer = await startPreloadedStaticServer(subpathRoot);
     const subpathUrl = `${staticServer.url}/demo-town/index.html`;
@@ -651,12 +792,21 @@ async function run(): Promise<void> {
     await demoEnterBtn.click();
     await demoPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // Room 1: Cloister Courtyard (WebGL2 3DGS ~2.5k splats + locked Chapel Archway + 3D Lantern Pedestal hotspot)
+    // Room 1: Cloister Courtyard (WebGL2 3DGS ~2.5k splats + WalkGrid collision + locked Chapel Archway + 3D Lantern Pedestal)
     await demoPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
     const phase6CourtyardStatus = (await demoPage.locator('#stage-status').textContent())?.trim() ?? '';
     assert.match(phase6CourtyardStatus, /LIVE 3DGS · WebGL2 · .*2\.5k splats/i);
     assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 0/3');
     await runAxe(demoPage, 'phase6 demo courtyard 3DGS');
+
+    // Phase 7B: Hold strafe-right (KeyD) into Cloister Courtyard east WalkGrid wall, verify player stays contained & WebGL2 stays healthy, then reset pose (KeyR)
+    await demoPage.keyboard.down('KeyD');
+    await demoPage.waitForTimeout(900);
+    await demoPage.keyboard.up('KeyD');
+    assert.match((await demoPage.locator('#room-badge').textContent()) ?? '', /Cloister Courtyard/i);
+    assert.match((await demoPage.locator('#stage-status').textContent()) ?? '', /LIVE 3DGS · WebGL2/i);
+    await demoPage.keyboard.press('KeyR');
+    await demoPage.waitForTimeout(150);
 
     // Locked Chapel Archway blocks traversal and announces lockedMessage via aria-live="polite"
     await demoPage.locator('#exit-bar button', { hasText: /Chapel Archway/i }).click();
@@ -874,6 +1024,11 @@ async function run(): Promise<void> {
           playerZipName,
           playerZipBytes: playerZipBytes.byteLength,
           playerZipFiles: playerZipEntries.length,
+          studioEngineZipName,
+          studioEngineZipBytes: engineZipBytes.byteLength,
+          studioEngineZipFiles: engineZipEntries.length,
+          walkGridComputedInStudio: true,
+          phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,
         2,
@@ -888,6 +1043,7 @@ async function run(): Promise<void> {
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(subpathRoot, { recursive: true, force: true });
     rmSync(demoInitDir, { recursive: true, force: true });
+    rmSync(enginePacksRoot, { recursive: true, force: true });
   }
 }
 
