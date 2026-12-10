@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/adapters/world-model-adapter.ts
 
 export interface WorldModelCapabilities {

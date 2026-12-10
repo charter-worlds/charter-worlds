@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/stage-relay.ts
 // Unified binary WebSocket stage relay attached to 127.0.0.1 HTTP server at /api/stage.
 // Serves ONE wire contract (0x01 JPEG + 0x02 PCM + JSON controls) across:
@@ -64,6 +66,37 @@ const CONTROL_TO_GENIE_KEY: Record<LocomotionControl, string> = {
   look_right: 'arrow_right',
 };
 
+export interface Genie4UpstreamSession {
+  send(payload: Record<string, unknown>): Promise<void>;
+  complete(): Promise<void>;
+  detach(): void;
+  receive(): AsyncIterable<Record<string, unknown>>;
+}
+
+export interface Genie4ClientFactory {
+  createInteraction(apiKey: string): Promise<{ id: string }>;
+  connectInteraction(apiKey: string, interactionId: string): Promise<Genie4UpstreamSession>;
+}
+
+const defaultGenie4ClientFactory: Genie4ClientFactory = {
+  async createInteraction(apiKey: string): Promise<{ id: string }> {
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
+    const interaction = await ai.interactions.create({
+      model: 'genie-4',
+      api_version: 'v1beta',
+    } as Parameters<typeof ai.interactions.create>[0]);
+    return { id: (interaction as { id: string }).id };
+  },
+  async connectInteraction(apiKey: string, interactionId: string): Promise<Genie4UpstreamSession> {
+    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
+    const ws = await ai.interactions.connect(interactionId, {
+      transport: 'websocket',
+      api_version: 'v1beta',
+    });
+    return ws as unknown as Genie4UpstreamSession;
+  },
+};
+
 export interface StageRelayOptions {
   server: Server;
   store: ProjectStore;
@@ -75,6 +108,14 @@ export interface StageRelayOptions {
   dailyRpdLimit?: number;
   maxBurstSeconds?: number;
   maxSessionCostUsd?: number;
+  /** Optional injectable Genie 4 client factory (e.g., real 127.0.0.1 loopback WS test harness). */
+  genie4ClientFactory?: Genie4ClientFactory;
+  /** Optional override for Genie 4 impulse repeat delay ms (default 150 ms). */
+  genie4ImpulseIntervalMs?: number;
+  /** Optional override for Genie 4 shutdown wait ms (default 700 ms). */
+  genie4CompleteWaitMs?: number;
+  /** Optional override for Genie 4 early-cutoff frame count (default burstSec*24 - 8). */
+  genie4MaxCutoffFrames?: number;
 }
 
 interface ActiveStageSession {
@@ -166,6 +207,9 @@ export interface StageRelayHandle {
 
 export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
   const wss = new WebSocketServer({ noServer: true });
+  const genie4Client = options.genie4ClientFactory ?? defaultGenie4ClientFactory;
+  const genie4ImpulseIntervalMs = options.genie4ImpulseIntervalMs ?? 150;
+  const genie4CompleteWaitMs = options.genie4CompleteWaitMs ?? 700;
   const defaultWorkerUrl =
     options.defaultOpenSourceWorkerUrl ??
     process.env.CHARTER_OS_WORKER_URL ??
@@ -222,11 +266,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         persistActiveInteraction(null);
         return 0;
       }
-      const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-      const ws = await ai.interactions.connect(rec.interactionId, {
-        transport: 'websocket',
-        api_version: 'v1beta',
-      });
+      const ws = await genie4Client.connectInteraction(apiKey, rec.interactionId);
       await ws.complete().catch(() => {});
       const events: SanitizedWsEvent[] = [];
       const stopTimer = setTimeout(() => {
@@ -1034,19 +1074,12 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
               narration,
             });
 
-            const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-            const interaction = await ai.interactions.create({
-              model: 'genie-4',
-              api_version: 'v1beta',
-            } as Parameters<typeof ai.interactions.create>[0]);
-            const interactionId = (interaction as { id: string }).id;
+            const interaction = await genie4Client.createInteraction(apiKey);
+            const interactionId = interaction.id;
             guard.attachInteractionId(sessionId, interactionId);
             persistActiveInteraction({ sessionId, interactionId });
 
-            const upstream = await ai.interactions.connect(interactionId, {
-              transport: 'websocket',
-              api_version: 'v1beta',
-            });
+            const upstream = await genie4Client.connectInteraction(apiKey, interactionId);
 
             let ended = false;
             let completeSent = false;
@@ -1054,7 +1087,9 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
             const startedAtMs = Date.now();
             const wsEvents: SanitizedWsEvent[] = [];
             // Empirical Phase 0 compensation: send complete() 8 frames early to absorb 2-step flush tail
-            const maxCutoffFrames = Math.max(24, burstSec * GENIE4_FPS - GENIE4_FLUSH_TAIL_FRAMES);
+            const maxCutoffFrames =
+              options.genie4MaxCutoffFrames ??
+              Math.max(24, burstSec * GENIE4_FPS - GENIE4_FLUSH_TAIL_FRAMES);
 
             const triggerComplete = async () => {
               if (completeSent) return;
@@ -1100,7 +1135,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                   for (let i = 0; i < 10; i++) {
                     if (ended || completeSent) break;
                     await upstream.send(wireEvt as { event_type: string }).catch(() => {});
-                    if (i < 9) await new Promise((r) => setTimeout(r, 150));
+                    if (i < 9) await new Promise((r) => setTimeout(r, genie4ImpulseIntervalMs));
                   }
                 })();
                 return { accepted: true, burstTotal: 10 };
@@ -1119,7 +1154,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                 ended = true;
                 await triggerComplete();
                 // Wait briefly for interaction.completed usage ledger
-                await new Promise((r) => setTimeout(r, 700));
+                await new Promise((r) => setTimeout(r, genie4CompleteWaitMs));
                 try {
                   upstream.detach();
                 } catch {

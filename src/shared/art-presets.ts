@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/art-presets.ts
 // Curated "Constraint-Charm" Art Direction Presets tuned for 480p-720p open-weight world models
 // (Zing-0.5 @ 832x480, ABot-World-0.5 Iris-5B @ 1280x704, FlashWorld 3DGS) and Genie 4.

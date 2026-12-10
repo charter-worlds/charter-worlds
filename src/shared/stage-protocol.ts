@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/stage-protocol.ts
 // Unified binary + JSON wire contract for ws://127.0.0.1:4310/api/stage AND upstream
 // open-source Python workers (ws://127.0.0.1:8090 via Colab SSH tunnel or WSL2 RTX 5090).

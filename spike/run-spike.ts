@@ -832,7 +832,7 @@ async function main(): Promise<void> {
 
       let workerInteractionId = '';
       let interactionId = '';
-      let framesEmitted = 0;
+      let framesEmitted: number;
       const workerWsEvents: SanitizedWsEvent[] = [];
 
       try {

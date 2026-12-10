@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 import { describe, expect, it } from 'vitest';
 import { StubWorldModelAdapter } from '../src/adapters/stub-adapter.js';
 import { ANCHOR_MAX_BYTES } from '../src/shared/schema.js';

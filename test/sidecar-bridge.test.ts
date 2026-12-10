@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // test/sidecar-bridge.test.ts
 // Verifies 4-tier hybrid anchor resolution, DiT visual beat translation & cooldown gate,
 // byte-exact LSP framing, non-disruptive worker probing, variant anchor HTTP CRUD,

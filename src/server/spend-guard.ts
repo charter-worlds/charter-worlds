@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/spend-guard.ts
 // Persistent spend ledger, Tier 1 RPD guard, and hard dollar caps for Genie 4 sessions.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/anchor-codec.ts
 // 1280x720 16:9 JPEG anchor encoder enforcing <= 44,000 byte WebRTC SCTP budget + WAV/similarity utilities.
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/cli.ts
 // CLI entrypoint for Charter Worlds Studio (127.0.0.1 loopback by default, $0 offline stub mode).
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudioServer } from './studio-server.js';
@@ -10,9 +12,9 @@ import { createStudioServer } from './studio-server.js';
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
 
-type LogLevel = 'silent' | 'normal' | 'verbose' | 'debug';
+export type LogLevel = 'silent' | 'normal' | 'verbose' | 'debug';
 
-interface StructuredCliError {
+export interface StructuredCliError {
   code: string;
   message: string;
   hint: string;
@@ -20,7 +22,7 @@ interface StructuredCliError {
   exitCode: 1 | 2;
 }
 
-class CliExitError extends Error {
+export class CliExitError extends Error {
   readonly structured: StructuredCliError;
   constructor(structured: StructuredCliError, cause?: unknown) {
     super(structured.message, cause ? { cause } : undefined);
@@ -29,7 +31,7 @@ class CliExitError extends Error {
   }
 }
 
-interface CliOptions {
+export interface CliOptions {
   help: boolean;
   version: boolean;
   host: string;
@@ -40,7 +42,7 @@ interface CliOptions {
   debug: boolean;
 }
 
-function readPackageVersion(): string {
+export function readPackageVersion(): string {
   try {
     const pkg = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'package.json'), 'utf8')) as {
       version?: string;
@@ -62,7 +64,7 @@ export function redactSecrets(input: string): string {
   return out;
 }
 
-function loadDotEnvIfPresent(dataDir: string): void {
+export function loadDotEnvIfPresent(dataDir: string): void {
   const candidates = [resolve(dataDir, '.env'), resolve(process.cwd(), '.env')];
   for (const envPath of candidates) {
     if (!existsSync(envPath)) continue;
@@ -81,12 +83,12 @@ function loadDotEnvIfPresent(dataDir: string): void {
   }
 }
 
-function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string): boolean {
   const normalized = host.trim().toLowerCase();
   return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1';
 }
 
-function printHelp(version: string): void {
+export function printHelp(version: string): void {
   console.log(`charter-worlds v${version} — Walkable neural room & town authoring studio
 
 Usage:
@@ -109,7 +111,7 @@ Environment:
   GEMINI_API_KEY           Optional server-side key for opt-in genie-4 bursts`);
 }
 
-function parseCliArgs(argv: readonly string[]): CliOptions {
+export function parseCliArgs(argv: readonly string[]): CliOptions {
   let help = false;
   let version = false;
   let host = process.env.CHARTER_STUDIO_HOST?.trim() || '127.0.0.1';
@@ -209,7 +211,7 @@ function parseCliArgs(argv: readonly string[]): CliOptions {
   return { help, version, host, port, dataDir, allowNonLoopback, logLevel, debug };
 }
 
-function formatStructuredError(err: unknown, debug: boolean): { exitCode: number; payload: string } {
+export function formatStructuredError(err: unknown, debug: boolean): { exitCode: number; payload: string } {
   const structured: StructuredCliError =
     err instanceof CliExitError
       ? err.structured
@@ -233,9 +235,9 @@ function formatStructuredError(err: unknown, debug: boolean): { exitCode: number
   return { exitCode: structured.exitCode, payload: JSON.stringify(out) };
 }
 
-async function main(): Promise<void> {
+export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const version = readPackageVersion();
-  const opts = parseCliArgs(process.argv.slice(2));
+  const opts = parseCliArgs(argv);
 
   if (opts.version) {
     console.log(version);
@@ -278,9 +280,22 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 }
 
-main().catch((err) => {
-  const debugFlag = process.argv.includes('--debug');
-  const formatted = formatStructuredError(err, debugFlag);
-  console.error(`[charter-worlds] ${formatted.payload}`);
-  process.exit(formatted.exitCode);
-});
+function isDirectCliInvocation(): boolean {
+  if (typeof process.argv[1] !== 'string' || !process.argv[1]) return false;
+  const selfPath = fileURLToPath(import.meta.url);
+  if (resolve(process.argv[1]) === resolve(selfPath)) return true;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(selfPath);
+  } catch {
+    return false;
+  }
+}
+
+if (isDirectCliInvocation()) {
+  runCli().catch((err) => {
+    const debugFlag = process.argv.includes('--debug');
+    const formatted = formatStructuredError(err, debugFlag);
+    console.error(`[charter-worlds] ${formatted.payload}`);
+    process.exit(formatted.exitCode);
+  });
+}

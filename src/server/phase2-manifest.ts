@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/phase2-manifest.ts
 // Computes byte-exact canonical SHA-256 contentHash + sibling manifest.json matching
 // @ai-rpg-engine/content-schema gate.ts (four-check load gate).

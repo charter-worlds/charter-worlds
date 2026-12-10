@@ -1,23 +1,26 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/splat-renderer.ts
 // Zero-dependency WebGL2 instanced EWA 3D Gaussian Splatting renderer (.ply & .spz)
 // with O(N) 16-bit counting depth sort, static RGBA32F texelFetch storage, WASD + mouse-look,
 // strict spawnPose.moveRadiusMeters clamping, live FPS telemetry, and safe Canvas2D fallback.
 
 import type { DecodedSplatCloud } from '../shared/splat-codec.js';
+import {
+  clampPositionToSpawnRadius,
+  computeViewMatrix,
+  type SplatCameraState,
+  type SplatClampResult,
+  type SplatSpawnPose,
+} from '../shared/splat-math.js';
 
-export interface SplatSpawnPose {
-  position: [number, number, number];
-  yawDeg: number;
-  moveRadiusMeters: number;
-}
-
-export interface SplatCameraState {
-  x: number;
-  y: number;
-  z: number;
-  yawRad: number;
-  pitchRad: number;
-}
+export {
+  clampPositionToSpawnRadius,
+  computeViewMatrix,
+  type SplatCameraState,
+  type SplatClampResult,
+  type SplatSpawnPose,
+};
 
 export interface SplatTelemetry {
   fps: number;
@@ -26,46 +29,6 @@ export interface SplatTelemetry {
   distanceFromSpawn: number;
   moveRadiusMeters: number;
   atClampBoundary: boolean;
-}
-
-export interface SplatClampResult {
-  x: number;
-  y: number;
-  z: number;
-  distanceFromSpawn: number;
-  clamped: boolean;
-}
-
-/** Pure spawn-radius clamp enforcing BakedSplatRef.spawnPose.moveRadiusMeters. */
-export function clampPositionToSpawnRadius(
-  spawn: SplatSpawnPose,
-  x: number,
-  y: number,
-  z: number,
-): SplatClampResult {
-  const [sx, sy, sz] = spawn.position;
-  const maxR = Math.max(0.25, spawn.moveRadiusMeters);
-  const dx = x - sx;
-  const dz = z - sz;
-  const dist = Math.hypot(dx, dz);
-  const clampedY = Math.max(sy - 0.6, Math.min(sy + 0.8, y));
-  if (dist > maxR && dist > 1e-6) {
-    const scale = maxR / dist;
-    return {
-      x: sx + dx * scale,
-      y: clampedY,
-      z: sz + dz * scale,
-      distanceFromSpawn: maxR,
-      clamped: true,
-    };
-  }
-  return {
-    x,
-    y: clampedY,
-    z,
-    distanceFromSpawn: dist,
-    clamped: false,
-  };
 }
 
 const VERTEX_SHADER_SRC = `#version 300 es
@@ -234,53 +197,6 @@ function createFloatTexture(
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, width, height, 0, gl.RGBA, gl.FLOAT, data);
   return tex;
-}
-
-/** Builds column-major OpenGL view matrix for right-handed Y-up camera (yaw=0 faces -Z). */
-function computeViewMatrix(cam: SplatCameraState, out: Float32Array): void {
-  const cosY = Math.cos(cam.yawRad);
-  const sinY = Math.sin(cam.yawRad);
-  const cosP = Math.cos(cam.pitchRad);
-  const sinP = Math.sin(cam.pitchRad);
-
-  // Forward F (unit), Right R (unit), Up U = R x F
-  const fx = -sinY * cosP;
-  const fy = sinP;
-  const fz = -cosY * cosP;
-
-  const rx = cosY;
-  const ry = 0;
-  const rz = -sinY;
-
-  const ux = -sinP * -sinY;
-  const uy = cosP;
-  const uz = -sinP * -cosY;
-
-  // Back Z = -F
-  const bx = -fx;
-  const by = -fy;
-  const bz = -fz;
-
-  // Column-major 4x4: [R; U; B] * (p - camPos)
-  out[0] = rx;
-  out[1] = ux;
-  out[2] = bx;
-  out[3] = 0;
-
-  out[4] = ry;
-  out[5] = uy;
-  out[6] = by;
-  out[7] = 0;
-
-  out[8] = rz;
-  out[9] = uz;
-  out[10] = bz;
-  out[11] = 0;
-
-  out[12] = -(rx * cam.x + ry * cam.y + rz * cam.z);
-  out[13] = -(ux * cam.x + uy * cam.y + uz * cam.z);
-  out[14] = -(bx * cam.x + by * cam.y + bz * cam.z);
-  out[15] = 1;
 }
 
 const SORT_BUCKETS = 4096;

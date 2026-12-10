@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/splat-codec.ts
 // Zero-dependency browser+Node 3D Gaussian Splatting codec for standard .ply (binary LE / ASCII)
 // and Niantic/Scaniverse .spz (gzip-compressed NGSP v1/v2/v3), plus deterministic synthetic .ply generator.
@@ -148,22 +150,34 @@ export async function decompressGzipBytes(bytes: Uint8Array): Promise<Uint8Array
   const writer = ds.writable.getWriter();
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const writeDone = writer.write(copy).then(() => writer.close());
+  // Attach rejection handler immediately so corrupt gzip payloads never emit unhandled rejections when reader throws first
+  const writeDone = writer
+    .write(copy)
+    .then(() => writer.close())
+    .catch((err: unknown) => err);
   const reader = ds.readable.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      total += value.byteLength;
-      if (total > SPLAT_MAX_BYTES * 3) {
-        throw new Error('Decompressed SPZ payload exceeds maximum safety bound');
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        total += value.byteLength;
+        if (total > SPLAT_MAX_BYTES * 3) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Decompressed SPZ payload exceeds maximum safety bound');
+        }
       }
     }
+  } finally {
+    await writeDone;
   }
-  await writeDone;
+  const writeErr = await writeDone;
+  if (writeErr instanceof Error) {
+    throw writeErr;
+  }
   const out = new Uint8Array(total);
   let pos = 0;
   for (const c of chunks) {
@@ -182,19 +196,29 @@ export async function compressGzipBytes(bytes: Uint8Array): Promise<Uint8Array> 
   const writer = cs.writable.getWriter();
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
-  const writeDone = writer.write(copy).then(() => writer.close());
+  const writeDone = writer
+    .write(copy)
+    .then(() => writer.close())
+    .catch((err: unknown) => err);
   const reader = cs.readable.getReader();
   const chunks: Uint8Array[] = [];
   let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(value);
-      total += value.byteLength;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        total += value.byteLength;
+      }
     }
+  } finally {
+    await writeDone;
   }
-  await writeDone;
+  const writeErr = await writeDone;
+  if (writeErr instanceof Error) {
+    throw writeErr;
+  }
   const out = new Uint8Array(total);
   let pos = 0;
   for (const c of chunks) {
@@ -388,7 +412,7 @@ export function decodePlySplat(
   let rotations: Float32Array;
   let colors: Uint8Array;
   let outIdx = 0;
-  let allocatedCount = 0;
+  let allocatedCount: number;
 
   if (header.isAscii) {
     const body = new TextDecoder('ascii').decode(bytes.subarray(header.headerEndOffset));
@@ -904,7 +928,7 @@ export function encodeSpzUncompressed(cloud: DecodedSplatCloud, fractionalBits =
   }
 
   for (let i = 0; i < count; i++) {
-    let qw = cloud.rotations[i * 4]!;
+    const qw = cloud.rotations[i * 4]!;
     let qx = cloud.rotations[i * 4 + 1]!;
     let qy = cloud.rotations[i * 4 + 2]!;
     let qz = cloud.rotations[i * 4 + 3]!;

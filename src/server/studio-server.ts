@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/studio-server.ts
 // Strict loopback (127.0.0.1) Phase 1A $0 Offline Room & Town Studio HTTP Server.
 // Zero raw API keys in browser; per-boot CSRF + loopback Origin enforcement on all mutations.
@@ -29,7 +31,7 @@ import { buildSignedPhase2Bundle } from './phase2-manifest.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
 import { SidecarManager, SidecarNotFoundError } from './sidecar-bridge.js';
 import { SpendGuard, getPacificDateKey } from './spend-guard.js';
-import { attachStageRelay } from './stage-relay.js';
+import { attachStageRelay, type Genie4ClientFactory } from './stage-relay.js';
 
 const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024; // Supports up to ~10 MB image uploads before sharp <=44 KB compression
 
@@ -60,6 +62,10 @@ export interface StudioServerOptions {
   chapelPhase0AnchorPath?: string;
   staticClientDir?: string;
   splatMaxBytes?: number;
+  genie4ClientFactory?: Genie4ClientFactory;
+  genie4ImpulseIntervalMs?: number;
+  genie4CompleteWaitMs?: number;
+  genie4MaxCutoffFrames?: number;
 }
 
 export interface StudioServerInstance {
@@ -809,6 +815,10 @@ export async function createStudioServer(
     defaultOpenSourceWorkerUrl: options.defaultOpenSourceWorkerUrl,
     maxCumulativeSpendUsd,
     dailyRpdLimit,
+    genie4ClientFactory: options.genie4ClientFactory,
+    genie4ImpulseIntervalMs: options.genie4ImpulseIntervalMs,
+    genie4CompleteWaitMs: options.genie4CompleteWaitMs,
+    genie4MaxCutoffFrames: options.genie4MaxCutoffFrames,
   });
   relayRef = relay;
 

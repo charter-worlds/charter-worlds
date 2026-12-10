@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. v0.1.0)'
+        description: 'Release tag to publish (e.g. v0.3.0)'
         required: false
         type: string
 
@@ -18,12 +18,13 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish to npm + GitHub Release (OIDC trusted publisher)
+    name: Publish to npm + Attested GitHub Release (OIDC)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write
       id-token: write
+      attestations: write
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
@@ -34,65 +35,91 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Node.js
+      - name: Set up Node.js 24
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: '22'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Verify release tag matches package.json version
-        if: startsWith(env.RELEASE_TAG, 'v')
+        id: pkg
         run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
           PKG_VERSION=$(node -p "require('./package.json').version")
-          TAG_VERSION="${RELEASE_TAG#v}"
-          echo "Tag: ${RELEASE_TAG} -> ${TAG_VERSION} | Package: ${PKG_VERSION}"
-          if [ "${PKG_VERSION}" != "${TAG_VERSION}" ]; then
-            echo "::error::Release tag ${TAG_VERSION} does not match package.json version ${PKG_VERSION}"
-            exit 1
+          echo "name=${PKG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "${RELEASE_TAG}" == v* ]]; then
+            TAG_VERSION="${RELEASE_TAG#v}"
+            echo "Tag: ${RELEASE_TAG} -> ${TAG_VERSION} | Package: ${PKG_VERSION}"
+            if [ "${PKG_VERSION}" != "${TAG_VERSION}" ]; then
+              echo "::error::Release tag ${TAG_VERSION} does not match package.json version ${PKG_VERSION}"
+              exit 1
+            fi
           fi
 
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
 
-      - name: Verify build, types, tests, and CLI
+      - name: Verify lint, build, types, tests, and CLI
         run: npm run verify
 
-      - name: Check npm tarball contents
-        run: npm pack --dry-run
+      - name: Verify reproducible build
+        run: node scripts/verify-reproducible-build.mjs
 
-      - name: Install npm >=11.5 in sandbox for OIDC trusted-publishing auth
+      - name: Pack tarball, generate CycloneDX SBOM, and compute SHA256SUMS
         run: |
-          SANDBOX="$HOME/.npm-cli-sandbox"
-          mkdir -p "$SANDBOX"
-          pushd "$SANDBOX" >/dev/null
-          echo '{"name":"npm-cli-sandbox","version":"0.0.0","private":true}' > package.json
-          npm install --no-save --no-audit --no-fund --silent npm@latest
-          popd >/dev/null
-          echo "$SANDBOX/node_modules/.bin" >> "$GITHUB_PATH"
-          "$SANDBOX/node_modules/.bin/npm" --version
+          PKG_VERSION="${{ steps.pkg.outputs.version }}"
+          npm pack
+          test -f "charter-worlds-${PKG_VERSION}.tgz"
+          npm sbom --sbom-format cyclonedx --omit dev --package-lock-only > "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
+          sha256sum "charter-worlds-${PKG_VERSION}.tgz" "charter-worlds-${PKG_VERSION}.sbom.cdx.json" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest build provenance (Sigstore bundle)
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            charter-worlds-*.tgz
+            charter-worlds-*.sbom.cdx.json
+            SHA256SUMS
+
+      - name: Stage Sigstore provenance bundle asset
+        run: |
+          PKG_VERSION="${{ steps.pkg.outputs.version }}"
+          cp "${{ steps.attest.outputs.bundle-path }}" "charter-worlds-${PKG_VERSION}.sigstore.json"
+          ls -lh "charter-worlds-${PKG_VERSION}.tgz" "charter-worlds-${PKG_VERSION}.sbom.cdx.json" SHA256SUMS "charter-worlds-${PKG_VERSION}.sigstore.json"
 
       - name: Publish to npm with provenance (OIDC trusted publisher)
         run: |
-          PKG_NAME=$(node -p "require('./package.json').name")
-          PKG_VERSION=$(node -p "require('./package.json').version")
+          PKG_NAME="${{ steps.pkg.outputs.name }}"
+          PKG_VERSION="${{ steps.pkg.outputs.version }}"
           if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
             echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
           else
             npm publish --provenance --access public
           fi
 
-      - name: Create GitHub Release
+      - name: Create or update GitHub Release with attested assets
         if: startsWith(env.RELEASE_TAG, 'v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          PKG_VERSION="${{ steps.pkg.outputs.version }}"
+          ASSETS=(
+            "charter-worlds-${PKG_VERSION}.tgz"
+            "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
+            "SHA256SUMS"
+            "charter-worlds-${PKG_VERSION}.sigstore.json"
+          )
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "GitHub Release ${RELEASE_TAG} already exists."
+            echo "GitHub Release ${RELEASE_TAG} already exists; uploading attested assets."
+            gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
           else
-            gh release create "${RELEASE_TAG}" \
+            gh release create "${RELEASE_TAG}" "${ASSETS[@]}" \
               --title "charter-worlds ${RELEASE_TAG}" \
               --generate-notes \
               --verify-tag

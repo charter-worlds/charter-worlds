@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/api.ts
 // Browser-only loopback API client for Charter Worlds (Stub / Open-Source WS / Phase 2 Sidecar).
 // Never accesses GEMINI_API_KEY; attaches per-boot X-Charter-Token CSRF header on mutations.

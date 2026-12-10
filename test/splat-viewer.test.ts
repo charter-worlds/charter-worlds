@@ -1,10 +1,12 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { clampPositionToSpawnRadius } from '../src/client/splat-renderer.js';
+import { clampPositionToSpawnRadius, computeViewMatrix } from '../src/shared/splat-math.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
 import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
 import type { BakedSplatRef, WalkWorldProject } from '../src/shared/schema.js';
@@ -287,6 +289,62 @@ describe('Phase 3A 3DGS Splat Codec (.ply & .spz NGSP) & Camera Clamp', () => {
     expect(filteredAscii.count).toBe(18);
   });
 
+  it('decodes SPZ v1 float16 and raw uncompressed SPZ payloads cleanly and rejects invalid headers', async () => {
+    // Build a valid uncompressed SPZ v1 buffer (2 points, float16 positions: 0.0, 1.5, -2.0 and subnormal + negative)
+    const count = 2;
+    const total = 16 + count * 6 + count + count * 3 + count * 3 + count * 3;
+    const spzV1 = new Uint8Array(total);
+    const dv = new DataView(spzV1.buffer);
+    dv.setUint32(0, 0x5053474e, true); // NGSP
+    dv.setUint32(4, 1, true); // version 1
+    dv.setUint32(8, count, true);
+    dv.setUint8(12, 0); // shDegree
+    dv.setUint8(13, 12); // fractionalBits
+    dv.setUint8(14, 0);
+    dv.setUint8(15, 0);
+
+    // float16 helper values: 1.5 = 0x3e00, -2.0 = 0xc000, subnormal = 0x0001, 0.0 = 0x0000
+    let off = 16;
+    dv.setUint16(off, 0x3e00, true); off += 2; // x0 = 1.5
+    dv.setUint16(off, 0x0001, true); off += 2; // y0 = tiny subnormal
+    dv.setUint16(off, 0xc000, true); off += 2; // z0 = -2.0
+    dv.setUint16(off, 0x0000, true); off += 2; // x1 = 0
+    dv.setUint16(off, 0x3c00, true); off += 2; // y1 = 1.0
+    dv.setUint16(off, 0xbc00, true); off += 2; // z1 = -1.0
+
+    spzV1[off++] = 240; // alpha0
+    spzV1[off++] = 10; // alpha1 (filtered out by minAlpha)
+    // colors (2 * 3)
+    for (let i = 0; i < 6; i++) spzV1[off++] = 128;
+    // scales (2 * 3)
+    for (let i = 0; i < 6; i++) spzV1[off++] = 112;
+    // rotations (2 * 3)
+    for (let i = 0; i < 6; i++) spzV1[off++] = 128;
+
+    const info = await inspectSplatBytes(spzV1);
+    expect(info.format).toBe('spz');
+    expect(info.version).toBe(1);
+    expect(info.gaussianCount).toBe(2);
+
+    const decodedV1 = await decodeSplatBytes(spzV1);
+    expect(decodedV1.format).toBe('spz');
+    expect(decodedV1.count).toBe(2);
+    expect(decodedV1.positions[0]).toBeCloseTo(1.5, 4);
+    expect(decodedV1.positions[1]).toBeGreaterThan(0);
+    expect(decodedV1.positions[2]).toBeCloseTo(-2.0, 4);
+
+    // Filtered raw SPZ v1
+    const filteredV1 = await decodeSplatBytes(spzV1, 'spz', { minAlpha: 50 });
+    expect(filteredV1.count).toBe(1);
+    expect(filteredV1.originalCount).toBe(2);
+
+    // Corrupt SPZ version & truncated body rejected
+    const badVer = spzV1.slice();
+    new DataView(badVer.buffer).setUint32(4, 99, true);
+    await expect(inspectSplatBytes(badVer)).rejects.toThrow(/Unsupported SPZ version/);
+    await expect(decodeSplatBytes(spzV1.subarray(0, 20))).rejects.toThrow(/Truncated SPZ/);
+  });
+
   it('strictly clamps walking movement to spawnPose.moveRadiusMeters', () => {
     const spawn = { position: [0, 1.65, 3.2] as [number, number, number], yawDeg: 0, moveRadiusMeters: 2.5 };
 
@@ -302,6 +360,16 @@ describe('Phase 3A 3DGS Splat Codec (.ply & .spz NGSP) & Camera Clamp', () => {
     expect(outside.x).toBeCloseTo(2.5, 5);
     expect(outside.z).toBeCloseTo(3.2, 5);
     expect(outside.y).toBeCloseTo(2.45, 5); // sy + 0.8 ceiling
+
+    // Verify pure view-matrix math (yaw=0, pitch=0 at origin -> identity; translated camera -> -camPos)
+    const mat = computeViewMatrix({ x: 1, y: 2, z: 3, yawRad: 0, pitchRad: 0 }, new Float32Array(16));
+    expect(mat[0]).toBeCloseTo(1, 5);
+    expect(mat[5]).toBeCloseTo(1, 5);
+    expect(mat[10]).toBeCloseTo(1, 5);
+    expect(mat[12]).toBeCloseTo(-1, 5);
+    expect(mat[13]).toBeCloseTo(-2, 5);
+    expect(mat[14]).toBeCloseTo(-3, 5);
+    expect(mat[15]).toBe(1);
   });
 });
 

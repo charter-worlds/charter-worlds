@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/components/WalkableStage.tsx
 // Center Pane: 16:9 First-Person Walkable Stage connected to Unified Binary WS Stage Relay
 // (ws://127.0.0.1:4310/api/stage) across Stub ($0), Open-Source WS Worker (Zing-0.5 / Iris-5B

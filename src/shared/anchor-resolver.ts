@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/anchor-resolver.ts
 // Deterministic room visual key + 4-tier Hybrid Anchor Precedence Ladder.
 // Keys variantAnchors by local visible room state (NEVER global engine stateHash).
