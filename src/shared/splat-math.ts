@@ -539,15 +539,24 @@ export interface PortalLikeAnchor {
   triggerRadiusMeters?: number;
 }
 
+export interface HotspotLikeAnchor {
+  position: [number, number, number];
+}
+
 /**
- * Co-transforms optional spawnPose, entryPoses, and 3D portalAnchors together by ΔM = M_new * M_old^-1
- * so re-leveling or rescaling a room keeps authored doorways and arrival poses locked to geometry.
+ * Co-transforms optional spawnPose, entryPoses, 3D portalAnchors, and 3D hotspotAnchors together
+ * by ΔM = M_new * M_old^-1 so re-leveling or rescaling a room keeps authored doorways, hotspots,
+ * and arrival poses rigidly locked to geometry.
  */
-export function coTransformPoseAndPortals<TPortal extends PortalLikeAnchor>(
+export function coTransformPoseAndPortals<
+  TPortal extends PortalLikeAnchor,
+  THotspot extends HotspotLikeAnchor = HotspotLikeAnchor,
+>(
   input: {
     spawnPose?: SplatSpawnPose;
     entryPoses?: Record<string, SplatSpawnPose>;
     portalAnchors?: Record<string, TPortal>;
+    hotspotAnchors?: Record<string, THotspot>;
   },
   oldTransform?: Partial<SplatTransform> | null,
   newTransform?: Partial<SplatTransform> | null,
@@ -555,6 +564,7 @@ export function coTransformPoseAndPortals<TPortal extends PortalLikeAnchor>(
   spawnPose?: SplatSpawnPose;
   entryPoses?: Record<string, SplatSpawnPose>;
   portalAnchors?: Record<string, TPortal>;
+  hotspotAnchors?: Record<string, THotspot>;
 } {
   const oldT = normalizeSplatTransform(oldTransform);
   const newT = normalizeSplatTransform(newTransform);
@@ -589,7 +599,18 @@ export function coTransformPoseAndPortals<TPortal extends PortalLikeAnchor>(
     }
   }
 
-  return { spawnPose, entryPoses, portalAnchors };
+  let hotspotAnchors: Record<string, THotspot> | undefined;
+  if (input.hotspotAnchors) {
+    hotspotAnchors = {};
+    for (const [k, v] of Object.entries(input.hotspotAnchors)) {
+      hotspotAnchors[k] = {
+        ...v,
+        position: coTransformPoint(v.position, oldT, newT),
+      };
+    }
+  }
+
+  return { spawnPose, entryPoses, portalAnchors, hotspotAnchors };
 }
 
 function percentileSorted(sorted: Float32Array, p: number): number {
@@ -882,6 +903,77 @@ export interface PortalTriggerCandidate {
   position: readonly [number, number, number];
   triggerRadiusMeters?: number;
   walkThroughEnabled?: boolean;
+  locked?: boolean;
+}
+
+export interface PortalStepResult {
+  triggeredExitId: string | null;
+  lockedBumpExitId: string | null;
+}
+
+export interface ReticleCandidate {
+  kind: 'hotspot' | 'portal';
+  id: string;
+  ndcX: number;
+  ndcY: number;
+  distanceMeters: number;
+  visible: boolean;
+  locked?: boolean;
+  inspected?: boolean;
+}
+
+export const DEFAULT_RETICLE_CONE_NDC = 0.18;
+
+/** Computes a stable focus-safe CSS z-index in [1, 1000] from distance (closer pins stack above distant pins without DOM reordering). */
+export function computePinZIndex(distanceMeters: number): number {
+  if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) return 1000;
+  return 1000 - Math.min(999, Math.round(distanceMeters * 40));
+}
+
+function reticlePriorityTier(c: ReticleCandidate): number {
+  if (c.kind === 'hotspot' && !c.inspected && !c.locked) return 0; // Uninspected hotspot wins first
+  if (c.kind === 'portal' && !c.locked) return 1; // Open doorway beats already-inspected hotspot
+  if (c.kind === 'hotspot') return 2; // Inspected or locked hotspot
+  return 3; // Locked portal
+}
+
+/**
+ * Selects the best interactive pin inside the center reticle cone (`hypot(ndcX, ndcY) <= maxNdcRadius`),
+ * preferring uninspected hotspots over adjacent locked portals, then closest angular offset to screen center.
+ */
+export function pickReticleTarget<T extends ReticleCandidate>(
+  candidates: readonly T[],
+  maxNdcRadius: number = DEFAULT_RETICLE_CONE_NDC,
+): T | null {
+  const limit = clampFinite(maxNdcRadius, 0.02, 1.0, DEFAULT_RETICLE_CONE_NDC);
+  let best: T | null = null;
+  let bestTier = Infinity;
+  let bestAng = Infinity;
+  let bestDist = Infinity;
+
+  for (const c of candidates) {
+    if (!c.visible || !Number.isFinite(c.ndcX) || !Number.isFinite(c.ndcY)) continue;
+    const ang = Math.hypot(c.ndcX, c.ndcY);
+    if (ang > limit) continue;
+
+    const tier = reticlePriorityTier(c);
+    const dist = Number.isFinite(c.distanceMeters) ? c.distanceMeters : Infinity;
+
+    if (
+      tier < bestTier ||
+      (tier === bestTier &&
+        (ang < bestAng - 1e-6 ||
+          (Math.abs(ang - bestAng) <= 1e-6 &&
+            (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && best !== null && c.id < best.id)))))
+    ) {
+      best = c;
+      bestTier = tier;
+      bestAng = ang;
+      bestDist = dist;
+    }
+  }
+
+  return best;
 }
 
 /** Computes the spatial re-arm radius (`max(1.20 m, triggerRadius + 0.45 m)`) preventing doorway ping-pong loops. */
@@ -940,12 +1032,16 @@ export class PortalTriggerGuard {
     this.inTransition = false;
   }
 
-  evaluateStep(
+  /**
+   * Evaluates one movement step, returning either an unlocked `triggeredExitId` (setting `inTransition = true`)
+   * or a latched `lockedBumpExitId` using the identical >=1.20 m rearm deadband so holding W fires locked feedback once.
+   */
+  evaluateStepWithEvents(
     prevPos: readonly [number, number, number],
     nextPos: readonly [number, number, number],
     portals: readonly PortalTriggerCandidate[],
-  ): string | null {
-    if (this.inTransition) return null;
+  ): PortalStepResult {
+    if (this.inTransition) return { triggeredExitId: null, lockedBumpExitId: null };
 
     if (!this.movedSinceEntry) {
       const travelFromArrival = Math.hypot(
@@ -963,6 +1059,8 @@ export class PortalTriggerGuard {
 
     let bestExitId: string | null = null;
     let bestHorizDist = Infinity;
+    let bestLockedBumpId: string | null = null;
+    let bestLockedDist = Infinity;
 
     for (const portal of portals) {
       const trigR = clampFinite(
@@ -1014,7 +1112,12 @@ export class PortalTriggerGuard {
         continue;
       }
 
-      if (horizDist < bestHorizDist) {
+      if (portal.locked) {
+        if (horizDist < bestLockedDist) {
+          bestLockedDist = horizDist;
+          bestLockedBumpId = portal.exitId;
+        }
+      } else if (horizDist < bestHorizDist) {
         bestHorizDist = horizDist;
         bestExitId = portal.exitId;
       }
@@ -1023,8 +1126,23 @@ export class PortalTriggerGuard {
     if (bestExitId !== null) {
       this.inTransition = true;
       this.armedByExitId.set(bestExitId, false);
+      return { triggeredExitId: bestExitId, lockedBumpExitId: null };
     }
 
-    return bestExitId;
+    if (bestLockedBumpId !== null) {
+      // Disarm until player backs outside rearmRadius (>=1.20 m) — prevents 60 FPS latch/aria-live spam
+      this.armedByExitId.set(bestLockedBumpId, false);
+      return { triggeredExitId: null, lockedBumpExitId: bestLockedBumpId };
+    }
+
+    return { triggeredExitId: null, lockedBumpExitId: null };
+  }
+
+  evaluateStep(
+    prevPos: readonly [number, number, number],
+    nextPos: readonly [number, number, number],
+    portals: readonly PortalTriggerCandidate[],
+  ): string | null {
+    return this.evaluateStepWithEvents(prevPos, nextPos, portals).triggeredExitId;
   }
 }

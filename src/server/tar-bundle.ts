@@ -18,6 +18,7 @@ import {
   type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../shared/schema.js';
+import { auditTownReachability, type TownReachabilityAudit } from '../shared/town-audit.js';
 import { resolveContainedPath } from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 
@@ -118,6 +119,10 @@ export interface InspectBundleResult {
   bakedSplatCount: number;
   anchorCount: number;
   portalAnchorCount: number;
+  hotspotAnchorCount: number;
+  discoverableCount: number;
+  solvable: boolean;
+  reachabilityAudit: TownReachabilityAudit;
   fileCount: number;
   compressedBytes: number;
   totalDecompressedBytes: number;
@@ -701,6 +706,11 @@ export function inspectProjectBundle(
     (sum, r) => sum + Object.keys(r.neural.bakedSplat?.portalAnchors ?? {}).length,
     0,
   );
+  const hotspotAnchorCount = decoded.project.rooms.reduce(
+    (sum, r) => sum + Object.keys(r.neural.bakedSplat?.hotspotAnchors ?? {}).length,
+    0,
+  );
+  const reachabilityAudit = auditTownReachability(decoded.project);
   const anchorCount = decoded.manifest.files.filter((f) => f.path.startsWith('anchors/')).length;
   const nonCommercialAssets = decoded.manifest.files
     .filter((f) => isNonCommercialAsset(f))
@@ -715,6 +725,10 @@ export function inspectProjectBundle(
     bakedSplatCount,
     anchorCount,
     portalAnchorCount,
+    hotspotAnchorCount,
+    discoverableCount: reachabilityAudit.discoverableCount,
+    solvable: reachabilityAudit.solvable,
+    reachabilityAudit,
     fileCount: decoded.manifest.files.length,
     compressedBytes: decoded.compressedBytes,
     totalDecompressedBytes: decoded.totalDecompressedBytes,

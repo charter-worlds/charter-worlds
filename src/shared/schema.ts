@@ -145,6 +145,24 @@ export const SplatSpawnPoseSchema = z.object({
   moveRadiusMeters: z.number().positive().max(25), // e.g. 2.5m clamp before single-view disocclusion fringes
 });
 
+export const SAFE_FLAG_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+
+export const SafeFlagIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    SAFE_FLAG_ID_RE,
+    'Flag ID must start with a letter or digit and use only letters, digits, hyphens, or underscores (max 64 chars)',
+  );
+
+export const HotspotIconKindSchema = z.enum(['inspect', 'clue', 'key', 'lore']);
+export type HotspotIconKind = z.infer<typeof HotspotIconKindSchema>;
+
+export const HotspotAnchor3DSchema = z.object({
+  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+});
+export type HotspotAnchor3D = z.infer<typeof HotspotAnchor3DSchema>;
+
 export const PortalAnchor3DSchema = z.object({
   position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
   label: z.string().min(1).max(80).optional(),
@@ -188,6 +206,8 @@ export const BakedSplatRefSchema = z.object({
   transform: SplatTransformSchema.optional(),
   /** Optional in-world 3D doorway portal anchors keyed by exitId (supports bidirectional exits independently per room). */
   portalAnchors: z.record(z.string().min(1), PortalAnchor3DSchema).optional(),
+  /** Optional in-world 3D hotspot pins keyed by room interactable.id (rigidly co-transformed with SplatTransform). */
+  hotspotAnchors: z.record(z.string().min(1), HotspotAnchor3DSchema).optional(),
   provenance: SplatProvenanceSchema,
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;
@@ -255,6 +275,14 @@ export const RoomInteractableSchema = z.object({
   actionLabel: z.string().optional(),
   impulsePrompt: z.string().optional(),
   engineInteractableId: z.string().optional(),
+  /** Optional standalone Web Player inspection body text (XSS-safe plain text). */
+  inspectText: z.string().trim().min(1).max(1200).optional(),
+  /** Optional lightweight boolean discovery flag granted when inspected in the standalone Web Player. */
+  setsFlag: SafeFlagIdSchema.optional(),
+  /** Optional discovery flag required before this interactable can be inspected in the standalone Web Player. */
+  requiresFlag: SafeFlagIdSchema.optional(),
+  /** Optional visual pin icon classification for 3D hotspot badges and 2D inspect chips. */
+  iconKind: HotspotIconKindSchema.optional(),
 });
 export type RoomInteractable = z.infer<typeof RoomInteractableSchema>;
 
@@ -298,6 +326,10 @@ export const ExitEdgeSchema = z.object({
   visualPortalPrompt: z.string().min(1),
   transitionLabel: z.string().min(1),
   transitionNarration: z.string().optional(),
+  /** Optional standalone Web Player discovery flag required to cross this exit. */
+  requiresFlag: SafeFlagIdSchema.optional(),
+  /** Optional plain-text message announced when a locked exit is clicked or approached. */
+  lockedMessage: z.string().trim().min(1).max(240).optional(),
 });
 export type ExitEdge = z.infer<typeof ExitEdgeSchema>;
 

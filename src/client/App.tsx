@@ -13,6 +13,7 @@ import type {
 import type { WalkWorldProject } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
 import type { SplatSpawnPose } from '../shared/splat-math.js';
+import { auditTownReachability } from '../shared/town-audit.js';
 import {
   ApiError,
   advanceRpgTurn,
@@ -1007,7 +1008,13 @@ export const App: React.FC = () => {
         });
         const bakedCount = rows.filter((r) => Boolean(r.splat)).length;
         const totalPortals = rows.reduce((sum, r) => sum + r.placedPortals, 0);
+        const totalHotspots = project.rooms.reduce(
+          (sum, r) => sum + Object.keys(r.neural.bakedSplat?.hotspotAnchors ?? {}).length,
+          0,
+        );
         const ncRoomCount = rows.filter((r) => r.ncReasons.length > 0).length;
+        const reachability = auditTownReachability(project);
+        const reachabilityErrors = reachability.findings.filter((f) => f.severity === 'error');
 
         return (
           <div className="modal-backdrop" onClick={() => setAuditModalOpen(false)}>
@@ -1026,6 +1033,12 @@ export const App: React.FC = () => {
                   {bakedCount}/{rows.length} Rooms Baked (3DGS)
                 </span>
                 <span className="pill sky">{totalPortals} 3D Doorway Portals</span>
+                <span className="pill sky">{totalHotspots} 3D Hotspots</span>
+                <span className={`pill ${reachability.solvable ? 'emerald' : 'warn'}`}>
+                  {reachability.solvable
+                    ? `Solvable (${reachability.reachableRoomIds.length}/${rows.length} reachable)`
+                    : `${reachabilityErrors.length} Reachability Issue(s)`}
+                </span>
                 <span className={`pill ${ncRoomCount > 0 ? 'warn' : 'emerald'}`}>
                   {ncRoomCount > 0
                     ? `${ncRoomCount} Room(s) with NC Assets`
@@ -1094,6 +1107,37 @@ export const App: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+
+              {reachability.findings.length > 0 && (
+                <div style={{ marginTop: 10 }}>
+                  <div className="field-label" style={{ marginBottom: 4 }}>
+                    Reachability &amp; Discovery Flag Audit ({reachability.findings.length})
+                  </div>
+                  {reachability.findings.map((finding, idx) => (
+                    <div
+                      key={`${finding.code}-${idx}`}
+                      className={`lint-item ${
+                        finding.severity === 'error'
+                          ? 'error'
+                          : finding.severity === 'warning'
+                            ? 'warning'
+                            : ''
+                      }`}
+                      style={
+                        finding.severity === 'info'
+                          ? {
+                              background: 'rgba(115, 184, 255, 0.1)',
+                              borderColor: 'rgba(115, 184, 255, 0.35)',
+                              color: '#b8dcff',
+                            }
+                          : undefined
+                      }
+                    >
+                      <strong>{finding.code}:</strong> {finding.message}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="modal-actions">
                 <button

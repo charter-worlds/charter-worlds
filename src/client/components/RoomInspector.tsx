@@ -20,7 +20,7 @@ import {
   WEBRTC_SCTP_MAX_BYTES,
   slugifyId,
   type CausalRuleSpec,
-  type PortalAnchor3D,
+  type ExitEdge,
   type RoomInteractable,
   type RoomLandmark,
   type RoomNode,
@@ -49,12 +49,9 @@ import {
   type SplatFormat,
 } from '../../shared/splat-codec.js';
 import {
-  DEFAULT_SPLAT_SPAWN_POSE,
   coTransformPoseAndPortals,
   computeAutoCenterAndFloor,
-  computePortalAheadPosition,
   normalizeSplatTransform,
-  type SplatBasisPreset,
   type SplatSpawnPose,
   type SplatTransform,
 } from '../../shared/splat-math.js';
@@ -65,6 +62,9 @@ import {
   type RoomCompiledDiagnostic,
 } from '../api.js';
 import { decodeSplatOffThread, sharedSplatLruCache } from '../splat-lru-cache.js';
+import { HotspotAuthoringPanel } from './HotspotAuthoringPanel.js';
+import { PortalAuthoringPanel } from './PortalAuthoringPanel.js';
+import { SplatTransformPanel } from './SplatTransformPanel.js';
 
 type InspectorTab = 'space' | 'cast' | 'anchors' | 'prompt' | 'world';
 
@@ -209,6 +209,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               spawnPose: splat.spawnPose,
               entryPoses: splat.entryPoses,
               portalAnchors: splat.portalAnchors,
+              hotspotAnchors: splat.hotspotAnchors,
             },
             oldTransform,
             nextNormalized,
@@ -217,6 +218,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             spawnPose: splat.spawnPose,
             entryPoses: splat.entryPoses,
             portalAnchors: splat.portalAnchors,
+            hotspotAnchors: splat.hotspotAnchors,
           };
 
       return {
@@ -229,9 +231,17 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             spawnPose: coTransformed.spawnPose,
             entryPoses: coTransformed.entryPoses,
             portalAnchors: coTransformed.portalAnchors,
+            hotspotAnchors: coTransformed.hotspotAnchors,
           },
         },
       };
+    });
+  };
+
+  const updateExit = (exitId: string, updater: (exit: ExitEdge) => ExitEdge) => {
+    onChangeProject({
+      ...project,
+      exits: project.exits.map((ex) => (ex.id === exitId ? updater(ex) : ex)),
     });
   };
 
@@ -263,11 +273,19 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
         if (!cur) return r;
         const coAuto = lockPosesToGeometry
           ? coTransformPoseAndPortals(
-              { entryPoses: cur.entryPoses, portalAnchors: cur.portalAnchors },
+              {
+                entryPoses: cur.entryPoses,
+                portalAnchors: cur.portalAnchors,
+                hotspotAnchors: cur.hotspotAnchors,
+              },
               curTransform,
               res.transform,
             )
-          : { entryPoses: cur.entryPoses, portalAnchors: cur.portalAnchors };
+          : {
+              entryPoses: cur.entryPoses,
+              portalAnchors: cur.portalAnchors,
+              hotspotAnchors: cur.hotspotAnchors,
+            };
         return {
           ...r,
           neural: {
@@ -278,6 +296,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               spawnPose: res.spawnPose,
               entryPoses: coAuto.entryPoses,
               portalAnchors: coAuto.portalAnchors,
+              hotspotAnchors: coAuto.hotspotAnchors,
             },
           },
         };
@@ -863,10 +882,27 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     className="ghost sm"
                     aria-label={`Remove interactable ${ia.name}`}
                     onClick={() =>
-                      updateRoom((r) => ({
-                        ...r,
-                        interactables: r.interactables.filter((_, i) => i !== idx),
-                      }))
+                      updateRoom((r) => {
+                        const nextInteractables = r.interactables.filter((_, i) => i !== idx);
+                        const splat = r.neural.bakedSplat;
+                        if (!splat?.hotspotAnchors || !(ia.id in splat.hotspotAnchors)) {
+                          return { ...r, interactables: nextInteractables };
+                        }
+                        const nextAnchors = { ...splat.hotspotAnchors };
+                        delete nextAnchors[ia.id];
+                        return {
+                          ...r,
+                          interactables: nextInteractables,
+                          neural: {
+                            ...r.neural,
+                            bakedSplat: {
+                              ...splat,
+                              hotspotAnchors:
+                                Object.keys(nextAnchors).length > 0 ? nextAnchors : undefined,
+                            },
+                          },
+                        };
+                      })
                     }
                   >
                     ✕
@@ -1491,507 +1527,29 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     />
                   </div>
 
-                  {/* PR 5A: Non-Destructive SplatTransform & Auto-Center/Floor Controls */}
-                  {(() => {
-                    const activeTransform = normalizeSplatTransform(room.neural.bakedSplat.transform);
-                    const showPlyHint =
-                      room.neural.bakedSplat.format === 'ply' &&
-                      room.neural.bakedSplat.provenance.generatorId === 'manual-upload' &&
-                      !room.neural.bakedSplat.transform;
-                    return (
-                      <div
-                        style={{
-                          padding: 8,
-                          marginBottom: 8,
-                          borderRadius: 6,
-                          border: '1px solid var(--border)',
-                          background: 'rgba(255, 255, 255, 0.02)',
-                        }}
-                      >
-                        <div className="subcard-header" style={{ marginBottom: 6 }}>
-                          <span>Transform &amp; Alignment (Non-Destructive)</span>
-                        </div>
-                        <div className="field-group" style={{ marginBottom: 8 }}>
-                          <label className="field-label" htmlFor="splat-basis-preset">
-                            Coordinate System Preset
-                          </label>
-                          <select
-                            id="splat-basis-preset"
-                            value={activeTransform.preset}
-                            onChange={(e) => {
-                              const preset = e.target.value as SplatBasisPreset;
-                              applySplatTransformUpdate((cur) => ({ ...cur, preset }));
-                            }}
-                          >
-                            <option value="opengl-y-up">
-                              Y-Up (.SPZ / Scaniverse / World Labs / Three.js)
-                            </option>
-                            <option value="opencv-y-down">
-                              Y-Down (.PLY / COLMAP / PostShot / Brush / Polycam)
-                            </option>
-                            <option value="z-up">
-                              Z-Up (Blender / Nerfstudio / CloudCompare)
-                            </option>
-                          </select>
-                        </div>
+                  {/* PR 5A / 6A: Extracted Non-Destructive SplatTransform Panel */}
+                  <SplatTransformPanel
+                    room={room}
+                    aligningSplat={aligningSplat}
+                    uploadingSplat={uploadingSplat}
+                    lockPosesToGeometry={lockPosesToGeometry}
+                    alignNotice={alignNotice}
+                    onToggleLockPoses={setLockPosesToGeometry}
+                    onUpdateTransform={applySplatTransformUpdate}
+                    onAutoCenterAndFloor={() => void handleAutoCenterAndFloor()}
+                    onResetNotice={setAlignNotice}
+                  />
 
-                        {showPlyHint && (
-                          <div className="lint-item warning" style={{ marginBottom: 8 }}>
-                            <strong>Fresh .PLY Hint:</strong> Exports from PostShot, Brush, Polycam,
-                            or COLMAP often use <code>Y-Down</code> — switch the preset above if the
-                            room looks inverted.
-                          </div>
-                        )}
+                  {/* PR 5B / 6A: Extracted In-World 3D Doorway Portals + Flag Locks Panel */}
+                  <PortalAuthoringPanel
+                    room={room}
+                    rooms={project.rooms}
+                    roomExits={roomExits}
+                    getCurrentSplatPose={getCurrentSplatPose}
+                    onPatchRoom={updateRoom}
+                    onPatchExit={updateExit}
+                  />
 
-                        <div
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                            gap: 6,
-                            marginBottom: 8,
-                          }}
-                        >
-                          <div>
-                            <label className="field-label" htmlFor="splat-rot-pitch">
-                              Pitch (°)
-                            </label>
-                            <input
-                              id="splat-rot-pitch"
-                              type="number"
-                              min={-180}
-                              max={180}
-                              step={1}
-                              value={activeTransform.rotationDeg[0]}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                if (!Number.isFinite(val)) return;
-                                applySplatTransformUpdate((cur) => ({
-                                  ...cur,
-                                  rotationDeg: [val, cur.rotationDeg[1], cur.rotationDeg[2]],
-                                }));
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <label className="field-label" htmlFor="splat-rot-yaw">
-                              Yaw (°)
-                            </label>
-                            <input
-                              id="splat-rot-yaw"
-                              type="number"
-                              min={-180}
-                              max={180}
-                              step={1}
-                              value={activeTransform.rotationDeg[1]}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                if (!Number.isFinite(val)) return;
-                                applySplatTransformUpdate((cur) => ({
-                                  ...cur,
-                                  rotationDeg: [cur.rotationDeg[0], val, cur.rotationDeg[2]],
-                                }));
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <label className="field-label" htmlFor="splat-rot-roll">
-                              Roll (°)
-                            </label>
-                            <input
-                              id="splat-rot-roll"
-                              type="number"
-                              min={-180}
-                              max={180}
-                              step={1}
-                              value={activeTransform.rotationDeg[2]}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                if (!Number.isFinite(val)) return;
-                                applySplatTransformUpdate((cur) => ({
-                                  ...cur,
-                                  rotationDeg: [cur.rotationDeg[0], cur.rotationDeg[1], val],
-                                }));
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="field-group" style={{ marginBottom: 8 }}>
-                          <label className="field-label" htmlFor="splat-scale-input">
-                            <span>Uniform Scale (0.001–1000×)</span>
-                            <span>{activeTransform.scale}×</span>
-                          </label>
-                          <input
-                            id="splat-scale-input"
-                            type="number"
-                            min={0.001}
-                            max={1000}
-                            step={0.1}
-                            value={activeTransform.scale}
-                            onChange={(e) => {
-                              const val = Number(e.target.value);
-                              if (!Number.isFinite(val) || val <= 0) return;
-                              applySplatTransformUpdate((cur) => ({ ...cur, scale: val }));
-                            }}
-                          />
-                        </div>
-
-                        <div
-                          style={{
-                            display: 'grid',
-                            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                            gap: 6,
-                            marginBottom: 8,
-                          }}
-                        >
-                          <div>
-                            <label className="field-label" htmlFor="splat-offset-x">
-                              Offset X (m)
-                            </label>
-                            <input
-                              id="splat-offset-x"
-                              type="number"
-                              step={0.1}
-                              value={activeTransform.offset[0]}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                if (!Number.isFinite(val)) return;
-                                applySplatTransformUpdate((cur) => ({
-                                  ...cur,
-                                  offset: [val, cur.offset[1], cur.offset[2]],
-                                }));
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <label className="field-label" htmlFor="splat-offset-y">
-                              Offset Y (m)
-                            </label>
-                            <input
-                              id="splat-offset-y"
-                              type="number"
-                              step={0.1}
-                              value={activeTransform.offset[1]}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                if (!Number.isFinite(val)) return;
-                                applySplatTransformUpdate((cur) => ({
-                                  ...cur,
-                                  offset: [cur.offset[0], val, cur.offset[2]],
-                                }));
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <label className="field-label" htmlFor="splat-offset-z">
-                              Offset Z (m)
-                            </label>
-                            <input
-                              id="splat-offset-z"
-                              type="number"
-                              step={0.1}
-                              value={activeTransform.offset[2]}
-                              onChange={(e) => {
-                                const val = Number(e.target.value);
-                                if (!Number.isFinite(val)) return;
-                                applySplatTransformUpdate((cur) => ({
-                                  ...cur,
-                                  offset: [cur.offset[0], cur.offset[1], val],
-                                }));
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        <label
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: 6,
-                            fontSize: 11.5,
-                            marginBottom: 8,
-                          }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={lockPosesToGeometry}
-                            onChange={(e) => setLockPosesToGeometry(e.target.checked)}
-                          />
-                          Keep entry poses &amp; portals locked to geometry
-                        </label>
-
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <button
-                            type="button"
-                            className="emerald sm"
-                            disabled={aligningSplat || uploadingSplat}
-                            onClick={() => void handleAutoCenterAndFloor()}
-                            title="Center X/Z on 10th-90th percentile, snap central-60% 5th-percentile floor to y=0, and suggest walkable clamp radius"
-                          >
-                            {aligningSplat ? 'Aligning…' : '📐 Auto-Center & Floor'}
-                          </button>
-                          <button
-                            type="button"
-                            className="sm"
-                            disabled={aligningSplat || !room.neural.bakedSplat.transform}
-                            onClick={() => {
-                              applySplatTransformUpdate(() => undefined);
-                              setAlignNotice('Reset splat transform to default Y-Up identity.');
-                            }}
-                          >
-                            Reset Transform
-                          </button>
-                        </div>
-
-                        {alignNotice && (
-                          <div
-                            role="status"
-                            aria-live="polite"
-                            style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 6 }}
-                          >
-                            {alignNotice}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })()}
-
-                  {/* PR 5B: In-World 3D Doorway Portals (per outgoing exit, scoped to this room's splat) */}
-                  {roomExits.length > 0 && (
-                    <div
-                      style={{
-                        padding: 8,
-                        marginBottom: 8,
-                        borderRadius: 6,
-                        border: '1px solid var(--border)',
-                        background: 'rgba(255, 255, 255, 0.02)',
-                      }}
-                    >
-                      <div className="subcard-header" style={{ marginBottom: 6 }}>
-                        <span>
-                          3D Doorway Portals ({Object.keys(room.neural.bakedSplat.portalAnchors ?? {}).length}/
-                          {roomExits.length})
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 8 }}>
-                        Stand facing a doorway in 3DGS view and click “Place Portal Ahead” to drop a
-                        walk-through doorway plaque without a 3D gizmo.
-                      </div>
-                      {roomExits.map((ex) => {
-                        const targetId = ex.fromRoomId === room.id ? ex.toRoomId : ex.fromRoomId;
-                        const targetName = project.rooms.find((rr) => rr.id === targetId)?.name ?? targetId;
-                        const placed = room.neural.bakedSplat?.portalAnchors?.[ex.id];
-
-                        const updatePortal = (nextAnchor: PortalAnchor3D | undefined) => {
-                          updateRoom((r) => {
-                            const splat = r.neural.bakedSplat;
-                            if (!splat) return r;
-                            const nextMap = { ...(splat.portalAnchors ?? {}) };
-                            if (nextAnchor) nextMap[ex.id] = nextAnchor;
-                            else delete nextMap[ex.id];
-                            return {
-                              ...r,
-                              neural: {
-                                ...r.neural,
-                                bakedSplat: {
-                                  ...splat,
-                                  portalAnchors: Object.keys(nextMap).length > 0 ? nextMap : undefined,
-                                },
-                              },
-                            };
-                          });
-                        };
-
-                        return (
-                          <div
-                            key={ex.id}
-                            style={{
-                              padding: 6,
-                              marginBottom: 6,
-                              borderRadius: 5,
-                              border: '1px solid var(--border)',
-                              background: 'rgba(11, 15, 22, 0.5)',
-                            }}
-                          >
-                            <div
-                              style={{
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'space-between',
-                                gap: 6,
-                                marginBottom: placed ? 6 : 0,
-                              }}
-                            >
-                              <span style={{ fontSize: 11.5, fontWeight: 600 }}>
-                                {ex.transitionLabel} → {targetName}
-                              </span>
-                              <div style={{ display: 'flex', gap: 4 }}>
-                                <button
-                                  type="button"
-                                  className="emerald sm"
-                                  onClick={() => {
-                                    const pose =
-                                      getCurrentSplatPose?.() ??
-                                      room.neural.bakedSplat?.spawnPose ??
-                                      DEFAULT_SPLAT_SPAWN_POSE;
-                                    const ahead = computePortalAheadPosition(
-                                      pose,
-                                      2.0,
-                                      pose.moveRadiusMeters,
-                                    );
-                                    updatePortal({
-                                      position: ahead,
-                                      label: placed?.label ?? ex.transitionLabel,
-                                      triggerRadiusMeters: placed?.triggerRadiusMeters ?? 0.75,
-                                      walkThroughEnabled: placed?.walkThroughEnabled ?? true,
-                                    });
-                                  }}
-                                  title={`Place doorway portal 2m ahead of current camera toward ${targetName}`}
-                                >
-                                  {placed ? 'Reposition Ahead' : 'Place Portal Ahead'}
-                                </button>
-                                {placed && (
-                                  <button
-                                    type="button"
-                                    className="ghost sm"
-                                    aria-label={`Remove 3D portal for ${ex.transitionLabel}`}
-                                    onClick={() => updatePortal(undefined)}
-                                  >
-                                    ✕
-                                  </button>
-                                )}
-                              </div>
-                            </div>
-                            {placed && (
-                              <>
-                                <div
-                                  style={{
-                                    display: 'grid',
-                                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                                    gap: 5,
-                                    marginBottom: 6,
-                                  }}
-                                >
-                                  <div>
-                                    <label className="field-label" htmlFor={`portal-x-${ex.id}`}>
-                                      X (m)
-                                    </label>
-                                    <input
-                                      id={`portal-x-${ex.id}`}
-                                      type="number"
-                                      step={0.1}
-                                      value={placed.position[0]}
-                                      onChange={(e) => {
-                                        const v = Number(e.target.value);
-                                        if (!Number.isFinite(v)) return;
-                                        updatePortal({
-                                          ...placed,
-                                          position: [v, placed.position[1], placed.position[2]],
-                                        });
-                                      }}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="field-label" htmlFor={`portal-y-${ex.id}`}>
-                                      Y (m)
-                                    </label>
-                                    <input
-                                      id={`portal-y-${ex.id}`}
-                                      type="number"
-                                      step={0.1}
-                                      value={placed.position[1]}
-                                      onChange={(e) => {
-                                        const v = Number(e.target.value);
-                                        if (!Number.isFinite(v)) return;
-                                        updatePortal({
-                                          ...placed,
-                                          position: [placed.position[0], v, placed.position[2]],
-                                        });
-                                      }}
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="field-label" htmlFor={`portal-z-${ex.id}`}>
-                                      Z (m)
-                                    </label>
-                                    <input
-                                      id={`portal-z-${ex.id}`}
-                                      type="number"
-                                      step={0.1}
-                                      value={placed.position[2]}
-                                      onChange={(e) => {
-                                        const v = Number(e.target.value);
-                                        if (!Number.isFinite(v)) return;
-                                        updatePortal({
-                                          ...placed,
-                                          position: [placed.position[0], placed.position[1], v],
-                                        });
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                                <div
-                                  style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: 8,
-                                  }}
-                                >
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                                    <label
-                                      className="field-label"
-                                      htmlFor={`portal-radius-${ex.id}`}
-                                      style={{ marginBottom: 0 }}
-                                    >
-                                      Trigger (m)
-                                    </label>
-                                    <input
-                                      id={`portal-radius-${ex.id}`}
-                                      type="number"
-                                      min={0.25}
-                                      max={3.0}
-                                      step={0.05}
-                                      style={{ width: 68 }}
-                                      value={placed.triggerRadiusMeters}
-                                      onChange={(e) => {
-                                        const v = Number(e.target.value);
-                                        if (!Number.isFinite(v)) return;
-                                        updatePortal({
-                                          ...placed,
-                                          triggerRadiusMeters: Math.max(0.25, Math.min(3.0, v)),
-                                        });
-                                      }}
-                                    />
-                                  </div>
-                                  <label
-                                    style={{
-                                      display: 'flex',
-                                      alignItems: 'center',
-                                      gap: 5,
-                                      fontSize: 11,
-                                    }}
-                                  >
-                                    <input
-                                      type="checkbox"
-                                      checked={placed.walkThroughEnabled}
-                                      onChange={(e) =>
-                                        updatePortal({
-                                          ...placed,
-                                          walkThroughEnabled: e.target.checked,
-                                        })
-                                      }
-                                    />
-                                    Walk-through
-                                  </label>
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
                   {room.neural.canonicalAnchor &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 !==
@@ -2018,6 +1576,12 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                   void handleSplatFileSelected(e.target.files?.[0]);
                   e.target.value = '';
                 }}
+              />
+              <HotspotAuthoringPanel
+                room={room}
+                getCurrentSplatPose={getCurrentSplatPose}
+                onPatchRoom={updateRoom}
+                onAddInteractable={addInteractable}
               />
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                 <button

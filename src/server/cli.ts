@@ -708,13 +708,18 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           const ncSummary = info.commercialSafe
             ? 'Commercial-safe: yes (0 NC assets)'
             : `Commercial-safe: NO (${info.nonCommercialAssets.length} NC asset(s): ${info.nonCommercialAssets.map((a) => `${a.path} [${a.license}]`).join(', ')})`;
+          const auditErrors = info.reachabilityAudit.findings.filter((f) => f.severity === 'error');
+          const reachSummary = info.solvable
+            ? `Reachability: solvable (${info.reachabilityAudit.reachableRoomIds.length}/${info.roomCount} rooms · ${info.discoverableCount} discoverables)`
+            : `Reachability: SOFT-LOCK / ERROR (${auditErrors.map((f) => `${f.code}: ${f.message}`).join('; ')})`;
           console.log(
             [
               `Bundle: ${info.name} (${info.projectId}) · genre: ${info.genre}`,
-              `Rooms: ${info.roomCount} · Exits: ${info.exitCount} · Baked 3DGS Splats: ${info.bakedSplatCount} · Anchors: ${info.anchorCount} · 3D Portals: ${info.portalAnchorCount}`,
+              `Rooms: ${info.roomCount} · Exits: ${info.exitCount} · Baked 3DGS Splats: ${info.bakedSplatCount} · Anchors: ${info.anchorCount} · 3D Portals: ${info.portalAnchorCount} · 3D Hotspots: ${info.hotspotAnchorCount}`,
               `Files: ${info.fileCount} · Size: ${info.compressedBytes} B compressed / ${info.totalDecompressedBytes} B unpacked`,
               `SHA-256: ${info.sha256}`,
               ncSummary,
+              reachSummary,
             ].join('\n'),
           );
         }
