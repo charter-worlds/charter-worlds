@@ -1,9 +1,9 @@
 {
   "name": "charter-worlds",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "license": "MIT",
   "author": "mcp-tool-shop <64996768+mcp-tool-shop@users.noreply.github.com>",
-  "description": "Walkable neural room & town authoring studio — open-source world models first (Zing-0.5 / Iris-5B / FlashWorld), Genie 4 premium cloud option, and @ai-rpg-engine/sidecar seam",
+  "description": "Walkable neural room & town authoring studio — open-source world models (Zing-0.5 / Iris-5B), 60-120 FPS WebGL2 baked 3DGS (.spz / .ply) rooms, Genie 4 cloud option, and @ai-rpg-engine/sidecar Play Mode",
   "homepage": "https://charter-worlds.github.io/charter-worlds/",
   "repository": {
     "type": "git",
@@ -29,7 +29,7 @@
   ],
   "type": "module",
   "bin": {
-    "charter-worlds": "./dist/server/cli.js"
+    "charter-worlds": "dist/server/cli.js"
   },
   "main": "./dist/shared/schema.js",
   "types": "./dist/shared/schema.d.ts",
@@ -41,11 +41,16 @@
     "./server": {
       "types": "./dist/server/studio-server.d.ts",
       "default": "./dist/server/studio-server.js"
+    },
+    "./splat-codec": {
+      "types": "./dist/shared/splat-codec.d.ts",
+      "default": "./dist/shared/splat-codec.js"
     }
   },
   "files": [
     "dist",
     "spike/fixtures/chapel-threshold.json",
+    "spike/fixtures/chapel-nave-sample.ply",
     "README.md",
     "README.ja.md",
     "README.zh.md",

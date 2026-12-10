@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: Internal design of the unified binary WebSocket relay, 5-Gate Track B worker optimizations, and Sidecar Play Mode bridge.
+description: Internal design of the unified binary WebSocket relay, Phase 3 WebGL2 EWA 3DGS codec/renderer, 5-Gate Track B worker optimizations, and Sidecar Play Mode bridge.
 sidebar:
   order: 4
 ---
@@ -9,12 +9,19 @@ sidebar:
 
 | Directory | Responsibility |
 |---|---|
-| `src/shared/` | Pure schema, anchor codec (`44,000` B target), 4-tier resolver, prompt compiler, visual beat translator (`tsconfig.client.json` safe) |
-| `src/client/` | React + Vite studio workspace (`TownGraphPane`, `RoomInspector`, `WalkableStage`, WebAudio physical Foley synth) |
+| `src/shared/` | Pure schema, anchor codec (`44,000` B target), 4-tier resolver, `splat-codec` (`.ply`/`.spz`), prompt compiler, visual beat translator (`tsconfig.client.json` safe) |
+| `src/client/` | React + Vite studio workspace (`TownGraphPane`, `RoomInspector`, `WalkableStage`, `splat-renderer` WebGL2 EWA viewer, WebAudio physical Foley synth) |
 | `src/server/` | `127.0.0.1` HTTP/WS server, `ProjectStore`, `SpendGuard`, `phase2-manifest`, and `SidecarBridge` |
 | `src/adapters/` | World-model adapter interfaces + `$0` Offline Stub backend |
-| `bench/colab/` | Track B 5-Gate evaluation harness, SM120 FP8 + tiled Wan2.2 VAE optimizations, `ws_worker.py`, `vitals_monitor.py` |
-| `spike/fixtures/` | Open-source seeded room & town world definitions (`chapel-threshold.json`) |
+| `bench/colab/` | Track B 5-Gate evaluation harness, SM120 FP8 + tiled Wan2.2 VAE optimizations, `gpu_flashworld.py`, `ws_worker.py`, `vitals_monitor.py` |
+| `spike/fixtures/` | Open-source seeded room & town definitions (`chapel-threshold.json`, `chapel-nave-sample.ply`) |
+
+## Phase 3 Baked 3DGS Codec, WebGL2 EWA Renderer & FlashWorld Bake
+
+- **Zero-Dependency Codec (`src/shared/splat-codec.ts`):** Uses pure Web APIs (`DecompressionStream('gzip')`, `DataView`, `TextDecoder`) across both browser and Node `>= 22`. Decodes standard `.ply` (`binary_little_endian` & `ascii`) and Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`), including v3 smallest-three quaternion bit unpacking (`c = 3 -> 0`), a `1e-5` linear scale floor to eliminate pinhole artifacts, and Camera 0 `[0, 0, 0]` spawn alignment.
+- **`O(N)` `262,144`-Splat WebGL2 Decimation:** A `256`-bin opacity histogram selects the highest-opacity Gaussians down to `maxSplats = 262,144` in `~1.3 s`, reducing `4,055,040`-Gaussian FlashWorld `.spz` clouds (`63–64 MiB`) cleanly into browser memory limits without `O(N log N)` full-array sorting stalls.
+- **Instanced EWA Renderer (`src/client/splat-renderer.ts`):** `#version 300 es` WebGL2 shader pipeline packing splat attributes into `RGBA32F` data textures sampled with `texelFetch`, computing screen-space EWA elliptical covariance per instance and back-to-front ordering via a `4096`-bucket counting depth sort at `60–120 FPS`.
+- **RTX 5090 FlashWorld Benchmark (`bench/colab/gpu_flashworld.py`):** Measured `24`-view `704x480` room bakes at `21.61–29.40 s` (`4,055,040` Gaussians, `63.13–64.02 MiB` `.spz`, `25,562 MiB` peak VRAM, cosine `0.8672–0.8760`). Because FlashWorld weights carry `CC-BY-NC-SA-4.0`, weights and generated `.spz` outputs remain strictly local-only (gitignored in `bench/colab/runs/`) and are never redistributed inside the MIT npm package or GitHub repo.
 
 ## Track B World-Model Worker (`bench/colab/ws_worker.py`)
 
