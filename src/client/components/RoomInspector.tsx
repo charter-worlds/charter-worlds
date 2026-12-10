@@ -24,8 +24,25 @@ import {
   type RoomLandmark,
   type RoomNode,
   type RoomOccupant,
+  type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../../shared/schema.js';
+
+function getLicensePillInfo(prov: {
+  license: SpdxAssetLicense;
+  commercialUseAllowed: boolean;
+}): { label: string; className: string } {
+  if (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0') {
+    return { label: `NC — Non-Commercial (${prov.license})`, className: 'pill warn' };
+  }
+  if (prov.license === 'UNSPECIFIED') {
+    return { label: 'Unspecified', className: 'pill' };
+  }
+  if (prov.license === 'PROPRIETARY') {
+    return { label: 'Proprietary', className: 'pill sky' };
+  }
+  return { label: `Commercial OK (${prov.license})`, className: 'pill emerald' };
+}
 import {
   generateSyntheticChapelSplatPly,
   type SplatFormat,
@@ -852,6 +869,10 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     </span>
                     <span className="pill">1280×720 JPEG</span>
                     <span className="pill">{room.neural.canonicalAnchor.provenance.kind}</span>
+                    {(() => {
+                      const lic = getLicensePillInfo(room.neural.canonicalAnchor.provenance);
+                      return <span className={lic.className}>{lic.label}</span>;
+                    })()}
                     {room.neural.canonicalAnchor.provenance.synthIdWatermarked && (
                       <span className="pill sky">SynthID</span>
                     )}
@@ -916,6 +937,10 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                       {ANCHOR_MAX_BYTES.toLocaleString()} B
                     </span>
                     <span className="pill">Empty Plate</span>
+                    {(() => {
+                      const lic = getLicensePillInfo(room.neural.architecturalAnchor.provenance);
+                      return <span className={lic.className}>{lic.label}</span>;
+                    })()}
                   </div>
                 </>
               )}
@@ -1126,7 +1151,63 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                       </span>
                     )}
                     <span className="pill">{room.neural.bakedSplat.provenance.generatorId}</span>
+                    {(() => {
+                      const lic = getLicensePillInfo(room.neural.bakedSplat.provenance);
+                      return <span className={lic.className}>{lic.label}</span>;
+                    })()}
                   </div>
+                  {room.neural.bakedSplat.entryPoses &&
+                    Object.keys(room.neural.bakedSplat.entryPoses).length > 0 && (
+                      <div className="field-group" style={{ marginBottom: 8 }}>
+                        <div className="field-label">
+                          Directional Entry Poses ({Object.keys(room.neural.bakedSplat.entryPoses).length})
+                        </div>
+                        {Object.entries(room.neural.bakedSplat.entryPoses).map(([srcId, pose]) => (
+                          <div
+                            key={srcId}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              fontSize: 11,
+                              padding: '3px 6px',
+                              marginBottom: 4,
+                              borderRadius: 4,
+                              background: 'rgba(255,255,255,0.04)',
+                            }}
+                          >
+                            <span>
+                              ← <code>{srcId}</code> · ({pose.position[0].toFixed(1)},{' '}
+                              {pose.position[1].toFixed(1)}, {pose.position[2].toFixed(1)}) ·{' '}
+                              {pose.yawDeg.toFixed(0)}°
+                            </span>
+                            <button
+                              className="ghost sm"
+                              onClick={() =>
+                                updateRoom((r) => {
+                                  if (!r.neural.bakedSplat?.entryPoses) return r;
+                                  const nextPoses = { ...r.neural.bakedSplat.entryPoses };
+                                  delete nextPoses[srcId];
+                                  return {
+                                    ...r,
+                                    neural: {
+                                      ...r.neural,
+                                      bakedSplat: {
+                                        ...r.neural.bakedSplat,
+                                        entryPoses:
+                                          Object.keys(nextPoses).length > 0 ? nextPoses : undefined,
+                                      },
+                                    },
+                                  };
+                                })
+                              }
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   <div className="field-group" style={{ marginBottom: 8 }}>
                     <div className="field-label">
                       <span>Spawn Clamp Radius</span>

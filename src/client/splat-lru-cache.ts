@@ -1,0 +1,125 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// src/client/splat-lru-cache.ts
+// Browser 3DGS off-thread decode driver, bounded LRU cache (<= 3 rooms, <= 36 MiB), and idle neighbor prefetch.
+
+import {
+  decodeSplatBytes,
+  type DecodeSplatOptions,
+  type DecodedSplatCloud,
+  type SplatFormat,
+} from '../shared/splat-codec.js';
+import {
+  DEFAULT_SPLAT_CACHE_MAX_BYTES,
+  DEFAULT_SPLAT_CACHE_MAX_ROOMS,
+  SplatLruCache,
+  estimateDecodedSplatBytes,
+  type SplatLruCacheOptions,
+  type SplatLruCacheStats,
+} from '../shared/splat-lru-cache.js';
+import type { SplatDecodeWorkerRequest, SplatDecodeWorkerResponse } from './splat-decode.worker.js';
+
+export {
+  DEFAULT_SPLAT_CACHE_MAX_BYTES,
+  DEFAULT_SPLAT_CACHE_MAX_ROOMS,
+  SplatLruCache,
+  estimateDecodedSplatBytes,
+  type SplatLruCacheOptions,
+  type SplatLruCacheStats,
+};
+
+interface PendingDecode {
+  resolve: (cloud: DecodedSplatCloud) => void;
+  reject: (err: Error) => void;
+}
+
+class SplatWorkerDecoderPool {
+  private worker: Worker | null = null;
+  private nextId = 1;
+  private readonly pending = new Map<number, PendingDecode>();
+  private failed = false;
+
+  private ensureWorker(): Worker | null {
+    if (this.failed || typeof Worker === 'undefined') return null;
+    if (this.worker) return this.worker;
+    try {
+      const worker = new Worker(new URL('./splat-decode.worker.ts', import.meta.url), {
+        type: 'module',
+      });
+      worker.onmessage = (ev: MessageEvent<SplatDecodeWorkerResponse>) => {
+        const msg = ev.data;
+        const p = this.pending.get(msg.id);
+        if (!p) return;
+        this.pending.delete(msg.id);
+        if (msg.ok) p.resolve(msg.cloud);
+        else p.reject(new Error(msg.error));
+      };
+      worker.onerror = (ev) => {
+        this.failed = true;
+        const err = new Error(ev.message || 'Splat decode worker failed');
+        for (const [id, p] of this.pending) {
+          p.reject(err);
+          this.pending.delete(id);
+        }
+        worker.terminate();
+        this.worker = null;
+      };
+      this.worker = worker;
+      return worker;
+    } catch {
+      this.failed = true;
+      return null;
+    }
+  }
+
+  async decode(
+    bytes: Uint8Array,
+    format?: SplatFormat,
+    options?: DecodeSplatOptions,
+  ): Promise<DecodedSplatCloud> {
+    const worker = this.ensureWorker();
+    if (!worker) {
+      return decodeSplatBytes(bytes, format, options);
+    }
+    const id = this.nextId++;
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const req: SplatDecodeWorkerRequest = {
+      id,
+      buffer: copy.buffer,
+      format,
+      options,
+    };
+    return new Promise<DecodedSplatCloud>((resolveDecode, rejectDecode) => {
+      this.pending.set(id, { resolve: resolveDecode, reject: rejectDecode });
+      worker.postMessage(req, [copy.buffer]);
+    });
+  }
+}
+
+const sharedDecoderPool = new SplatWorkerDecoderPool();
+
+/** Decodes `.spz` or `.ply` bytes in a module Web Worker using Transferables, falling back cleanly if unavailable. */
+export function decodeSplatOffThread(
+  bytes: Uint8Array,
+  format?: SplatFormat,
+  options?: DecodeSplatOptions,
+): Promise<DecodedSplatCloud> {
+  return sharedDecoderPool.decode(bytes, format, options);
+}
+
+interface IdleCallbackWindow {
+  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+}
+
+/** Schedules a low-priority neighbor room prefetch using requestIdleCallback (with setTimeout fallback). */
+export function scheduleNeighborPrefetch(task: () => void, delayMs = 250): () => void {
+  const win = typeof window !== 'undefined' ? (window as unknown as IdleCallbackWindow) : null;
+  if (win?.requestIdleCallback && win?.cancelIdleCallback) {
+    const handle = win.requestIdleCallback(() => task(), { timeout: Math.max(delayMs, 1200) });
+    return () => win.cancelIdleCallback?.(handle);
+  }
+  const timer = globalThis.setTimeout(task, delayMs);
+  return () => globalThis.clearTimeout(timer);
+}

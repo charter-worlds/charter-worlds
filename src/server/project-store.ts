@@ -24,9 +24,12 @@ import {
   WalkWorldProjectSchema,
   createBlankRoomProject,
   createStarterTownProject,
+  inferAssetLicenseProvenance,
+  isLicenseCommerciallyPermissive,
   slugifyId,
   type AnchorImageRef,
   type BakedSplatRef,
+  type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../shared/schema.js';
 import {
@@ -93,6 +96,14 @@ export class ProjectStore {
     this.chapelPhase0AnchorPath = options.chapelPhase0AnchorPath;
     mkdirSync(this.worldsDir, { recursive: true });
     this.worldsDirReal = realpathSync(this.worldsDir);
+  }
+
+  getWorldsDirReal(): string {
+    return this.worldsDirReal;
+  }
+
+  resolveUniqueProjectId(base: string): string {
+    return this.uniqueId(base);
   }
 
   private projectDir(id: string): string {
@@ -294,6 +305,9 @@ export class ProjectStore {
     provenanceKind?: 'manual-upload' | 'still-pregen' | 'pinned-walk-frame';
     providerId?: string;
     synthIdWatermarked?: boolean;
+    license?: SpdxAssetLicense;
+    commercialUseAllowed?: boolean;
+    attribution?: string;
   }): Promise<{
     project: WalkWorldProject;
     anchorRef: AnchorImageRef;
@@ -328,6 +342,14 @@ export class ProjectStore {
     );
     writeFileSync(destPath, encoded.buffer);
 
+    const inferredLicense = inferAssetLicenseProvenance(params.providerId);
+    const resolvedLicense = params.license ?? inferredLicense.license;
+    const resolvedCommercial =
+      params.commercialUseAllowed ??
+      (params.license !== undefined
+        ? isLicenseCommerciallyPermissive(params.license)
+        : inferredLicense.commercialUseAllowed);
+
     const anchorRef: AnchorImageRef = {
       relativePath: `anchors/${filename}`,
       mimeType: 'image/jpeg',
@@ -342,6 +364,9 @@ export class ProjectStore {
         providerId: params.providerId,
         capturedAt: new Date().toISOString(),
         synthIdWatermarked: params.synthIdWatermarked ?? false,
+        license: resolvedLicense,
+        commercialUseAllowed: resolvedCommercial,
+        ...(params.attribution ? { attribution: params.attribution } : {}),
       },
     };
 
@@ -433,6 +458,9 @@ export class ProjectStore {
     formatHint?: SplatFormat;
     generatorId?: string;
     sourceAnchorSha256?: string;
+    license?: SpdxAssetLicense;
+    commercialUseAllowed?: boolean;
+    attribution?: string;
     spawnPose?: {
       position: [number, number, number];
       yawDeg: number;
@@ -499,6 +527,15 @@ export class ProjectStore {
         ? params.sourceAnchorSha256 || undefined
         : room.neural.canonicalAnchor?.sha256;
 
+    const resolvedGeneratorId = (params.generatorId ?? 'manual-upload').trim() || 'manual-upload';
+    const inferredSplatLicense = inferAssetLicenseProvenance(resolvedGeneratorId);
+    const resolvedSplatLicense = params.license ?? inferredSplatLicense.license;
+    const resolvedSplatCommercial =
+      params.commercialUseAllowed ??
+      (params.license !== undefined
+        ? isLicenseCommerciallyPermissive(params.license)
+        : inferredSplatLicense.commercialUseAllowed);
+
     const splatRef: BakedSplatRef = {
       relativePath: `splats/${filename}`,
       format: inspected.format,
@@ -510,10 +547,16 @@ export class ProjectStore {
         yawDeg: resolvedPose.yawDeg,
         moveRadiusMeters: Math.max(0.25, Math.min(25, resolvedPose.moveRadiusMeters)),
       },
+      ...(room.neural.bakedSplat?.entryPoses
+        ? { entryPoses: room.neural.bakedSplat.entryPoses }
+        : {}),
       provenance: {
-        generatorId: (params.generatorId ?? 'manual-upload').trim() || 'manual-upload',
+        generatorId: resolvedGeneratorId,
         sourceAnchorSha256,
         bakedAt: new Date().toISOString(),
+        license: resolvedSplatLicense,
+        commercialUseAllowed: resolvedSplatCommercial,
+        ...(params.attribution ? { attribution: params.attribution } : {}),
       },
     };
 

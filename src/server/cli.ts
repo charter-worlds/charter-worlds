@@ -4,10 +4,12 @@
 // src/server/cli.ts
 // CLI entrypoint for Charter Worlds Studio (127.0.0.1 loopback by default, $0 offline stub mode).
 
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ProjectStore } from './project-store.js';
 import { createStudioServer } from './studio-server.js';
+import { TarBundleError, exportProjectBundle, importProjectBundle } from './tar-bundle.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
@@ -93,6 +95,8 @@ export function printHelp(version: string): void {
 
 Usage:
   charter-worlds [options]
+  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
+  charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
 
 Options:
   --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
@@ -104,11 +108,157 @@ Options:
   -V, --version            Show version and exit
   -h, --help               Show this help message and exit
 
+Bundle Subcommand Options:
+  --out <file>             Output path for .cwbundle.tgz archive (required for bundle export)
+  --commercial-only        Fail export if any non-commercial (CC-BY-NC-SA-4.0) asset is present
+  --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
+  --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
+  --overwrite              Allow bundle import to replace an existing project with --project-id
+
 Environment:
   CHARTER_STUDIO_PORT      Override default port (4310)
   CHARTER_STUDIO_HOST      Override default bind host (127.0.0.1)
   CHARTER_DATA_DIR         Override default local data directory (./data)
   GEMINI_API_KEY           Optional server-side key for opt-in genie-4 bursts`);
+}
+
+export type BundleCliCommand =
+  | {
+      kind: 'export';
+      projectId: string;
+      outPath: string;
+      commercialOnly: boolean;
+      stripNc: boolean;
+      dataDir: string;
+    }
+  | {
+      kind: 'import';
+      inPath: string;
+      projectId?: string;
+      overwrite: boolean;
+      dataDir: string;
+    };
+
+export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | null {
+  if (argv[0] !== 'bundle') return null;
+  const sub = argv[1];
+  if (sub !== 'export' && sub !== 'import') {
+    throw new CliExitError({
+      code: 'INPUT_UNKNOWN_SUBCOMMAND',
+      message: `Unknown bundle subcommand "${sub ?? ''}". Expected "export" or "import".`,
+      hint: 'Use "charter-worlds bundle export <id> --out <file>" or "charter-worlds bundle import <file>".',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let outPath = '';
+  let commercialOnly = false;
+  let stripNc = false;
+  let projectId: string | undefined;
+  let overwrite = false;
+  const positionals: string[] = [];
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds --help" to see bundle flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--commercial-only') {
+      commercialOnly = true;
+    } else if (arg === '--strip-nc') {
+      stripNc = true;
+    } else if (arg === '--overwrite') {
+      overwrite = true;
+    } else if (arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (arg === '--out') {
+      outPath = resolve(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--out=')) {
+      outPath = resolve(arg.slice('--out='.length));
+    } else if (arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (arg === '--project-id') {
+      projectId = takeVal(i, arg);
+      i++;
+    } else if (arg.startsWith('--project-id=')) {
+      projectId = arg.slice('--project-id='.length);
+    } else if (arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown bundle flag: ${arg}`,
+        hint: 'Run "charter-worlds --help" to see valid bundle flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  if (sub === 'export') {
+    const targetId = positionals[0];
+    if (!targetId) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_PROJECT_ID',
+        message: 'bundle export requires a <project-id> argument.',
+        hint: 'Example: charter-worlds bundle export chapel-threshold --out chapel.cwbundle.tgz',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    if (!outPath) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_OUT',
+        message: 'bundle export requires --out <file.cwbundle.tgz>.',
+        hint: 'Example: charter-worlds bundle export chapel-threshold --out chapel.cwbundle.tgz',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return {
+      kind: 'export',
+      projectId: targetId,
+      outPath,
+      commercialOnly,
+      stripNc,
+      dataDir,
+    };
+  }
+
+  const inFile = positionals[0];
+  if (!inFile) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_FILE',
+      message: 'bundle import requires a <file.cwbundle.tgz> path.',
+      hint: 'Example: charter-worlds bundle import chapel.cwbundle.tgz',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  return {
+    kind: 'import',
+    inPath: resolve(inFile),
+    projectId,
+    overwrite,
+    dataDir,
+  };
 }
 
 export function parseCliArgs(argv: readonly string[]): CliOptions {
@@ -237,6 +387,83 @@ export function formatStructuredError(err: unknown, debug: boolean): { exitCode:
 
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const version = readPackageVersion();
+  if (argv[0] === 'bundle' && (argv[1] === '--help' || argv[1] === '-h')) {
+    printHelp(version);
+    return;
+  }
+
+  const bundleCmd = parseBundleArgs(argv);
+  if (bundleCmd) {
+    const store = new ProjectStore({ worldsDir: resolve(bundleCmd.dataDir, 'worlds') });
+    try {
+      if (bundleCmd.kind === 'export') {
+        const exported = exportProjectBundle(store, bundleCmd.projectId, {
+          commercialOnly: bundleCmd.commercialOnly,
+          stripNc: bundleCmd.stripNc,
+        });
+        mkdirSync(dirname(bundleCmd.outPath), { recursive: true });
+        writeFileSync(bundleCmd.outPath, exported.tgzBuffer);
+        console.log(
+          JSON.stringify({
+            action: 'export',
+            projectId: bundleCmd.projectId,
+            outPath: bundleCmd.outPath,
+            sha256: exported.sha256,
+            byteLength: exported.tgzBuffer.byteLength,
+            fileCount: exported.manifest.files.length,
+            commercialOnly: exported.manifest.commercialOnly,
+            omittedAssets: exported.manifest.omittedAssets,
+          }),
+        );
+        return;
+      }
+
+      if (!existsSync(bundleCmd.inPath)) {
+        throw new CliExitError({
+          code: 'INPUT_FILE_NOT_FOUND',
+          message: `Bundle file not found: ${bundleCmd.inPath}`,
+          hint: 'Check the path to your .cwbundle.tgz file and retry.',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      const rawTgz = readFileSync(bundleCmd.inPath);
+      const imported = importProjectBundle(store, rawTgz, {
+        projectId: bundleCmd.projectId,
+        overwrite: bundleCmd.overwrite,
+      });
+      console.log(
+        JSON.stringify({
+          action: 'import',
+          projectId: imported.project.id,
+          name: imported.project.name,
+          roomCount: imported.project.rooms.length,
+          fileCount: imported.manifest.files.length,
+          commercialOnly: imported.manifest.commercialOnly,
+          omittedAssets: imported.omittedAssets,
+        }),
+      );
+      return;
+    } catch (err) {
+      if (err instanceof TarBundleError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint:
+              err.code === 'NON_COMMERCIAL_ASSET'
+                ? 'Pass --strip-nc alongside --commercial-only to omit non-commercial assets.'
+                : 'Verify the bundle file integrity and project ID.',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
+  }
+
   const opts = parseCliArgs(argv);
 
   if (opts.version) {

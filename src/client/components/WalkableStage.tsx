@@ -22,7 +22,8 @@ import {
   reconcileImpulseAckSubtitle,
   type StageSubtitleState,
 } from '../../shared/rpg-visual-translator.js';
-import type { AnchorImageRef, ExitEdge, RoomNode, WalkWorldProject } from '../../shared/schema.js';
+import type { AnchorImageRef, ExitEdge, RoomNode, SpdxAssetLicense, WalkWorldProject } from '../../shared/schema.js';
+import { resolveDirectionalSplatPose, type SplatSpawnPose } from '../../shared/splat-math.js';
 import type {
   BackendDescriptor,
   ServerStageMessage,
@@ -31,11 +32,47 @@ import type {
 import { anchorImageUrl, fetchRoomSplatBytes, type ClientAnchorSlot } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
 import {
+  SplatLruCache,
+  decodeSplatOffThread,
+  scheduleNeighborPrefetch,
+} from '../splat-lru-cache.js';
+import {
   BakedSplatRenderer,
   type SplatTelemetry,
 } from '../splat-renderer.js';
 import { StageClient } from '../stage-client.js';
-import { decodeSplatBytes } from '../../shared/splat-codec.js';
+
+function formatLicenseBadge(prov: {
+  license: SpdxAssetLicense;
+  commercialUseAllowed: boolean;
+}): { label: string; color: string; title: string } {
+  if (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0') {
+    return {
+      label: `NC — Non-Commercial (${prov.license})`,
+      color: '#f3cc73',
+      title: 'Non-commercial license: excluded or rejected under --commercial-only bundle export',
+    };
+  }
+  if (prov.license === 'UNSPECIFIED') {
+    return {
+      label: 'Unspecified',
+      color: '#9aa7bd',
+      title: 'License not explicitly specified',
+    };
+  }
+  if (prov.license === 'PROPRIETARY') {
+    return {
+      label: 'Proprietary (Paid Terms)',
+      color: '#58a6ff',
+      title: 'Proprietary hosted provider terms',
+    };
+  }
+  return {
+    label: `Commercial OK (${prov.license})`,
+    color: '#3ec28d',
+    title: `Permissive license (${prov.license}) cleared for commercial bundle export`,
+  };
+}
 
 type StageMode = 'STILL_FREEZE' | 'WARMING_UP' | 'LIVE_BURST';
 
@@ -72,6 +109,7 @@ interface WalkableStageProps {
   onAdvanceRpg(nativeAudioOutput: boolean): Promise<RpgVisualBeat | null>;
   onSaveRpg(): Promise<void>;
   onNavigateRoom(targetRoomId: string, viaExit?: ExitEdge): void;
+  onCaptureEntryPose(roomId: string, fromRoomId: string, pose: SplatSpawnPose): Promise<void>;
   onPinCanvasFrame(base64DataUrl: string, slot: ClientAnchorSlot): Promise<void>;
   onProjectFromServer(project: WalkWorldProject, toastMsg: string): void;
   onSpendSummaryUpdate(summary: {
@@ -133,6 +171,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   onAdvanceRpg,
   onSaveRpg,
   onNavigateRoom,
+  onCaptureEntryPose,
   onPinCanvasFrame,
   onProjectFromServer,
   onSpendSummaryUpdate,
@@ -141,6 +180,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splatCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const splatRendererRef = useRef<BakedSplatRenderer | null>(null);
+  const splatCacheRef = useRef<SplatLruCache>(new SplatLruCache());
   const splatDragRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
     dragging: false,
     lastX: 0,
@@ -588,8 +628,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     [],
   );
 
-  // Load & run WebGL2 3DGS Baked Splat Renderer at 60-120 FPS whenever Baked 3DGS mode is active
+  // Load & run WebGL2 3DGS Baked Splat Renderer at 60-120 FPS with off-thread Worker decode,
+  // bounded CPU LRU cache (<= 3 rooms, <= 36 MiB), directional entryPoses, and 1-neighbor idle prefetch.
   const bakedSplat = room.neural.bakedSplat;
+  const resolvedSplatPose = useMemo(
+    () => resolveDirectionalSplatPose(bakedSplat, fromRoomId),
+    [bakedSplat, fromRoomId],
+  );
+
   useEffect(() => {
     if (!isBakedSplatActive || !bakedSplat) {
       splatRendererRef.current?.dispose();
@@ -604,23 +650,68 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     if (!canvas) return;
 
     let cancelled = false;
+    let cancelPrefetch: (() => void) | null = null;
     let rafId = 0;
     const renderer = new BakedSplatRenderer(canvas);
     splatRendererRef.current = renderer;
-    setSplatLoading(true);
     setSplatError(null);
 
-    void fetchRoomSplatBytes(project.id, room.id, bakedSplat)
-      .then((bytes) =>
-        decodeSplatBytes(bytes, bakedSplat.format, {
-          maxSplats: 262_144,
-          minAlpha: 10,
-        }),
-      )
+    const cacheKey = `${project.id}:${room.id}:${bakedSplat.sha256}`;
+    const cachedCloud = splatCacheRef.current.get(cacheKey);
+    if (!cachedCloud) {
+      setSplatLoading(true);
+    }
+
+    const loadCloudPromise = cachedCloud
+      ? Promise.resolve(cachedCloud)
+      : fetchRoomSplatBytes(project.id, room.id, bakedSplat)
+          .then((bytes) =>
+            decodeSplatOffThread(bytes, bakedSplat.format, {
+              maxSplats: 262_144,
+              minAlpha: 10,
+            }),
+          )
+          .then((decoded) => {
+            splatCacheRef.current.set(cacheKey, decoded);
+            return decoded;
+          });
+
+    void loadCloudPromise
       .then((cloud) => {
         if (cancelled) return;
-        renderer.setCloud(cloud, bakedSplat.spawnPose);
+        renderer.setCloud(cloud, resolvedSplatPose.pose);
         setSplatLoading(false);
+
+        // Background 1-neighbor prefetch on idle (CPU decoded cache only; strictly 1-active-room GPU!)
+        const nextBakedNeighbor = connectedExits
+          .map((ex) => project.rooms.find((r) => r.id === ex.targetId))
+          .find(
+            (nr) =>
+              nr?.neural.bakedSplat &&
+              !splatCacheRef.current.has(`${project.id}:${nr.id}:${nr.neural.bakedSplat.sha256}`),
+          );
+        if (nextBakedNeighbor?.neural.bakedSplat) {
+          const neighborSplat = nextBakedNeighbor.neural.bakedSplat;
+          const neighborKey = `${project.id}:${nextBakedNeighbor.id}:${neighborSplat.sha256}`;
+          cancelPrefetch = scheduleNeighborPrefetch(() => {
+            if (cancelled || splatCacheRef.current.has(neighborKey)) return;
+            void fetchRoomSplatBytes(project.id, nextBakedNeighbor.id, neighborSplat)
+              .then((bytes) =>
+                decodeSplatOffThread(bytes, neighborSplat.format, {
+                  maxSplats: 262_144,
+                  minAlpha: 10,
+                }),
+              )
+              .then((decoded) => {
+                if (!cancelled) {
+                  splatCacheRef.current.set(neighborKey, decoded);
+                }
+              })
+              .catch(() => {
+                // Non-fatal background prefetch failure
+              });
+          });
+        }
 
         let lastTs = performance.now();
         let fpsFrames = 0;
@@ -686,13 +777,24 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
     return () => {
       cancelled = true;
+      cancelPrefetch?.();
       window.cancelAnimationFrame(rafId);
       renderer.dispose();
       if (splatRendererRef.current === renderer) {
         splatRendererRef.current = null;
       }
     };
-  }, [bakedSplat?.sha256, bakedSplat?.format, isBakedSplatActive, project.id, room.id]);
+  }, [
+    bakedSplat?.sha256,
+    bakedSplat?.format,
+    connectedExits,
+    fromRoomId,
+    isBakedSplatActive,
+    project.id,
+    project.rooms,
+    resolvedSplatPose.pose,
+    room.id,
+  ]);
 
   // Live-update clamp radius if edited in RoomInspector while walking a baked splat
   useEffect(() => {
@@ -1327,6 +1429,27 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                       {splatTelemetry.atClampBoundary ? ' (Boundary)' : ''}
                     </span>
                   )}
+                  {bakedSplat && (() => {
+                    const badge = formatLicenseBadge(bakedSplat.provenance);
+                    return (
+                      <span
+                        className="hud-badge-dark"
+                        style={{ color: badge.color }}
+                        title={badge.title}
+                      >
+                        {badge.label}
+                      </span>
+                    );
+                  })()}
+                  {resolvedSplatPose.source === 'entryPose' && resolvedSplatPose.fromRoomId && (
+                    <span
+                      className="hud-badge-dark"
+                      style={{ color: '#3ec28d' }}
+                      title="Camera initialized from directional entryPoses[fromRoomId]"
+                    >
+                      Entry Pose ← {resolvedSplatPose.fromRoomId}
+                    </span>
+                  )}
                 </>
               ) : isBakedSplatMode && !room.neural.bakedSplat ? (
                 <span className="hud-badge-dark" style={{ color: '#f3cc73' }}>
@@ -1379,13 +1502,29 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
             <div style={{ display: 'flex', gap: 6 }}>
               {isBakedSplatActive ? (
-                <button
-                  className="sm"
-                  onClick={() => splatRendererRef.current?.resetCameraToSpawn()}
-                  title="Reset 3DGS camera back to spawnPose (hotkey: R)"
-                >
-                  <span className="kbd">R</span> Reset Pose
-                </button>
+                <>
+                  {(fromRoomId || connectedExits[0]) && (
+                    <button
+                      className="emerald sm"
+                      onClick={() => {
+                        const renderer = splatRendererRef.current;
+                        const srcRoom = fromRoomId ?? connectedExits[0]?.targetId;
+                        if (!renderer || !srcRoom) return;
+                        void onCaptureEntryPose(room.id, srcRoom, renderer.getCurrentPose());
+                      }}
+                      title={`Save current 3DGS camera pose as arrival pose when entering from ${fromRoomId ?? connectedExits[0]?.targetId ?? 'neighbor'}`}
+                    >
+                      📍 Capture Entry Pose ({fromRoomId ?? connectedExits[0]?.targetId})
+                    </button>
+                  )}
+                  <button
+                    className="sm"
+                    onClick={() => splatRendererRef.current?.resetCameraToSpawn()}
+                    title="Reset 3DGS camera back to spawnPose (hotkey: R)"
+                  >
+                    <span className="kbd">R</span> Reset Pose
+                  </button>
+                </>
               ) : isBakedSplatMode ? null : mode === 'LIVE_BURST' ? (
                 <button className="emerald sm" onClick={() => freezeStage('user_freeze')}>
                   <span className="kbd">Space</span> Freeze ($0/s)

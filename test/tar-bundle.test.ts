@@ -1,0 +1,603 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// test/tar-bundle.test.ts
+// Real-boundary verification for PR 4B: license provenance legacy compat, multi-room entryPoses,
+// SplatLruCache eviction, deterministic POSIX ustar .cwbundle.tgz export/import, HTTP endpoints, and CLI.
+
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { CliExitError, parseBundleArgs, runCli } from '../src/server/cli.js';
+import { SECURITY_HEADERS } from '../src/server/path-guard.js';
+import { ProjectStore } from '../src/server/project-store.js';
+import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
+import {
+  TarBundleError,
+  decodeSafeUstar,
+  encodeDeterministicUstar,
+  exportProjectBundle,
+  gzipDeterministic,
+  importProjectBundle,
+} from '../src/server/tar-bundle.js';
+import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import {
+  AnchorImageRefSchema,
+  BakedSplatRefSchema,
+  WalkWorldProjectSchema,
+  createStarterTownProject,
+  inferAssetLicenseProvenance,
+} from '../src/shared/schema.js';
+import { generateSyntheticChapelSplatPly, type DecodedSplatCloud } from '../src/shared/splat-codec.js';
+import {
+  SplatLruCache,
+  estimateDecodedSplatBytes,
+} from '../src/shared/splat-lru-cache.js';
+import { DEFAULT_SPLAT_SPAWN_POSE, resolveDirectionalSplatPose } from '../src/shared/splat-math.js';
+
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CLI_DIST_PATH = resolve(process.cwd(), 'dist/server/cli.js');
+
+const tempDirs: string[] = [];
+const runningServers: StudioServerInstance[] = [];
+
+function createTempDir(prefix = 'charter-bundle-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function makeSyntheticCloud(count: number): DecodedSplatCloud {
+  return {
+    format: 'ply',
+    count,
+    originalCount: count,
+    positions: new Float32Array(count * 3),
+    scales: new Float32Array(count * 3),
+    rotations: new Float32Array(count * 4),
+    colors: new Uint8Array(count * 4),
+    boundsMin: [-1, -1, -1],
+    boundsMax: [1, 1, 1],
+  };
+}
+
+function makeCustomTypeflagTar(path: string, typeflagChar: string, payload = Buffer.alloc(0)): Buffer {
+  const header = Buffer.alloc(512, 0);
+  header.write(path, 0, 100, 'utf8');
+  header.write('0000644\0', 100, 8, 'ascii');
+  header.write('0000000\0', 108, 8, 'ascii');
+  header.write('0000000\0', 116, 8, 'ascii');
+  header.write(payload.byteLength.toString(8).padStart(11, '0') + '\0', 124, 12, 'ascii');
+  header.write('00000000000\0', 136, 12, 'ascii');
+  header.fill(0x20, 148, 156);
+  header[156] = typeflagChar.charCodeAt(0);
+  header.write('ustar\0', 257, 6, 'ascii');
+  header.write('00', 263, 2, 'ascii');
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += header[i]!;
+  header.write(sum.toString(8).padStart(6, '0'), 148, 6, 'ascii');
+  header[154] = 0;
+  header[155] = 0x20;
+  const padLen = (512 - (payload.byteLength % 512)) % 512;
+  return Buffer.concat([header, payload, Buffer.alloc(padLen, 0), Buffer.alloc(1024, 0)]);
+}
+
+afterEach(async () => {
+  while (runningServers.length > 0) {
+    await runningServers.pop()!.close();
+  }
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
+
+describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
+  it('normalizes legacy v0.1.0/v0.2.0 anchor and splat provenance with conservative SPDX license defaults', () => {
+    expect(inferAssetLicenseProvenance('flashworld')).toEqual({
+      license: 'CC-BY-NC-SA-4.0',
+      commercialUseAllowed: false,
+    });
+    expect(inferAssetLicenseProvenance('lingbot-world-2')).toEqual({
+      license: 'CC-BY-NC-SA-4.0',
+      commercialUseAllowed: false,
+    });
+    expect(inferAssetLicenseProvenance('zing-0.5')).toEqual({
+      license: 'Apache-2.0',
+      commercialUseAllowed: true,
+    });
+    expect(inferAssetLicenseProvenance('abot-world-0.5')).toEqual({
+      license: 'Apache-2.0',
+      commercialUseAllowed: true,
+    });
+    expect(inferAssetLicenseProvenance('iris-5b')).toEqual({
+      license: 'Apache-2.0',
+      commercialUseAllowed: true,
+    });
+    expect(inferAssetLicenseProvenance('genie-4')).toEqual({
+      license: 'PROPRIETARY',
+      commercialUseAllowed: true,
+    });
+    expect(inferAssetLicenseProvenance('manual-upload')).toEqual({
+      license: 'UNSPECIFIED',
+      commercialUseAllowed: true,
+    });
+
+    // Legacy v0.2.0 BakedSplatRef JSON lacking license/commercialUseAllowed parses cleanly
+    const legacyFlashSplat = BakedSplatRefSchema.parse({
+      relativePath: 'splats/chapel-nave.spz',
+      format: 'spz',
+      byteLength: 4_200_000,
+      sha256: 'a'.repeat(64),
+      provenance: {
+        generatorId: 'flashworld-v1',
+        bakedAt: '2026-12-09T00:00:00.000Z',
+      },
+    });
+    expect(legacyFlashSplat.provenance.license).toBe('CC-BY-NC-SA-4.0');
+    expect(legacyFlashSplat.provenance.commercialUseAllowed).toBe(false);
+
+    // Legacy AnchorImageRef JSON lacking license/commercialUseAllowed parses cleanly
+    const legacyAnchor = AnchorImageRefSchema.parse({
+      relativePath: 'anchors/chapel-nave.canonical.jpg',
+      mimeType: 'image/jpeg',
+      width: 1280,
+      height: 720,
+      byteLength: 32_000,
+      sha256: 'b'.repeat(64),
+      architecturalOnly: false,
+      provenance: {
+        kind: 'pinned-walk-frame',
+        providerId: 'zing-0.5',
+        capturedAt: '2026-12-09T00:00:00.000Z',
+        synthIdWatermarked: false,
+      },
+    });
+    expect(legacyAnchor.provenance.license).toBe('Apache-2.0');
+    expect(legacyAnchor.provenance.commercialUseAllowed).toBe(true);
+
+    // Explicit license override + attribution + entryPoses
+    const explicitSplat = BakedSplatRefSchema.parse({
+      relativePath: 'splats/market-square.ply',
+      format: 'ply',
+      byteLength: 100_000,
+      sha256: 'c'.repeat(64),
+      spawnPose: { position: [0, 1.6, 3], yawDeg: 0, moveRadiusMeters: 3.5 },
+      entryPoses: {
+        'harbor-tavern': { position: [1.2, 1.6, -0.5], yawDeg: 90, moveRadiusMeters: 3.5 },
+      },
+      provenance: {
+        generatorId: 'custom-baker',
+        bakedAt: '2026-12-10T00:00:00.000Z',
+        license: 'MIT',
+        attribution: 'Charter Worlds Studio',
+      },
+    });
+    expect(explicitSplat.provenance.license).toBe('MIT');
+    expect(explicitSplat.provenance.commercialUseAllowed).toBe(true);
+    expect(explicitSplat.provenance.attribution).toBe('Charter Worlds Studio');
+
+    // Directional pose resolution
+    const fromTavern = resolveDirectionalSplatPose(explicitSplat, 'harbor-tavern');
+    expect(fromTavern.source).toBe('entryPose');
+    expect(fromTavern.pose.yawDeg).toBe(90);
+
+    const fromUnknown = resolveDirectionalSplatPose(explicitSplat, 'nowhere');
+    expect(fromUnknown.source).toBe('spawnPose');
+    expect(fromUnknown.pose.yawDeg).toBe(0);
+
+    const fromEmpty = resolveDirectionalSplatPose(undefined);
+    expect(fromEmpty.source).toBe('default');
+    expect(fromEmpty.pose).toEqual(DEFAULT_SPLAT_SPAWN_POSE);
+  });
+
+  it('enforces <= 3 room cap and byte budget deterministically in SplatLruCache', () => {
+    const c1 = makeSyntheticCloud(100); // 100 * (12+12+16+4) = 4,400 bytes
+    const c2 = makeSyntheticCloud(100);
+    const c3 = makeSyntheticCloud(100);
+    const c4 = makeSyntheticCloud(100);
+    expect(estimateDecodedSplatBytes(c1)).toBe(4_400);
+
+    // 1. Room-count cap (maxRooms = 3) with LRU recency refresh
+    const cache = new SplatLruCache({ maxRooms: 3, maxBytes: 100_000 });
+    expect(cache.set('r1', c1)).toEqual([]);
+    expect(cache.set('r2', c2)).toEqual([]);
+    expect(cache.set('r3', c3)).toEqual([]);
+    expect(cache.get('missing')).toBeUndefined();
+    // Refresh r1 so r2 becomes least-recently-used
+    expect(cache.get('r1')).toBe(c1);
+    expect(cache.set('r4', c4)).toEqual(['r2']);
+    expect(cache.has('r2')).toBe(false);
+    expect(cache.keys()).toEqual(['r3', 'r1', 'r4']);
+
+    // 2. Byte budget eviction (maxBytes = 9,000 fits at most 2 x 4,400 = 8,800 B)
+    const byteCache = new SplatLruCache({ maxRooms: 3, maxBytes: 9_000 });
+    byteCache.set('a', c1);
+    byteCache.set('b', c2);
+    expect(byteCache.set('c', c3)).toEqual(['a']);
+    expect(byteCache.getStats().totalBytes).toBe(8_800);
+    // Single item larger than maxBytes is refused cleanly without breaking existing budget
+    const giant = makeSyntheticCloud(500); // 22,000 B > 9,000 B
+    expect(byteCache.set('giant', giant)).toEqual([]);
+    expect(byteCache.has('giant')).toBe(false);
+
+    // Overwrite, delete, clear
+    byteCache.set('b', c1);
+    expect(byteCache.delete('b')).toBe(true);
+    expect(byteCache.delete('nonexistent')).toBe(false);
+    byteCache.clear();
+    expect(byteCache.getStats().count).toBe(0);
+    expect(byteCache.getStats().totalBytes).toBe(0);
+  });
+});
+
+describe('PR 4B Deterministic .cwbundle.tgz Export/Import, Security Bounds, HTTP & CLI', () => {
+  it('exports deterministic .cwbundle.tgz inspectable by real tar -tzf, enforces --commercial-only / --strip-nc, and round-trips cleanly', async () => {
+    const base = createTempDir('charter-tar-rt-');
+    const store = new ProjectStore({ worldsDir: join(base, 'worlds') });
+    const town = createStarterTownProject('Lantern Cove');
+    store.saveProject(town);
+
+    const img = await generateSyntheticRoomImage(17, 640, 360);
+    await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: 'market-square',
+      slot: 'canonical',
+      imageBuffer: img,
+      providerId: 'zing-0.5', // Apache-2.0 (commercial OK)
+    });
+    await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: 'market-square',
+      slot: 'architectural',
+      imageBuffer: img,
+      providerId: 'lingbot-world-2', // CC-BY-NC-SA-4.0 (NC)
+    });
+    await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: 'market-square',
+      slot: 'entry:harbor-tavern',
+      imageBuffer: img,
+      providerId: 'zing-0.5',
+    });
+    await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: 'market-square',
+      slot: 'variant:dusk-rain',
+      imageBuffer: img,
+      providerId: 'zing-0.5',
+    });
+
+    const plyBuf = Buffer.from(generateSyntheticChapelSplatPly(42));
+    await store.saveRoomSplat({
+      projectId: town.id,
+      roomId: 'market-square',
+      buffer: plyBuf,
+      formatHint: 'ply',
+      generatorId: 'flashworld', // CC-BY-NC-SA-4.0 (NC)
+    });
+
+    // Save an entryPose on the baked splat to prove multi-room continuity survives bundle round-trip
+    const withPose = store.getProject(town.id)!;
+    withPose.rooms[0]!.neural.bakedSplat!.entryPoses = {
+      'harbor-tavern': { position: [0.5, 1.65, -1.0], yawDeg: -45, moveRadiusMeters: 3.5 },
+    };
+    store.saveProject(withPose);
+
+    // 1. Deterministic SHA-256 across two exports with identical exportedAt
+    const exp1 = exportProjectBundle(store, town.id, { exportedAt: '2026-12-10T00:00:00.000Z' });
+    const exp2 = exportProjectBundle(store, town.id, { exportedAt: '2026-12-10T00:00:00.000Z' });
+    expect(exp1.sha256).toBe(exp2.sha256);
+    expect(Buffer.compare(exp1.tgzBuffer, exp2.tgzBuffer)).toBe(0);
+    expect(exp1.manifest.omittedAssets).toEqual([]);
+
+    // Verify with REAL OS `tar -tzf`
+    const tgzFile = join(base, 'lantern-cove.cwbundle.tgz');
+    writeFileSync(tgzFile, exp1.tgzBuffer);
+    const tarList = execFileSync('tar', ['-tzf', tgzFile], { encoding: 'utf8' })
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    expect(tarList).toContain('bundle-manifest.json');
+    expect(tarList).toContain('project.charter.json');
+    expect(tarList.some((f) => f.startsWith('anchors/'))).toBe(true);
+    expect(tarList.some((f) => f.startsWith('splats/'))).toBe(true);
+
+    // 2. --commercial-only without --strip-nc fails with NON_COMMERCIAL_ASSET
+    try {
+      exportProjectBundle(store, town.id, { commercialOnly: true, stripNc: false });
+      expect.unreachable('Expected NON_COMMERCIAL_ASSET error');
+    } catch (err) {
+      expect(err).toBeInstanceOf(TarBundleError);
+      const te = err as TarBundleError;
+      expect(te.code).toBe('NON_COMMERCIAL_ASSET');
+      expect(te.offendingAssets?.length).toBe(2); // lingbot architectural anchor + flashworld splat
+    }
+
+    // 3. --commercial-only WITH --strip-nc strips NC assets and records omittedAssets[]
+    const stripped = exportProjectBundle(store, town.id, {
+      commercialOnly: true,
+      stripNc: true,
+      exportedAt: '2026-12-10T00:00:00.000Z',
+    });
+    expect(stripped.manifest.commercialOnly).toBe(true);
+    expect(stripped.manifest.omittedAssets).toHaveLength(2);
+    expect(stripped.manifest.files.every((f) => f.commercialUseAllowed)).toBe(true);
+
+    // 4. Round-trip import full bundle + stripped bundle into a clean destination store
+    const destStore = new ProjectStore({ worldsDir: join(base, 'dest-worlds') });
+    const importedFull = importProjectBundle(destStore, exp1.tgzBuffer);
+    expect(importedFull.project.id).toBe(town.id);
+    const impRoom = importedFull.project.rooms.find((r) => r.id === 'market-square')!;
+    expect(impRoom.neural.bakedSplat?.entryPoses?.['harbor-tavern']?.yawDeg).toBe(-45);
+    expect(impRoom.neural.bakedSplat?.provenance.license).toBe('CC-BY-NC-SA-4.0');
+    expect(destStore.readRoomSplatBuffer(importedFull.project.id, 'market-square')?.buffer.byteLength).toBe(
+      plyBuf.byteLength,
+    );
+
+    const importedStripped = importProjectBundle(destStore, stripped.tgzBuffer, {
+      projectId: 'lantern-cove-commercial',
+    });
+    expect(importedStripped.project.id).toBe('lantern-cove-commercial');
+    expect(importedStripped.omittedAssets).toHaveLength(2);
+    const commRoom = importedStripped.project.rooms.find((r) => r.id === 'market-square')!;
+    expect(commRoom.neural.bakedSplat).toBeUndefined();
+    expect(commRoom.neural.architecturalAnchor).toBeUndefined();
+    expect(commRoom.neural.canonicalAnchor?.provenance.license).toBe('Apache-2.0');
+
+    // Existing projectId rejected without overwrite, accepted with overwrite
+    expect(() =>
+      importProjectBundle(destStore, stripped.tgzBuffer, { projectId: 'lantern-cove-commercial' }),
+    ).toThrow(/already exists/i);
+    const overwritten = importProjectBundle(destStore, stripped.tgzBuffer, {
+      projectId: 'lantern-cove-commercial',
+      overwrite: true,
+    });
+    expect(overwritten.project.id).toBe('lantern-cove-commercial');
+  });
+
+  it('blocks gzip bombs, symlinks, hardlinks, traversals, tampered hashes, and leaves zero partial writes on disk', () => {
+    const base = createTempDir('charter-tar-sec-');
+    const worldsDir = join(base, 'worlds');
+    const store = new ProjectStore({ worldsDir });
+
+    const assertZeroLeakedDirs = () => {
+      const entries = readdirSync(worldsDir);
+      expect(entries).toEqual([]);
+    };
+
+    // 1. Gzip bomb (> maxDecompressedBytes)
+    const bombGz = gzipSync(Buffer.alloc(128 * 1024, 0));
+    expect(() =>
+      importProjectBundle(store, bombGz, { maxDecompressedBytes: 32 * 1024 }),
+    ).toThrow(/safety ceiling/i);
+    assertZeroLeakedDirs();
+
+    // 2. Corrupt gzip & empty payload
+    expect(() => importProjectBundle(store, Buffer.alloc(0))).toThrow(/empty/i);
+    expect(() => importProjectBundle(store, Buffer.from('not-a-gzip-stream'))).toThrow(/decompress/i);
+
+    // 3. Symlink ('2'), hardlink ('1'), directory ('5'), FIFO ('6') rejected strictly
+    for (const tf of ['1', '2', '3', '4', '5', '6', 'x']) {
+      const badTar = makeCustomTypeflagTar('project.charter.json', tf);
+      expect(() => decodeSafeUstar(badTar)).toThrow(/Non-regular tar entry typeflag/);
+      expect(() => importProjectBundle(store, gzipDeterministic(badTar))).toThrow(
+        /Non-regular tar entry typeflag/,
+      );
+    }
+    assertZeroLeakedDirs();
+
+    // 4. Path traversal & absolute path & bad checksum rejected
+    const travTar = makeCustomTypeflagTar('../evil.json', '0', Buffer.from('{}'));
+    expect(() => decodeSafeUstar(travTar)).toThrow(/Traversal/);
+
+    const absTar = makeCustomTypeflagTar('/etc/passwd', '0', Buffer.from('x'));
+    expect(() => decodeSafeUstar(absTar)).toThrow(/Absolute tar entry/);
+
+    const badSumTar = makeCustomTypeflagTar('ok.json', '0', Buffer.from('{}'));
+    badSumTar[10] = 0x5a; // corrupt header byte after checksum
+    expect(() => decodeSafeUstar(badSumTar)).toThrow(/checksum mismatch/);
+
+    // 5. Missing manifest, tampered SHA-256, undeclared extra file
+    const noManifestTgz = gzipDeterministic(
+      encodeDeterministicUstar([{ path: 'project.charter.json', data: Buffer.from('{}') }]),
+    );
+    expect(() => importProjectBundle(store, noManifestTgz)).toThrow(/missing required bundle-manifest/);
+
+    const proj = WalkWorldProjectSchema.parse(createStarterTownProject('Hash Check'));
+    const projBuf = Buffer.from(JSON.stringify(proj), 'utf8');
+    const tamperedManifest = Buffer.from(
+      JSON.stringify({
+        schemaVersion: 1,
+        projectId: proj.id,
+        exportedAt: '2026-12-10T00:00:00.000Z',
+        commercialOnly: false,
+        files: [
+          {
+            path: 'project.charter.json',
+            sha256: 'f'.repeat(64), // wrong hash
+            byteLength: projBuf.byteLength,
+            license: 'UNSPECIFIED',
+            commercialUseAllowed: true,
+          },
+        ],
+        omittedAssets: [],
+      }),
+      'utf8',
+    );
+    const tamperedTgz = gzipDeterministic(
+      encodeDeterministicUstar([
+        { path: 'project.charter.json', data: projBuf },
+        { path: 'bundle-manifest.json', data: tamperedManifest },
+      ]),
+    );
+    expect(() => importProjectBundle(store, tamperedTgz)).toThrow(/SHA-256 verification failed/);
+    assertZeroLeakedDirs();
+  });
+
+  it('serves GET /bundle and POST /import-bundle over loopback HTTP with CSRF/Origin/size guards and runs real CLI bundle round-trip', async () => {
+    const base = createTempDir('charter-bundle-http-');
+    const srv = await createStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      worldsDir: join(base, 'worlds'),
+      ledgerPath: join(base, 'ledger.json'),
+      chapelFixturePath: CHAPEL_FIXTURE_PATH,
+      bundleMaxBytes: 512 * 1024,
+    });
+    runningServers.push(srv);
+
+    // Upload a FlashWorld (NC) splat onto chapel-nave so we can test 409 commercialOnly + 200 stripNc over HTTP
+    const ply = Buffer.from(generateSyntheticChapelSplatPly(42));
+    const upSplat = await fetch(
+      `${srv.url}/api/projects/chapel-threshold/rooms/chapel-nave/splat?format=ply&generatorId=flashworld`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Charter-Token': srv.csrfToken },
+        body: ply,
+      },
+    );
+    expect(upSplat.status).toBe(200);
+
+    // 1. GET /bundle (full)
+    const getFull = await fetch(`${srv.url}/api/projects/chapel-threshold/bundle`);
+    expect(getFull.status).toBe(200);
+    expect(getFull.headers.get('content-type')).toBe('application/gzip');
+    expect(getFull.headers.get('x-content-type-options')).toBe(SECURITY_HEADERS['X-Content-Type-Options']);
+    const fullBytes = Buffer.from(await getFull.arrayBuffer());
+    expect(fullBytes.byteLength).toBeGreaterThan(1000);
+
+    // 2. GET /bundle?commercialOnly=1 -> 409 NON_COMMERCIAL_ASSET
+    const getNcBlocked = await fetch(`${srv.url}/api/projects/chapel-threshold/bundle?commercialOnly=1`);
+    expect(getNcBlocked.status).toBe(409);
+    const ncBody = (await getNcBlocked.json()) as { error: string; offendingAssets?: unknown[] };
+    expect(ncBody.error).toBe('NON_COMMERCIAL_ASSET');
+    expect(ncBody.offendingAssets?.length).toBe(1);
+
+    // 3. GET /bundle?commercialOnly=1&stripNc=1 -> 200 with omitted header
+    const getStripped = await fetch(`${srv.url}/api/projects/chapel-threshold/bundle?commercialOnly=1&stripNc=1`);
+    expect(getStripped.status).toBe(200);
+    expect(getStripped.headers.get('x-bundle-omitted-count')).toBe('1');
+    const strippedBytes = Buffer.from(await getStripped.arrayBuffer());
+
+    // 4. POST /import-bundle CSRF + Origin + binary + JSON import
+    const noCsrf = await fetch(`${srv.url}/api/projects/import-bundle`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/gzip' },
+      body: strippedBytes,
+    });
+    expect(noCsrf.status).toBe(403);
+
+    const badOrigin = await fetch(`${srv.url}/api/projects/import-bundle`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/gzip',
+        'X-Charter-Token': srv.csrfToken,
+        Origin: 'https://evil.example',
+      },
+      body: strippedBytes,
+    });
+    expect(badOrigin.status).toBe(403);
+
+    const impBin = await fetch(`${srv.url}/api/projects/import-bundle?projectId=chapel-imported-bin`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/gzip',
+        'X-Charter-Token': srv.csrfToken,
+      },
+      body: strippedBytes,
+    });
+    expect(impBin.status).toBe(201);
+    const impBinJson = (await impBin.json()) as { project: { id: string }; omittedAssets: unknown[] };
+    expect(impBinJson.project.id).toBe('chapel-imported-bin');
+    expect(impBinJson.omittedAssets).toHaveLength(1);
+
+    const impJson = await fetch(`${srv.url}/api/projects/import-bundle`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Charter-Token': srv.csrfToken,
+      },
+      body: JSON.stringify({
+        base64Data: strippedBytes.toString('base64'),
+        projectId: 'chapel-imported-json',
+      }),
+    });
+    expect(impJson.status).toBe(201);
+
+    // 5. Direct CLI parseBundleArgs + runCli coverage
+    expect(parseBundleArgs(['--port', '4310'])).toBeNull();
+    expect(() => parseBundleArgs(['bundle', 'unknown'])).toThrow(CliExitError);
+    expect(() => parseBundleArgs(['bundle', 'export'])).toThrow(CliExitError);
+    expect(() => parseBundleArgs(['bundle', 'export', 'chapel-threshold'])).toThrow(CliExitError);
+    expect(() => parseBundleArgs(['bundle', 'import'])).toThrow(CliExitError);
+    expect(() => parseBundleArgs(['bundle', 'export', 'id', '--bogus'])).toThrow(CliExitError);
+
+    const cliOutFull = join(base, 'cli-full.cwbundle.tgz');
+    const cliOutStrip = join(base, 'cli-strip.cwbundle.tgz');
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await runCli(['bundle', '--help']);
+      await runCli(['bundle', 'export', 'chapel-threshold', '--out', cliOutFull, '--data-dir', base]);
+      expect(existsSync(cliOutFull)).toBe(true);
+
+      await expect(
+        runCli([
+          'bundle',
+          'export',
+          'chapel-threshold',
+          '--out',
+          cliOutStrip,
+          '--commercial-only',
+          '--data-dir',
+          base,
+        ]),
+      ).rejects.toThrow(/non-commercial/i);
+
+      await runCli([
+        'bundle',
+        'export',
+        'chapel-threshold',
+        `--out=${cliOutStrip}`,
+        '--commercial-only',
+        '--strip-nc',
+        `--data-dir=${base}`,
+      ]);
+      expect(existsSync(cliOutStrip)).toBe(true);
+
+      await runCli([
+        'bundle',
+        'import',
+        cliOutStrip,
+        '--project-id=chapel-cli-reimported',
+        '--data-dir',
+        base,
+      ]);
+      expect(srv.store.getProject('chapel-cli-reimported')).not.toBeNull();
+
+      await expect(
+        runCli(['bundle', 'import', join(base, 'missing-file.cwbundle.tgz'), '--data-dir', base]),
+      ).rejects.toThrow(/not found/i);
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    // 6. Real child-process dist/server/cli.js smoke if built
+    if (existsSync(CLI_DIST_PATH)) {
+      const subOut = join(base, 'subproc.cwbundle.tgz');
+      const expOut = execFileSync(
+        process.execPath,
+        [CLI_DIST_PATH, 'bundle', 'export', 'chapel-threshold', '--out', subOut, '--commercial-only', '--strip-nc', '--data-dir', base],
+        { encoding: 'utf8' },
+      );
+      expect(JSON.parse(expOut.trim()).action).toBe('export');
+      const impOut = execFileSync(
+        process.execPath,
+        [CLI_DIST_PATH, 'bundle', 'import', subOut, '--project-id', 'chapel-subproc', '--data-dir', base],
+        { encoding: 'utf8' },
+      );
+      expect(JSON.parse(impOut.trim()).projectId).toBe('chapel-subproc');
+    }
+  });
+});

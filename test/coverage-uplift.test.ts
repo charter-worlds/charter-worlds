@@ -701,7 +701,13 @@ process.stdin.on('data', (chunk) => {
       byteLength: 1000,
       sha256: 'a'.repeat(64),
       architecturalOnly: false,
-      provenance: { kind: 'manual-upload' as const, capturedAt: new Date().toISOString(), synthIdWatermarked: false },
+      provenance: {
+        kind: 'manual-upload' as const,
+        capturedAt: new Date().toISOString(),
+        synthIdWatermarked: false,
+        license: 'UNSPECIFIED' as const,
+        commercialUseAllowed: true,
+      },
     };
     imported.project.rooms[0]!.neural.canonicalAnchor = fakeAnchor;
     imported.project.rooms[0]!.neural.architecturalAnchor = fakeAnchor;

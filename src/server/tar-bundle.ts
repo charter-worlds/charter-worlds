@@ -1,0 +1,679 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// src/server/tar-bundle.ts
+// Zero-dependency deterministic POSIX ustar + gzip (.cwbundle.tgz) exporter and hardened importer.
+// Strictly server-side (uses node:zlib / node:fs / node:crypto — never imported by browser client).
+
+import { createHash, randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import {
+  BundleManifestSchema,
+  WalkWorldProjectSchema,
+  type AnchorImageRef,
+  type BundleManifest,
+  type BundleManifestFileEntry,
+  type BundleOmittedAsset,
+  type SpdxAssetLicense,
+  type WalkWorldProject,
+} from '../shared/schema.js';
+import { resolveContainedPath } from './path-guard.js';
+import type { ProjectStore } from './project-store.js';
+
+export const BUNDLE_MAX_COMPRESSED_BYTES = 128 * 1024 * 1024; // 128 MiB upload limit
+export const BUNDLE_MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024; // 256 MiB gzip bomb ceiling
+export const BUNDLE_MAX_ENTRIES = 1024;
+
+const TAR_BLOCK_SIZE = 512;
+const SAFE_PROJECT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const ALLOWED_BUNDLE_ASSET_RE =
+  /^(?:project\.charter\.json|anchors\/[a-z0-9][a-z0-9._-]{0,127}\.jpg|splats\/[a-z0-9][a-z0-9._-]{0,127}\.(?:ply|spz))$/;
+
+export type TarBundleErrorCode =
+  | 'PROJECT_NOT_FOUND'
+  | 'NON_COMMERCIAL_ASSET'
+  | 'PAYLOAD_TOO_LARGE'
+  | 'INVALID_GZIP'
+  | 'GZIP_BOMB'
+  | 'INVALID_TAR_HEADER'
+  | 'FORBIDDEN_TAR_TYPEFLAG'
+  | 'FORBIDDEN_TAR_PATH'
+  | 'DUPLICATE_TAR_ENTRY'
+  | 'TOO_MANY_ENTRIES'
+  | 'MISSING_MANIFEST'
+  | 'MANIFEST_MISMATCH'
+  | 'SHA256_MISMATCH'
+  | 'INVALID_PROJECT'
+  | 'PROJECT_ALREADY_EXISTS';
+
+export class TarBundleError extends Error {
+  readonly code: TarBundleErrorCode;
+  readonly offendingAssets?: readonly BundleOmittedAsset[];
+
+  constructor(
+    code: TarBundleErrorCode,
+    message: string,
+    offendingAssets?: readonly BundleOmittedAsset[],
+  ) {
+    super(message);
+    this.name = 'TarBundleError';
+    this.code = code;
+    this.offendingAssets = offendingAssets;
+  }
+}
+
+export interface TarEntryInput {
+  path: string;
+  data: Buffer;
+}
+
+export interface ExportBundleOptions {
+  commercialOnly?: boolean;
+  stripNc?: boolean;
+  exportedAt?: string;
+}
+
+export interface ExportBundleResult {
+  tgzBuffer: Buffer;
+  manifest: BundleManifest;
+  sha256: string;
+}
+
+export interface ImportBundleOptions {
+  projectId?: string;
+  overwrite?: boolean;
+  maxCompressedBytes?: number;
+  maxDecompressedBytes?: number;
+}
+
+export interface ImportBundleResult {
+  project: WalkWorldProject;
+  manifest: BundleManifest;
+  omittedAssets: BundleOmittedAsset[];
+}
+
+function sha256Hex(buf: Buffer): string {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+function validateTarEntryPath(rawPath: string): string {
+  if (!rawPath || rawPath.length > 255 || rawPath.includes('\0') || rawPath.includes('\\')) {
+    throw new TarBundleError('FORBIDDEN_TAR_PATH', `Rejected unsafe tar entry path: "${rawPath}"`);
+  }
+  if (rawPath.startsWith('/') || /^[a-zA-Z]:/.test(rawPath)) {
+    throw new TarBundleError('FORBIDDEN_TAR_PATH', `Absolute tar entry path rejected: "${rawPath}"`);
+  }
+  const segs = rawPath.split('/');
+  if (segs.some((s) => s === '' || s === '.' || s === '..')) {
+    throw new TarBundleError('FORBIDDEN_TAR_PATH', `Traversal or empty segment rejected: "${rawPath}"`);
+  }
+  return rawPath;
+}
+
+function splitUstarNameAndPrefix(entryPath: string): { name: string; prefix: string } {
+  const bytesLen = Buffer.byteLength(entryPath, 'utf8');
+  if (bytesLen <= 100) {
+    return { name: entryPath, prefix: '' };
+  }
+  if (bytesLen > 255) {
+    throw new TarBundleError('FORBIDDEN_TAR_PATH', `Tar entry path exceeds 255 bytes: "${entryPath}"`);
+  }
+  let splitIdx = entryPath.lastIndexOf('/');
+  while (splitIdx > 0) {
+    const prefix = entryPath.slice(0, splitIdx);
+    const name = entryPath.slice(splitIdx + 1);
+    if (Buffer.byteLength(prefix, 'utf8') <= 155 && Buffer.byteLength(name, 'utf8') <= 100) {
+      return { name, prefix };
+    }
+    splitIdx = entryPath.lastIndexOf('/', splitIdx - 1);
+  }
+  throw new TarBundleError(
+    'FORBIDDEN_TAR_PATH',
+    `Cannot fit path into POSIX ustar name/prefix fields: "${entryPath}"`,
+  );
+}
+
+function writeOctalField(buf: Buffer, offset: number, length: number, value: number): void {
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new TarBundleError('INVALID_TAR_HEADER', `Invalid tar octal value: ${String(value)}`);
+  }
+  const octal = value.toString(8).padStart(length - 1, '0');
+  if (octal.length > length - 1) {
+    throw new TarBundleError('INVALID_TAR_HEADER', `Tar octal field overflow: ${value}`);
+  }
+  buf.write(octal, offset, length - 1, 'ascii');
+  buf[offset + length - 1] = 0;
+}
+
+function computeUstarChecksum(header: Buffer): number {
+  let sum = 0;
+  for (let i = 0; i < TAR_BLOCK_SIZE; i++) {
+    sum += i >= 148 && i < 156 ? 0x20 : header[i]!;
+  }
+  return sum;
+}
+
+/** Encodes sorted regular-file entries into a deterministic POSIX ustar archive (mtime=0, uid=0, gid=0, mode=0644). */
+export function encodeDeterministicUstar(entries: readonly TarEntryInput[]): Buffer {
+  const seen = new Set<string>();
+  const sorted = [...entries].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  const chunks: Buffer[] = [];
+
+  for (const entry of sorted) {
+    const cleanPath = validateTarEntryPath(entry.path);
+    if (seen.has(cleanPath)) {
+      throw new TarBundleError('DUPLICATE_TAR_ENTRY', `Duplicate tar entry path: "${cleanPath}"`);
+    }
+    seen.add(cleanPath);
+
+    const { name, prefix } = splitUstarNameAndPrefix(cleanPath);
+    const header = Buffer.alloc(TAR_BLOCK_SIZE, 0);
+
+    header.write(name, 0, 100, 'utf8');
+    writeOctalField(header, 100, 8, 0o644); // mode
+    writeOctalField(header, 108, 8, 0); // uid
+    writeOctalField(header, 116, 8, 0); // gid
+    writeOctalField(header, 124, 12, entry.data.byteLength); // size
+    writeOctalField(header, 136, 12, 0); // mtime = 0 (deterministic)
+    header.fill(0x20, 148, 156); // checksum placeholder spaces
+    header[156] = 0x30; // typeflag '0' (regular file)
+    header.write('ustar\0', 257, 6, 'ascii');
+    header.write('00', 263, 2, 'ascii');
+    writeOctalField(header, 329, 8, 0); // devmajor
+    writeOctalField(header, 337, 8, 0); // devminor
+    if (prefix) {
+      header.write(prefix, 345, 155, 'utf8');
+    }
+
+    const chksum = computeUstarChecksum(header);
+    header.write(chksum.toString(8).padStart(6, '0'), 148, 6, 'ascii');
+    header[154] = 0;
+    header[155] = 0x20;
+
+    chunks.push(header);
+    if (entry.data.byteLength > 0) {
+      chunks.push(entry.data);
+      const padLen = (TAR_BLOCK_SIZE - (entry.data.byteLength % TAR_BLOCK_SIZE)) % TAR_BLOCK_SIZE;
+      if (padLen > 0) {
+        chunks.push(Buffer.alloc(padLen, 0));
+      }
+    }
+  }
+
+  // Standard POSIX tar EOF marker: two 512-byte zero blocks
+  chunks.push(Buffer.alloc(TAR_BLOCK_SIZE * 2, 0));
+  return Buffer.concat(chunks);
+}
+
+/** Compresses a tar buffer into a deterministic .tgz stream (zeroed MTIME bytes 4..7, OS=Unix 0x03). */
+export function gzipDeterministic(tarBuf: Buffer): Buffer {
+  const gz = gzipSync(tarBuf, { level: 6 });
+  if (gz.byteLength >= 10 && gz[0] === 0x1f && gz[1] === 0x8b) {
+    gz[4] = 0;
+    gz[5] = 0;
+    gz[6] = 0;
+    gz[7] = 0;
+    gz[9] = 3; // Unix OS byte for cross-platform byte determinism
+  }
+  return gz;
+}
+
+function readCString(buf: Buffer, offset: number, length: number): string {
+  const slice = buf.subarray(offset, offset + length);
+  const nul = slice.indexOf(0);
+  return (nul >= 0 ? slice.subarray(0, nul) : slice).toString('utf8');
+}
+
+function parseOctalField(buf: Buffer, offset: number, length: number, fieldName: string): number {
+  const raw = readCString(buf, offset, length).trim();
+  if (!raw) return 0;
+  if (!/^[0-7]+$/.test(raw)) {
+    throw new TarBundleError('INVALID_TAR_HEADER', `Malformed octal ${fieldName}: "${raw}"`);
+  }
+  const val = Number.parseInt(raw, 8);
+  if (!Number.isSafeInteger(val) || val < 0) {
+    throw new TarBundleError('INVALID_TAR_HEADER', `Out-of-range octal ${fieldName}: "${raw}"`);
+  }
+  return val;
+}
+
+function isZeroBlock(buf: Buffer, offset: number): boolean {
+  for (let i = 0; i < TAR_BLOCK_SIZE; i++) {
+    if (buf[offset + i] !== 0) return false;
+  }
+  return true;
+}
+
+/**
+ * Strictly parses an uncompressed POSIX ustar archive, rejecting non-regular typeflags
+ * (symlinks, hardlinks, directories, FIFOs, devices, PAX/GNU headers), invalid checksums,
+ * path traversals, and duplicate entries.
+ */
+export function decodeSafeUstar(tarBuf: Buffer): Map<string, Buffer> {
+  if (tarBuf.byteLength < TAR_BLOCK_SIZE || tarBuf.byteLength % TAR_BLOCK_SIZE !== 0) {
+    throw new TarBundleError(
+      'INVALID_TAR_HEADER',
+      `Invalid tar archive length ${tarBuf.byteLength} (must be non-empty multiple of 512 bytes)`,
+    );
+  }
+
+  const files = new Map<string, Buffer>();
+  let offset = 0;
+
+  while (offset + TAR_BLOCK_SIZE <= tarBuf.byteLength) {
+    if (isZeroBlock(tarBuf, offset)) {
+      break;
+    }
+
+    if (files.size >= BUNDLE_MAX_ENTRIES) {
+      throw new TarBundleError(
+        'TOO_MANY_ENTRIES',
+        `Bundle exceeds maximum allowed entry count (${BUNDLE_MAX_ENTRIES})`,
+      );
+    }
+
+    const header = tarBuf.subarray(offset, offset + TAR_BLOCK_SIZE);
+    const declaredChecksum = parseOctalField(header, 148, 8, 'checksum');
+    const computedChecksum = computeUstarChecksum(header);
+    if (declaredChecksum !== computedChecksum) {
+      throw new TarBundleError(
+        'INVALID_TAR_HEADER',
+        `Tar header checksum mismatch at offset ${offset} (declared ${declaredChecksum}, computed ${computedChecksum})`,
+      );
+    }
+
+    const typeflagByte = header[156]!;
+    if (typeflagByte !== 0x30 && typeflagByte !== 0x00) {
+      const printable = typeflagByte >= 0x20 && typeflagByte <= 0x7e ? String.fromCharCode(typeflagByte) : `0x${typeflagByte.toString(16)}`;
+      throw new TarBundleError(
+        'FORBIDDEN_TAR_TYPEFLAG',
+        `Non-regular tar entry typeflag "${printable}" rejected (only regular files '0' allowed)`,
+      );
+    }
+
+    const name = readCString(header, 0, 100);
+    const prefix = readCString(header, 345, 155);
+    const rawPath = prefix ? `${prefix}/${name}` : name;
+    const cleanPath = validateTarEntryPath(rawPath);
+
+    if (files.has(cleanPath)) {
+      throw new TarBundleError('DUPLICATE_TAR_ENTRY', `Duplicate tar entry rejected: "${cleanPath}"`);
+    }
+
+    const size = parseOctalField(header, 124, 12, 'size');
+    const dataStart = offset + TAR_BLOCK_SIZE;
+    const paddedSize = Math.ceil(size / TAR_BLOCK_SIZE) * TAR_BLOCK_SIZE;
+    if (dataStart + paddedSize > tarBuf.byteLength) {
+      throw new TarBundleError(
+        'INVALID_TAR_HEADER',
+        `Truncated tar entry "${cleanPath}": declared ${size} bytes exceeds archive bounds`,
+      );
+    }
+
+    const data = Buffer.from(tarBuf.subarray(dataStart, dataStart + size));
+    files.set(cleanPath, data);
+    offset = dataStart + paddedSize;
+  }
+
+  return files;
+}
+
+function isNonCommercialAsset(prov: { license: SpdxAssetLicense; commercialUseAllowed: boolean }): boolean {
+  return !prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0';
+}
+
+/**
+ * Exports a Charter Worlds project and all referenced anchors/splats into a deterministic
+ * `.cwbundle.tgz` archive with SHA-256 manifest and commercial-license gate enforcement.
+ */
+export function exportProjectBundle(
+  store: ProjectStore,
+  projectId: string,
+  options?: ExportBundleOptions,
+): ExportBundleResult {
+  const source = store.getProject(projectId);
+  if (!source) {
+    throw new TarBundleError('PROJECT_NOT_FOUND', `Project "${projectId}" not found`);
+  }
+
+  const commercialOnly = Boolean(options?.commercialOnly);
+  const stripNc = Boolean(options?.stripNc);
+  const exportedAt = options?.exportedAt ?? new Date().toISOString();
+
+  // Deep clone so stripping non-commercial refs never mutates live in-memory structures
+  const cloned = structuredClone(source) as WalkWorldProject;
+  const omittedAssets: BundleOmittedAsset[] = [];
+  const omittedPathSet = new Set<string>();
+  const nonCommercialViolations: BundleOmittedAsset[] = [];
+  const assetEntries = new Map<
+    string,
+    { data: Buffer; license: SpdxAssetLicense; commercialUseAllowed: boolean }
+  >();
+
+  const recordViolationOrStrip = (path: string, license: SpdxAssetLicense): boolean => {
+    if (!commercialOnly) return false;
+    if (!stripNc) {
+      if (!nonCommercialViolations.some((v) => v.path === path)) {
+        nonCommercialViolations.push({
+          path,
+          reason: `Asset carries non-commercial license (${license})`,
+          license,
+        });
+      }
+      return false;
+    }
+    if (!omittedPathSet.has(path)) {
+      omittedPathSet.add(path);
+      omittedAssets.push({
+        path,
+        reason: 'Stripped non-commercial asset (--commercial-only --strip-nc)',
+        license,
+      });
+    }
+    return true;
+  };
+
+  const includeAnchor = (ref: AnchorImageRef | undefined): AnchorImageRef | undefined => {
+    if (!ref) return undefined;
+    const relPath = ref.relativePath;
+    if (isNonCommercialAsset(ref.provenance)) {
+      const stripped = recordViolationOrStrip(relPath, ref.provenance.license);
+      if (stripped) return undefined;
+    }
+    if (!assetEntries.has(relPath)) {
+      const filename = relPath.replace(/^anchors\//, '');
+      const buf = store.readAnchorBuffer(source.id, filename);
+      if (buf) {
+        assetEntries.set(relPath, {
+          data: buf,
+          license: ref.provenance.license,
+          commercialUseAllowed: ref.provenance.commercialUseAllowed,
+        });
+      }
+    }
+    return ref;
+  };
+
+  for (const room of cloned.rooms) {
+    room.neural.canonicalAnchor = includeAnchor(room.neural.canonicalAnchor);
+    room.neural.architecturalAnchor = includeAnchor(room.neural.architecturalAnchor);
+
+    if (room.neural.entryAnchors) {
+      const nextEntries: Record<string, AnchorImageRef> = {};
+      for (const [k, v] of Object.entries(room.neural.entryAnchors)) {
+        const kept = includeAnchor(v);
+        if (kept) nextEntries[k] = kept;
+      }
+      room.neural.entryAnchors = Object.keys(nextEntries).length > 0 ? nextEntries : undefined;
+    }
+
+    if (room.neural.variantAnchors) {
+      const nextVariants: Record<string, AnchorImageRef> = {};
+      for (const [k, v] of Object.entries(room.neural.variantAnchors)) {
+        const kept = includeAnchor(v);
+        if (kept) nextVariants[k] = kept;
+      }
+      room.neural.variantAnchors = Object.keys(nextVariants).length > 0 ? nextVariants : undefined;
+    }
+
+    if (room.neural.bakedSplat) {
+      const splat = room.neural.bakedSplat;
+      if (isNonCommercialAsset(splat.provenance)) {
+        const stripped = recordViolationOrStrip(splat.relativePath, splat.provenance.license);
+        if (stripped) {
+          delete room.neural.bakedSplat;
+          continue;
+        }
+      }
+      if (!assetEntries.has(splat.relativePath)) {
+        const loaded = store.readRoomSplatBuffer(source.id, room.id);
+        if (loaded) {
+          assetEntries.set(splat.relativePath, {
+            data: loaded.buffer,
+            license: splat.provenance.license,
+            commercialUseAllowed: splat.provenance.commercialUseAllowed,
+          });
+        }
+      }
+    }
+  }
+
+  if (nonCommercialViolations.length > 0) {
+    const summary = nonCommercialViolations.map((v) => `${v.path} (${v.license})`).join(', ');
+    throw new TarBundleError(
+      'NON_COMMERCIAL_ASSET',
+      `Refusing --commercial-only export: ${nonCommercialViolations.length} non-commercial asset(s) present (${summary}). Re-run with --strip-nc to omit them.`,
+      nonCommercialViolations,
+    );
+  }
+
+  const normalizedProject = WalkWorldProjectSchema.parse(cloned);
+  const projectBuf = Buffer.from(JSON.stringify(normalizedProject, null, 2) + '\n', 'utf8');
+
+  const manifestFiles: BundleManifestFileEntry[] = [
+    {
+      path: 'project.charter.json',
+      sha256: sha256Hex(projectBuf),
+      byteLength: projectBuf.byteLength,
+      license: 'UNSPECIFIED',
+      commercialUseAllowed: true,
+    },
+  ];
+
+  const tarEntries: TarEntryInput[] = [{ path: 'project.charter.json', data: projectBuf }];
+
+  const sortedAssetPaths = [...assetEntries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  for (const relPath of sortedAssetPaths) {
+    const item = assetEntries.get(relPath)!;
+    manifestFiles.push({
+      path: relPath,
+      sha256: sha256Hex(item.data),
+      byteLength: item.data.byteLength,
+      license: item.license,
+      commercialUseAllowed: item.commercialUseAllowed,
+    });
+    tarEntries.push({ path: relPath, data: item.data });
+  }
+
+  manifestFiles.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  omittedAssets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+
+  const manifest = BundleManifestSchema.parse({
+    schemaVersion: 1,
+    projectId: normalizedProject.id,
+    exportedAt,
+    commercialOnly,
+    files: manifestFiles,
+    omittedAssets,
+  });
+
+  const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  tarEntries.push({ path: 'bundle-manifest.json', data: manifestBuf });
+
+  const tarBuf = encodeDeterministicUstar(tarEntries);
+  const tgzBuffer = gzipDeterministic(tarBuf);
+  return {
+    tgzBuffer,
+    manifest,
+    sha256: sha256Hex(tgzBuffer),
+  };
+}
+
+/**
+ * Verifies and atomically imports a `.cwbundle.tgz` archive into `ProjectStore`.
+ * Enforces gzip bomb cap (256 MiB), regular-file-only tar entries, strict SHA-256 + byteLength
+ * manifest verification, and atomic staging so failed imports leave zero partial writes on disk.
+ */
+export function importProjectBundle(
+  store: ProjectStore,
+  tgzBytes: Buffer | Uint8Array,
+  options?: ImportBundleOptions,
+): ImportBundleResult {
+  const maxCompressed = options?.maxCompressedBytes ?? BUNDLE_MAX_COMPRESSED_BYTES;
+  const maxDecompressed = options?.maxDecompressedBytes ?? BUNDLE_MAX_DECOMPRESSED_BYTES;
+  const rawBuf = Buffer.isBuffer(tgzBytes) ? tgzBytes : Buffer.from(tgzBytes);
+
+  if (rawBuf.byteLength === 0) {
+    throw new TarBundleError('INVALID_GZIP', 'Bundle payload is empty');
+  }
+  if (rawBuf.byteLength > maxCompressed) {
+    throw new TarBundleError(
+      'PAYLOAD_TOO_LARGE',
+      `Compressed bundle (${rawBuf.byteLength} bytes) exceeds ${maxCompressed} byte limit`,
+    );
+  }
+
+  let tarBuf: Buffer;
+  try {
+    tarBuf = gunzipSync(rawBuf, { maxOutputLength: maxDecompressed });
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    if (e.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength/i.test(e.message ?? '')) {
+      throw new TarBundleError(
+        'GZIP_BOMB',
+        `Decompressed bundle exceeds ${maxDecompressed} byte safety ceiling`,
+      );
+    }
+    throw new TarBundleError(
+      'INVALID_GZIP',
+      `Failed to decompress gzip bundle: ${e.message ?? String(err)}`,
+    );
+  }
+
+  const extracted = decodeSafeUstar(tarBuf);
+  const manifestRaw = extracted.get('bundle-manifest.json');
+  if (!manifestRaw) {
+    throw new TarBundleError('MISSING_MANIFEST', 'Bundle is missing required bundle-manifest.json');
+  }
+
+  let manifest: BundleManifest;
+  try {
+    manifest = BundleManifestSchema.parse(JSON.parse(manifestRaw.toString('utf8')));
+  } catch (err) {
+    throw new TarBundleError(
+      'MANIFEST_MISMATCH',
+      `Invalid bundle-manifest.json: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const expectedPaths = new Set<string>(['bundle-manifest.json']);
+  for (const entry of manifest.files) {
+    if (!ALLOWED_BUNDLE_ASSET_RE.test(entry.path)) {
+      throw new TarBundleError(
+        'FORBIDDEN_TAR_PATH',
+        `Manifest declares disallowed asset path: "${entry.path}"`,
+      );
+    }
+    expectedPaths.add(entry.path);
+    const data = extracted.get(entry.path);
+    if (!data) {
+      throw new TarBundleError(
+        'MANIFEST_MISMATCH',
+        `Manifest entry "${entry.path}" is missing from tar archive`,
+      );
+    }
+    if (data.byteLength !== entry.byteLength) {
+      throw new TarBundleError(
+        'MANIFEST_MISMATCH',
+        `Byte length mismatch for "${entry.path}" (manifest=${entry.byteLength}, actual=${data.byteLength})`,
+      );
+    }
+    const actualSha = sha256Hex(data);
+    if (actualSha !== entry.sha256) {
+      throw new TarBundleError(
+        'SHA256_MISMATCH',
+        `SHA-256 verification failed for "${entry.path}" (manifest=${entry.sha256}, actual=${actualSha})`,
+      );
+    }
+  }
+
+  for (const actualPath of extracted.keys()) {
+    if (!expectedPaths.has(actualPath)) {
+      throw new TarBundleError(
+        'MANIFEST_MISMATCH',
+        `Archive contains undeclared extra file "${actualPath}" not listed in bundle-manifest.json`,
+      );
+    }
+  }
+
+  const projectRaw = extracted.get('project.charter.json');
+  if (!projectRaw) {
+    throw new TarBundleError('INVALID_PROJECT', 'Bundle is missing project.charter.json');
+  }
+
+  let parsedProject: WalkWorldProject;
+  try {
+    parsedProject = WalkWorldProjectSchema.parse(JSON.parse(projectRaw.toString('utf8')));
+  } catch (err) {
+    throw new TarBundleError(
+      'INVALID_PROJECT',
+      `Invalid project.charter.json: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  }
+
+  const worldsDirReal = store.getWorldsDirReal();
+  let targetProjectId: string;
+  if (options?.projectId !== undefined) {
+    const clean = options.projectId.trim();
+    if (!SAFE_PROJECT_ID_RE.test(clean)) {
+      throw new TarBundleError('INVALID_PROJECT', `Invalid target projectId: "${options.projectId}"`);
+    }
+    targetProjectId = clean;
+    const existingDir = resolveContainedPath(worldsDirReal, targetProjectId);
+    if (existsSync(existingDir) && !options.overwrite) {
+      throw new TarBundleError(
+        'PROJECT_ALREADY_EXISTS',
+        `Project "${targetProjectId}" already exists. Omit --project-id to allocate a unique ID or choose another.`,
+      );
+    }
+  } else {
+    targetProjectId = store.resolveUniqueProjectId(parsedProject.id);
+  }
+
+  const finalProject: WalkWorldProject = WalkWorldProjectSchema.parse({
+    ...parsedProject,
+    id: targetProjectId,
+  });
+
+  const stageName = `.bundle-stage-${randomUUID().slice(0, 8)}`;
+  const stageDir = resolveContainedPath(worldsDirReal, stageName);
+  const targetDir = resolveContainedPath(worldsDirReal, targetProjectId);
+
+  try {
+    mkdirSync(stageDir, { recursive: true });
+    mkdirSync(resolveContainedPath(stageDir, 'anchors'), { recursive: true });
+
+    for (const entry of manifest.files) {
+      if (entry.path === 'project.charter.json') continue;
+      const destPath = resolveContainedPath(stageDir, entry.path);
+      mkdirSync(dirname(destPath), { recursive: true });
+      writeFileSync(destPath, extracted.get(entry.path)!);
+    }
+
+    writeFileSync(
+      resolveContainedPath(stageDir, 'project.charter.json'),
+      JSON.stringify(finalProject, null, 2) + '\n',
+      'utf8',
+    );
+
+    if (existsSync(targetDir) && options?.overwrite) {
+      rmSync(targetDir, { recursive: true, force: true });
+    }
+    renameSync(stageDir, targetDir);
+  } catch (err) {
+    rmSync(stageDir, { recursive: true, force: true });
+    throw err;
+  }
+
+  const persisted = store.getProject(targetProjectId);
+  if (!persisted) {
+    throw new TarBundleError('INVALID_PROJECT', `Failed to reload imported project "${targetProjectId}"`);
+  }
+
+  return {
+    project: persisted,
+    manifest,
+    omittedAssets: manifest.omittedAssets,
+  };
+}
