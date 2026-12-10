@@ -38,6 +38,7 @@ import {
   type StageBackendId,
   type WorkerHelloMessage,
 } from '../shared/stage-protocol.js';
+import { verifyCsrfToken } from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   GENIE4_ESTIMATED_USD_PER_SEC,
@@ -446,7 +447,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     if (urlObj.pathname !== '/api/stage') return;
 
     const token = urlObj.searchParams.get('token');
-    if (!isLoopbackOrigin(req.headers.origin) || token !== options.csrfToken) {
+    if (!isLoopbackOrigin(req.headers.origin) || !verifyCsrfToken(token, options.csrfToken)) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;

@@ -224,6 +224,69 @@ describe('Phase 3A 3DGS Splat Codec (.ply & .spz NGSP) & Camera Clamp', () => {
     await expect(inspectSplatBytes(truncated)).rejects.toThrow(/truncated/i);
   });
 
+  it('applies maxSplats and minAlpha opacity decimation cleanly to both binary and ASCII .ply inputs', async () => {
+    // 1. Binary LE .ply via decodeSplatBytes forwarding
+    const plyBytes = generateSyntheticChapelSplatPly(42);
+    const full = await decodeSplatBytes(plyBytes);
+    expect(full.originalCount).toBe(full.count);
+    expect(full.count).toBeGreaterThan(2500);
+
+    const capped = await decodeSplatBytes(plyBytes, 'ply', { maxSplats: 256, minAlpha: 20 });
+    expect(capped.format).toBe('ply');
+    expect(capped.originalCount).toBe(full.count);
+    expect(capped.count).toBe(256);
+    expect(capped.positions.length).toBe(256 * 3);
+    expect(capped.scales.length).toBe(256 * 3);
+    expect(capped.rotations.length).toBe(256 * 4);
+    expect(capped.colors.length).toBe(256 * 4);
+    for (let i = 0; i < capped.count; i++) {
+      expect(capped.colors[i * 4 + 3]!).toBeGreaterThanOrEqual(20);
+    }
+
+    // 2. ASCII .ply with mixed low-opacity dust (sigmoid(-6) ~= 0.002 -> alpha 1) and opaque splats
+    const rows: string[] = [];
+    for (let i = 0; i < 30; i++) {
+      const opacityLogit = i < 12 ? -6.0 : 1.0 + (i - 12) * 0.15;
+      rows.push(`${i * 0.1} 1.0 -2.0 200 160 110 ${opacityLogit.toFixed(3)} -2.5 -2.5 -2.5 1.0 0.0 0.0 0.0`);
+    }
+    const asciiPly = new TextEncoder().encode(
+      [
+        'ply',
+        'format ascii 1.0',
+        `element vertex ${rows.length}`,
+        'property float x',
+        'property float y',
+        'property float z',
+        'property uchar red',
+        'property uchar green',
+        'property uchar blue',
+        'property float opacity',
+        'property float scale_0',
+        'property float scale_1',
+        'property float scale_2',
+        'property float rot_0',
+        'property float rot_1',
+        'property float rot_2',
+        'property float rot_3',
+        'end_header',
+        ...rows,
+        '',
+      ].join('\n'),
+    );
+
+    const decimatedAscii = await decodeSplatBytes(asciiPly, 'ply', { maxSplats: 10, minAlpha: 30 });
+    expect(decimatedAscii.originalCount).toBe(30);
+    expect(decimatedAscii.count).toBe(10);
+    for (let i = 0; i < decimatedAscii.count; i++) {
+      expect(decimatedAscii.colors[i * 4 + 3]!).toBeGreaterThanOrEqual(180);
+    }
+
+    // 3. minAlpha-only filtering (passes 18 of 30)
+    const filteredAscii = await decodeSplatBytes(asciiPly, 'ply', { minAlpha: 30 });
+    expect(filteredAscii.originalCount).toBe(30);
+    expect(filteredAscii.count).toBe(18);
+  });
+
   it('strictly clamps walking movement to spawnPose.moveRadiusMeters', () => {
     const spawn = { position: [0, 1.65, 3.2] as [number, number, number], yawDeg: 0, moveRadiusMeters: 2.5 };
 

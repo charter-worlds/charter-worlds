@@ -297,13 +297,62 @@ export function parsePlyHeader(bytes: Uint8Array): ParsedPlyHeader {
   };
 }
 
-export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
+interface OpacityDecimationPlan {
+  cutoffAlpha: number;
+  cutoffTotal: number;
+  cutoffKeep: number;
+  outCount: number;
+}
+
+function buildOpacityDecimationPlan(
+  count: number,
+  options: DecodeSplatOptions | undefined,
+  readAlphaByte: (index: number) => number,
+): OpacityDecimationPlan {
+  const minAlpha = Math.max(0, Math.min(255, Math.round(options?.minAlpha ?? 0)));
+  const maxSplats =
+    options?.maxSplats && options.maxSplats > 0 ? Math.floor(options.maxSplats) : count;
+
+  if (minAlpha === 0 && maxSplats >= count) {
+    return { cutoffAlpha: 0, cutoffTotal: 0, cutoffKeep: 0, outCount: count };
+  }
+
+  const hist = new Uint32Array(256);
+  let passing = 0;
+  for (let i = 0; i < count; i++) {
+    const a = readAlphaByte(i);
+    if (a >= minAlpha) {
+      hist[a] = (hist[a] ?? 0) + 1;
+      passing++;
+    }
+  }
+  if (passing <= maxSplats) {
+    return { cutoffAlpha: minAlpha, cutoffTotal: 0, cutoffKeep: 0, outCount: passing };
+  }
+
+  let acc = 0;
+  let cutoffAlpha = 255;
+  let cutoffTotal = 0;
+  let cutoffKeep = 0;
+  for (let b = 255; b >= minAlpha; b--) {
+    const c = hist[b]!;
+    if (acc + c >= maxSplats) {
+      cutoffAlpha = b;
+      cutoffTotal = c;
+      cutoffKeep = maxSplats - acc;
+      break;
+    }
+    acc += c;
+  }
+  return { cutoffAlpha, cutoffTotal, cutoffKeep, outCount: maxSplats };
+}
+
+export function decodePlySplat(
+  bytes: Uint8Array,
+  options?: DecodeSplatOptions,
+): DecodedSplatCloud {
   const header = parsePlyHeader(bytes);
   const count = header.gaussianCount;
-  const positions = new Float32Array(count * 3);
-  const scales = new Float32Array(count * 3);
-  const rotations = new Float32Array(count * 4);
-  const colors = new Uint8Array(count * 4);
 
   const propByName = new Map<string, { spec: PlyPropertySpec; index: number }>();
   header.properties.forEach((spec, index) => propByName.set(spec.name, { spec, index }));
@@ -334,21 +383,63 @@ export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
   let maxY = -Infinity;
   let maxZ = -Infinity;
 
+  let positions: Float32Array;
+  let scales: Float32Array;
+  let rotations: Float32Array;
+  let colors: Uint8Array;
+  let outIdx = 0;
+  let allocatedCount = 0;
+
   if (header.isAscii) {
     const body = new TextDecoder('ascii').decode(bytes.subarray(header.headerEndOffset));
-    const lines = body.split(/\r?\n/);
-    let parsedCount = 0;
-    for (let li = 0; li < lines.length && parsedCount < count; li++) {
-      const line = lines[li]?.trim();
+    const rawLines = body.split(/\r?\n/);
+    const vertexRows: number[][] = [];
+    for (let li = 0; li < rawLines.length && vertexRows.length < count; li++) {
+      const line = rawLines[li]?.trim();
       if (!line) continue;
-      const vals = line.split(/\s+/).map(Number);
-      const i = parsedCount++;
+      vertexRows.push(line.split(/\s+/).map(Number));
+    }
+
+    const alphaDiv =
+      pAlpha && (pAlpha.spec.type === 'uchar' || pAlpha.spec.type === 'uint8') ? 255 : 1;
+    const readAsciiAlphaByte = (i: number): number => {
+      const vals = vertexRows[i]!;
+      const a = pOp
+        ? clamp01(sigmoid(vals[pOp.index] ?? 1))
+        : pAlpha
+          ? clamp01((vals[pAlpha.index] ?? 255) / alphaDiv)
+          : 0.9;
+      return Math.round(a * 255);
+    };
+
+    const plan = buildOpacityDecimationPlan(vertexRows.length, options, readAsciiAlphaByte);
+    allocatedCount = plan.outCount;
+    positions = new Float32Array(allocatedCount * 3);
+    scales = new Float32Array(allocatedCount * 3);
+    rotations = new Float32Array(allocatedCount * 4);
+    colors = new Uint8Array(allocatedCount * 4);
+
+    let bresenhamAcc = 0;
+    let cutoffTaken = 0;
+
+    for (let i = 0; i < vertexRows.length && outIdx < allocatedCount; i++) {
+      const alphaByte = readAsciiAlphaByte(i);
+      if (alphaByte < plan.cutoffAlpha) continue;
+      if (plan.cutoffTotal > 0 && alphaByte === plan.cutoffAlpha) {
+        if (cutoffTaken >= plan.cutoffKeep) continue;
+        bresenhamAcc += plan.cutoffKeep;
+        if (bresenhamAcc < plan.cutoffTotal) continue;
+        bresenhamAcc -= plan.cutoffTotal;
+        cutoffTaken++;
+      }
+
+      const vals = vertexRows[i]!;
       const x = vals[px.index] ?? 0;
       const y = vals[py.index] ?? 0;
       const z = vals[pz.index] ?? 0;
-      positions[i * 3] = x;
-      positions[i * 3 + 1] = y;
-      positions[i * 3 + 2] = z;
+      positions[outIdx * 3] = x;
+      positions[outIdx * 3 + 1] = y;
+      positions[outIdx * 3 + 2] = z;
       if (x < minX) minX = x;
       if (y < minY) minY = y;
       if (z < minZ) minZ = z;
@@ -356,19 +447,19 @@ export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
       if (y > maxY) maxY = y;
       if (z > maxZ) maxZ = z;
 
-      scales[i * 3] = ps0 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps0.index] ?? -3))) : 0.05;
-      scales[i * 3 + 1] = ps1 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps1.index] ?? -3))) : 0.05;
-      scales[i * 3 + 2] = ps2 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps2.index] ?? -3))) : 0.05;
+      scales[outIdx * 3] = ps0 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps0.index] ?? -3))) : 0.05;
+      scales[outIdx * 3 + 1] = ps1 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps1.index] ?? -3))) : 0.05;
+      scales[outIdx * 3 + 2] = ps2 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps2.index] ?? -3))) : 0.05;
 
-      let rw = pr0 ? (vals[pr0.index] ?? 1) : 1;
-      let rx = pr1 ? (vals[pr1.index] ?? 0) : 0;
-      let ry = pr2 ? (vals[pr2.index] ?? 0) : 0;
-      let rz = pr3 ? (vals[pr3.index] ?? 0) : 0;
+      const rw = pr0 ? (vals[pr0.index] ?? 1) : 1;
+      const rx = pr1 ? (vals[pr1.index] ?? 0) : 0;
+      const ry = pr2 ? (vals[pr2.index] ?? 0) : 0;
+      const rz = pr3 ? (vals[pr3.index] ?? 0) : 0;
       const len = Math.hypot(rw, rx, ry, rz) || 1;
-      rotations[i * 4] = rw / len;
-      rotations[i * 4 + 1] = rx / len;
-      rotations[i * 4 + 2] = ry / len;
-      rotations[i * 4 + 3] = rz / len;
+      rotations[outIdx * 4] = rw / len;
+      rotations[outIdx * 4 + 1] = rx / len;
+      rotations[outIdx * 4 + 2] = ry / len;
+      rotations[outIdx * 4 + 3] = rz / len;
 
       let r = 0.7;
       let g = 0.7;
@@ -383,28 +474,56 @@ export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
         g = clamp01((vals[pGreen.index] ?? 180) / div);
         b = clamp01((vals[pBlue.index] ?? 180) / div);
       }
-      const a = pOp
-        ? clamp01(sigmoid(vals[pOp.index] ?? 1))
-        : pAlpha
-          ? clamp01((vals[pAlpha.index] ?? 255) / (pAlpha.spec.type === 'uchar' || pAlpha.spec.type === 'uint8' ? 255 : 1))
-          : 0.9;
 
-      colors[i * 4] = Math.round(r * 255);
-      colors[i * 4 + 1] = Math.round(g * 255);
-      colors[i * 4 + 2] = Math.round(b * 255);
-      colors[i * 4 + 3] = Math.round(a * 255);
+      colors[outIdx * 4] = Math.round(r * 255);
+      colors[outIdx * 4 + 1] = Math.round(g * 255);
+      colors[outIdx * 4 + 2] = Math.round(b * 255);
+      colors[outIdx * 4 + 3] = alphaByte;
+      outIdx++;
     }
   } else {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const stride = header.vertexStride;
-    for (let i = 0; i < count; i++) {
+    const alphaDiv =
+      pAlpha && (pAlpha.spec.type === 'uchar' || pAlpha.spec.type === 'uint8') ? 255 : 1;
+    const readBinaryAlphaByte = (i: number): number => {
+      const base = header.headerEndOffset + i * stride;
+      const a = pOp
+        ? clamp01(sigmoid(readPlyScalar(view, base + pOp.spec.offset, pOp.spec.type)))
+        : pAlpha
+          ? clamp01(readPlyScalar(view, base + pAlpha.spec.offset, pAlpha.spec.type) / alphaDiv)
+          : 0.9;
+      return Math.round(a * 255);
+    };
+
+    const plan = buildOpacityDecimationPlan(count, options, readBinaryAlphaByte);
+    allocatedCount = plan.outCount;
+    positions = new Float32Array(allocatedCount * 3);
+    scales = new Float32Array(allocatedCount * 3);
+    rotations = new Float32Array(allocatedCount * 4);
+    colors = new Uint8Array(allocatedCount * 4);
+
+    let bresenhamAcc = 0;
+    let cutoffTaken = 0;
+
+    for (let i = 0; i < count && outIdx < allocatedCount; i++) {
+      const alphaByte = readBinaryAlphaByte(i);
+      if (alphaByte < plan.cutoffAlpha) continue;
+      if (plan.cutoffTotal > 0 && alphaByte === plan.cutoffAlpha) {
+        if (cutoffTaken >= plan.cutoffKeep) continue;
+        bresenhamAcc += plan.cutoffKeep;
+        if (bresenhamAcc < plan.cutoffTotal) continue;
+        bresenhamAcc -= plan.cutoffTotal;
+        cutoffTaken++;
+      }
+
       const base = header.headerEndOffset + i * stride;
       const x = readPlyScalar(view, base + px.spec.offset, px.spec.type);
       const y = readPlyScalar(view, base + py.spec.offset, py.spec.type);
       const z = readPlyScalar(view, base + pz.spec.offset, pz.spec.type);
-      positions[i * 3] = x;
-      positions[i * 3 + 1] = y;
-      positions[i * 3 + 2] = z;
+      positions[outIdx * 3] = x;
+      positions[outIdx * 3 + 1] = y;
+      positions[outIdx * 3 + 2] = z;
       if (x < minX) minX = x;
       if (y < minY) minY = y;
       if (z < minZ) minZ = z;
@@ -412,25 +531,25 @@ export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
       if (y > maxY) maxY = y;
       if (z > maxZ) maxZ = z;
 
-      scales[i * 3] = ps0
+      scales[outIdx * 3] = ps0
         ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps0.spec.offset, ps0.spec.type))))
         : 0.05;
-      scales[i * 3 + 1] = ps1
+      scales[outIdx * 3 + 1] = ps1
         ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps1.spec.offset, ps1.spec.type))))
         : 0.05;
-      scales[i * 3 + 2] = ps2
+      scales[outIdx * 3 + 2] = ps2
         ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps2.spec.offset, ps2.spec.type))))
         : 0.05;
 
-      let rw = pr0 ? readPlyScalar(view, base + pr0.spec.offset, pr0.spec.type) : 1;
-      let rx = pr1 ? readPlyScalar(view, base + pr1.spec.offset, pr1.spec.type) : 0;
-      let ry = pr2 ? readPlyScalar(view, base + pr2.spec.offset, pr2.spec.type) : 0;
-      let rz = pr3 ? readPlyScalar(view, base + pr3.spec.offset, pr3.spec.type) : 0;
+      const rw = pr0 ? readPlyScalar(view, base + pr0.spec.offset, pr0.spec.type) : 1;
+      const rx = pr1 ? readPlyScalar(view, base + pr1.spec.offset, pr1.spec.type) : 0;
+      const ry = pr2 ? readPlyScalar(view, base + pr2.spec.offset, pr2.spec.type) : 0;
+      const rz = pr3 ? readPlyScalar(view, base + pr3.spec.offset, pr3.spec.type) : 0;
       const len = Math.hypot(rw, rx, ry, rz) || 1;
-      rotations[i * 4] = rw / len;
-      rotations[i * 4 + 1] = rx / len;
-      rotations[i * 4 + 2] = ry / len;
-      rotations[i * 4 + 3] = rz / len;
+      rotations[outIdx * 4] = rw / len;
+      rotations[outIdx * 4 + 1] = rx / len;
+      rotations[outIdx * 4 + 2] = ry / len;
+      rotations[outIdx * 4 + 3] = rz / len;
 
       let r = 0.7;
       let g = 0.7;
@@ -446,29 +565,22 @@ export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
         b = clamp01(readPlyScalar(view, base + pBlue.spec.offset, pBlue.spec.type) / div);
       }
 
-      const a = pOp
-        ? clamp01(sigmoid(readPlyScalar(view, base + pOp.spec.offset, pOp.spec.type)))
-        : pAlpha
-          ? clamp01(
-              readPlyScalar(view, base + pAlpha.spec.offset, pAlpha.spec.type) /
-                (pAlpha.spec.type === 'uchar' || pAlpha.spec.type === 'uint8' ? 255 : 1),
-            )
-          : 0.9;
-
-      colors[i * 4] = Math.round(r * 255);
-      colors[i * 4 + 1] = Math.round(g * 255);
-      colors[i * 4 + 2] = Math.round(b * 255);
-      colors[i * 4 + 3] = Math.round(a * 255);
+      colors[outIdx * 4] = Math.round(r * 255);
+      colors[outIdx * 4 + 1] = Math.round(g * 255);
+      colors[outIdx * 4 + 2] = Math.round(b * 255);
+      colors[outIdx * 4 + 3] = alphaByte;
+      outIdx++;
     }
   }
 
   return {
     format: 'ply',
-    count,
-    positions,
-    scales,
-    rotations,
-    colors,
+    count: outIdx,
+    originalCount: count,
+    positions: outIdx === allocatedCount ? positions : positions.subarray(0, outIdx * 3),
+    scales: outIdx === allocatedCount ? scales : scales.subarray(0, outIdx * 3),
+    rotations: outIdx === allocatedCount ? rotations : rotations.subarray(0, outIdx * 4),
+    colors: outIdx === allocatedCount ? colors : colors.subarray(0, outIdx * 4),
     boundsMin: [Number.isFinite(minX) ? minX : 0, Number.isFinite(minY) ? minY : 0, Number.isFinite(minZ) ? minZ : 0],
     boundsMax: [Number.isFinite(maxX) ? maxX : 0, Number.isFinite(maxY) ? maxY : 0, Number.isFinite(maxZ) ? maxZ : 0],
   };
@@ -544,45 +656,11 @@ export function decodeSpzUncompressed(
   }
 
   // Fast O(N) opacity histogram decimation when a browser WebGL2 splat budget is supplied
-  const minAlpha = Math.max(0, Math.min(255, Math.round(options?.minAlpha ?? 0)));
-  const maxSplats =
-    options?.maxSplats && options.maxSplats > 0 ? Math.floor(options.maxSplats) : count;
-  let cutoffAlpha = minAlpha;
-  let cutoffTotal = 0;
-  let cutoffKeep = 0;
-  let outCount = count;
-
-  if (minAlpha > 0 || maxSplats < count) {
-    const hist = new Uint32Array(256);
-    let passing = 0;
-    for (let i = 0; i < count; i++) {
-      const a = bytes[alphaOffset + i]!;
-      if (a >= minAlpha) {
-        hist[a] = (hist[a] ?? 0) + 1;
-        passing++;
-      }
-    }
-    if (passing <= maxSplats) {
-      outCount = passing;
-      cutoffAlpha = minAlpha;
-      cutoffTotal = 0;
-      cutoffKeep = 0;
-    } else {
-      let acc = 0;
-      cutoffAlpha = 255;
-      for (let b = 255; b >= minAlpha; b--) {
-        const c = hist[b]!;
-        if (acc + c >= maxSplats) {
-          cutoffAlpha = b;
-          cutoffTotal = c;
-          cutoffKeep = maxSplats - acc;
-          break;
-        }
-        acc += c;
-      }
-      outCount = maxSplats;
-    }
-  }
+  const { cutoffAlpha, cutoffTotal, cutoffKeep, outCount } = buildOpacityDecimationPlan(
+    count,
+    options,
+    (i) => bytes[alphaOffset + i]!,
+  );
 
   const positions = new Float32Array(outCount * 3);
   const scales = new Float32Array(outCount * 3);
@@ -893,7 +971,7 @@ export async function decodeSplatBytes(
   options?: DecodeSplatOptions,
 ): Promise<DecodedSplatCloud> {
   if (isPlyBytes(bytes)) {
-    return decodePlySplat(bytes);
+    return decodePlySplat(bytes, options);
   }
   if (isGzipBytes(bytes)) {
     const uncompressed = await decompressGzipBytes(bytes);
