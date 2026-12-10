@@ -1,7 +1,7 @@
 # Ship Gate
 
 > No repo is "done" until every applicable line is checked.
-> Checked for **charter-worlds v0.3.0**.
+> Checked for **charter-worlds v0.4.0**.
 
 **Tags:** `[all]` every repo · `[npm]` published artifact · `[cli]` CLI tools
 
@@ -9,16 +9,16 @@
 
 ## A. Security Baseline
 
-- [x] `[all]` SECURITY.md exists (report email, supported versions `0.3.x`, response timeline, attestation verification commands) — executed by `shipcheck security-docs` (2026-12-10)
+- [x] `[all]` SECURITY.md exists (report email, supported versions `0.4.x`, response timeline, attestation verification commands) — executed by `shipcheck security-docs` (2026-12-10)
 - [x] `[all]` README includes threat model paragraph and Trust & Verification Matrix (data touched, data NOT touched, permissions required) — executed by `shipcheck security-docs` (2026-12-10)
 - [x] `[all]` No secrets, tokens, or credentials in source or diagnostics output — executed by `shipcheck secrets` & `identity-scan.py` (2026-12-10)
 - [x] `[all]` No telemetry by default — explicitly stated in `README.md` and `SECURITY.md` (2026-12-10)
 
 ### Default safety posture
 
-- [x] `[cli|mcp|desktop]` Non-loopback host binding (`--host` != `127.0.0.1`/`localhost`/`::1`) refused without explicit `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, exit `1`) (2026-12-10)
-- [x] `[cli|mcp|desktop]` File operations constrained via `resolveContainedPath()` (`realpathSync`), allowlisted sidecar env (`buildSafeSubprocessEnv`), timing-safe SHA-256 CSRF + loopback Origin + strict CSP (`0` Chromium violations), and bounded `.cwbundle.tgz` / 3DGS parsers (2026-12-10)
-- [ ] `[mcp]` SKIP: charter-worlds is a local HTTP/WebSocket studio and CLI, not an MCP server (deferred to Phase 5)
+- [x] `[cli|mcp|desktop]` Non-loopback host binding (`--host` != `127.0.0.1`/`localhost`/`::1`) refused without explicit `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, exit `1`) across Studio and `play` servers (2026-12-10)
+- [x] `[cli|mcp|desktop]` File operations constrained via `resolveContainedPath()` (`realpathSync`), startup-preloaded Player asset allowlist (`0` CodeQL alerts), allowlisted sidecar env, timing-safe SHA-256 CSRF + loopback Origin + strict CSP (`0` Chromium violations), bounded `.cwbundle.tgz`/3DGS parsers, and write-only PKZIP (2026-12-10)
+- [ ] `[mcp]` SKIP: charter-worlds is a local HTTP/WebSocket studio, static exporter, and CLI, not an MCP server
 - [ ] `[mcp]` SKIP: not an MCP server (CLI emits structured JSON errors without raw stacks unless `--debug`)
 
 ## B. Error Handling
@@ -28,28 +28,28 @@
 - [x] `[cli]` No raw stack traces without `--debug` (verified by `test/cli.test.ts`) (2026-12-10)
 - [ ] `[mcp]` SKIP: not an MCP server
 - [ ] `[mcp]` SKIP: not an MCP server
-- [ ] `[desktop]` SKIP: browser studio UI served over loopback HTTP, not a native desktop binary
+- [ ] `[desktop]` SKIP: browser studio and static player served over HTTP, not a native desktop binary
 - [ ] `[vscode]` SKIP: not a VS Code extension
 
 ## C. Operator Docs
 
-- [x] `[all]` README is current: what it does, install, usage, `.cwbundle.tgz`, Trust & Verification Matrix, supported platforms + runtime versions (2026-12-10)
-- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `0.3.0`) (2026-12-10)
+- [x] `[all]` README is current: `SplatTransform`, 3D doorway portals, `play` / `export player` / `bundle inspect`, Trust & Verification Matrix, supported platforms + runtime versions (2026-12-10)
+- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `0.4.0`) (2026-12-10)
 - [x] `[all]` LICENSE (MIT), GOVERNANCE.md, CODE_OF_CONDUCT.md, ROADMAP.md, CONTRIBUTING.md (DCO + starter specs), and SECURITY.md present (2026-12-10)
-- [x] `[cli]` `--help` output accurate for server and `bundle export|import` subcommands, options, and environment variables (2026-12-10)
+- [x] `[cli]` `--help` output accurate for Studio, `play`, `export player`, and `bundle export|import|inspect` subcommands, options, and environment variables (2026-12-10)
 - [x] `[cli|mcp|desktop]` Logging levels defined: `silent` / `normal` / `verbose` / `debug` — secrets redacted via `redactSecrets()` (2026-12-10)
 - [ ] `[mcp]` SKIP: not an MCP server
 - [ ] `[complex]` SKIP: no background service daemon required (`docs` provided in Starlight handbook `site/src/content/docs/handbook/`)
 
 ## D. Shipping Hygiene
 
-- [x] `[all]` `verify` script exists (`npm run verify`: ESLint + server/client typecheck + Vite/tsc build + Vitest + `fast-check` fuzzing + CLI `--help` smoke), plus `test:coverage` (`90/80` gate), `test:e2e` (Chromium + `@axe-core/playwright` WCAG 2.1 AA), and `verify-reproducible-build.mjs` (2026-12-10)
-- [x] `[all]` Version in manifest (`0.3.0`) matches release target `v0.3.0` — executed by `shipcheck manifest` (2026-12-10)
+- [x] `[all]` `verify` script exists (`npm run verify`: ESLint + server/client/player typecheck + Vite client/player + tsc build + Vitest + `fast-check` fuzzing + CLI `--help`), plus `test:coverage` (`90/80` gate), `test:e2e` (`14` Chromium + `@axe-core/playwright` WCAG 2.1 AA audits incl. non-root subpath static Player), and `verify-reproducible-build.mjs` (2026-12-10)
+- [x] `[all]` Version in manifest (`0.4.0`) matches release target `v0.4.0` — executed by `shipcheck manifest` (2026-12-10)
 - [x] `[all]` Dependency scanning runs in CI (`npm audit --audit-level=high` + CodeQL + OpenSSF Scorecard + Dependabot) — executed by `shipcheck ci` (2026-12-10)
 - [x] `[all]` No known high/critical vulnerabilities in root or `site/` dependency trees (`0` total audit alerts) — executed by `shipcheck deps` (2026-12-10)
 - [x] `[all]` Automated dependency update mechanism exists (`.github/dependabot.yml`) (2026-12-10)
-- [x] `[npm]` Published on Node 24 via OIDC trusted publishing with `--provenance`, CycloneDX SBOM, `SHA256SUMS`, and SHA-pinned `actions/attest-build-provenance` (`.github/workflows/release.yml`) — executed by `shipcheck ci` (2026-12-10)
-- [x] `[npm]` Publishable package passes `shipcheck pack` (`dist/`, `README*.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`) with `0` test/e2e files packed (2026-12-10)
+- [x] `[npm]` Published on Node 24 via OIDC trusted publishing with `--provenance`, CycloneDX SBOM, `SHA256SUMS`, SHA-pinned `actions/attest-build-provenance`, and atomic draft-publish Immutable Releases (`.github/workflows/release.yml`) — executed by `shipcheck ci` (2026-12-10)
+- [x] `[npm]` Publishable package passes `shipcheck pack` (`dist/client`, `dist/player`, `dist/server`, `README*.md`, `CHANGELOG.md`, `SECURITY.md`, `LICENSE`) with `0` test/e2e files packed (2026-12-10)
 - [x] `[npm]` `engines.node >= 22.0.0` set — executed by `shipcheck manifest` (2026-12-10)
 - [x] `[npm]` Lockfile committed (`package-lock.json` and `site/package-lock.json`) — executed by `shipcheck manifest` (2026-12-10)
 - [ ] `[vsix]` SKIP: not a VS Code extension

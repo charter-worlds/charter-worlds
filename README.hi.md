@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural room &amp; town authoring studio — multi-room 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>), portable license-verified <code>.cwbundle.tgz</code> town bundles, open-source world models first, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
+  <strong>Walkable neural &amp; 3DGS room studio — import any <code>.spz</code>/<code>.ply</code> scan, align and connect rooms with walkable 3D doorway portals, publish a <code>19 KB</code> standalone Web Player for GitHub Pages or itch.io, and run open-source world models or <code>@ai-rpg-engine/sidecar</code> Play Mode.</strong>
 </p>
 
 <p align="center">
@@ -20,50 +20,52 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-जुड़े हुए कमरों, सड़कों, जिलों, कलाकारों और कारण-आधारित नियमों को `$0.00` स्थानीय-प्रथम WCAG 2.1 AA स्टूडियो (`127.0.0.1:4310`) में डिज़ाइन करें, `<= 44 KB` 16:9 JPEG दृश्य एंकर को बार-बार देखने के लिए पिन करें, मल्टी-रूम बेक्ड `.spz`/`.ply` 3D गॉसियन स्प्लेट स्पेस को `60–120 FPS` ऑफ-मेन-थ्रेड पर चलाएं, लाइसेंस-सत्यापित `.cwbundle.tgz` शहर अभिलेखागार को पैकेज करें, एक एकीकृत बाइनरी WebSocket स्टेज पर ओपन-वेट वर्ल्ड मॉडल को स्ट्रीम करें, और `@ai-rpg-engine/sidecar` के लिए कैनोनिकल `sha256:` सामग्री पैक निर्यात करें।
+किसी भी वास्तविक दुनिया के 3डी गॉसियन स्प्लेटिंग स्कैन (`.spz` / `.ply`) को आयात करें, इसे 60 एफपीएस पर गैर-विनाशकारी तरीके से समायोजित और स्केल करें, और इसे `$0.00` स्थानीय-प्रथम डब्ल्यूसीएजी 2.1 एए स्टूडियो (`127.0.0.1:4310`) में रखें, कमरों के बीच चलने योग्य 3डी द्वार पोर्टल स्थापित करें, एक शून्य-रिएक्ट `19 KB` स्टैंडअलोन वेब प्लेयर प्रकाशित करें (स्थानीय रूप से `charter-worlds play` के माध्यम से, स्थिर GitHub पृष्ठों के उपपथों के माध्यम से, या एक क्लिक पर itch.io `.zip` के माध्यम से), SHA-256 सत्यापित `.cwbundle.tgz` शहर के अभिलेखागार को पैकेज करें, या लाइव ओपन-वेट दुनिया मॉडल और `@ai-rpg-engine/sidecar` प्ले मोड चलाएं।
 
 ---
 
-## मुख्य क्षमताएं
+## प्रमुख क्षमताएँ
 
-- **मल्टी-रूम बेक्ड 3DGS व्यूअर (`.spz` / `.ply`, `60–120 FPS` WebGL2, `$0/s`):** शून्य-निर्भरता ब्राउज़र और नोड कोडेक (`charter-worlds/splat-codec`) `.ply` (`binary_little_endian` / `ascii`) और नियांटिक/स्कैनिवर्स `NGSP` `.spz` (`v1`/`v2`/`v3`) को एकीकृत `O(N)` `256`-बिन ओपेसिटी हिस्टोग्राम डीसीमेशन (`4.05M` गॉसियन → `262,144` स्प्लेट) के साथ डिकोड करता है। यह एक मॉड्यूल वेब वर्कर (`splat-decode.worker.ts`) के अंदर ट्रांसफर करने योग्य टाइप किए गए ऐरे के साथ डिकोडिंग चलाता है, जिसमें 3-कमरे / `<= 36 MiB` CPU LRU कैश, `requestIdleCallback` 1-नेबर प्रीफ़ेच, स्पष्ट WebGL2 `disposeGpuResources()` + संदर्भ-हानि रिकवरी और दिशात्मक `entryPoses[fromRoomId]` + `[Capture Entry Pose]` द्वार निरंतरता होती है।
-- **पोर्टेबल `.cwbundle.tgz` टाउन बंडल और SPDX लाइसेंस उत्पत्ति:** नियतात्मक POSIX `ustar` + `node:zlib` अभिलेखागार (`src/server/tar-bundle.ts`) जिन्हें मानक `tar -tzf` के साथ जांचा जा सकता है, जिसमें प्रति-फ़ाइल SHA-256 डाइजेस्ट और SPDX एसेट उत्पत्ति (`CC-BY-NC-SA-4.0` बनाम `Apache-2.0`/`MIT`) ईमानदार UI बैज (`NC — Non-Commercial` / `Commercial OK`) और `--commercial-only` / `--strip-nc` प्रवर्तन के साथ शामिल हैं।
-- **ओपन-सोर्स वर्ल्ड मॉडल फर्स्ट (`$0/s`):** लूपबैक WebSocket (`ws://127.0.0.1:8090`) पर या ऑफ़लाइन में निर्मित **ऑफ़लाइन स्टब** (`$0.00/s`) के साथ अभ्यास करते हुए, Apache-2.0 ओपन-वेट मॉडल (`seedleap/zing-0.5` `832×480` पर मध्य-स्ट्रीम टेक्स्ट स्टीयरिंग के साथ, या `acvlab/ABot-World-0-5-5B-Iris` `1280×704` पर) स्ट्रीम करें।
-- **4-स्तरीय हाइब्रिड विज़ुअल एंकर (`<= 44 KB`):** `variant-directional` > `variant-state` > `entry-directional` > `$0` शून्य-घोस्ट `architectural` > `canonical` का उपयोग करके कमरे के प्रवेश छवियों को नियतात्मक रूप से हल करें, `44,000`-बाइट लिफाफे के नीचे सर्वर-साइड `sharp` संपीड़न का उपयोग करें।
-- **एकीकृत बाइनरी WS स्टेज (`/api/stage`) और `@ai-rpg-engine/sidecar` प्ले मोड:** एक वायर प्रोटोकॉल (`0x01` JPEG फ्रेम, `0x02` वैकल्पिक 48 kHz Int16 PCM ऑडियो, JSON नियंत्रण प्लेन) जो **ऑफ़लाइन स्टब**, **ओपन-सोर्स वर्कर** और **जेनी 4 क्लाउड** (`opt-in`, `SpendGuard` संरक्षित) में साझा किया जाता है, जो कैनोनिकल `sha256:` `@ai-rpg-engine/content-schema` `4.5.0` पैक्स और बाइट-सटीक एलएसपी stdio JSON-RPC टर्न के साथ जोड़ा जाता है।
-- **ट्रैक बी RTX 5090 / कोलाब मूल्यांकन (`bench/colab/`) और `world-forge` आयात:** 5-गेट CV मूल्यांकनकर्ता (`metrics_cv.py`), SM120 FP8 FFN परिमाणीकरण + टाइल्ड/चंक `Wan2.2` VAE डिकोड (`zing_optim.py`), कम-रैम `Iris-5B` स्टेज लोडर, स्थानीय FlashWorld `.spz` बेंचमार्किंग (`gpu_flashworld.py`), 2-सेकंड `vitals_monitor.py` सॉफ्ट-एबॉर्ट गार्ड और गैर-विनाशकारी `.wfproject.json` आयात।
+- **यूनिवर्सल 3DGS स्कैन नॉर्मलाइज़ेशन (`SplatTransform` + `FLAG_ANTIALIASED`):** गैर-विनाशकारी `opengl-y-up` (`.SPZ` / स्कैनिवर्स / वर्ल्ड लैब्स), `opencv-y-down` (`.PLY` / COLMAP / PostShot / ब्रश / पॉलीकैम), और `z-up` (ब्लेंडर / नर्फस्टूडियो) निर्देशांक प्रीसेट, जिसमें लाइव 60 FPS पिच/याव/रोल/स्केल/ऑफसेट स्लाइडर, नियांटिक SPZ `FLAG_ANTIALIASED` मिप-स्प्लैटिंग अल्फा क्षतिपूर्ति, कठोर `ΔM` सह-परिवर्तन शामिल है, जो रखे गए दरवाजों को ज्यामिति से लॉक रखता है, और फ्लोटर-प्रतिरोधी `[Auto-Center & Floor]`।
+- **इन-वर्ल्ड 3D डोरवे पोर्टल और मल्टी-रूम 60-120 FPS WebGL2:** ऑफ-मेन-थ्रेड मॉड्यूल वेब वर्कर (`splat-decode.worker.ts`) जिसमें एकीकृत `O(N)` `256`-बिन ओपेसिटी डेसीमेशन (`4.05M` गॉसियन → `262,144` स्प्लैट्स), 3-रूम / `<= 36 MiB` सीपीयू एलआरयू कैश, 1-नेबर प्रीफ़ेच, दिशात्मक `entryPoses[fromRoomId]`, और प्रति-रूम `portalAnchors[exitId]` ज़ीरो-रिएक्ट `PortalOverlayController` के माध्यम से प्रक्षेपित, जिसमें `PortalTriggerGuard` स्थानिक हिस्टेरेसिस और सुचारू थ्रेशोल्ड संक्रमण शामिल हैं।
+- **ज़ीरो-रिएक्ट स्टैंडअलोन वेब प्लेयर (`play`, `export player`, itch.io `.zip`):** किसी भी शहर को `19 KB` gzip संपीड़ित स्थिर वेब फ़ोल्डर (`base: './'`) या रूट-`index.html` itch.io `.zip` (केवल-लेखन, शून्य-निर्भरता PKZIP) में निर्यात करें, जिसमें एक iframe-फ़ोकसिंग `[ Enter ]` बूट प्लाक, टच ड्रैग-लुक/वॉक, WebAudio फ़ॉली, और बिना बेक किए कमरों के लिए 2D एंकर विगनेट फ़ॉलबैक शामिल है — या किसी भी `.cwbundle.tgz` / स्थानीय शहर को तुरंत `charter-worlds play` के माध्यम से चलाएं।
+- **पोर्टेबल `.cwbundle.tgz` टाउन बंडल और SPDX लाइसेंस उत्पत्ति:** नियतात्मक POSIX `ustar` अभिलेखागार, जिनका `tar -tzf` या `charter-worlds bundle inspect` के साथ निरीक्षण किया जा सकता है, प्रति-फ़ाइल SHA-256 सत्यापन, स्टूडियो **टाउन ऑडिट** ड्रॉअर, ईमानदार `NC — Non-Commercial` / `Commercial OK` बैज, और दोनों बंडलों और वेब प्लेयर निर्यात में `--commercial-only` / `--strip-nc` प्रवर्तन।
+- **ओपन-सोर्स वर्ल्ड मॉडल, 4-टियर हाइब्रिड एंकर और `@ai-rpg-engine/sidecar` प्ले मोड:** लूपबैक `ws://127.0.0.1:8090` पर अपाचे-2.0 `Zing-0.5` या `Iris-5B` स्ट्रीम करें (या `$0/s` ऑफ़लाइन स्टब के साथ पूर्वाभ्यास करें और `SpendGuard`-सीमित `genie-4` में शामिल हों), `<= 44 KB` 16:9 JPEG एंकर पिन करें, गैर-विनाशकारी रूप से `.wfproject.json` आयात करें, और मानकीकृत `sha256:` सामग्री पैकों के साथ नियतात्मक `@ai-rpg-engine/sidecar` आरपीजी सत्र चलाएं।
 
 ---
 
-## त्वरित शुरुआत (`$0.00` स्थानीय स्टूडियो)
+## त्वरित शुरुआत (`$0.00` लोकल स्टूडियो और प्लेयर)
 
-### `npx` या ग्लोबल CLI के माध्यम से चलाएं
-
-इसके लिए **Node.js `>= 22.0.0`** की आवश्यकता है (लिनक्स, macOS और विंडोज पर परीक्षण किया गया)।
+इसके लिए **नोड.जेएस `>= 22.0.0`** की आवश्यकता है (इसे लिनक्स, macOS और विंडोज पर परीक्षण किया गया)।
 
 ```bash
+# Start the local authoring Studio (http://127.0.0.1:4310)
 npx charter-worlds --data-dir ./my-worlds
+
+# Play a town or .cwbundle.tgz in zero-chrome read-only Player Mode
+charter-worlds play chapel-threshold --data-dir ./my-worlds
+charter-worlds play ./chapel-threshold.cwbundle.tgz
+
+# Export a static Web Player folder + itch.io-ready .zip (commercial-safe)
+charter-worlds export player chapel-threshold --out ./dist-player --zip ./chapel-itch.zip --commercial-only --strip-nc
+
+# Inspect a .cwbundle.tgz manifest, SHA-256 digests, and asset licenses
+charter-worlds bundle inspect ./chapel-threshold.cwbundle.tgz
 ```
 
-या इसे वैश्विक रूप से स्थापित करें:
-
-```bash
-npm install -g charter-worlds
-charter-worlds --port 4310 --data-dir ./my-worlds
-```
-
-`Chapel Threshold` (`chiaroscuro-oil-impasto`) और `Harbor Crossing` (`storybook-gouache`) को बनाने, मल्टी-रूम बेक्ड 3DGS स्पेस को चलाने, `.cwbundle.tgz` अभिलेखागार निर्यात करने और प्ले मोड में प्रवेश करने के लिए **`http://127.0.0.1:4310`** खोलें।
-
-### CLI और बंडल कमांड
+### पूर्ण कमांड लाइन इंटरफ़ेस
 
 ```text
 Usage:
   charter-worlds [options]
+  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds export player <project-id> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
+  charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
 
 Options:
-  --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
+  --port <n>               TCP port (default: 4310 Studio / 4315 play, or $CHARTER_STUDIO_PORT)
   --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
   --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
   --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
@@ -73,7 +75,7 @@ Options:
   -h, --help               Show this help message and exit
 ```
 
-### स्रोत से बनाएं, सत्यापित करें और ऑडिट करें
+### स्रोत से ही निर्माण, सत्यापन और ऑडिट करें।
 
 ```bash
 git clone https://github.com/charter-worlds/charter-worlds.git
@@ -86,9 +88,9 @@ node scripts/verify-reproducible-build.mjs
 
 ---
 
-## वैकल्पिक ओपन-सोर्स GPU वर्कर (`ws://127.0.0.1:8090`)
+## वैकल्पिक ओपन-सोर्स जीपीयू वर्कर (`ws://127.0.0.1:8090`)
 
-स्थानीय RTX 5090 / CUDA GPU या कोलाब SSH टनल (`Python >= 3.11`) के लिए:
+स्थानीय RTX 5090/CUDA GPU या कोलैब SSH टनल के लिए (`Python >= 3.11`):
 
 ```bash
 # Offline $0 CPU smoke check
@@ -98,43 +100,44 @@ python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
 
-सक्रिय GPU स्थिति को बाधित किए बिना `worker.hello` क्षमताओं का निरीक्षण करने के लिए स्टूडियो के अंदर शीर्ष बार **वर्कर प्रोब** (`GET /api/worker/probe`) का उपयोग करें।
+स्टूडियो के अंदर शीर्ष पट्टी में दिए गए **वर्कर प्रोब** (`GET /api/worker/probe`) का उपयोग करके सक्रिय जीपीयू स्थिति में व्यवधान डाले बिना `worker.hello` क्षमताओं का निरीक्षण करें।
 
 ---
 
-## सुरक्षा, खतरे का मॉडल और विश्वास मैट्रिक्स
+## सुरक्षा, खतरे का मॉडल और विश्वास मैट्रिक्स।
 
-- **स्पर्श किया गया डेटा बनाम गैर-स्पर्श किया गया डेटा:** उपयोगकर्ता द्वारा बनाए गए वर्ल्ड JSON, JPEG एंकर, अपलोड किए गए `.spz`/`.ply` रूम स्प्लेट (`96 MiB` / `10M` गॉसियन कैप), `.cwbundle.tgz` बंडल (`256 MiB` gzip-बॉम्ब कैप, केवल-नियमित-फ़ाइल टार प्रकार ध्वज गार्ड, SHA-256 सत्यापन), और स्थानीय व्यय/सत्र लेज़र को सख्ती से `--data-dir` के अंदर संग्रहीत करता है। **शून्य टेलीमेट्री** एकत्र करता है।
-- **रनटाइम-सैंडबॉक्स रोकथाम:** जब तक `--allow-non-loopback` पास नहीं किया जाता है (`PERM_NON_LOOPBACK_HOST`, बाहर निकलें `1`), तब तक सख्ती से `127.0.0.1:4310` तक सीमित है, डिस्क एक्सेस को `resolveContainedPath()` (`path.relative` + `fs.realpathSync`) के माध्यम से रूट करता है, `@ai-rpg-engine/sidecar` को `buildSafeSubprocessEnv()` अनुमति सूची + `__proto__` पैच ब्लॉकिंग + `8 KiB`/`16 MiB` एलएसपी कैप के माध्यम से अलग करता है, और समय-सुरक्षित SHA-256 `X-Charter-Token` CSRF, लूपबैक `Origin` और सख्त CSP (`z.config({ jitless: true })`, `0` क्रोमियम CSP उल्लंघन) को लागू करता है।
-- **नेटवर्क आउटगोइंग और व्यय सीमाएं:** डिफ़ॉल्ट रूप से आउटबाउंड कॉल अक्षम हैं; वैकल्पिक `genie-4` क्लाउड बर्स्ट के लिए `GEMINI_API_KEY` और स्थायी `SpendGuard` सीमाएं आवश्यक हैं।
+- **उपयोग किए गए डेटा बनाम अप्रयुक्त डेटा:** उपयोगकर्ता द्वारा बनाए गए विश्व JSON, JPEG एंकर, अपलोड किए गए `.spz`/`.ply` रूम स्प्लैट्स (`96 MiB` / `10M` गॉसियन कैप), `.cwbundle.tgz` अभिलेखागार (`256 MiB` gzip-बॉम्ब कैप, केवल नियमित-फ़ाइल टार गार्ड, SHA-256 सत्यापन), स्थिर वेब प्लेयर निर्यात (केवल-लेखन PKZIP, शून्य ZIP पार्सर सतह), और स्थानीय व्यय/सत्र लेज़र को सख्ती से `--data-dir` / स्पष्ट निर्यात लक्ष्यों के भीतर संग्रहीत करता है। **शून्य टेलीमेट्री** एकत्र करता है।
+- **रनटाइम-सैंडबॉक्स रोकथाम:** जब तक `--allow-non-loopback` प्रदान नहीं किया जाता (`PERM_NON_LOOPBACK_HOST`, बाहर निकलें `1`), तब तक सख्ती से `127.0.0.1` से बंधा रहता है। स्टूडियो `resolveContainedPath()` (`path.relative` + `fs.realpathSync`) का उपयोग करता है, अनुमत `buildSafeSubprocessEnv()` + `__proto__` अवरोधन + `8 KiB`/`16 MiB` एलएसपी कैप, और समय-सुरक्षित SHA-256 सीएसआरएफ + सख्त सीएसपी (`z.config({ jitless: true })`)। `play` सर्वर स्टार्टअप-प्रीलोडेड अनुमत सूची `Map` से और घोषित परियोजना एंकर से `dist/player/` प्रदान करता है (`0` CodeQL अलर्ट, `405` परिवर्तनों पर)।
+- **नेटवर्क आउटगोइंग और व्यय सीमाएँ:** डिफ़ॉल्ट रूप से आउटबाउंड कॉल अक्षम हैं; वैकल्पिक `genie-4` क्लाउड बर्स्ट के लिए `GEMINI_API_KEY` और स्थायी `SpendGuard` सीमाओं की आवश्यकता होती है।
 
-| विश्वास और सत्यापन नियंत्रण | `v0.3.0` स्थिति | सत्यापन |
+| विश्वास और सत्यापन नियंत्रण | `v0.4.0` स्थिति | सत्यापन |
 |---|---|---|
-| **रनटाइम-सैंडबॉक्स और लीक परीक्षण** | पास | `test/security-and-leaks.test.ts` + `test/tar-bundle.test.ts` |
-| **Property-based fuzzing** | पास | प्रत्यक्ष `fast-check` सूट (`test/fuzz/*.fuzz.test.ts` + साप्ताहिक `fuzz.yml`) |
-| **V8 code coverage gate** | `>= 90% / 80%` | `vitest.config.ts` `src/{shared,server,adapters}/**/*.ts` पर सख्त गेट |
-| **वास्तविक ब्राउज़र CSP और WCAG 2.1 AA** | `0` उल्लंघन | हेडलेस क्रोमियम + `@axe-core/playwright` (`e2e-browser-smoke` में `ci.yml`) |
-| **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs` (`git archive HEAD` से 2 अस्थायी निर्देशिका) |
-| **Dependencies, SAST & SBOM** | `0` CVE + Sigstore | `npm audit` (रूट + `site/`), ESLint + SPDX, CodeQL, Node 24 OIDC + CycloneDX SBOM + `actions/attest-build-provenance` |
-| **मल्टी-ऑर्ग OpenSSF गोल्ड आइटम** | खुला मील का पत्थर | एकल रखरखाव संगठन (`bus factor = 1`); बहु-रखरखाव पथ [GOVERNANCE.md](GOVERNANCE.md) में स्पष्ट रूप से प्रकटीकृत। |
+| **OpenSSF स्कोरकार्ड और सर्वोत्तम अभ्यास** | **`8.1 / 10`** · **`189%`** | ग्रेड बी स्कोरकार्ड (`Fuzzing`/`Pinned-Deps`/`Vulns`/`SAST`/`CI-Tests`/`Packaging`: `10/10`); `#17933` `100%` उत्तीर्ण / `89%` रजत / `74%` स्वर्ण |
+| **रनटाइम-सैंडबॉक्स और रिसाव परीक्षण** | पास करना (`118/118`) | `test/security-and-leaks.test.ts`, `test/tar-bundle.test.ts`, `test/player-export-and-zip.test.ts` (वास्तविक `tar` + पायथन `zipfile`) |
+| **Property-based fuzzing** | सफलतापूर्वक परीक्षण (`6` परीक्षणों में) | सीधे `fast-check` सुइट्स (`test/fuzz/*.fuzz.test.ts` + साप्ताहिक `fuzz.yml`) |
+| **V8 code coverage gate** | `>= 90% / 80%` | कठोर सीआई गेट (`93.5%` कथन/`82.3%` शाखाएँ) `src/{shared,server,adapters}/**/*.ts` पर। |
+| वास्तविक ब्राउज़र सामग्री सुरक्षा नीति और वेब सामग्री अभिगम्यता दिशानिर्देश 2.1 एए | `0` उल्लंघन (`14` ऑडिट) | हेडलेस क्रोमियम + स्टूडियो, 3डी पोर्टल और गैर-रूट सबपाथ `/demo-town/index.html` में स्टैटिक प्लेयर के लिए `@axe-core/playwright`। |
+| **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs`, `dist/client`, `dist/player`, `dist/server` और `npm pack` में |
+| **निर्भरताएँ, स्थैतिक विश्लेषण और प्रमाणीकरण** | `0` CVE + Sigstore | `npm audit` (रूट + `site/`), ESLint + SPDX, CodeQL, Node 24 OIDC + CycloneDX SBOM + `actions/attest-build-provenance` + एटॉमिक इम्यूटेबल रिलीज़ प्रवाह |
+| **कई संगठनों से संबंधित OpenSSF गोल्ड आइटम** | महत्वपूर्ण पड़ाव | एकल अनुरक्षक संगठन (`bus factor = 1`); बहु-अनुरक्षक पथ [GOVERNANCE.md](GOVERNANCE.md) में स्पष्ट रूप से बताया गया है। |
 
-किसी भी रिलीज़ को स्वतंत्र रूप से सत्यापित करें:
+किसी भी रिलीज़ की स्वतंत्र रूप से पुष्टि करें:
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-0.3.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-0.4.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 
-[GitHub सुरक्षा सलाह](https://github.com/charter-worlds/charter-worlds/security/advisories/new) के माध्यम से कमजोरियों की निजी तौर पर रिपोर्ट करें या [SECURITY.md](SECURITY.md) देखें।
+सुरक्षा संबंधी कमजोरियों की जानकारी गोपनीय रूप से [GitHub सुरक्षा सलाह](https://github.com/charter-worlds/charter-worlds/security/advisories/new) के माध्यम से दें या [SECURITY.md](SECURITY.md) देखें।
 
 ---
 
-## प्रलेखन
+## दस्तावेज़ीकरण
 
 - **[लैंडिंग पेज](https://charter-worlds.github.io/charter-worlds/)**
-- **[स्टारलाइट हैंडबुक](https://charter-worlds.github.io/charter-worlds/handbook/)** — आरंभ करना, स्टूडियो और प्ले मोड, CLI/प्रोटोकॉल संदर्भ, आर्किटेक्चर और सुरक्षा और विश्वास मैट्रिक्स
-- **[शासन](GOVERNANCE.md)** · **[रोडमैप](ROADMAP.md)** · **[योगदान मार्गदर्शिका](CONTRIBUTING.md)** · **[आचार संहिता](CODE_OF_CONDUCT.md)** · **[परिवर्तन लॉग](CHANGELOG.md)**
+- **[स्टारलाइट हैंडबुक](https://charter-worlds.github.io/charter-worlds/handbook/)** — आरंभ करना, स्टूडियो और प्ले मोड, सीएलआई/प्रोटोकॉल संदर्भ, आर्किटेक्चर, और सुरक्षा और विश्वास मैट्रिक्स
+- **[शासन](GOVERNANCE.md)** · **[रोडमैप](ROADMAP.md)** · **[योगदान मार्गदर्शिका](CONTRIBUTING.md)** · **[आचरण संहिता](CODE_OF_CONDUCT.md)** · **[परिवर्तन लॉग](CHANGELOG.md)**
 
 ---
 

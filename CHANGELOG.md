@@ -5,6 +5,20 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-10
+
+### Added
+- **Non-Destructive `SplatTransform`, `FLAG_ANTIALIASED` & `[Auto-Center & Floor]` (`PR 5A`):** Added tool-labeled coordinate basis presets (`opengl-y-up` `.SPZ`/Scaniverse/World Labs, `opencv-y-down` `.PLY`/COLMAP/PostShot/Brush/Polycam, `z-up` Blender/Nerfstudio), live 60 FPS pitch/yaw/roll/scale (`[0.001, 1000]`)/offset sliders via separated `uModelScale` + orthonormal `SO(3)` `uModelRotView` (zero file rewrite, zero GPU texture re-upload), 4-line GLSL Niantic SPZ `FLAG_ANTIALIASED` Mip-Splatting alpha compensation, rigid similarity delta co-transform (`ΔM = M_new * M_old⁻¹` with vector-derived yaw preservation) keeping placed poses/portals locked to geometry, and floater-resistant `[Auto-Center & Floor]` (`alpha >= 0.20`, 10th–90th X/Z centering, central-60% 5th-percentile floor `Y` snap + `moveRadiusMeters` sizing).
+- **In-World 3D Doorway Portals & Shared Zero-React `PortalOverlayController` (`PR 5B`):** Added per-room `portalAnchors[exitId]` inside `BakedSplatRefSchema` (preserving independent bidirectional doorways), single-source `DEFAULT_SPLAT_FOV_Y_DEG = 62` + `projectWorldToScreen()` in `src/shared/splat-math.ts`, pure deterministic `PortalTriggerGuard` spatial+movement hysteresis (`0.75 m` trigger / `1.20 m` re-arm deadband, `movedSinceEntry >= 0.15 m`, `dot(moveStep, toPortal) > 0`), zero-React `src/client/portal-overlay.ts` driving pooled CSSOM `<button className="portal-plaque">` overlays with `140 ms` fade-out + `62°→58°` step-in FOV nudge (respecting `prefers-reduced-motion`) + `180 ms` fade-in, and `[Place Portal Ahead]` Studio controls.
+- **Zero-React Standalone Web Player (`play`, `export player`, itch.io `.zip`), `bundle inspect` & Town Audit (`PR 5C`):**
+  - Built zero-React, zero-runtime-Zod `dist/player/` (`19.10 kB` gzipped JS, `base: './'`, `sourcemap: false`, strict `<meta>` CSP without `'unsafe-inline'` or illegal `frame-ancestors`) featuring an itch.io iframe-focusing `[ Enter <World Title> ]` boot plaque, WebAudio unlock, touch drag-look/walk, `[Fullscreen]`, transparent in-thread Worker fallback, and a 2D Anchor Vignette fallback for unbaked/hybrid rooms.
+  - Added write-only zero-dependency PKZIP encoder (`src/server/zip-writer.ts`, Node 22+ `zlib.crc32` + `deflateRawSync`, `STORE` for `.spz`/`.jpg`, deterministic `1980-01-01` timestamps, zero ZIP parsing surface) powering `charter-worlds export player <id> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]` and Studio's `[Export Web Player (.zip)]`.
+  - Added `charter-worlds play <bundle.cwbundle.tgz | project-id>` (read-only loopback server serving `dist/player/` from a startup-preloaded allowlist `Map` and declared project anchors only — zero request-time `fs` sinks), `charter-worlds bundle inspect <file> [--json]`, and Studio's WCAG 2.1 AA **Town Audit** modal.
+- **Non-Root Subpath Chromium E2E & Atomic Immutable Release Flow (`PR 5D`):** Extended `test/e2e/studio-smoke.pw.ts` to `14` `@axe-core/playwright` WCAG 2.1 AA audits across `SplatTransform`, `[Auto-Center & Floor]`, live 3D `.portal-plaque` click transitions, Town Audit, Player `.zip` download, and a real non-root subpath (`/demo-town/index.html`) exported static Player verifying relative Web Worker loading, WebGL2 rendering, and 2D anchor fallback. Upgraded `.github/workflows/release.yml` to atomic `--draft` → asset upload → `--draft=false` publishing for GitHub Immutable Releases while keeping `Pinned-Dependencies: 10/10`.
+
+### Fixed
+- **EWA Eigenvalue Floor & Real-Browser WCAG Catches:** Fixed `splat-renderer.ts` eigenvalue discriminant clamp (`max(0.0, mid*mid - det)` with `λ₁, λ₂ >= 0.1`), fixed WCAG 2.1 SC 2.5.3 `label-content-name-mismatch` on `.portal-plaque` buttons, and eliminated the mid-fade contrast dip on `button.primary` in `src/client/styles.css`.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

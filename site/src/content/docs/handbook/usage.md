@@ -1,53 +1,45 @@
 ---
 title: Studio & Play Mode Guide
-description: Authoring rooms, multi-room baked 3DGS (.spz/.ply) continuity, directional entry poses, SPDX license badges, .cwbundle.tgz bundles, 4-tier hybrid anchors, and @ai-rpg-engine/sidecar Play Mode.
+description: Aligning real-world 3DGS scans with SplatTransform, placing walkable 3D doorway portals, auditing towns, exporting standalone Web Players, managing hybrid anchors, and running Sidecar Play Mode.
 sidebar:
   order: 2
 ---
 
-## Authoring Towns, Rooms, and Exits
+## Authoring Towns, Rooms & Exits
 
-The left **Town & Room Graph** pane lets you create towns, rooms, buildings, and directed room exits (`fromRoomId -> toRoomId` with compass labels and entry narration). All interactive nodes, tabs, and dialogs support full keyboard navigation (`Tab`, `Enter`/`Space` on SVG graph nodes, `Escape` to dismiss modals) and meet **WCAG 2.1 AA** contrast and landmark standards.
+The left **Town & Room Graph** pane manages towns, rooms, and directed/bidirectional exits. All controls, tabs, SVG graph nodes (`Enter`/`Space`), and dialogs (`Escape` dismissal) meet **WCAG 2.1 AA** standards (`14` automated `@axe-core/playwright` checks in CI).
 
-### Constraint-Charm Stylized Art Presets
+## Normalizing Real-World 3DGS Scans (`SplatTransform` & `FLAG_ANTIALIASED`)
 
-Instead of brittle photorealism, Charter Worlds defaults to painterly Constraint-Charm presets tuned to stay visually coherent under world-model rollouts:
+Real `.spz` and `.ply` files from different capture tools disagree on up-axis, scale, and floor elevation. In **RoomInspector → Anchors → Transform & Alignment**, Charter Worlds normalizes any scan non-destructively at 60 FPS without modifying your `.spz`/`.ply` bytes:
 
-| Preset ID | Surface Feel | Default Assignment |
+| Basis Preset | Creator Tools | Proper Rotation (`det = +1`) |
 |---|---|---|
-| `chiaroscuro-oil-impasto` | Heavy chiaroscuro palette & canvas grain | Dark fantasy / gothic / `Chapel Threshold` |
-| `storybook-gouache` | Warm gouache brushwork & paper grain | Frontier towns & streets / `Harbor Crossing` |
-| `tinted-ink-woodcut` | Carved ink linework & woodblock shading | Optional manual selection |
-| `weathered-fresco` | Plaster mineral washes | Optional manual selection |
-| `noir-charcoal-rain` | Rain-slick ink & cold highlights | Optional manual selection |
+| `opengl-y-up` | `.SPZ` / Scaniverse / World Labs / Three.js | Identity (`I_3`) |
+| `opencv-y-down` | `.PLY` / COLMAP / PostShot / Brush / Polycam | `180°` around X (`diag(1, -1, -1)`) |
+| `z-up` | Blender / Nerfstudio / CloudCompare | `-90°` around X (`(x,y,z) → (x,z,-y)`) |
 
-## Multi-Room Baked 3D Gaussian Splatting (`baked-splat-3d`, `.spz` / `.ply`)
+- **`[Auto-Center & Floor]`:** Filters low-alpha sky/stairwell floaters (`alpha >= 0.20`), centers X/Z on the 10th–90th percentile, snaps the central-60% 5th-percentile floor to `y = 0`, places `spawnPose` at eye height (`1.65 m`), and sizes `moveRadiusMeters` automatically.
+- **Geometry Lock (`[x] Keep entry poses & portals locked to geometry`):** Adjusting `SplatTransform` after placing `entryPoses` or `portalAnchors` applies the rigid similarity delta `ΔM = M_new * M_old⁻¹` (deriving updated `yawDeg` from the rotated horizontal forward vector) so doorways stay pinned to their frames even across `180°` axis flips.
+- **SPZ `FLAG_ANTIALIASED`:** Niantic `.spz` files flagged antialiased automatically apply Mip-Splatting 2D covariance alpha compensation in the WebGL2 vertex shader to eliminate fuzzy distant halos.
 
-For static, revisit-permanent 3D rooms at **`$0/s`**, attach a baked `.spz` or `.ply` Gaussian Splat cloud per room in **RoomInspector → Anchors**:
+## In-World 3D Doorway Portals
 
-- **Upload or 1-Click Sample:** Upload binary/ASCII `.ply` or Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) files up to **`96 MiB`** / **`10M` Gaussians** (unified `O(N)` `256`-bin opacity decimation across both formats), or click **`Load Sample 3DGS (.ply)`** for the built-in synthetic gothic chapel nave.
-- **Off-Main-Thread Decoding & 3-Room LRU Cache:** Splat files decode inside a dedicated module Web Worker (`splat-decode.worker.ts`) using Transferable typed arrays, keeping decoded room payloads in a bounded 3-room / `<= 36 MiB` CPU LRU cache with `requestIdleCallback` 1-neighbor background prefetch. Active GPU textures are strictly disposed on room cutover (`disposeGpuResources()`) and recover cleanly on `webglcontextlost`/`webglcontextrestored`.
-- **Directional Doorway Continuity (`entryPoses`):** Moving from Room A into Room B automatically resolves `entryPoses[fromRoomId] ?? spawnPose`. Position your camera where the player should arrive from an incoming doorway and click **`[Capture Entry Pose]`** to persist that arrival pose.
-- **Spawn Clamp & Staleness Detection:** Walk with **`WASD`** + mouse look (**`KeyR`** resets pose), tune **`Spawn Clamp Radius (m)`** (`0.5–15 m`, default `3.5 m`), and pin the current WebGL2 frame via **`[Pin Frame (<= 44 KB)]`**. Each splat tracks `sourceAnchorSha256` to warn if its base anchor changed.
+Under **RoomInspector → Anchors → 3D Doorway Portals**:
 
-## SPDX Asset License Provenance & `.cwbundle.tgz` Town Bundles
+- Click **`[Place Portal Ahead]`** to drop a doorway anchor in front of your current camera position (`[X, Y, Z]` fine-tune nudges, trigger radius `0.25–3.0 m`, and `Walk-through` toggle).
+- Each room stores its own `portalAnchors[exitId]` independently, so bidirectional exits have distinct 3D coordinates in both rooms.
+- Walking toward an armed portal (`PortalTriggerGuard`: `0.75 m` trigger, `1.20 m` re-arm deadband, `movedSinceEntry >= 0.15 m`, forward movement dot-product check) or clicking the projected `<button>` plaque triggers a smooth `140 ms` fade-out + `62°→58°` step-in FOV nudge (disabled under `prefers-reduced-motion`), swaps cached WebGL2 textures in `< 15 ms`, and fades back in (`180 ms`) with a soft `foley-synth` threshold step.
+- Off-frustum or distant (`> 12 m`) plaques hide cleanly; the Always-Active HUD Exit Bar (`1–9` hotkeys) keeps every exit accessible at any camera angle.
 
-Every visual anchor and baked splat tracks SPDX license provenance (`license`, `commercialUseAllowed`, `attribution`) with backward-compatible defaults (`flashworld` / `lingbot-world-2` → `CC-BY-NC-SA-4.0` non-commercial; `zing-0.5` / `iris-5b` → `Apache-2.0` commercial OK):
+## Town Audit, `.cwbundle.tgz` & Standalone Web Player Export
 
-- **Honest UI Badges:** Rooms clearly display **`NC — Non-Commercial`** vs. **`Commercial OK`** vs. **`Unspecified`** badges in the Inspector and Stage HUD so non-commercial research bakes never slip quietly into commercial builds.
-- **Export & Import `.cwbundle.tgz`:** Export your entire town (project JSON, anchors, splats, and SHA-256 `bundle-manifest.json`) from the top bar **`Export .cwbundle`** modal or CLI. Enabling **Commercial-only** blocks export if any `CC-BY-NC-SA-4.0` asset is present, or pairs with **Strip NC assets** (`--strip-nc`) to omit non-commercial files and record them cleanly in `manifest.omittedAssets[]`.
+- **Town Audit:** Click **`Town Audit`** in the top bar to see baked 3DGS coverage, anchor staleness warnings, placed 3D doorway counts, and `NC — Non-Commercial` (`CC-BY-NC-SA-4.0`) vs. `Commercial OK` (`Apache-2.0`/`MIT`) asset licenses across every room.
+- **Standalone Web Player (`dist/player/`):** Click **`Export .cwbundle`** → **`Export Web Player (.zip)`** (or run `charter-worlds export player <id> --out ./dist-player --zip ./itch.zip`) to produce a `19 KB` gzipped zero-React player with `index.html` at ZIP root (itch.io ready) and relative `./` paths (GitHub Pages subpath ready). Players enter via an iframe-focusing **`[ Enter <World Title> ]`** plaque (unlocking keyboard & WebAudio), walk with WASD/pointer/touch, and seamlessly view a **2D Anchor Vignette fallback** in unbaked rooms.
+- **Commercial License Guard:** Both `.cwbundle.tgz` and static Web Player exports enforce identical `--commercial-only` (fail on NC assets / HTTP `409`) and `--strip-nc` (omit NC assets cleanly into `omittedAssets[]`) gates.
 
-## 4-Tier Hybrid Anchors
+## 4-Tier Hybrid Anchors, Open-Source Workers & Play Mode
 
-In **RoomInspector → Anchors**, every room supports layered `1280x720` `<= 44 KB` JPEG anchors checked in strict precedence by `resolveRoomAnchor()`:
-
-1. **`variant-directional`** — `variantAnchors["from:<exit>@occ:<entities>|tod:<timeOfDay>"]`
-2. **`variant-state`** — `variantAnchors["occ:<entities>|tod:<timeOfDay>"]`
-3. **`entry-directional`** — `entryAnchors["from:<exit>"]`
-4. **`architectural`** — Empty-room unpopulated fallback (`architecturalOnly: true`) activated automatically when `presentEntityIds.length === 0` so departed NPCs never reappear as phantom ghosts.
-5. **`canonical`** — Room default anchor (`canonicalAnchor`).
-
-## Open-Source Worker (`ws://127.0.0.1:8090`) & Play Mode (`@ai-rpg-engine/sidecar`)
-
-- Click the topbar **`Worker Probe`** badge (`GET /api/worker/probe`) to inspect `worker.hello` capabilities without allocating CUDA tensors or interrupting an active stream.
-- Click **`Play RPG`** in the stage toolbar to export a canonical `sha256:` split pack (`buildSignedPhase2Bundle()`), drive deterministic `@ai-rpg-engine/sidecar` turns over LSP stdio JSON-RPC (with allowlisted subprocess env and `2.0 s` cooldown-gated stage impulses), and walk rooms live alongside curated action chips and an `aria-live="polite"` Narration Log.
+- **4-Tier Anchors:** `variant-directional` > `variant-state` > `entry-directional` > `$0` zero-ghost `architectural` > `canonical`, compressed beneath `44,000` bytes via server-side `sharp`.
+- **Open-Source Worker (`ws://127.0.0.1:8090`):** Probe via topbar **`Worker Probe`** (`GET /api/worker/probe`) without disturbing active CUDA state.
+- **Play Mode (`@ai-rpg-engine/sidecar`):** Exports canonical `sha256:` split packs and runs allowlisted LSP stdio JSON-RPC turns alongside baked 3DGS or live streaming stages.

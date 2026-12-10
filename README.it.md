@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural room &amp; town authoring studio — multi-room 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>), portable license-verified <code>.cwbundle.tgz</code> town bundles, open-source world models first, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
+  <strong>Walkable neural &amp; 3DGS room studio — import any <code>.spz</code>/<code>.ply</code> scan, align and connect rooms with walkable 3D doorway portals, publish a <code>19 KB</code> standalone Web Player for GitHub Pages or itch.io, and run open-source world models or <code>@ai-rpg-engine/sidecar</code> Play Mode.</strong>
 </p>
 
 <p align="center">
@@ -20,50 +20,52 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Progetta ambienti, strade, distretti, personaggi e regole causali interconnessi in uno studio `$0.00` locale-first WCAG 2.1 AA (`127.0.0.1:4310`), assegna `<= 44 KB` ancoraggi visivi JPEG 16:9 per la permanenza della visualizzazione, crea spazi 3D Gaussian Splat multi-ambiente con rendering `.spz`/`.ply` a `60–120 FPS` fuori dal thread principale, impacchetta archivi della città con licenza verificata `.cwbundle.tgz`, trasmetti modelli di mondo a peso aperto tramite uno stage binario unificato WebSocket ed esporta pacchetti di contenuti canonici `sha256:` per `@ai-rpg-engine/sidecar`.
+Importa qualsiasi scansione 3D Gaussian Splatting del mondo reale (`.spz` / `.ply`), regola e ridimensiona in modo non distruttivo a 60 FPS in un ambiente `$0.00` locale-first WCAG 2.1 AA (`127.0.0.1:4310`), posiziona portali 3D percorribili tra le stanze, pubblica un lettore Web autonomo senza React `19 KB` (localmente tramite `charter-worlds play`, sottodomini statici GitHub Pages, o con un clic su itch.io `.zip`), crea pacchetti di archivi di città SHA-256 verificati `.cwbundle.tgz`, oppure gestisci modelli di mondo aperti e dinamici e la modalità `@ai-rpg-engine/sidecar` Play.
 
 ---
 
 ## Funzionalità principali
 
-- **Visualizzatore 3DGS multi-ambiente (`.spz` / `.ply`, `60–120 FPS` WebGL2, `$0/s`):** Browser e codec Node senza dipendenze (`charter-worlds/splat-codec`) per la decodifica di `.ply` (`binary_little_endian` / `ascii`) e Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) con un istogramma di opacità `O(N)` `256`-bin unificato (`4.05M` Gaussiane → `262,144` splat). Esegue la decodifica all'interno di un modulo Web Worker (`splat-decode.worker.ts`) con array tipizzati trasferibili, una cache LRU a 3 ambienti / `<= 36 MiB` CPU, `requestIdleCallback` precaricamento di 1 vicino, ripristino esplicito WebGL2 `disposeGpuResources()` + in caso di perdita di contesto e continuità direzionale `entryPoses[fromRoomId]` + `[Capture Entry Pose]` della soglia.
-- **Pacchetti città portatili `.cwbundle.tgz` e provenienza della licenza SPDX:** Archivi POSIX deterministici `ustar` + `node:zlib` (`src/server/tar-bundle.ts`) ispezionabili con strumenti standard `tar -tzf`, contenenti digest per file SHA-256 e provenienza degli asset SPDX (`CC-BY-NC-SA-4.0` rispetto a `Apache-2.0`/`MIT`) con badge UI onesti (`NC — Non-Commercial` / `Commercial OK`) e applicazione `--commercial-only` / `--strip-nc`.
-- **Modelli di mondo open-source (`$0/s`):** Trasmetti modelli open-weight Apache-2.0 (`seedleap/zing-0.5` a `832×480` con controllo del testo a metà flusso, o `acvlab/ABot-World-0-5-5B-Iris` a `1280×704`) tramite loopback WebSocket (`ws://127.0.0.1:8090`), oppure esegui una simulazione offline con il **Stub offline** integrato (`$0.00/s`).
-- **Ancore visive ibride a 4 livelli (`<= 44 KB`):** Risolvi le immagini di ingresso dell'ambiente in modo deterministico (`variant-directional` > `variant-state` > `entry-directional` > `$0` zero-ghost `architectural` > `canonical`) utilizzando la compressione lato server `sharp` all'interno dell'inviluppo di `44,000` byte.
-- **Stage binario WS unificato (`/api/stage`) e modalità di riproduzione `@ai-rpg-engine/sidecar`:** Un unico protocollo (`0x01` frame JPEG, `0x02` audio PCM opzionale a 48 kHz Int16, piano di controllo JSON) condiviso tra **Stub offline**, **Worker open-source** e **Genie 4 Cloud** (`opt-in`, `SpendGuard` protetto), abbinato a pacchetti canonici `sha256:` `@ai-rpg-engine/content-schema` `4.5.0` e transizioni LSP stdio byte-per-byte JSON-RPC.
-- **Valutazione e importazione Track B RTX 5090 / Colab (`bench/colab/`) e `world-forge`:** Valutatore CV a 5 livelli (`metrics_cv.py`), SM120 FP8 quantizzazione FFN + decodifica VAE a riquadri/chunk `Wan2.2` (`zing_optim.py`), caricatore a basso consumo di RAM `Iris-5B`, benchmark locale FlashWorld `.spz` (`gpu_flashworld.py`), protezione soft-abort di 2 secondi `vitals_monitor.py` e importazione non distruttiva `.wfproject.json`.
+- **Normalizzazione Universale di Scansioni 3DGS (`SplatTransform` + `FLAG_ANTIALIASED`):** Preset di coordinate non distruttivi `opengl-y-up` (`.SPZ` / Scaniverse / World Labs), `opencv-y-down` (`.PLY` / COLMAP / PostShot / Brush / Polycam) e `z-up` (Blender / Nerfstudio) con cursori pitch/yaw/roll/scala/offset a 60 FPS in tempo reale, compensazione alfa Mip-Splatting `FLAG_ANTIALIASED` di Niantic SPZ, co-trasformazione rigida `ΔM` che mantiene le porte ancorate alla geometria e `[Auto-Center & Floor]` resistente ai floater.
+- **Portali 3D Integrati e WebGL2 Multistanza a 60–120 FPS:** Web Worker modulare fuori dal thread principale (`splat-decode.worker.ts`) con decimazione dell'opacità unificata `O(N)` a `256` classi (`4.05M` gaussiane → `262,144` splat), cache LRU CPU da 3 stanze / `<= 36 MiB`, prefetch di 1 stanza adiacente, `entryPoses[fromRoomId]` direzionali e `portalAnchors[exitId]` per stanza proiettati tramite `PortalOverlayController` senza React con isteresi spaziale `PortalTriggerGuard` e transizioni fluide.
+- **Web Player Autonomo senza React (`play`, `export player`, itch.io `.zip`):** Esporta qualsiasi città in una cartella web statica compressa da `19 KB` (`base: './'`) o in un archivio `.zip` per itch.io con `index.html` nella radice (PKZIP in sola scrittura senza dipendenze) con pannello di ingresso `[ Enter ]` che attiva il focus dell'iframe, controlli touch per vista/movimento, effetti sonori WebAudio e fallback con vignetta di ancora 2D per le stanze non renderizzate — oppure avvia subito qualsiasi `.cwbundle.tgz` o città locale con `charter-worlds play`.
+- **Pacchetti Portatili `.cwbundle.tgz` e Provenienza Licenze SPDX:** Archivi POSIX `ustar` deterministici ispezionabili con `tar -tzf` o `charter-worlds bundle inspect`, verifica SHA-256 per singolo file, pannello **Town Audit** in Studio, badge trasparenti `NC — Non-Commercial` / `Commercial OK` e controllo `--commercial-only` / `--strip-nc` sia sui bundle sia sulle esportazioni del Web Player.
+- **Modelli di Mondo Open-Source, Ancore Ibride a 4 Livelli e Modalità Gioco `@ai-rpg-engine/sidecar`:** Trasmetti in streaming `Zing-0.5` o `Iris-5B` (Apache-2.0) su loopback `ws://127.0.0.1:8090` (oppure prova con lo Stub Offline a `$0/s` e `genie-4` opzionale protetto da `SpendGuard`), fissa ancore JPEG 16:9 da `<= 44 KB`, importa `.wfproject.json` in modo non distruttivo e gioca sessioni RPG deterministiche `@ai-rpg-engine/sidecar` con pacchetti canonici `sha256:`.
 
 ---
 
-## Avvio rapido (studio `$0.00` locale)
-
-### Esegui tramite `npx` o CLI globale
+## Avvio rapido (Studio e lettore `$0.00` locali)
 
 Richiede **Node.js `>= 22.0.0`** (testato su Linux, macOS e Windows).
 
 ```bash
+# Start the local authoring Studio (http://127.0.0.1:4310)
 npx charter-worlds --data-dir ./my-worlds
+
+# Play a town or .cwbundle.tgz in zero-chrome read-only Player Mode
+charter-worlds play chapel-threshold --data-dir ./my-worlds
+charter-worlds play ./chapel-threshold.cwbundle.tgz
+
+# Export a static Web Player folder + itch.io-ready .zip (commercial-safe)
+charter-worlds export player chapel-threshold --out ./dist-player --zip ./chapel-itch.zip --commercial-only --strip-nc
+
+# Inspect a .cwbundle.tgz manifest, SHA-256 digests, and asset licenses
+charter-worlds bundle inspect ./chapel-threshold.cwbundle.tgz
 ```
 
-Oppure installa globalmente:
-
-```bash
-npm install -g charter-worlds
-charter-worlds --port 4310 --data-dir ./my-worlds
-```
-
-Apri **`http://127.0.0.1:4310`** per creare `Chapel Threshold` (`chiaroscuro-oil-impasto`) e `Harbor Crossing` (`storybook-gouache`), esplora spazi 3DGS multi-ambiente con rendering, esporta `.cwbundle.tgz` archivi ed entra in modalità di riproduzione.
-
-### Comandi CLI e pacchetti
+### Interfaccia CLI completa
 
 ```text
 Usage:
   charter-worlds [options]
+  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds export player <project-id> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
+  charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
 
 Options:
-  --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
+  --port <n>               TCP port (default: 4310 Studio / 4315 play, or $CHARTER_STUDIO_PORT)
   --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
   --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
   --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
@@ -88,7 +90,7 @@ node scripts/verify-reproducible-build.mjs
 
 ## Worker GPU open-source opzionale (`ws://127.0.0.1:8090`)
 
-Per GPU RTX 5090 / CUDA locali o tunnel SSH Colab (`Python >= 3.11`):
+Per GPU RTX 5090 / CUDA locali o tunnel SSH di Colab (`Python >= 3.11`):
 
 ```bash
 # Offline $0 CPU smoke check
@@ -98,31 +100,32 @@ python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
 
-Utilizza la funzione **Worker Probe** (`GET /api/worker/probe`) nella barra superiore di Studio per esaminare le capacità di `worker.hello` senza interrompere lo stato attuale della GPU.
+Utilizza la **Worker Probe** nella barra superiore (`GET /api/worker/probe`) all'interno dello Studio per ispezionare le funzionalità `worker.hello` senza interrompere lo stato attivo della GPU.
 
 ---
 
 ## Sicurezza, modello di minaccia e matrice di fiducia
 
-- **Dati toccati rispetto a dati non toccati:** Memorizza il JSON del mondo creato dall'utente, gli ancoraggi JPEG, gli splat dell'ambiente caricati `.spz`/`.ply` (`96 MiB` / `10M` cap Gaussiano), `.cwbundle.tgz` pacchetti (`256 MiB` cap gzip-bomb, guardia sul tipo di file tar solo-file, verifica SHA-256) e registri di spesa/sessione locali strettamente all'interno di `--data-dir`. Raccoglie **zero dati di telemetria**.
-- **Contenimento sandbox in fase di esecuzione:** Si lega strettamente a `127.0.0.1:4310` a meno che non venga passato `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, uscita `1`), indirizza l'accesso al disco tramite `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), isola `@ai-rpg-engine/sidecar` tramite `buildSafeSubprocessEnv()` allowlist + `__proto__` blocco delle patch + `8 KiB`/`16 MiB` cap LSP e applica CSRF, loopback `Origin` e CSP rigorosi (`z.config({ jitless: true })`, `0` violazioni CSP di Chromium) in modo sicuro dal punto di vista dei tempi SHA-256 `X-Charter-Token`.
-- **Limiti di uscita di rete e di spesa:** Le chiamate in uscita sono disabilitate per impostazione predefinita; le burst cloud facoltative richiedono `genie-4` e limiti persistenti `GEMINI_API_KEY` `SpendGuard`.
+- **Dati toccati vs. non toccati:** Memorizza il JSON del mondo creato dall'utente, gli ancoraggi JPEG, gli splat delle stanze caricati `.spz`/`.ply` (`96 MiB` / `10M` limite Gaussiano), gli archivi `.cwbundle.tgz` (`256 MiB` limite gzip-bomb, protezione tar solo per file regolari, verifica SHA-256), le esportazioni del lettore Web statico (PKZIP solo in scrittura, nessuna superficie di analisi ZIP) e i registri di spesa/sessione locali strettamente all'interno di `--data-dir` / destinazioni di esportazione esplicite. Raccoglie **zero dati di telemetria**.
+- **Contenimento tramite sandbox di runtime:** Si lega strettamente a `127.0.0.1` a meno che non venga fornito `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, uscita `1`). Lo Studio utilizza `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), `buildSafeSubprocessEnv()` + `__proto__` bloccanti consentiti e limiti LSP `8 KiB`/`16 MiB`, e CSRF sicuro nel tempo SHA-256 + CSP rigoroso (`z.config({ jitless: true })`). Il server `play` serve `dist/player/` da una lista di elementi precaricati all'avvio `Map` e solo gli ancoraggi del progetto dichiarati (avvisi `0` CodeQL, `405` in caso di modifiche).
+- **Uscita di rete e limiti di spesa:** Le chiamate in uscita sono disabilitate per impostazione predefinita; i burst cloud con consenso richiedono `genie-4` e limiti persistenti `GEMINI_API_KEY` `SpendGuard`.
 
-| Controllo di fiducia e verifica | Stato `v0.3.0` | Verifica |
+| Controllo di fiducia e verifica | Stato `v0.4.0` | Verifica |
 |---|---|---|
-| **Test sandbox in fase di esecuzione e di perdita di dati** | Superato | `test/security-and-leaks.test.ts` + `test/tar-bundle.test.ts` |
-| **Property-based fuzzing** | Superato | Suite `fast-check` dirette (`test/fuzz/*.fuzz.test.ts` + settimanali `fuzz.yml`) |
-| **V8 code coverage gate** | `>= 90% / 80%` | Cap rigido `vitest.config.ts` su `src/{shared,server,adapters}/**/*.ts` |
-| **CSP reale del browser e WCAG 2.1 AA** | Violazioni `0` | Chromium headless + `@axe-core/playwright` (`e2e-browser-smoke` in `ci.yml`) |
-| **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs` (2 directory temporanee da `git archive HEAD`) |
-| **Dependencies, SAST & SBOM** | CVE `0` + Sigstore | `npm audit` (root + `site/`), ESLint + SPDX, CodeQL, Node 24 OIDC + CycloneDX SBOM + `actions/attest-build-provenance` |
-| Elementi Gold multi-organizzazione OpenSSF | Pietra miliare aperta | Organizzazione di manutenzione singola (`bus factor = 1`); percorso multi-manutentore divulgato apertamente in [GOVERNANCE.md](GOVERNANCE.md) |
+| **Punteggio e migliori pratiche OpenSSF** | **`8.1 / 10`** · **`189%`** | Punteggio di grado B (`Fuzzing`/`Pinned-Deps`/`Vulns`/`SAST`/`CI-Tests`/`Packaging`: `10/10`); `#17933` `100%` Superato / `89%` Argento / `74%` Oro |
+| **Test di sandbox di runtime e perdite** | Superato (`118/118`) | Suite dirette `test/security-and-leaks.test.ts`, `test/tar-bundle.test.ts`, `test/player-export-and-zip.test.ts` (reali `tar` + Python `zipfile`) |
+| **Property-based fuzzing** | Superato (`6` suite) | Suite dirette `fast-check` (`test/fuzz/*.fuzz.test.ts` + settimanali `fuzz.yml`) |
+| **V8 code coverage gate** | `>= 90% / 80%` | Gate CI rigoroso (`93.5%` istruzioni / `82.3%` rami) su `src/{shared,server,adapters}/**/*.ts` |
+| **CSP e WCAG 2.1 AA reali** | `0` violazioni (`14` audit) | Chromium headless + `@axe-core/playwright` in Studio, portali 3D E lettore statico non in root `/demo-town/index.html` |
+| **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs` su `dist/client`, `dist/player`, `dist/server` e `npm pack` |
+| **Dipendenze, SAST e attestazioni** | `0` CVE + Sigstore | `npm audit` (root + `site/`), ESLint + SPDX, CodeQL, Node 24 OIDC + CycloneDX SBOM + `actions/attest-build-provenance` + flusso di rilascio immutabile atomico |
+| **Elementi Gold multi-organizzazione OpenSSF** | Pietra miliare aperta | Organizzazione a manutentore singolo (`bus factor = 1`); percorso multi-manutentore divulgato apertamente in [GOVERNANCE.md](GOVERNANCE.md) |
 
-Verifica in modo indipendente qualsiasi versione:
+Verifica qualsiasi versione in modo indipendente:
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-0.3.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-0.4.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 
@@ -133,7 +136,7 @@ Segnala le vulnerabilità in privato tramite [Avvisi di sicurezza GitHub](https:
 ## Documentazione
 
 - **[Pagina di destinazione](https://charter-worlds.github.io/charter-worlds/)**
-- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — Guida introduttiva, studio e modalità di riproduzione, riferimento CLI/protocollo, architettura e matrice di sicurezza e fiducia
+- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — Guida introduttiva, Studio e modalità di riproduzione, riferimento CLI/protocollo, architettura e matrice di sicurezza e fiducia
 - **[Governance](GOVERNANCE.md)** · **[Roadmap](ROADMAP.md)** · **[Guida al contributo](CONTRIBUTING.md)** · **[Codice di condotta](CODE_OF_CONDUCT.md)** · **[Changelog](CHANGELOG.md)**
 
 ---
