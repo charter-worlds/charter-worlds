@@ -3,7 +3,7 @@ import type { SiteConfig } from '@mcptoolshop/site-theme';
 export const config: SiteConfig = {
   title: 'Charter Worlds',
   description:
-    'Walkable 3DGS & neural room studio — normalize any .spz/.ply scan, extract 10 cm walkable collision & shader depth fog, publish a 26.0 KB zero-React standalone Web Player, and export 1-click packs for Godot 4, Unity 6, Unreal Engine 5, and glTF.',
+    'Walkable 3DGS & neural room studio — bake Apache-2.0 rooms locally in under 60 s, stream-compact 256 MiB .ply scans 14x into .spz v3, extract capture-aware 10 cm collision, publish a 27 kB standalone Web Player, and export playable Godot 4, Unity 6, UE5, and glTF packs.',
   logoBadge: 'CW',
   brandName: 'charter-worlds',
   repoUrl: 'https://github.com/charter-worlds/charter-worlds',
@@ -12,19 +12,19 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v0.6.0 · MIT',
+    badge: 'v0.7.0 · MIT',
     headline: 'Walkable 3DGS worlds,',
-    headlineAccent: 'shipped to every engine.',
+    headlineAccent: 'baked & shipped anywhere.',
     description:
-      'Import any Polycam, Scaniverse, PostShot, Brush, Nerfstudio, or FlashWorld .spz/.ply scan, level and grade it at 60 FPS with depth fog & AABB crop, extract ceiling-immune 10 cm walkable collision, publish a 26.0 KB standalone Web Player, or export 1-click packs for Godot 4, Unity 6, UE5, and glTF.',
+      'Bake commercial-safe Apache-2.0 3DGS rooms locally from video or photos, stream-compact raw .ply scans up to 256 MiB (14x smaller SH0 .spz v3), import COLMAP poses for capture-aware 10 cm collision, publish a 27 kB standalone Web Player with mobile touch, or export playable trigger-wired packs for Godot 4, Unity 6, UE5, and glTF.',
     primaryCta: { href: './demo/', label: 'Try Live Demo →' },
-    secondaryCta: { href: 'handbook/engine-exports/', label: 'Multi-Engine Guide' },
+    secondaryCta: { href: 'handbook/local-baking/', label: 'Local Baking Guide' },
     previews: [
       { label: 'Init Demo', code: 'charter-worlds init ./my-world --demo' },
-      { label: 'Play Web', code: 'charter-worlds play cloister-chapel-demo --data-dir ./my-world' },
+      { label: 'Bake Room', code: 'charter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world' },
+      { label: 'Pose Gate', code: 'charter-worlds inspect colmap ./scan/sparse/0 --json' },
       { label: 'Export Godot', code: 'charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only' },
-      { label: 'Export glTF', code: 'charter-worlds export engine ./my-world --target gltf --zip ./world-gltf.zip --commercial-only' },
-      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.6.0.tgz --repo charter-worlds/charter-worlds' },
+      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.7.0.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -32,39 +32,39 @@ export const config: SiteConfig = {
     {
       kind: 'features',
       id: 'features',
-      title: 'Why Charter Worlds v0.6.0',
-      subtitle: 'One cohesive creator-to-engine loop: normalize any 3DGS capture, extract walkable collision & shader mood, and export cleanly to Web, Godot 4, Unity 6, UE5, and glTF 2.0.',
+      title: 'Why Charter Worlds v0.7.0',
+      subtitle: 'One cohesive capture-to-engine loop: bake Apache-2.0 3DGS rooms locally, stream-compact huge .ply scans 14x, extract capture-aware walkable collision, and export playable packs to Web, Godot 4, Unity 6, UE5, and glTF 2.0.',
       features: [
         {
-          title: '10 cm Walkable Geometry (WalkGrid + room.collision.glb)',
-          desc: 'Ceiling-immune 2.5D heightfield extraction with Studio 2D blocker/bridge overrides, smooth sliding-capsule wall containment and step climbing in the Web Player, and binary glTF 2.0 collision + CW_Spawn/Portal/Hotspot markers.',
+          title: 'Local Apache-2.0 Room Baking & COLMAP Health Gate',
+          desc: 'CLI-only `doctor --bake`, `inspect colmap`, and `bake` orchestrating facebook/map-anything-apache + Brush v0.3.0 (--sh-degree 0) in under 60 s with automatic OPPOSITE_VIEW_COLLAPSE gating and 14x streaming .spz v3 compaction.',
         },
         {
-          title: '1-Click Multi-Engine Export (Godot 4 · Unity 6 · UE5 · glTF)',
-          desc: 'SH0-honest normalization baker emitting canonical .spz v3 (RUB), COLMAP .ply (RDF), and ratified KHR_gaussian_splatting .splat.glb paired with co-registered .collision.glb, world.cw.json, and compile-safe glue scripts.',
+          title: '256 MiB Streaming .ply Ingest & Capture-Aware WalkGrid',
+          desc: 'Progressive-slab binary-LE .ply ingest strips f_rest_* on the fly into canonical RUB .spz v3; COLMAP pose import derives captureEnvelope frustum-fan bounds, 0.55 m spawn clearance, soft yaw cone lock, and mobile touch play.',
         },
         {
-          title: 'Shader Depth Fog, Grading, AABB Crop & 26.0 KB Web Player',
-          desc: 'Premultiplied-alpha-safe exposure, RGB tint, exponential depth fog, and AABB floater crop alongside XSS-safe Lore Cards, SVG Town Map (M), FPS Pointer-Lock (L), quality presets, acoustic room Foley, and live /demo/.',
+          title: 'Playable Multi-Engine Runtime Glue (Godot 4 · Unity 6 · UE5 · glTF)',
+          desc: 'Co-registered SH0 splats + room.collision.glb paired with zero-plugin-dependency runtime triggers: CharterRoomController.gd, Scripts/CharterRoomTriggers.cs, and UE5 PlayerStart + tagged TriggerBox spawner.',
         },
         {
-          title: 'OpenSSF Grade B (8.2 / 191%), 0 CodeQL Alerts & 21-Audit Chromium CI',
-          desc: '21 WCAG 2.1 AA axe audits across Studio, WalkGrid, Atmosphere, Engine Export, subpath Player, and live 3-room /demo/ (0 CSP/console errors), 8 fast-check fuzz suites, 94.4%/83.7% coverage, reproducible builds, and Immutable Releases.',
+          title: 'OpenSSF Grade B (8.2 / 191%), 0 CodeQL Alerts & 23-Audit Chromium CI',
+          desc: '23 WCAG 2.1 AA axe audits across Studio, COLMAP Pose Import, WalkGrid, Atmosphere, Engine Export, subpath Player, and live 3-room /demo/ (0 CSP/console errors), 9 fast-check fuzz suites, 92.6%/81.5% coverage, reproducible builds, and Immutable Releases.',
         },
       ],
     },
     {
       kind: 'code-cards',
       id: 'usage',
-      title: 'Author, Walk & Export Anywhere',
+      title: 'Capture, Bake, Walk & Export Anywhere',
       cards: [
         {
-          title: 'Scaffold the 3-Room MIT Demo & Play Locally ($0)',
-          code: 'npx charter-worlds init ./my-world --demo\nnpx charter-worlds play cloister-chapel-demo --data-dir ./my-world\nnpx charter-worlds --data-dir ./my-world',
+          title: 'Scaffold the 3-Room MIT Demo or Bake Locally ($0)',
+          code: 'npx charter-worlds init ./my-world --demo\ncharter-worlds doctor --bake\ncharter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world',
         },
         {
-          title: 'Export Static Web Player or Co-Registered Engine Packs',
-          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --zip ./gltf-pack.zip --commercial-only',
+          title: 'Export Static Web Player or Playable Engine Packs',
+          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target unity --zip ./unity-pack.zip --commercial-only',
         },
       ],
     },

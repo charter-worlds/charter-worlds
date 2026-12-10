@@ -11,7 +11,7 @@ export default defineConfig({
     starlight({
       title: 'Charter Worlds',
       description:
-        'Walkable 3DGS & neural room studio — 10 cm walkable collision, shader depth fog & grading, 26.0 KB Web Player, and 1-click multi-engine packs for Godot 4, Unity 6, UE5, and glTF.',
+        'Walkable 3DGS & neural room studio — local Apache-2.0 room baking, 256 MiB streaming .ply compaction, 10 cm frustum-fan WalkGrid, 27 kB Web Player, and playable Godot 4, Unity 6, UE5, and glTF packs.',
       disable404Route: true,
       logo: {
         src: './src/assets/logo.png',
@@ -25,7 +25,16 @@ export default defineConfig({
       sidebar: [
         {
           label: 'Handbook',
-          items: [{ autogenerate: { directory: 'handbook' } }],
+          items: [
+            { label: 'Handbook Overview', slug: 'handbook' },
+            { label: 'Getting Started', slug: 'handbook/getting-started' },
+            { label: 'Studio & Play Mode Guide', slug: 'handbook/usage' },
+            { label: 'Local Apache-2.0 Room Baking', slug: 'handbook/local-baking' },
+            { label: 'Multi-Engine Export Guide', slug: 'handbook/engine-exports' },
+            { label: 'CLI, Server & Protocol Reference', slug: 'handbook/reference' },
+            { label: 'Architecture', slug: 'handbook/architecture' },
+            { label: 'Security & Trust Matrix', slug: 'handbook/security' },
+          ],
         },
       ],
       customCss: ['./src/styles/starlight-custom.css'],

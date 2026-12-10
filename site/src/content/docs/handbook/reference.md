@@ -1,8 +1,8 @@
 ---
 title: CLI, Server & Protocol Reference
-description: Complete CLI subcommands (Studio, init, play, export player, export engine, bundle export/import/inspect), HTTP endpoints, WebSocket frames, and TypeScript exports in Charter Worlds v0.6.0.
+description: Complete CLI subcommands (Studio, init, play, inspect colmap, doctor --bake, bake, export player, export engine, bundle export/import/inspect), HTTP endpoints, WebSocket frames, and TypeScript exports in Charter Worlds v0.7.0.
 sidebar:
-  order: 4
+  order: 5
 ---
 
 ## CLI Reference (`charter-worlds`)
@@ -12,6 +12,9 @@ Usage:
   charter-worlds [options]
   charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds inspect colmap <dir> [--json]
+  charter-worlds doctor --bake [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--dry-run] [--force-collapse] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -32,6 +35,14 @@ Init Options:
   --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
   --force                  Overwrite an existing project JSON inside <dir>
 
+Local Apache-2.0 Bake & COLMAP Inspection Options:
+  --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
+  --project <id>           Target project ID inside --data-dir (auto-detected if unique)
+  --preset <name>          Local Brush preset: fast-5k (default, ~50s) | balanced-10k (~90s)
+  --dry-run                Validate inputs & print planned Apache-2.0 MapAnything + Brush argv without running
+  --force-collapse         Proceed with Brush even if inspect colmap flags OPPOSITE_VIEW_COLLAPSE
+  --bake                   Run local Apache-2.0 bake toolchain checks (python, mapanything, brush, ffmpeg)
+
 Bundle, Player & Engine Export Options:
   --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
   --out <path>             Output file for bundle export or folder for export player/engine
@@ -40,16 +51,16 @@ Bundle, Player & Engine Export Options:
   --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
   --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
   --overwrite              Allow bundle import to replace an existing project with --project-id
-  --json                   Emit machine-readable JSON for bundle inspect
+  --json                   Emit machine-readable JSON for bundle inspect, inspect colmap, doctor, or bake
 ```
 
 ### Exit Codes & Error Shape
 
 | Exit Code | Meaning | Example `code` |
 |---|---|---|
-| `0` | Clean exit / `--help` / `--version` / export, import, or inspect ok | — |
-| `1` | Invalid CLI input, invalid engine target, overwrite refusal, non-commercial rejection, or blocked non-loopback bind | `INPUT_UNKNOWN_FLAG`, `INPUT_INVALID_ENGINE_TARGET`, `INIT_TARGET_EXISTS`, `NON_COMMERCIAL_ASSET`, `PERM_NON_LOOPBACK_HOST` |
-| `2` | Server startup or runtime error | `RUNTIME_START_FAILED` |
+| `0` | Clean exit / `--help` / `--version` / export, import, inspect, doctor, or bake ok | — |
+| `1` | Invalid CLI input, invalid engine target, COLMAP collapse block, overwrite refusal, non-commercial rejection, or blocked non-loopback bind | `INPUT_UNKNOWN_FLAG`, `INPUT_INVALID_ENGINE_TARGET`, `BAKE_COLMAP_COLLAPSE`, `INIT_TARGET_EXISTS`, `NON_COMMERCIAL_ASSET`, `PERM_NON_LOOPBACK_HOST` |
+| `2` | Server startup or subprocess/runtime error | `RUNTIME_START_FAILED`, `BAKE_SUBPROCESS_FAILED` |
 
 Fatal CLI errors write single-line JSON (`{ code, message, hint, retryable }`) to `stderr` with secrets redacted and stack traces omitted unless `--debug` is active.
 
@@ -57,7 +68,7 @@ Fatal CLI errors write single-line JSON (`{ code, message, hint, retryable }`) t
 
 | Route | Method / Upgrade | Purpose |
 |---|---|---|
-| `/api/bootstrap` | `GET` | Session CSRF token, worker URL, spend summary, and upload limits (`96 MiB` splat cap) |
+| `/api/bootstrap` | `GET` | Session CSRF token, worker URL, spend summary, and upload limits (`96 MiB` `.spz`, `256 MiB` streaming `.ply`) |
 | `/api/health` | `GET` | Server readiness & spend summary |
 | `/api/worker/probe` | `GET` | Non-disruptive `worker.hello` check for `:8090` |
 | `/api/projects` | `GET`, `POST` | List or create/import studio projects |
@@ -66,7 +77,8 @@ Fatal CLI errors write single-line JSON (`{ code, message, hint, retryable }`) t
 | `/api/projects/:id/export/engine.zip` | `GET` | Stream deterministic multi-engine pack `.zip` purely from RAM (`?target=godot\|unity\|ue5\|gltf&commercialOnly=1&stripNc=1`; `400` on invalid target, `409` on NC block) |
 | `/api/projects/import-bundle` | `POST` | Import `.cwbundle.tgz` with `256 MiB` gzip-bomb cap, regular-file tar check, SHA-256 verification, and atomic commit (`X-Charter-Token` required) |
 | `/api/projects/:id/rooms/:roomId/anchor` | `POST`, `DELETE` | Upload/compress `<= 44 KB` canonical/variant JPEG anchors |
-| `/api/projects/:id/rooms/:roomId/splat` | `GET`, `POST`, `DELETE` | Serve (`ETag` + `X-Splat-Format`), upload raw/base64 `.spz`/`.ply` (`<= 96 MiB`), or remove baked 3DGS room clouds |
+| `/api/projects/:id/rooms/:roomId/splat` | `GET`, `POST`, `DELETE` | Serve (`ETag` + `X-Splat-Format`), upload `.spz` (`<= 96 MiB`) or stream-compact binary-LE `.ply` (`<= 256 MiB`, `?compact=auto\|spz\|keep-ply`, `429` busy / `408` timeout), or remove baked 3DGS clouds |
+| `/api/projects/:id/rooms/:roomId/import-poses` | `POST` | Parse COLMAP `images.{bin,txt}` or `capture.json` (`<= 16 MiB`, `X-Charter-Token` required) and derive `captureEnvelope` + `camera0Pose` |
 | `/api/projects/:id/export/split` | `GET` | Export `@ai-rpg-engine/content-schema` `4.5.0` split pack + `sha256:` manifest |
 | `/api/projects/:id/rpg/*` | `POST`, `GET` | Start/stop sidecar session, submit 5-key actions, advance tick, save state |
 | `/api/stage` | `WebSocket` | Unified `0x01` JPEG + `0x02` PCM + JSON stage relay (`X-Charter-Token` + loopback `Origin` gated) |
@@ -78,6 +90,7 @@ import {
   WalkWorldProjectSchema,
   SplatTransformSchema,
   SplatCropBoxSchema,
+  CaptureEnvelopeSchema,
   SplatAtmosphereSchema,
   WalkGridDataSchema,
   WalkGridOverrideSchema,

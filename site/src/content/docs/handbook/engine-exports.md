@@ -1,11 +1,11 @@
 ---
 title: Multi-Engine Export Guide (Godot 4 · Unity 6 · UE5 · glTF)
-description: 1-click co-registered 3DGS + binary glTF 2.0 collision export for Godot 4, Unity 6, Unreal Engine 5, and glTF 2.0 KHR_gaussian_splatting / Blender 5.3 in Charter Worlds v0.6.0.
+description: 1-click co-registered 3DGS + binary glTF 2.0 collision + playable runtime trigger glue for Godot 4, Unity 6, Unreal Engine 5, and glTF 2.0 KHR_gaussian_splatting / Blender 5.3 in Charter Worlds v0.7.0.
 sidebar:
-  order: 3
+  order: 4
 ---
 
-Charter Worlds `v0.6.0` turns any aligned `.spz`/`.ply` room or multi-room town into a **co-registered game-engine asset pack** combining a destructively normalized SH0-honest splat file, a deterministic binary glTF 2.0 `room.collision.glb` mesh (with embedded spatial markers), `world.cw.json`, compile-safe glue scripts with **zero third-party plugin dependencies**, and a concise `IMPORT.md` guide.
+Charter Worlds `v0.7.0` turns any aligned `.spz`/`.ply` room or multi-room town into a **playable, co-registered game-engine asset pack** combining a destructively normalized SH0-honest splat file, a deterministic binary glTF 2.0 `room.collision.glb` mesh (with embedded spatial markers), `world.cw.json`, compile-safe editor + runtime trigger glue scripts with **zero third-party plugin dependencies**, and a concise `IMPORT.md` guide.
 
 ## 1-Click CLI & Studio Export
 
@@ -52,8 +52,9 @@ Every target ships binary glTF 2.0 `room.collision.glb` files authored in standa
 
 ### Godot 4 (`--target godot`)
 
-- **Files:** `rooms/<id>.ply` (canonical COLMAP `RDF` meters via `C = diag(1, -1, -1)`), `rooms/<id>.collision.glb`, `world.cw.json`, `charter_collision_post_import.gd`, `IMPORT.md`.
+- **Files:** `rooms/<id>.ply` (canonical COLMAP `RDF` meters via `C = diag(1, -1, -1)`), `rooms/<id>.collision.glb`, `world.cw.json`, `charter_collision_post_import.gd`, `CharterRoomController.gd`, `IMPORT.md`.
 - **Collision setup:** Copy the pack into `res://worlds/<id>/`, select each `rooms/<id>.collision.glb` in the FileSystem dock → **Import** → set **Import Script** to `charter_collision_post_import.gd` → click **Reimport**. The built-in `EditorScenePostImport` script creates static trimesh colliders on `CW_Floor_Nav` and `CW_Wall_Collider`, hides their render meshes, and attaches `Area3D` trigger spheres to `CW_Portal_*` and `CW_Hotspot_*`.
+- **Playable runtime trigger glue (`CharterRoomController.gd`):** Attach `CharterRoomController.gd` (`class_name CharterRoomController`, `extends Node3D`, zero third-party plugin imports) to your room's parent `Node3D` and point `world_manifest_path` to `world.cw.json`. It wires every `CW_Portal_*` `Area3D` overlap with `portal_cooldown_sec` hysteresis (`1.25 s` default) and every `CW_Hotspot_*` `[E]` inspect trigger, emitting `portal_entered(exit_id, target_room_id, label, requires_flag)` and `hotspot_inspected(interactable_id, hotspot_name, inspect_text, sets_flag)`.
 - **`GDGS v3.3.0` (`godot-gaussian-splatting`) alignment:**
   1. Remove `.glb` from GDGS's enabled import extensions in Project Settings so Godot's native glTF importer handles `.collision.glb`.
   2. GDGS v3.3.0 auto-centers imported `.ply` clouds around their geometric centroid; set each GDGS splat node's `position` to the exact `bakedCentroidRub` `[x, y, z]` vector from `world.cw.json` so visual splats register 1:1 with `rooms/<id>.collision.glb` at `(0, 0, 0)`.
@@ -61,8 +62,9 @@ Every target ships binary glTF 2.0 `room.collision.glb` files authored in standa
 
 ### Unity 6 (`--target unity`)
 
-- **Files:** `StreamingAssets/CharterWorlds/<id>.spz` (Niantic SPZ v3 in `RUB` meters, deterministic gzip), `Collisions/<id>.collision.glb`, `world.cw.json`, `Editor/CharterWorldSetup.cs`, `IMPORT.md`.
+- **Files:** `StreamingAssets/CharterWorlds/<id>.spz` (Niantic SPZ v3 in `RUB` meters, deterministic gzip), `Collisions/<id>.collision.glb`, `world.cw.json`, `Editor/CharterWorldSetup.cs`, `Scripts/CharterRoomTriggers.cs`, `IMPORT.md`.
 - **Collision setup:** Copy into `Assets/`, import `Collisions/<id>.collision.glb` with Unity **glTFast** (`com.unity.cloud.gltfast`), drag it into your scene at `(0, 0, 0)`, select it, and run **Tools → Charter Worlds → Configure Selected Room Collision**. Because `CharterWorldSetup.cs` uses strictly `UnityEngine` + `UnityEditor` inside `#if UNITY_EDITOR`, it compiles cleanly regardless of which splat package you install.
+- **Playable runtime trigger glue (`Scripts/CharterRoomTriggers.cs`):** Attach `CharterRoomTriggers` (pure `UnityEngine` + `UnityEngine.Events` `MonoBehaviour`, zero third-party splat package `using` directives, zero `UnityEditor` references) to the imported room root GameObject. It deserializes `world.cw.json` via built-in `JsonUtility`, wires `OnTriggerEnter` portal transitions with cooldown hysteresis (`onPortalEntered`), and triggers `[E]` (or `InspectActiveHotspot()` from Unity Input System) hotspot `UnityEvent`s (`onHotspotInspected`).
 - **Splat plugin alignment:**
   - **`arloopa/UnitySplats` + `glTFast`:** Both load right-handed `+Y`-up glTF/SPZ; if your `glTFast` import rotates the root by `180°` around `+Y`, apply a matching `180°` Y-yaw offset to the splat container.
   - **`aras-p/UnityGaussianSplatting`:** Expects COLMAP Y-down orientation; set the splat object rotation to `Euler(0, 0, 180)` (or export canonical COLMAP `.ply` via `--target godot`).
@@ -71,7 +73,7 @@ Every target ships binary glTF 2.0 `room.collision.glb` files authored in standa
 
 - **Files:** `rooms/<id>.ply` (canonical COLMAP `RDF` **meters** with `alpha < 0.02` pruned to suppress UE5 TSR ghosting), `rooms/<id>.collision.glb`, `world.cw.json`, `import_charter_world.py`, `IMPORT.md`.
 - **Why meters (never pre-scaled ×100 or `+Z`-up):** UE5 3DGS plugins (**OpenSplat4D**, **NanoGS**, **StarLightGS**, XVERSE, Luma) convert COLMAP meters → centimeters (`×100`) and `Y → Z` natively on import. Shipping canonical COLMAP `RDF` meters guarantees exact 1:1 registration without double-scaling.
-- **Collision setup:** Enable UE5's built-in **Python Editor Script Plugin** and **glTF Importer**, run `import_charter_world.py` in the Output Log (Python mode), place the imported `collision.glb` and splat actor at `(0, 0, 0)`, and set **Collision Complexity → Use Complex Collision As Simple** on `CW_Floor_Nav` and `CW_Wall_Collider`.
+- **Collision & tagged trigger setup:** Enable UE5's built-in **Python Editor Script Plugin** and **glTF Importer**, then run `import_charter_world.py` in the Output Log (Python mode). Using only built-in `unreal`, `json`, and `os`, it imports `rooms/<id>.collision.glb` into `/Game/CharterWorlds/`, spawns a `PlayerStart` at `CW_Spawn`, and spawns tagged `TriggerBox` actors (`cw:portal:<to>`, `cw:hotspot:<id>`) at every `CW_*` marker in the active level. Wire overlaps in your Player Character Blueprint using the 3-step `IMPORT.md` `OnActorBeginOverlap` tag snippet (portable across UE 5.4–5.7 without brittle Python Blueprint graph synthesis), and set **Collision Complexity → Use Complex Collision As Simple** on `CW_Floor_Nav` and `CW_Wall_Collider`.
 
 ### glTF 2.0 & Blender 5.3 (`--target gltf`)
 
@@ -84,4 +86,4 @@ Every target ships binary glTF 2.0 `room.collision.glb` files authored in standa
 ## SH0-Honest Baking & SPZ v4 Note
 
 - **SH0-honest parity:** `bakeNormalizedSplat()` bakes `SplatTransform` (`M * Σ * Mᵀ === R' * diag(s'²) * R'ᵀ`), `cropBox`, `pruneAlphaBelow`, and `atmosphere` (`exposure` + RGB `tint`) at SH degree `0` so exported rooms match the Studio WebGL2 viewport WYSIWYG. If the source scan contained higher-order spherical harmonics (`f_rest_*` or SPZ `shDegree > 0`), `world.cw.json` explicitly flags `shDegreeIn`, `shDegreeOut: 0`, and `higherOrderShStripped: true`.
-- **SPZ v4 (Zstandard):** Charter Worlds `v0.6.0` decodes SPZ v1/v2/v3 (gzip) and `.ply` natively. If an SPZ v4 Zstandard file is supplied, Charter Worlds returns a clear actionable prompt to re-export as SPZ v3 or `.ply`.
+- **SPZ v4 (Zstandard):** Charter Worlds `v0.7.0` decodes SPZ v1/v2/v3 (gzip) and `.ply` natively. If an SPZ v4 Zstandard file is supplied, Charter Worlds returns a clear actionable prompt to re-export as SPZ v3 or `.ply`.

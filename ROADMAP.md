@@ -35,12 +35,17 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 - **Shader Depth Fog, Grading & World-Space AABB Crop:** Premultiplied-alpha-safe exposure, RGB tint, exponential depth fog, and AABB floater crop box controls in Studio, WebGL2, and Canvas2D fallback, plus pre-computed `WalkGrid` and subtle room moods in `charter-worlds init --demo`.
 - **Destructive SH0-Honest Normalization Baker & 1-Click Multi-Engine Export Packs:** Canonical `.spz` v3 (`RUB` m), Inria/COLMAP `.ply` (`RDF` m via `C = diag(1, -1, -1)`), and ratified Khronos `KHR_gaussian_splatting` `.splat.glb` (`extensionsUsed` only, `(x, y, z, w)` `ROTATION`, `COLOR_0` fallback) via `charter-worlds export engine --target <godot|unity|ue5|gltf>` and Studio's read-only RAM-streamed `/export/engine.zip` endpoint, complete with compile-safe engine glue scripts (zero third-party plugin imports) and dedicated Starlight Handbook docs.
 
+### `v0.7.0` — Local Apache-2.0 Room Baking, Streaming `.ply` Compaction, Capture-Aware `WalkGrid` & Playable Engine Glue
+- **Streaming SH0-Compacting `.ply` Ingest (`PR 8A`, `#26`):** Progressive-slab streaming binary-LE `.ply` ingest up to `256 MiB` (`src/server/splat-stream-ingest.ts`) stripping `f_rest_*` on the fly, normalizing `RDF -> RUB`, and auto-compacting into `.spz` v3 (`~14x` smaller) with single-flight mutex and stream-timeout DoS caps.
+- **Capture-Aware Navigation & Mobile Touch (`PR 8B`, `#27`):** `captureEnvelope` schema & rigid co-transforms, COLMAP binary/text & `capture.json` pose import (`/import-poses`), oriented front-hemisphere frustum-fan + `0.55 m` clearance disc in `WalkGrid`, soft yaw cone lock, `Spawn at Camera 0` / `Room Centroid` controls, and `44x44` px mobile touch play.
+- **COLMAP Pose-Health Gate & CLI-Only Apache-2.0 Room Baker (`PR 8C`, `#28`):** Pure-TS `charter-worlds inspect colmap` (`OPPOSITE_VIEW_COLLAPSE`, parallax baseline, focal sanity), `charter-worlds doctor --bake`, and CLI-only `charter-worlds bake` (`facebook/map-anything-apache` + `Brush v0.3.0 --sh-degree 0`, strictly isolated from `studio-server.ts`, stripped child env, sub-60 s on RTX 5090).
+- **Playable Engine Runtime Trigger Glue & Local Baking Handbook (`PR 8D`):** Zero-plugin-dependency runtime triggers for Godot 4 (`CharterRoomController.gd`), Unity 6 (`Scripts/CharterRoomTriggers.cs`), and UE5 (`import_charter_world.py` spawning `PlayerStart` + `cw:portal:*` / `cw:hotspot:*` `TriggerBox` actors + 3-step `IMPORT.md` Blueprint overlap wiring), plus `/handbook/local-baking/`.
+
 ---
 
-## Upcoming & Intentionally Deferred (`v0.7.0+`)
+## Upcoming & Intentionally Deferred (`v0.8.0+`)
 
-- **Higher-Order SH1–3 Rotation & Baking:** `v0.6.0` ships honest SH0 baking (`shDegreeIn`, `shDegreeOut: 0`, `higherOrderShStripped`) to match WebGL2 WYSIWYG parity; Wigner-D rotation of SH bands `1..3` is deferred to `v0.7.0`.
-- **SPZ v4 (Zstandard) Inline Decoding:** Deferred until browser `DecompressionStream("zstd")` and Node native Zstandard APIs stabilize across LTS runtimes; `v0.6.0` emits an explicit actionable hint to re-export as SPZ v3 or `.ply`.
-- **Commercial Multi-View 3DGS Benchmark (`map-anything-apache` + `brush`):** Optional Apache-2.0 multi-view reconstruction pipeline benchmarked alongside existing open-weight capture tools while keeping `npx charter-worlds` zero-GPU by default.
+- **Higher-Order SH1–3 Rotation & Baking:** `v0.7.0` ships honest SH0 baking (`shDegreeIn`, `shDegreeOut: 0`, `higherOrderShStripped`) to match WebGL2 WYSIWYG parity and `14x` `.spz` v3 compaction; Wigner-D rotation of SH bands `1..3` remains deferred to `v0.8.0+`.
+- **SPZ v4 (Zstandard) Inline Decoding:** Deferred until browser `DecompressionStream("zstd")` and Node native Zstandard APIs stabilize across LTS runtimes; `v0.7.0` emits an explicit actionable hint to re-export as SPZ v3 or `.ply`.
 - **Optional MCP Server (`charter-worlds mcp`):** Deferred until an external agent consumer requires direct MCP control over Charter Worlds projects, keeping the CLI dependency tree minimal.
 - **Multi-Maintainer OpenSSF Gold Governance:** Welcoming external co-maintainers to reach `bus factor >= 2` and two-person PR review (see [GOVERNANCE.md](GOVERNANCE.md)).
