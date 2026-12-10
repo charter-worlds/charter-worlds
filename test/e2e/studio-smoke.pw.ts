@@ -3,7 +3,8 @@
 // test/e2e/studio-smoke.pw.ts
 // Real headless Chromium + @axe-core/playwright E2E smoke test against the built Studio CLI,
 // Phase 5A SplatTransform, Phase 5B 3D Doorway Portals, Phase 5C Town Audit + Web Player .zip,
-// and the exported zero-React static Web Player mounted on a non-root HTTP subpath (/demo-town/index.html).
+// and Phase 6 interactive 3-room MIT demo (`init --demo` -> `export player --commercial-only`)
+// mounted on non-root HTTP subpaths (/demo-town/index.html and /charter-worlds/demo/index.html).
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
@@ -12,7 +13,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium, type Page } from 'playwright';
 import { decodeSafeUstar } from '../../src/server/tar-bundle.js';
@@ -245,8 +246,22 @@ async function assertZeroAxeViolations(page: Page, contextLabel: string): Promis
 async function run(): Promise<void> {
   const dataDir = mkdtempSync(join(tmpdir(), 'charter-e2e-'));
   const subpathRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-subpath-'));
+  const demoInitDir = mkdtempSync(join(tmpdir(), 'charter-e2e-demo-init-'));
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
+
+  // Hard size budget assertion on dist/player main JS (<= 26.0 kB gzipped)
+  const playerAssetsDir = resolve(REPO_ROOT, 'dist/player/assets');
+  const playerMainJs = readdirSync(playerAssetsDir).find(
+    (f) => f.startsWith('index-') && f.endsWith('.js'),
+  );
+  assert.ok(playerMainJs, 'Expected built dist/player/assets/index-*.js');
+  const playerMainRawBytes = readFileSync(join(playerAssetsDir, playerMainJs));
+  const playerBundleGzipBytes = gzipSync(playerMainRawBytes, { level: 9 }).byteLength;
+  assert.ok(
+    playerBundleGzipBytes <= 26 * 1024,
+    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 26,624 B ceiling`,
+  );
 
   const browser = await chromium.launch({
     headless: true,
@@ -263,6 +278,9 @@ async function run(): Promise<void> {
   const playerConsoleErrors: string[] = [];
   const playerPageErrors: string[] = [];
   const playerWorkerUrls: string[] = [];
+  const demoConsoleErrors: string[] = [];
+  const demoPageErrors: string[] = [];
+  const demoWorkerUrls: string[] = [];
   let axeAuditsPassed = 0;
 
   const runAxe = async (targetPage: Page, label: string) => {
@@ -497,7 +515,7 @@ async function run(): Promise<void> {
       'Expected baked .ply splat inside Web Player ZIP',
     );
 
-    // 7. Phase 5C-ii: Export static Web Player via built CLI to non-root subpath /demo-town/ and verify live in Chromium
+    // 7. Phase 5C-ii + Phase 6: Export BOTH Chapel Threshold (/demo-town/) AND `init --demo` (/charter-worlds/demo/)
     const exportedDemoDir = join(subpathRoot, 'demo-town');
     const cliExportRaw = execFileSync(
       process.execPath,
@@ -508,8 +526,48 @@ async function run(): Promise<void> {
     assert.equal(cliExportReceipt.action, 'export-player');
     assert.ok(cliExportReceipt.fileCount >= 5, 'Expected static player export to write >= 5 files');
 
+    const cliInitRaw = execFileSync(
+      process.execPath,
+      [CLI_PATH, 'init', demoInitDir, '--demo', '--force'],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const cliInitReceipt = JSON.parse(cliInitRaw) as {
+      action: string;
+      projectId: string;
+      solvable: boolean;
+    };
+    assert.equal(cliInitReceipt.action, 'init');
+    assert.equal(cliInitReceipt.projectId, 'cloister-chapel-demo');
+    assert.equal(cliInitReceipt.solvable, true);
+
+    const exportedPhase6DemoDir = join(subpathRoot, 'charter-worlds', 'demo');
+    const cliDemoExportRaw = execFileSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        'export',
+        'player',
+        'cloister-chapel-demo',
+        '--data-dir',
+        demoInitDir,
+        '--out',
+        exportedPhase6DemoDir,
+        '--commercial-only',
+      ],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const cliDemoExportReceipt = JSON.parse(cliDemoExportRaw) as {
+      action: string;
+      commercialOnly: boolean;
+      omittedAssets: unknown[];
+    };
+    assert.equal(cliDemoExportReceipt.action, 'export-player');
+    assert.equal(cliDemoExportReceipt.commercialOnly, true);
+    assert.deepEqual(cliDemoExportReceipt.omittedAssets, []);
+
     staticServer = await startPreloadedStaticServer(subpathRoot);
     const subpathUrl = `${staticServer.url}/demo-town/index.html`;
+    const phase6DemoSubpathUrl = `${staticServer.url}/charter-worlds/demo/index.html`;
 
     const playerPage = await context.newPage();
     playerPage.on('console', (msg) => {
@@ -564,12 +622,153 @@ async function run(): Promise<void> {
     );
     await runAxe(playerPage, 'non-root subpath static player 2D anchor fallback room');
 
-    // 8. Verify zero CSP violations, zero console.error, zero uncaught pageerror across BOTH Studio & Static Player
+    // 7B. Phase 6 Interactive 3-Room MIT Demo Subpath E2E (/charter-worlds/demo/index.html)
+    const demoPage = await context.newPage();
+    demoPage.on('console', (msg) => {
+      if (msg.type() === 'error') demoConsoleErrors.push(msg.text());
+    });
+    demoPage.on('pageerror', (err) => {
+      demoPageErrors.push(err.message);
+    });
+    demoPage.on('worker', (worker) => {
+      demoWorkerUrls.push(worker.url());
+    });
+
+    const demoResp = await demoPage.goto(phase6DemoSubpathUrl, { waitUntil: 'networkidle' });
+    assert.ok(demoResp && demoResp.ok(), `Expected HTTP 200 on ${phase6DemoSubpathUrl}`);
+
+    const demoEnterBtn = demoPage.getByRole('button', { name: /Enter Cloister Chapel Demo/i });
+    await demoEnterBtn.waitFor({ timeout: 10_000 });
+    await demoEnterBtn.click();
+    await demoPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // Room 1: Cloister Courtyard (WebGL2 3DGS ~2.5k splats + locked Chapel Archway + 3D Lantern Pedestal hotspot)
+    await demoPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+    const phase6CourtyardStatus = (await demoPage.locator('#stage-status').textContent())?.trim() ?? '';
+    assert.match(phase6CourtyardStatus, /LIVE 3DGS · WebGL2 · .*2\.5k splats/i);
+    assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 0/3');
+    await runAxe(demoPage, 'phase6 demo courtyard 3DGS');
+
+    // Locked Chapel Archway blocks traversal and announces lockedMessage via aria-live="polite"
+    await demoPage.locator('#exit-bar button', { hasText: /Chapel Archway/i }).click();
+    const lockedAnnouncement = (await demoPage.locator('#narration-bar').textContent())?.trim() ?? '';
+    assert.match(lockedAnnouncement, /Inspect the Lantern Pedestal/i);
+    assert.match((await demoPage.locator('#room-badge').textContent()) ?? '', /Cloister Courtyard/i);
+
+    // Click 3D Lantern Pedestal hotspot -> XSS-safe Lore Card opens + Clues 1/3 + unlocks Chapel Archway
+    const lanternPin = demoPage.locator('.hotspot-pin[data-hotspot-id="lantern-pedestal"]');
+    await lanternPin.waitFor({ state: 'visible', timeout: 10_000 });
+    await lanternPin.click();
+    await demoPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 1/3');
+    await runAxe(demoPage, 'phase6 demo lore card open');
+    await demoPage.keyboard.press('KeyE');
+    await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // Room 2: Activate unlocked Chapel Archway -> Chapel Nave (2nd 3DGS room ~2.7k splats) -> Altar Ledger (Clues 2/3)
+    await demoPage.locator('#exit-bar button', { hasText: /Chapel Archway/i }).click();
+    await demoPage.waitForFunction(
+      () => /Chapel Nave/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 10_000 },
+    );
+    await demoPage.waitForFunction(
+      () => /2\.7k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    const phase6NaveStatus = (await demoPage.locator('#stage-status').textContent())?.trim() ?? '';
+    const altarPin = demoPage.locator('.hotspot-pin[data-hotspot-id="altar-ledger"]');
+    await altarPin.waitFor({ state: 'visible', timeout: 10_000 });
+    await altarPin.click();
+    await demoPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 2/3');
+    await demoPage.keyboard.press('KeyE');
+    await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // Room 3: Descend to Crypt Threshold (real 2D 1280x720 raw-RGB JPEG anchor + [Inspect] chip -> Clues 3/3)
+    await demoPage.locator('#exit-bar button', { hasText: /Crypt Threshold/i }).click();
+    await demoPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await demoPage.waitForFunction(() => {
+      const img = document.getElementById('anchor-img') as HTMLImageElement | null;
+      return Boolean(img && !img.hidden && img.complete && img.naturalWidth === 1280 && img.naturalHeight === 720);
+    }, { timeout: 10_000 });
+    await runAxe(demoPage, 'phase6 demo crypt 2D raw-RGB anchor');
+
+    await demoPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await demoPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 3/3');
+    await demoPage.keyboard.press('KeyE');
+    await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // SVG Town Map (`M` key) shows all 3 visited rooms + 0 axe violations
+    await demoPage.keyboard.press('KeyM');
+    await demoPage.locator('#map-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    const mapSvgText = (await demoPage.locator('#map-svg-host svg').textContent()) ?? '';
+    assert.ok(
+      mapSvgText.includes('Cloister Cour') &&
+        mapSvgText.includes('Chapel Nave') &&
+        mapSvgText.includes('Crypt Thresho'),
+      `Expected all 3 visited rooms on SVG Town Map, got: "${mapSvgText}"`,
+    );
+    await runAxe(demoPage, 'phase6 demo SVG town map drawer');
+    await demoPage.keyboard.press('KeyM');
+    await demoPage.locator('#map-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // Quality preset switch (64k / 262k) cleanly accepted without error
+    await demoPage.locator('#quality-select').selectOption('low');
+    assert.equal(await demoPage.locator('#quality-select').inputValue(), 'low');
+    await demoPage.locator('#quality-select').selectOption('standard');
+    assert.equal(await demoPage.locator('#quality-select').inputValue(), 'standard');
+
+    // Deep-link `#room=chapel-nave` + `[Reset]` -> returns cleanly to Cloister Courtyard, Clues 0/3, flags cleared
+    const deepLinkPage = await context.newPage();
+    deepLinkPage.on('console', (msg) => {
+      if (msg.type() === 'error') demoConsoleErrors.push(msg.text());
+    });
+    deepLinkPage.on('pageerror', (err) => {
+      demoPageErrors.push(err.message);
+    });
+    const deepResp = await deepLinkPage.goto(`${phase6DemoSubpathUrl}#room=chapel-nave`, {
+      waitUntil: 'networkidle',
+    });
+    assert.ok(deepResp && deepResp.ok(), 'Expected HTTP 200 on #room=chapel-nave deep link');
+    await deepLinkPage.getByRole('button', { name: /Enter Cloister Chapel Demo/i }).click();
+    await deepLinkPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await deepLinkPage.waitForFunction(
+      () => /Chapel Nave/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 10_000 },
+    );
+    await deepLinkPage.locator('#reset-world-btn').click();
+    await deepLinkPage.waitForFunction(
+      () => /Cloister Courtyard/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 10_000 },
+    );
+    assert.equal((await deepLinkPage.locator('#clue-badge').textContent())?.trim(), 'Clues 0/3');
+    // Confirm Chapel Archway is locked again after [Reset] and zero web storage was written
+    await deepLinkPage.locator('#exit-bar button', { hasText: /Chapel Archway/i }).click();
+    assert.match(
+      (await deepLinkPage.locator('#narration-bar').textContent()) ?? '',
+      /Inspect the Lantern Pedestal/i,
+    );
+    const storageCheck = await deepLinkPage.evaluate(() => ({
+      ls: window.localStorage.length,
+      ss: window.sessionStorage.length,
+    }));
+    assert.deepEqual(storageCheck, { ls: 0, ss: 0 }, 'Standalone Web Player must never write web storage');
+
+    // 8. Verify zero CSP violations, zero console.error, zero uncaught pageerror across Studio, Static Player & Phase 6 Demo
     const cspViolations = await page.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
     const playerCspViolations = await playerPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    const demoCspViolations = await demoPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    const deepCspViolations = await deepLinkPage.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
@@ -585,6 +784,16 @@ async function run(): Promise<void> {
       `Expected 0 Static Player CSP securitypolicyviolation events, got: ${JSON.stringify(playerCspViolations, null, 2)}`,
     );
     assert.deepEqual(
+      demoCspViolations,
+      [],
+      `Expected 0 Phase 6 Demo CSP securitypolicyviolation events, got: ${JSON.stringify(demoCspViolations, null, 2)}`,
+    );
+    assert.deepEqual(
+      deepCspViolations,
+      [],
+      `Expected 0 Deep-Link Demo CSP securitypolicyviolation events, got: ${JSON.stringify(deepCspViolations, null, 2)}`,
+    );
+    assert.deepEqual(
       consoleErrors,
       [],
       `Expected 0 Studio console.error messages, got: ${JSON.stringify(consoleErrors, null, 2)}`,
@@ -593,6 +802,11 @@ async function run(): Promise<void> {
       playerConsoleErrors,
       [],
       `Expected 0 Static Player console.error messages, got: ${JSON.stringify(playerConsoleErrors, null, 2)}`,
+    );
+    assert.deepEqual(
+      demoConsoleErrors,
+      [],
+      `Expected 0 Phase 6 Demo console.error messages, got: ${JSON.stringify(demoConsoleErrors, null, 2)}`,
     );
     assert.deepEqual(
       pageErrors,
@@ -604,6 +818,19 @@ async function run(): Promise<void> {
       [],
       `Expected 0 Static Player uncaught pageerror exceptions, got: ${JSON.stringify(playerPageErrors, null, 2)}`,
     );
+    assert.deepEqual(
+      demoPageErrors,
+      [],
+      `Expected 0 Phase 6 Demo uncaught pageerror exceptions, got: ${JSON.stringify(demoPageErrors, null, 2)}`,
+    );
+
+    const phase6DemoWorkerUrl = demoWorkerUrls.find(
+      (u) => u.includes('/charter-worlds/demo/assets/') && u.includes('splat-decode.worker'),
+    );
+    assert.ok(
+      phase6DemoWorkerUrl,
+      `Expected subpath demo worker /charter-worlds/demo/assets/splat-decode.worker-*.js; observed: ${JSON.stringify(demoWorkerUrls)}`,
+    );
 
     console.log(
       JSON.stringify(
@@ -611,14 +838,25 @@ async function run(): Promise<void> {
           status: 'E2E_BROWSER_SMOKE_OK',
           serverUrl: server.url,
           subpathPlayerUrl: subpathUrl,
-          cspViolations: cspViolations.length + playerCspViolations.length,
-          consoleErrors: consoleErrors.length + playerConsoleErrors.length,
-          pageErrors: pageErrors.length + playerPageErrors.length,
+          phase6DemoSubpathUrl,
+          cspViolations:
+            cspViolations.length +
+            playerCspViolations.length +
+            demoCspViolations.length +
+            deepCspViolations.length,
+          consoleErrors:
+            consoleErrors.length + playerConsoleErrors.length + demoConsoleErrors.length,
+          pageErrors: pageErrors.length + playerPageErrors.length + demoPageErrors.length,
           axeAuditsPassed,
+          playerBundleGzipBytes,
           splatWorkerUrl,
           subpathWorkerUrl,
+          phase6DemoWorkerUrl,
           webglStatusText: webglStatusText.trim(),
           playerWebglStatus,
+          phase6CourtyardStatus,
+          phase6NaveStatus,
+          phase6FinalClues: 'Clues 3/3',
           studioPortalDestHeading,
           fallbackRoomTitle,
           bundleFilename: suggestedName,
@@ -640,6 +878,7 @@ async function run(): Promise<void> {
     await server.stop();
     rmSync(dataDir, { recursive: true, force: true });
     rmSync(subpathRoot, { recursive: true, force: true });
+    rmSync(demoInitDir, { recursive: true, force: true });
   }
 }
 
