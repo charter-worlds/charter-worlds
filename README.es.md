@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural room &amp; town authoring studio — open-source world models first, with a swappable cloud option and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
+  <strong>Walkable neural room &amp; town authoring studio — open-source world models first, 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>) rooms, a swappable cloud option, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
 </p>
 
 <p align="center">
@@ -20,26 +20,23 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-<p align="center">
-  <a href="README.ja.md">日本語</a> | <a href="README.zh.md">中文</a> | <a href="README.es.md">Español</a> | <a href="README.fr.md">Français</a> | <a href="README.hi.md">हिन्दी</a> | <a href="README.it.md">Italiano</a> | <a href="README.pt-BR.md">Português</a>
-</p>
-
-Diseña habitaciones conectadas, calles, distritos, personajes y reglas causales en un estudio local primero de `$0.00` (`127.0.0.1:4310`), fija anclajes visuales JPEG 16:9 de `<= 44 KB` para preservar la continuidad al volver, recorre los espacios en vivo mediante un escenario binario unificado por WebSocket y exporta paquetes de contenido canónicos `sha256:` para `@ai-rpg-engine/sidecar`.
+Diseña habitaciones, calles, distritos, personajes y reglas causales interconectados en un estudio `$0.00` con enfoque local (`127.0.0.1:4310`), fija `<= 44 KB` anclas visuales JPEG de 16:9 para la permanencia de la visita, recorre habitaciones 3D Gaussian Splat precalculadas `.spz`/`.ply` localmente en `60–120 FPS` o transmite modelos de mundo en vivo a través de una plataforma binaria unificada WebSocket, y exporta paquetes de contenido canónicos `sha256:` para `@ai-rpg-engine/sidecar`.
 
 ---
 
 ## Características principales
 
-- **Modelos de mundo de código abierto, primero (`$0/s`):** Transmite modelos de código abierto con licencia Apache 2.0 (`seedleap/zing-0.5` en `832×480` con control de texto a mitad del proceso, o `acvlab/ABot-World-0-5-5B-Iris` en `1280×704`) a través de la conexión de bucle WebSocket (`ws://127.0.0.1:8090`), o realiza pruebas sin conexión con el **módulo de prueba sin conexión** integrado (`$0.00/s`).
-- **Anclajes visuales híbridos de 4 niveles (`<= 44 KB`):** Resuelven las imágenes de entrada de la sala de forma determinista (`variant-directional` > `variant-state` > `entry-directional` > `$0`, sin artefactos `architectural` > `canonical`) utilizando la compresión en el servidor `sharp`, dentro del límite de `44,000` bytes.
-- **Etapa unificada de transmisión binaria (`/api/stage`):** Un protocolo de transmisión (`0x01` fotogramas JPEG, `0x02` audio PCM opcional de 48 kHz Int16, plano de control JSON) compartido entre **Offline Stub**, **Open-Source Worker** y **Genie 4 Cloud** (`opt-in`, `SpendGuard` protegido).
-- **Fase 2 `@ai-rpg-engine/sidecar`: Modo de juego en vivo:** Exporta los paquetes `@ai-rpg-engine/content-schema` `4.5.0` con los manifiestos canónicos `sha256:`, ejecuta LSP `Content-Length` stdio JSON-RPC con una coincidencia exacta de bytes (`submitAction`, esquema estricto de 5 teclas), filtra los verbos internos `*-tick` y traduce las acciones del RPG en impulsos de fase con un tiempo de espera (`2.0 s`).
-- **Pista B RTX 5090 / Evaluación en Colab (`bench/colab/`):** Evaluador de CV de 5 puertas (`metrics_cv.py`), cuantificación SM120 FP8 FFN + decodificación VAE en mosaico/por bloques (`Wan2.2`, consumo máximo de VRAM de `zing_optim.py` `21.2–23.3 GiB`), cargador escalonado de baja RAM (`Iris-5B`) y un mecanismo de interrupción suave de 2 segundos (`vitals_monitor.py`).
-- **Importación no destructiva `world-forge`:** Importación idempotente `.wfproject.json` que conserva los anclajes fijados y las indicaciones personalizadas de la sala mediante `sourceHash` + `lockOverride`.
+- **Visor de Salas 3DGS Precalculadas (`.spz` / `.ply`, `60–120 FPS` WebGL2, `$0/s`):** Códec sin dependencias para navegador y Node (`charter-worlds/splat-codec`) que decodifica archivos estándar 3DGS `.ply` (`binary_little_endian` / `ascii`) y archivos Niantic/Scaniverse `NGSP` `.spz` comprimidos con gzip (`v1`/`v2`/`v3`, incluido el desempaquetado de cuaterniones smallest-three de v3). Emplea decimación por histograma de opacidad `O(N)` de `256` intervalos para cargar nubes FlashWorld `.spz` de `4.05M` gaussianas (`63–64 MiB`) en `262,144` splats ordenados en `~1.3 s` para recorridos instanciados EWA con `#version 300 es` (`WASD`, bloqueo de puntero/arrastre, reinicio de aparición con `KeyR`, límite editable `moveRadiusMeters`, escena sintética de capilla gótica `.ply` en `1` clic, WebGL2 `Pin Frame (<= 44 KB)`, detección de obsolescencia con `sourceAnchorSha256` y `/api/projects/:id/rooms/:roomId/splat` `GET`/`POST`/`DELETE`).
+- **Modelos de Mundo Open Source Primero (`$0/s`):** Transmite modelos de pesos abiertos Apache-2.0 (`seedleap/zing-0.5` a `832×480` con dirección de texto en medio del flujo, o `acvlab/ABot-World-0-5-5B-Iris` a `1280×704`) por WebSocket loopback (`ws://127.0.0.1:8090`), o ensaya sin conexión con el **Stub Offline** integrado (`$0.00/s`).
+- **Anclas Visuales Híbridas de 4 Niveles (`<= 44 KB`):** Resuelve imágenes de entrada por sala de forma determinista (`variant-directional` > `variant-state` > `entry-directional` > `architectural` sin fantasmas `$0` > `canonical`) mediante compresión `sharp` en servidor bajo el límite de `44,000` bytes.
+- **Escenario WS Binario Unificado (`/api/stage`):** Un único protocolo de red (fotogramas JPEG `0x01`, audio PCM Int16 de 48 kHz opcional `0x02`, plano de control JSON) compartido entre el **Stub Offline**, el **Worker Open Source** y **Genie 4 Cloud** (`opt-in`, protegido por `SpendGuard`).
+- **Modo de Juego en Vivo Fase 2 `@ai-rpg-engine/sidecar`:** Exporta paquetes `@ai-rpg-engine/content-schema` `4.5.0` con manifiestos canónicos `sha256:`, ejecuta JSON-RPC stdio LSP exacto por bytes con `Content-Length` (esquema estricto de 5 claves `submitAction`), filtra verbos internos `*-tick` y traduce turnos de RPG en impulsos de escenario limitados por enfriamiento (`2.0 s`) junto con salas 3DGS precalculadas o transmisiones en vivo.
+- **Evaluación Track B RTX 5090 / Colab (`bench/colab/`):** Evaluador CV de 5 puertas (`metrics_cv.py`), cuantización FFN SM120 FP8 + decodificación VAE `Wan2.2` por mosaicos y fragmentos (`zing_optim.py`, VRAM pico de `21.2–23.3 GiB`), cargador por etapas de baja RAM `Iris-5B`, precalculado local FlashWorld 3DGS `.spz` de 24 vistas (`gpu_flashworld.py`, `21.6–29.4 s` por sala en RTX 5090 a `25.6 GiB` de VRAM pico) y guarda de aborto suave de 2 segundos `vitals_monitor.py`.
+- **Importación `world-forge` No Destructiva:** Importación idempotente de `.wfproject.json` que preserva las anclas fijadas y los prompts personalizados de cada sala mediante `sourceHash` + `lockOverride`.
 
 ---
 
-## Inicio rápido (estudio `$0.00` local)
+## Inicio rápido (`$0.00` Estudio local)
 
 ### Ejecutar a través de `npx` o CLI global
 
@@ -56,7 +53,7 @@ npm install -g charter-worlds
 charter-worlds --port 4310 --data-dir ./my-worlds
 ```
 
-Abra **`http://127.0.0.1:4310`** para diseñar `Chapel Threshold` (`chiaroscuro-oil-impasto`) y `Harbor Crossing` (`storybook-gouache`), inspeccionar las habitaciones e ingresar al modo de juego.
+Abra **`http://127.0.0.1:4310`** para diseñar `Chapel Threshold` (`chiaroscuro-oil-impasto`) y `Harbor Crossing` (`storybook-gouache`), inspeccionar habitaciones e ingresar al modo de juego.
 
 ### Opciones de la CLI
 
@@ -73,7 +70,7 @@ charter-worlds [options]
   -h, --help               Show this help message and exit
 ```
 
-### Compilar y verificar desde el código fuente
+### Construir y verificar desde la fuente
 
 ```bash
 git clone https://github.com/charter-worlds/charter-worlds.git
@@ -97,24 +94,24 @@ python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
 
-Utilice la **Sonda de Worker** en la barra superior (`GET /api/worker/probe`) dentro del Studio para inspeccionar las capacidades `worker.hello` sin interrumpir el estado actual de la GPU.
+Utilice la **Sonda de Worker** en la barra superior (`GET /api/worker/probe`) dentro del Estudio para inspeccionar las capacidades `worker.hello` sin interrumpir el estado activo de la GPU.
 
 ---
 
 ## Seguridad y modelo de amenazas
 
-- **Datos accedidos frente a datos no accedidos:** Almacena el JSON del mundo creado por el usuario, las anclas JPEG y los registros de gastos/sesión locales estrictamente dentro de `--data-dir` (`./data` por defecto). No recopila análisis, métricas de uso ni telemetría (`zero telemetry`).
-- **Aislamiento de loopback por defecto:** El servidor se enlaza a `127.0.0.1:4310` y rechaza los valores que no sean de loopback `--host` a menos que se proporcione explícitamente `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, salida `1`).
-- **CSRF, Origen y aislamiento de paquetes:** Todas las rutas HTTP que cambian el estado requieren el encabezado CSPRNG por arranque `X-Charter-Token`; `/api/stage` WebSocket las actualizaciones verifican tanto el token como el loopback `Origin`. `tsconfig.client.json` aplica la separación en tiempo de compilación (`types: []`, `src/server/**` excluidos), lo que se verifica en CI contra `dist/client`.
+- **Datos accedidos frente a datos no accedidos:** Almacena el JSON del mundo creado por el usuario, las anclas JPEG, los splats de habitación `.spz`/`.ply` cargados (`96 MiB` / `10M` tapa gaussiana con validación de encabezado mágico y `3x` descompresión gzip limitada) y los registros de gasto/sesión locales estrictamente dentro de `--data-dir` (`./data` por defecto). No recopila análisis, métricas de uso ni telemetría (`zero telemetry`).
+- **Aislamiento de loopback por defecto:** El servidor se enlaza a `127.0.0.1:4310` y rechaza los valores que no sean de loopback `--host` a menos que se proporcione explícitamente `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, salir `1`).
+- **CSRF, Origen y aislamiento de paquetes:** Todas las rutas HTTP que cambian el estado requieren el encabezado CSPRNG `X-Charter-Token` por arranque; `/api/stage` WebSocket las actualizaciones verifican tanto el token como el loopback `Origin`. `tsconfig.client.json` aplica la separación en tiempo de compilación (`types: []`, `src/server/**` excluidos), verificada en CI contra `dist/client`.
 - **Salida de red y límites de gasto:** Las llamadas de red salientes están desactivadas por defecto (`Stub` y workers de loopback `:8090`). Las activaciones opcionales `genie-4` de ráfagas en la nube solo se activan cuando se configura `GEMINI_API_KEY` y están restringidas por límites persistentes `SpendGuard` (`src/server/spend-guard.ts`).
-- **Informes privados de vulnerabilidades:** Informe los problemas a través de [Asesoramientos de seguridad GitHub](https://github.com/charter-worlds/charter-worlds/security/advisories/new) o consulte [SECURITY.md](SECURITY.md).
+- **Informes privados de vulnerabilidades:** Informe los problemas a través de [GitHub Avisos de seguridad](https://github.com/charter-worlds/charter-worlds/security/advisories/new) o consulte [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Documentación
 
 - **[Página de inicio](https://charter-worlds.github.io/charter-worlds/)**
-- **[Manual de Starlight](https://charter-worlds.github.io/charter-worlds/handbook/)**: Primeros pasos, Studio y modo de juego, referencia de la CLI/protocolo, arquitectura y seguridad.
+- **[Manual Starlight](https://charter-worlds.github.io/charter-worlds/handbook/)**: Primeros pasos, Estudio y modo de juego, referencia de la CLI/protocolo, arquitectura y seguridad.
 - **[Guía de contribución](CONTRIBUTING.md)** · **[Registro de cambios](CHANGELOG.md)**
 
 ---

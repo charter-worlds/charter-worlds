@@ -2,7 +2,7 @@
 // Real-boundary subprocess verification of the compiled `dist/server/cli.js` binary.
 
 import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
@@ -10,6 +10,9 @@ import { describe, expect, it } from 'vitest';
 const execFileAsync = promisify(execFile);
 const CLI_PATH = resolve(process.cwd(), 'dist/server/cli.js');
 const HAS_BUILT_CLI = existsSync(CLI_PATH);
+const PKG_VERSION = (
+  JSON.parse(readFileSync(resolve(process.cwd(), 'package.json'), 'utf8')) as { version: string }
+).version;
 
 interface ExecResult {
   exitCode: number;
@@ -37,7 +40,7 @@ describe.skipIf(!HAS_BUILT_CLI)('Charter Worlds CLI Binary (real process boundar
   it('prints --help and exits 0', async () => {
     const res = await runCli(['--help']);
     expect(res.exitCode).toBe(0);
-    expect(res.stdout).toContain('charter-worlds v0.1.0');
+    expect(res.stdout).toContain(`charter-worlds v${PKG_VERSION}`);
     expect(res.stdout).toContain('--allow-non-loopback');
     expect(res.stdout).toContain('--data-dir');
   });
@@ -45,7 +48,7 @@ describe.skipIf(!HAS_BUILT_CLI)('Charter Worlds CLI Binary (real process boundar
   it('prints --version matching package version and exits 0', async () => {
     const res = await runCli(['--version']);
     expect(res.exitCode).toBe(0);
-    expect(res.stdout.trim()).toBe('0.1.0');
+    expect(res.stdout.trim()).toBe(PKG_VERSION);
   });
 
   it('rejects unknown flags with structured INPUT_UNKNOWN_FLAG (exit 1, no stack trace)', async () => {

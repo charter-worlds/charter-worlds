@@ -1,6 +1,6 @@
 ---
 title: Studio & Play Mode Guide
-description: Authoring rooms, managing 4-tier hybrid anchors, probing local GPU workers, and running @ai-rpg-engine/sidecar Play Mode.
+description: Authoring rooms, walking baked 3DGS (.spz/.ply) scenes, managing 4-tier hybrid anchors, probing local GPU workers, and running @ai-rpg-engine/sidecar Play Mode.
 sidebar:
   order: 2
 ---
@@ -32,6 +32,16 @@ In **RoomInspector -> Anchors**, every room supports layered `1280x720` `<= 44 K
 5. **`canonical`** — Room default anchor (`canonicalAnchor`).
 
 During `LIVE_BURST` walking, click **`[Pin Frame (<= 44 KB)]`** in the stage HUD to capture the current live frame through lossless server-side `sharp` compression directly into a canonical or variant slot.
+
+## Baked 3D Gaussian Splatting (`baked-splat-3d`, `.spz` / `.ply`)
+
+For static, revisit-permanent 3D rooms at **`$0/s`**, attach a baked `.spz` or `.ply` Gaussian Splat cloud per room in **RoomInspector -> Anchors**:
+
+- **Upload or 1-Click Sample:** Upload binary `.ply` (`binary_little_endian` / `ascii`) or Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) files up to **`96 MiB`** / **`10M` Gaussians**, or click **`Load Sample 3DGS (.ply)`** for the built-in synthetic gothic chapel nave.
+- **Stage Controls & Spawn Clamp:** Switch the stage toggle to **`Baked 3DGS (60fps)`** and walk freely with **`WASD`** + mouse look (**`KeyR`** resets to `spawnPose`). Set **`Spawn Clamp Radius (m)`** (`0.5–15 m`, default `3.5 m`) to keep horizontal movement inside the baked geometry volume and avoid splat-edge tearing.
+- **Anchor Staleness Detection:** Each baked splat stores `sourceAnchorSha256`; if you later re-pin the room's canonical anchor, the Inspector highlights that the baked 3DGS may be out of date with the new reference image.
+- **WebGL2 `Pin Frame` & Unbaked Fallback:** Click **`[Pin Frame (<= 44 KB)]`** directly from the WebGL2 3DGS canvas to save the current viewpoint into any canonical, architectural, directional, or variant anchor slot. Unbaked rooms automatically fall back to their resolved 2D anchor still while in `Baked 3DGS` mode.
+- **Play Mode Coexistence:** Enabling **`Play RPG`** keeps your 3DGS walkthrough live at 60–120 FPS alongside action chips, subtitles, and HUD narration logs.
 
 ## Connecting the Open-Source Worker (`ws://127.0.0.1:8090`)
 

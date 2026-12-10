@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-description: Install Charter Worlds v0.1.0, configure local data storage, and start authoring rooms on 127.0.0.1:4310.
+description: Install Charter Worlds v0.2.0, configure local data storage, walk the sample 3DGS chapel room, and start authoring on 127.0.0.1:4310.
 sidebar:
   order: 1
 ---
@@ -29,6 +29,14 @@ Open `http://127.0.0.1:4310` in your browser. On first boot, Charter Worlds seed
 
 1. **`chapel-threshold`** (5 rooms, defaulted to the **`chiaroscuro-oil-impasto`** preset on `Canvas` grain).
 2. **`harbor-crossing`** (frontier town rooms, defaulted to **`storybook-gouache`** on `Paper` grain).
+
+## Instant `$0` 60 FPS Baked 3DGS Walkthrough
+
+You can test real-time 3D Gaussian Splatting immediately without a GPU worker:
+
+1. Select **`Chapel Nave`** in `chapel-threshold`.
+2. Open **RoomInspector -> Anchors** and click **`Load Sample 3DGS (.ply)`** (`spike/fixtures/chapel-nave-sample.ply`).
+3. Switch the stage mode to **`Baked 3DGS (60fps)`** and walk with **`WASD` + pointer drag / click** (`R` resets to spawn).
 
 ## Build from Source
 

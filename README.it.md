@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural room &amp; town authoring studio — open-source world models first, with a swappable cloud option and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
+  <strong>Walkable neural room &amp; town authoring studio — open-source world models first, 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>) rooms, a swappable cloud option, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
 </p>
 
 <p align="center">
@@ -20,26 +20,23 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-<p align="center">
-  <a href="README.ja.md">日本語</a> | <a href="README.zh.md">中文</a> | <a href="README.es.md">Español</a> | <a href="README.fr.md">Français</a> | <a href="README.hi.md">हिन्दी</a> | <a href="README.it.md">Italiano</a> | <a href="README.pt-BR.md">Português</a>
-</p>
-
-Progetta ambienti, strade, distretti, personaggi e regole causali interconnessi in uno studio `$0.00` che privilegia l'esecuzione in locale (`127.0.0.1:4310`), associa `<= 44 KB` ancoraggi visivi JPEG 16:9 per garantire la persistenza durante le sessioni di gioco, gestisci gli spazi di gioco in tempo reale su un palco binario unificato WebSocket ed esporta pacchetti di contenuti canonici `sha256:` per `@ai-rpg-engine/sidecar`.
+Progetta ambienti, strade, distretti, personaggi e regole causali interconnessi in uno studio `$0.00` che privilegia l'archiviazione locale (`127.0.0.1:4310`), associa `<= 44 KB` 16:9 immagini JPEG come punti di riferimento visivi per garantire la permanenza, carica localmente ambienti 3D Gaussian Splat pre-renderizzati `.spz`/`.ply` a `60–120 FPS` oppure trasmetti in streaming modelli di mondo in tempo reale su un'unica piattaforma binaria WebSocket, ed esporta pacchetti di contenuti standardizzati `sha256:` per `@ai-rpg-engine/sidecar`.
 
 ---
 
 ## Funzionalità principali
 
-- **Modelli di mondo open-source in primo piano (`$0/s`):** Trasmetti modelli open-weight Apache-2.0 (`seedleap/zing-0.5` a `832×480` con controllo del testo a metà flusso, oppure `acvlab/ABot-World-0-5-5B-Iris` a `1280×704`) tramite loopback WebSocket (`ws://127.0.0.1:8090`), oppure esegui prove offline con il **Modulo di simulazione offline** integrato (`$0.00/s`).
-- **Ancoraggi visivi ibridi a 4 livelli (`<= 44 KB`):** Risolvi le immagini di ingresso delle stanze in modo deterministico (`variant-directional` > `variant-state` > `entry-directional` > `$0` senza "ghosting" `architectural` > `canonical`) utilizzando la compressione lato server `sharp` all'interno dell'involucro di `44,000` byte.
-- **Palco binario unificato (`/api/stage`):** Un unico protocollo di comunicazione (`0x01` frame JPEG, `0x02` audio PCM opzionale a 48 kHz Int16, piano di controllo JSON) condiviso tra il **Modulo di simulazione offline**, il **Worker open-source** e il **Genie 4 Cloud** (`opt-in`, `SpendGuard` protetti).
-- **Fase 2, modalità di gioco in tempo reale (`@ai-rpg-engine/sidecar`):** Esporta `@ai-rpg-engine/content-schema` `4.5.0` pacchetti con manifesti canonici `sha256:`, esegue LSP (linguaggio di scripting) con corrispondenza esatta a livello di byte `Content-Length` stdio JSON-RPC (`submitAction` schema rigoroso a 5 chiavi), filtra i verbi interni `*-tick` e traduce le azioni di gioco in impulsi di scena con tempi di ricarica (`2.0 s`).
-- **Valutazione Track B RTX 5090 / Colab (`bench/colab/`):** Valutatore CV a 5 livelli (`metrics_cv.py`), SM120 FP8 quantizzazione FFN + decodifica VAE a riquadri/blocchi `Wan2.2` (`zing_optim.py`, VRAM massima `21.2–23.3 GiB`), caricatore a più fasi a basso consumo di RAM `Iris-5B` e protezione soft-abort di 2 secondi `vitals_monitor.py`.
-- **Importazione non distruttiva (`world-forge`):** Importazione idempotente `.wfproject.json` che preserva gli ancoraggi fissati e le istruzioni personalizzate per le stanze tramite `sourceHash` + `lockOverride`.
+- **Visualizzatore di ambienti 3DGS pre-elaborato (`.spz` / `.ply`, `60–120 FPS` WebGL2, `$0/s`):** Browser e codec Node (`charter-worlds/splat-codec`) senza dipendenze, che decodificano lo standard 3DGS `.ply` (`binary_little_endian` / `ascii`) e i file Niantic/Scaniverse `NGSP` `.spz` compressi con gzip (`v1`/`v2`/`v3`, inclusa la decodifica dei tre quaternioni più piccoli v3). Utilizza la decimazione dell'istogramma di opacità `O(N)` `256`-bin per caricare le nuvole `4.05M`-Gaussian FlashWorld `.spz` (`63–64 MiB`) in `262,144` splat ordinati in `~1.3 s` per `#version 300 es` simulazioni EWA istanziate (`WASD`, controllo tramite puntatore/trascinamento, `KeyR` ripristino del punto di partenza, `moveRadiusMeters` limite modificabile, `1`-clic per visualizzare un elemento decorativo di una cappella gotica sintetica `.ply`, WebGL2 `Pin Frame (<= 44 KB)`, `sourceAnchorSha256` rilevamento dell'obsolescenza e `/api/projects/:id/rooms/:roomId/splat` `GET`/`POST`/`DELETE`).
+- **Modelli di mondo open-source (`$0/s`):** Trasmette modelli open-weight Apache-2.0 (`seedleap/zing-0.5` su `832×480` con controllo del testo a metà flusso, oppure `acvlab/ABot-World-0-5-5B-Iris` su `1280×704`) tramite loopback WebSocket (`ws://127.0.0.1:8090`), oppure esegue una simulazione offline con il **Modulo offline** integrato (`$0.00/s`).
+- **Ancore visive ibride a 4 livelli (`<= 44 KB`):** Risolve le immagini di ingresso dell'ambiente in modo deterministico (`variant-directional` > `variant-state` > `entry-directional` > `$0`, senza artefatti `architectural` > `canonical`) utilizzando la compressione lato server `sharp` all'interno dell'involucro di `44,000` byte.
+- **Fase binaria WS unificata (`/api/stage`):** Un unico protocollo di comunicazione (`0x01`, frame JPEG, `0x02` audio PCM opzionale a 48 kHz Int16, piano di controllo JSON) condiviso tra il **Modulo offline**, il **Worker open-source** e il **Genie 4 Cloud** (`opt-in`, `SpendGuard` protetto).
+- **Fase 2, modalità di gioco live `@ai-rpg-engine/sidecar`:** Esporta `@ai-rpg-engine/content-schema` `4.5.0` pacchetti con manifesti canonici `sha256:`, esegue LSP (Language Server Protocol) byte-exact `Content-Length` stdio JSON-RPC (`submitAction`, schema rigoroso a 5 chiavi), filtra i verbi interni `*-tick` e traduce le azioni di gioco di ruolo in impulsi di fase con intervallo di raffreddamento (`2.0 s`) insieme alle fasi 3DGS pre-elaborate o alle fasi di streaming live.
+- **Traccia B, RTX 5090 / Valutazione su Colab (`bench/colab/`):** Valutatore CV a 5 porte (`metrics_cv.py`), SM120 FP8 quantizzazione FFN + decodifica VAE a blocchi/chunk `Wan2.2` (`zing_optim.py`, VRAM di picco `21.2–23.3 GiB`), caricatore a fasi a basso consumo di RAM `Iris-5B`, rendering locale FlashWorld 3DGS con 24 viste (`.spz`) (`gpu_flashworld.py`, `21.6–29.4 s` per ambiente su RTX 5090 a `25.6 GiB` VRAM di picco) e una protezione di interruzione graduale di 2 secondi `vitals_monitor.py`.
+- **Importazione non distruttiva `world-forge`:** Importazione idempotente `.wfproject.json` che preserva le ancore fissate e i prompt personalizzati dell'ambiente tramite `sourceHash` + `lockOverride`.
 
 ---
 
-## Guida rapida (studio `$0.00` locale)
+## Avvio rapido (studio locale `$0.00`)
 
 ### Esegui tramite `npx` o CLI globale
 
@@ -56,7 +53,7 @@ npm install -g charter-worlds
 charter-worlds --port 4310 --data-dir ./my-worlds
 ```
 
-Apri **`http://127.0.0.1:4310`** per creare `Chapel Threshold` (`chiaroscuro-oil-impasto`) e `Harbor Crossing` (`storybook-gouache`), ispeziona le stanze e accedi alla modalità di gioco.
+Apri **`http://127.0.0.1:4310`** per creare `Chapel Threshold` (`chiaroscuro-oil-impasto`) e `Harbor Crossing` (`storybook-gouache`), ispeziona gli ambienti ed entra in modalità di gioco.
 
 ### Opzioni della CLI
 
@@ -87,7 +84,7 @@ npm start
 
 ## Worker GPU open-source opzionale (`ws://127.0.0.1:8090`)
 
-Per GPU RTX 5090 / CUDA locali o tunnel SSH di Colab (`Python >= 3.11`):
+Per GPU RTX 5090 / CUDA locali o tunnel SSH Colab (`Python >= 3.11`):
 
 ```bash
 # Offline $0 CPU smoke check
@@ -97,17 +94,17 @@ python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
 
-Utilizza la **Sonda Worker** nella barra superiore (`GET /api/worker/probe`) all'interno dello studio per ispezionare le `worker.hello` funzionalità senza interrompere lo stato attivo della GPU.
+Utilizza la funzione **Worker Probe** (`GET /api/worker/probe`) nella barra superiore di Studio per esaminare le capacità di `worker.hello` senza interrompere lo stato attuale della GPU.
 
 ---
 
 ## Sicurezza e modello di minaccia
 
-- **Dati a cui si accede vs. dati a cui non si accede:** Memorizza il JSON del mondo creato dall'utente, gli ancoraggi JPEG e i registri locali delle spese/sessioni esclusivamente all'interno di `--data-dir` (`./data` per impostazione predefinita). Non raccoglie dati analitici, metriche di utilizzo o dati di telemetria (`zero telemetry`).
-- **Isolamento tramite loopback per impostazione predefinita:** Il server si associa a `127.0.0.1:4310` e rifiuta i valori non loopback `--host` a meno che `--allow-non-loopback` non venga esplicitamente fornito (`PERM_NON_LOOPBACK_HOST`, uscita `1`).
-- **CSRF, origine e isolamento del bundle:** Tutte le route HTTP che modificano lo stato richiedono l'intestazione CSPRNG `X-Charter-Token` per ogni avvio; `/api/stage` WebSocket gli aggiornamenti verificano sia il token che il loopback `Origin`. `tsconfig.client.json` applica la separazione in fase di compilazione (`types: []`, `src/server/**` esclusi), verificata in CI rispetto a `dist/client`.
-- **Uscita di rete e limiti di spesa:** Le chiamate di rete in uscita sono disattivate per impostazione predefinita (`Stub` e worker loopback `:8090`). L'attivazione facoltativa `genie-4` dei burst cloud si verifica solo quando `GEMINI_API_KEY` è configurato ed è vincolata da limiti persistenti `SpendGuard` (`src/server/spend-guard.ts`).
-- **Segnalazione privata delle vulnerabilità:** Segnala i problemi tramite [Avvisi di sicurezza GitHub](https://github.com/charter-worlds/charter-worlds/security/advisories/new) o consulta [SECURITY.md](SECURITY.md).
+- **Dati modificati rispetto a quelli non modificati:** memorizza i file JSON del mondo creati dall'utente, gli ancoraggi JPEG, i file `.spz`/`.ply` relativi alle aree di gioco caricati (`96 MiB` / `10M`, con validazione dell'intestazione magica e decompressione `3x` gzip), e i registri locali delle spese/sessioni, conservandoli strettamente all'interno di `--data-dir` (`./data` per impostazione predefinita). Non raccoglie dati analitici, metriche di utilizzo o dati di telemetria (`zero telemetry`).
+- **Isolamento tramite loopback per impostazione predefinita:** il server si associa a `127.0.0.1:4310` e rifiuta i valori `--host` diversi dal loopback, a meno che `--allow-non-loopback` non venga specificato esplicitamente (`PERM_NON_LOOPBACK_HOST`, uscita `1`).
+- **Isolamento CSRF, Origin e dei bundle:** tutte le route HTTP che modificano lo stato richiedono l'intestazione CSPRNG `X-Charter-Token` per ogni avvio; `/api/stage` WebSocket verifica sia il token che il loopback `Origin` durante gli aggiornamenti. `tsconfig.client.json` applica la separazione in fase di compilazione (`types: []`, `src/server/**` escluso), verificata in CI rispetto a `dist/client`.
+- **Limiti di traffico di rete e di spesa:** le chiamate di rete in uscita sono disattivate per impostazione predefinita (`Stub` e worker loopback `:8090`). L'attivazione facoltativa `genie-4` dei picchi di carico cloud si verifica solo quando `GEMINI_API_KEY` è configurato ed è limitata da limiti persistenti `SpendGuard` (`src/server/spend-guard.ts`).
+- **Segnalazione privata delle vulnerabilità:** segnalare i problemi tramite [Avvisi di sicurezza GitHub](https://github.com/charter-worlds/charter-worlds/security/advisories/new) o consultare [SECURITY.md](SECURITY.md).
 
 ---
 

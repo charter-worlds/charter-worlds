@@ -5,6 +5,19 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-09
+
+### Added
+- **Zero-Dependency Baked 3DGS Codec (`charter-worlds/splat-codec`):** Browser- and Node-compatible `.ply` (`binary_little_endian` / `ascii`) and gzip-compressed Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) codec (`src/shared/splat-codec.ts`) using pure Web APIs (`DecompressionStream`, `DataView`), plus synthetic gothic chapel generator (`spike/fixtures/chapel-nave-sample.ply`).
+- **60–120 FPS WebGL2 EWA 3DGS Room Viewer:** Instanced `#version 300 es` WebGL2 splat renderer (`src/client/splat-renderer.ts`) with `RGBA32F` `texelFetch`, `4096`-bucket counting sort, `baked-splat-3d` stage mode in `WalkableStage`, spawn-radius clamping (`moveRadiusMeters`), `KeyR` reset, WebGL2 `Pin Frame (<= 44 KB)`, and unbaked-room 2D still fallback compatible with `@ai-rpg-engine/sidecar` Play Mode.
+- **Room Splat CRUD & Inspector Controls:** Added `/api/projects/:id/rooms/:roomId/splat` (`GET` with `ETag` and `X-Splat-Format`, `POST` binary or base64 JSON up to `96 MiB`, `DELETE`) plus upload, `1`-click sample `.ply`, editable `Spawn Clamp Radius`, and `sourceAnchorSha256` staleness banner in `RoomInspector`.
+- **FlashWorld 24-View Bake Benchmark Support (`bench/colab/`):** Enhanced `gpu_flashworld.py` for local RTX 5090 3DGS `.spz` baking (`4,055,040` Gaussians, `21.6–29.4 s` per room at `25.6 GiB` peak VRAM).
+- **Updated Landing Page, Starlight Handbook & 8-Language READMEs:** Added Phase 3 Baked 3DGS documentation across `README*.md`, `site/src/site-config.ts`, and `site/src/content/docs/handbook/`.
+
+### Fixed
+- **FlashWorld SPZ v3 Parity & Real-Time Budgets:** Fixed SPZ v3 smallest-three quaternion bit unpacking order (`c = 3 -> 0`), applied a `1e-5` linear scale floor to eliminate black pinhole artifacts, aligned Camera 0 `[0, 0, 0]` `.spz` spawn pose, raised upload limits to `96 MiB` / `10M` Gaussians, and added `O(N)` `256`-bin opacity histogram decimation to `262,144` splats (`~1.3 s` load time).
+- **CLI & Packaging Polish:** Normalized `package.json` `bin` path (`dist/server/cli.js`), included `spike/fixtures/chapel-nave-sample.ply` in npm tarball files, and read CLI test version dynamically from `package.json`.
+
 ## [0.1.0] - 2026-12-09
 
 ### Added

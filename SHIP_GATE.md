@@ -1,7 +1,7 @@
 # Ship Gate
 
 > No repo is "done" until every applicable line is checked.
-> Checked for **charter-worlds v0.1.0**.
+> Checked for **charter-worlds v0.2.0**.
 
 **Tags:** `[all]` every repo · `[npm]` published artifact · `[cli]` CLI tools
 
@@ -34,7 +34,7 @@
 ## C. Operator Docs
 
 - [x] `[all]` README is current: what it does, install, usage, supported platforms + runtime versions (2026-12-09)
-- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `0.1.0`) (2026-12-09)
+- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `0.2.0`) (2026-12-09)
 - [x] `[all]` LICENSE file present (MIT) and support status documented in `SECURITY.md` (2026-12-09)
 - [x] `[cli]` `--help` output accurate for all commands, options, and environment variables (2026-12-09)
 - [x] `[cli|mcp|desktop]` Logging levels defined: `silent` / `normal` / `verbose` / `debug` — secrets redacted via `redactSecrets()` (2026-12-09)
@@ -44,7 +44,7 @@
 ## D. Shipping Hygiene
 
 - [x] `[all]` `verify` script exists (`npm run verify`: typecheck + client/server build + Vitest + CLI `--help` smoke) (2026-12-09)
-- [x] `[all]` Version in manifest (`0.1.0`) matches release target `v0.1.0` — executed by `shipcheck manifest` (2026-12-09)
+- [x] `[all]` Version in manifest (`0.2.0`) matches release target `v0.2.0` — executed by `shipcheck manifest` (2026-12-09)
 - [x] `[all]` Dependency scanning runs in CI (`npm audit --audit-level=high` + CodeQL + OpenSSF Scorecard + Dependabot) — executed by `shipcheck ci` (2026-12-09)
 - [x] `[all]` No known high/critical vulnerabilities in root or `site/` dependency trees, and Dependabot alerts enabled — executed by `shipcheck deps` (2026-12-09)
 - [x] `[all]` Automated dependency update mechanism exists (`.github/dependabot.yml`) (2026-12-09)
