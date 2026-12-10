@@ -21,11 +21,13 @@ import type {
 } from '../adapters/world-model-adapter.js';
 import { extractUsageFromTerminalEvent, sanitizeWsEvent, type SanitizedWsEvent } from '../../spike/ws-audit.js';
 import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../shared/anchor-codec.js';
+import { resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import {
   compileRoomSeed,
   formatGenie4InputEvent,
   formatGenie4WorldSetupPayload,
 } from '../shared/prompt-compiler.js';
+import type { WorkerProbeResult } from '../shared/rpg-types.js';
 import { ANCHOR_MAX_BYTES } from '../shared/schema.js';
 import {
   STAGE_BIN_JPEG,
@@ -158,6 +160,7 @@ class FramePacer {
 export interface StageRelayHandle {
   close(): Promise<void>;
   rescueOrphanedGenie4Sessions(): Promise<number>;
+  probeOpenSourceWorker(customUrl?: string): Promise<WorkerProbeResult>;
 }
 
 export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
@@ -266,7 +269,102 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
   };
 
   let globalActiveSession: ActiveStageSession | null = null;
+  let cachedWorkerHello: WorkerHelloMessage | null = null;
   let lastFinishedJpeg: { projectId: string; roomId: string; buffer: Buffer } | null = null;
+
+  const launchCommand =
+    'python bench/colab/ws_worker.py --backend zing-0.5 --precision auto --host 127.0.0.1 --port 8090';
+
+  const probeOpenSourceWorker = async (workerUrlOverride?: string): Promise<WorkerProbeResult> => {
+    const targetUrl = workerUrlOverride?.trim() || defaultWorkerUrl;
+    if (!isLoopbackUrl(targetUrl)) {
+      return {
+        online: false,
+        busy: false,
+        workerUrl: targetUrl,
+        launchCommand,
+        error: 'Worker URL must be loopback (ws://127.0.0.1 or ws://localhost)',
+      };
+    }
+
+    // Catch #5: If an active open-source worker stream already owns :8090, return cached status from RAM
+    if (globalActiveSession && globalActiveSession.backendId === 'open-source-ws') {
+      return {
+        online: true,
+        busy: true,
+        workerUrl: targetUrl,
+        worker: cachedWorkerHello ?? undefined,
+        launchCommand,
+      };
+    }
+
+    return new Promise<WorkerProbeResult>((resolveProbe) => {
+      let settled = false;
+      const ws = new WebSocket(targetUrl);
+      const finish = (result: WorkerProbeResult) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            ws.close();
+          }
+        } catch {
+          // ignore
+        }
+        resolveProbe(result);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          online: false,
+          busy: false,
+          workerUrl: targetUrl,
+          launchCommand,
+          error: 'Timed out waiting for worker.hello (350ms)',
+        });
+      }, 350);
+
+      ws.on('message', (data, isBinary) => {
+        if (isBinary) return;
+        try {
+          const parsed = JSON.parse(data.toString('utf8')) as WorkerHelloMessage;
+          if (parsed.type === 'worker.hello') {
+            cachedWorkerHello = parsed;
+            finish({
+              online: true,
+              busy: false,
+              workerUrl: targetUrl,
+              worker: parsed,
+              launchCommand,
+            });
+          }
+        } catch {
+          // ignore non-JSON
+        }
+      });
+
+      ws.once('error', (err) => {
+        finish({
+          online: false,
+          busy: false,
+          workerUrl: targetUrl,
+          launchCommand,
+          error: err.message,
+        });
+      });
+
+      ws.once('close', () => {
+        finish({
+          online: false,
+          busy: false,
+          workerUrl: targetUrl,
+          launchCommand,
+          error: 'Worker closed before emitting worker.hello',
+        });
+      });
+    });
+  };
 
   const getAvailableBackends = (): BackendDescriptor[] => {
     const genieConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
@@ -500,21 +598,28 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
             return;
           }
 
-          // Load canonical anchor JPEG if present & requested
+          // Resolve anchor via 4-tier Hybrid Anchor Precedence Ladder
           let seedImage: SeedImagePayload | undefined;
           let rawAnchorBuf: Buffer | null = null;
-          if (msg.useAnchor && room.neural.canonicalAnchor) {
-            const filename = room.neural.canonicalAnchor.relativePath.replace(/^anchors\//, '');
-            const buf = options.store.readAnchorBuffer(project.id, filename);
-            if (buf && buf.byteLength <= ANCHOR_MAX_BYTES) {
-              rawAnchorBuf = buf;
-              seedImage = {
-                mimeType: 'image/jpeg',
-                base64Data: buf.toString('base64'),
-                byteLength: buf.byteLength,
-                width: 1280,
-                height: 720,
-              };
+          if (msg.useAnchor) {
+            const resolved = resolveRoomAnchor(room, {
+              fromRoomId: msg.fromRoomId,
+              roomVisualKey: msg.roomVisualKey,
+              presentEntityIds: msg.presentEntityIds,
+            });
+            if (resolved.anchor) {
+              const filename = resolved.anchor.relativePath.replace(/^anchors\//, '');
+              const buf = options.store.readAnchorBuffer(project.id, filename);
+              if (buf && buf.byteLength <= ANCHOR_MAX_BYTES) {
+                rawAnchorBuf = buf;
+                seedImage = {
+                  mimeType: 'image/jpeg',
+                  base64Data: buf.toString('base64'),
+                  byteLength: buf.byteLength,
+                  width: 1280,
+                  height: 720,
+                };
+              }
             }
           }
 
@@ -782,6 +887,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
             const emitLiveOnce = () => {
               if (liveEmitted || ended) return;
               liveEmitted = true;
+              cachedWorkerHello = hello;
               session.modelId = hello.modelId;
               const intervalMs = Math.max(25, Math.round(1000 / Math.max(1, hello.targetFps)));
               pacer = new FramePacer(
@@ -1138,6 +1244,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
   return {
     rescueOrphanedGenie4Sessions,
+    probeOpenSourceWorker,
     async close() {
       options.server.off('upgrade', onUpgrade);
       if (globalActiveSession) {

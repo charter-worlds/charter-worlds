@@ -1,6 +1,7 @@
 // src/shared/wf-importer.ts
 // Pure one-way importer from world-forge@5.2.0 WorldProject JSON -> WalkWorldProject v1.
 
+import { selectDefaultArtPreset } from './art-presets.js';
 import {
   type AmbientSpec,
   type BuildingSpec,
@@ -678,13 +679,21 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   const sourceHash = computeDeterministicSourceHash(JSON.stringify(wf));
   const report: FidelityReport = { kept, simplified, dropped };
 
+  const resolvedGenre = wf.genre ?? 'fantasy';
+  const resolvedTones = wf.tones ?? ['atmospheric'];
+  const defaultPreset = selectDefaultArtPreset(
+    `${resolvedGenre} ${wf.name ?? ''} ${wf.id ?? ''}`,
+    resolvedTones,
+  );
+
   const project: WalkWorldProject = WalkWorldProjectSchema.parse({
     schemaVersion: '1.0.0',
     id: wf.id ?? 'imported-world',
     name: wf.name ?? 'Imported World',
-    genre: wf.genre ?? 'fantasy',
-    tones: wf.tones ?? ['atmospheric'],
-    artDirectionPrompt: DEFAULT_ART_DIRECTION,
+    genre: resolvedGenre,
+    tones: resolvedTones,
+    artPresetId: defaultPreset.id,
+    artDirectionPrompt: defaultPreset.artDirectionPrompt,
     startingRoomId,
     districts,
     rooms,

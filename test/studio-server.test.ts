@@ -187,14 +187,31 @@ describe('Charter Worlds Phase 1A Studio Server (real 127.0.0.1 HTTP boundary)',
       expect(mergedNave.neural.canonicalAnchor?.byteLength).toBeLessThanOrEqual(44_000);
     }
 
-    // 6. Phase 2 Two-File Split Export aligns 1:1 with RoomNode.id === Zone.id
+    // 6. Phase 2 Signed Three-Artifact Split Export aligns 1:1 with RoomNode.id === Zone.id
     const splitRes = await fetch(`${srv.url}/api/projects/chapel-threshold/export/split`);
     expect(splitRes.status).toBe(200);
     const split = (await splitRes.json()) as {
-      contentPack: { startingZoneId: string; zones: Array<{ id: string }>; entities: Array<{ id: string }> };
+      hostPackId: string;
+      startingZoneId: string;
+      contentPack: {
+        schemaVersion: string;
+        startingZoneId?: string;
+        zones: Array<{ id: string }>;
+        entities: Array<{ id: string }>;
+      };
+      manifest: {
+        id: string;
+        engineVersion: string;
+        contentHash: string;
+        modules: string[];
+      };
       stageManifest: { rooms: Array<{ roomId: string }> };
     };
-    expect(split.contentPack.startingZoneId).toBe('chapel-entrance');
+    expect(split.hostPackId).toBe('chapel-threshold');
+    expect(split.startingZoneId).toBe('chapel-entrance');
+    expect(split.contentPack.schemaVersion).toBe('4.5.0');
+    expect(split.contentPack.startingZoneId).toBeUndefined();
+    expect(split.manifest.contentHash).toMatch(/^sha256:[0-9a-f]{64}$/);
     expect(split.contentPack.zones.map((z) => z.id)).toEqual(
       split.stageManifest.rooms.map((r) => r.roomId),
     );

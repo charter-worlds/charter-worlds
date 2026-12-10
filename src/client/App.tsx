@@ -1,9 +1,17 @@
 // src/client/App.tsx
-// Root Charter Worlds — Phase 1A ($0 Offline Walkable Room & Town Studio).
+// Root Charter Worlds — Walkable Neural Room & Town Studio + Phase 2 Sidecar Play Mode.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  RpgAvailableActionChip,
+  RpgSessionState,
+  RpgVisualBeat,
+  WorkerProbeResult,
+} from '../shared/rpg-types.js';
 import type { WalkWorldProject } from '../shared/schema.js';
 import {
+  ApiError,
+  advanceRpgTurn,
   createProject,
   deleteRoomAnchor,
   fetchBootstrap,
@@ -11,9 +19,15 @@ import {
   importWorldForgeProject,
   listProjects,
   loadProject,
+  probeLocalWorker,
   saveProject,
+  saveRpgCheckpoint,
+  startRpgSession,
+  stopRpgSession,
+  submitRpgAction,
   uploadRoomAnchor,
   type BootstrapResponse,
+  type ClientAnchorSlot,
   type ProjectSummary,
   type RoomCompiledDiagnostic,
 } from './api.js';
@@ -37,10 +51,21 @@ export const App: React.FC = () => {
   const [project, setProject] = useState<WalkWorldProject | null>(null);
   const [compiledRooms, setCompiledRooms] = useState<Record<string, RoomCompiledDiagnostic>>({});
   const [selectedRoomId, setSelectedRoomId] = useState<string>('');
+  const [fromRoomId, setFromRoomId] = useState<string | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Non-disruptive Local Open-Source Worker Probe (:8090)
+  const [workerProbe, setWorkerProbe] = useState<WorkerProbeResult | null>(null);
+  const [probingWorker, setProbingWorker] = useState(false);
+  const [workerModalOpen, setWorkerModalOpen] = useState(false);
+
+  // Live Phase 2 @ai-rpg-engine/sidecar Play Mode state
+  const [rpgState, setRpgState] = useState<RpgSessionState | null>(null);
+  const [rpgBusy, setRpgBusy] = useState(false);
+  const [rpgError, setRpgError] = useState<string | null>(null);
 
   // Create New Project modal
   const [newModalKind, setNewModalKind] = useState<'room' | 'town' | null>(null);
@@ -65,15 +90,36 @@ export const App: React.FC = () => {
     return list;
   }, []);
 
-  const openProjectById = useCallback(async (id: string) => {
-    const bundle = await loadProject(id);
-    setProject(bundle.project);
-    setCompiledRooms(bundle.compiledRooms);
-    setSelectedRoomId(bundle.project.startingRoomId);
-    setDirty(false);
+  const refreshWorkerProbe = useCallback(async () => {
+    setProbingWorker(true);
+    try {
+      const res = await probeLocalWorker();
+      setWorkerProbe(res);
+    } catch {
+      // ignore probe failure
+    } finally {
+      setProbingWorker(false);
+    }
   }, []);
 
-  // Initial bootstrap
+  const openProjectById = useCallback(
+    async (id: string) => {
+      if (rpgState?.active && rpgState.projectId && rpgState.projectId !== id) {
+        await stopRpgSession(rpgState.projectId).catch(() => {});
+        setRpgState(null);
+      }
+      setRpgError(null);
+      const bundle = await loadProject(id);
+      setProject(bundle.project);
+      setCompiledRooms(bundle.compiledRooms);
+      setSelectedRoomId(bundle.project.startingRoomId);
+      setFromRoomId(undefined);
+      setDirty(false);
+    },
+    [rpgState],
+  );
+
+  // Initial bootstrap + single non-disruptive local worker probe
   useEffect(() => {
     let active = true;
     (async () => {
@@ -81,13 +127,23 @@ export const App: React.FC = () => {
         const boot = await fetchBootstrap();
         if (!active) return;
         setBootstrap(boot);
+        void probeLocalWorker()
+          .then((probe) => {
+            if (active) setWorkerProbe(probe);
+          })
+          .catch(() => {});
         const list = await listProjects();
         if (!active) return;
         setSummaries(list);
         if (list[0]) {
-          // Prefer chapel-threshold if present (has live Phase 0 nave anchor!), otherwise newest
           const preferred = list.find((p) => p.id === 'chapel-threshold') ?? list[0];
-          await openProjectById(preferred.id);
+          const bundle = await loadProject(preferred.id);
+          if (!active) return;
+          setProject(bundle.project);
+          setCompiledRooms(bundle.compiledRooms);
+          setSelectedRoomId(bundle.project.startingRoomId);
+          setFromRoomId(undefined);
+          setDirty(false);
         }
       } catch (err) {
         if (active) {
@@ -98,7 +154,7 @@ export const App: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [openProjectById]);
+  }, []);
 
   const handleSave = useCallback(async () => {
     if (!project || saving) return;
@@ -134,10 +190,29 @@ export const App: React.FC = () => {
     setDirty(true);
   }, []);
 
+  const handleNavigateRoom = useCallback(
+    (targetId: string) => {
+      if (targetId && targetId !== selectedRoomId) {
+        setFromRoomId(selectedRoomId || undefined);
+        setSelectedRoomId(targetId);
+      }
+    },
+    [selectedRoomId],
+  );
+
+  const handleSelectRoomFromGraph = useCallback((roomId: string) => {
+    setFromRoomId(undefined);
+    setSelectedRoomId(roomId);
+  }, []);
+
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newModalKind) return;
     try {
+      if (rpgState?.active && rpgState.projectId) {
+        await stopRpgSession(rpgState.projectId).catch(() => {});
+        setRpgState(null);
+      }
       const res = await createProject({
         kind: newModalKind,
         name: newTitle.trim() || (newModalKind === 'room' ? 'Untitled Room' : 'New Town'),
@@ -146,6 +221,7 @@ export const App: React.FC = () => {
       setProject(res.project);
       setCompiledRooms(res.compiledRooms);
       setSelectedRoomId(res.project.startingRoomId);
+      setFromRoomId(undefined);
       setDirty(false);
       setNewModalKind(null);
       setNewTitle('');
@@ -167,6 +243,7 @@ export const App: React.FC = () => {
       setCompiledRooms(res.compiledRooms);
       if (!res.project.rooms.some((r) => r.id === selectedRoomId)) {
         setSelectedRoomId(res.project.startingRoomId);
+        setFromRoomId(undefined);
       }
       setDirty(false);
       await refreshSummaries();
@@ -184,13 +261,12 @@ export const App: React.FC = () => {
 
   const handleUploadAnchor = async (
     roomId: string,
-    slot: 'canonical' | 'architectural',
+    slot: ClientAnchorSlot,
     base64Data: string,
     architecturalOnly: boolean,
     provenanceKind: 'manual-upload' | 'pinned-walk-frame' = 'manual-upload',
   ) => {
     if (!project) return;
-    // Save any pending room edits first so upload persists against current room list
     if (dirty) {
       await saveProject(project);
       setDirty(false);
@@ -212,7 +288,7 @@ export const App: React.FC = () => {
     );
   };
 
-  const handleDeleteAnchor = async (roomId: string, slot: 'canonical' | 'architectural') => {
+  const handleDeleteAnchor = async (roomId: string, slot: ClientAnchorSlot) => {
     if (!project) return;
     const res = await deleteRoomAnchor({ projectId: project.id, roomId, slot });
     setProject(res.project);
@@ -226,9 +302,139 @@ export const App: React.FC = () => {
     if (dirty) await handleSave();
     const split = await fetchPhase2SplitExport(project.id);
     downloadJsonFile(`${project.id}.content-pack.json`, split.contentPack);
+    downloadJsonFile(`${project.id}.manifest.json`, split.manifest);
     downloadJsonFile(`${project.id}.stage.neural.json`, split.stageManifest);
-    showToast(`Exported Phase 2 split (${project.id}.content-pack.json + stage.neural.json).`);
+    const hash =
+      typeof split.manifest.contentHash === 'string'
+        ? split.manifest.contentHash.slice(0, 15)
+        : 'signed';
+    showToast(
+      `Exported signed Phase 2 bundle (host: ${split.hostPackId} · ${hash}… · 3 JSON files).`,
+    );
   };
+
+  // Phase 2 Live @ai-rpg-engine/sidecar Play Mode Handlers
+  const handleStartRpg = useCallback(async () => {
+    if (!project || rpgBusy) return;
+    setRpgBusy(true);
+    setRpgError(null);
+    try {
+      if (dirty) {
+        const saved = await saveProject(project);
+        setProject(saved.project);
+        setCompiledRooms(saved.compiledRooms);
+        setDirty(false);
+      }
+      const startRoomId = selectedRoomId || project.startingRoomId;
+      const state = await startRpgSession(project.id, { startRoomId });
+      setRpgState(state);
+      if (state.locationId) {
+        setSelectedRoomId(state.locationId);
+        setFromRoomId(undefined);
+      }
+      showToast(
+        `Sidecar booted (host: ${state.hostPackId ?? 'default'} · ${state.packIntake.dropped.length} dropped keys · Tick #${state.tick}).`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'SIDECAR_NOT_FOUND') {
+        setRpgError(
+          `CLI binary not found at ${err.expectedPath ?? 'E:/AI/ai-rpg-engine/packages/cli/dist/bin.js'}. Build @ai-rpg-engine/cli or set AI_RPG_ENGINE_CLI_PATH.`,
+        );
+      } else {
+        setRpgError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      setRpgBusy(false);
+    }
+  }, [dirty, project, rpgBusy, selectedRoomId, showToast]);
+
+  const handleStopRpg = useCallback(async () => {
+    if (!project || rpgBusy) return;
+    setRpgBusy(true);
+    try {
+      await stopRpgSession(project.id);
+      setRpgState(null);
+      setRpgError(null);
+      showToast('Stopped @ai-rpg-engine/sidecar session. Returned to Author Mode.');
+    } catch (err) {
+      showToast(`Stop RPG failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRpgBusy(false);
+    }
+  }, [project, rpgBusy, showToast]);
+
+  const handleSubmitRpgAction = useCallback(
+    async (
+      chip: RpgAvailableActionChip,
+      nativeAudioOutput: boolean,
+    ): Promise<RpgVisualBeat | null> => {
+      if (!project || rpgBusy) return null;
+      setRpgBusy(true);
+      try {
+        const res = await submitRpgAction(project.id, {
+          verb: chip.verb,
+          targetIds: chip.targetIds,
+          toolId: chip.toolId,
+          parameters: chip.parameters,
+          nativeAudioOutput,
+        });
+        setRpgState(res.state);
+        if (res.visualBeat.locationChanged && res.visualBeat.toRoomId) {
+          setFromRoomId(res.visualBeat.fromRoomId);
+          setSelectedRoomId(res.visualBeat.toRoomId);
+        }
+        return res.visualBeat;
+      } catch (err) {
+        showToast(`RPG action failed: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      } finally {
+        setRpgBusy(false);
+      }
+    },
+    [project, rpgBusy, showToast],
+  );
+
+  const handleAdvanceRpg = useCallback(
+    async (nativeAudioOutput: boolean): Promise<RpgVisualBeat | null> => {
+      if (!project || rpgBusy) return null;
+      setRpgBusy(true);
+      try {
+        const res = await advanceRpgTurn(project.id, { rounds: 1, nativeAudioOutput });
+        setRpgState(res.state);
+        if (res.visualBeat.locationChanged && res.visualBeat.toRoomId) {
+          setFromRoomId(res.visualBeat.fromRoomId);
+          setSelectedRoomId(res.visualBeat.toRoomId);
+        }
+        return res.visualBeat;
+      } catch (err) {
+        showToast(`Advance failed: ${err instanceof Error ? err.message : String(err)}`);
+        return null;
+      } finally {
+        setRpgBusy(false);
+      }
+    },
+    [project, rpgBusy, showToast],
+  );
+
+  const handleSaveRpg = useCallback(async () => {
+    if (!project || rpgBusy) return;
+    setRpgBusy(true);
+    try {
+      const checkpoint = await saveRpgCheckpoint(project.id);
+      let parsed: unknown = checkpoint.serialized;
+      try {
+        parsed = JSON.parse(checkpoint.serialized);
+      } catch {
+        parsed = { serialized: checkpoint.serialized, tick: checkpoint.tick };
+      }
+      downloadJsonFile(`${project.id}-tick${checkpoint.tick}.save.json`, parsed);
+      showToast(`Saved deterministic checkpoint at Tick #${checkpoint.tick}.`);
+    } catch (err) {
+      showToast(`Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setRpgBusy(false);
+    }
+  }, [project, rpgBusy, showToast]);
 
   const handleProjectFromServer = useCallback(
     (updated: WalkWorldProject, toastMsg: string) => {
@@ -269,6 +475,7 @@ export const App: React.FC = () => {
 
   const activeRoom =
     project.rooms.find((r) => r.id === selectedRoomId) ?? project.rooms[0]!;
+  const rpgMatchesActiveRoom = Boolean(rpgState?.active && rpgState.locationId === activeRoom.id);
 
   return (
     <div className="studio-shell">
@@ -357,7 +564,7 @@ export const App: React.FC = () => {
           <button
             className="sm"
             onClick={() => void handleExportSplit()}
-            title="Export Phase 2 deterministic @ai-rpg-engine/content-schema pack + stage.neural.json"
+            title="Export signed Phase 2 @ai-rpg-engine/content-schema 4.5.0 pack + manifest.json + stage.neural.json"
           >
             Export Phase 2 Split
           </button>
@@ -369,13 +576,27 @@ export const App: React.FC = () => {
             {saving ? 'Saving…' : dirty ? 'Save Changes (Ctrl+S)' : 'Saved'}
           </button>
 
-          <span className="pill emerald" title="Phase 1A runs 100% offline on StubWorldModelAdapter">
-            <span className="dot" /> STUB · $0.00/s
-          </span>
+          <button
+            type="button"
+            className={`pill ${
+              workerProbe?.online ? (workerProbe.busy ? 'sky' : 'emerald') : ''
+            }`}
+            style={{ cursor: 'pointer' }}
+            onClick={() => setWorkerModalOpen(true)}
+            title="Inspect local open-source GPU worker status (ws://127.0.0.1:8090)"
+          >
+            <span className="dot" />
+            {workerProbe?.online
+              ? workerProbe.busy
+                ? `Worker: Streaming (${workerProbe.worker?.modelId ?? 'GPU'})`
+                : `Worker: Ready (${workerProbe.worker?.modelId ?? 'GPU'})`
+              : 'Worker: Offline'}
+          </button>
+
           {bootstrap && (
             <span
               className="pill"
-              title="Verified Phase 0 ledger spend (read-only in Phase 1A)"
+              title="Verified Phase 0 ledger spend"
             >
               Ledger ${bootstrap.spendSummary.cumulativeActualUsd.toFixed(2)} / $
               {bootstrap.spendSummary.maxCumulativeSpendUsd.toFixed(0)} ·{' '}
@@ -390,17 +611,26 @@ export const App: React.FC = () => {
         <TownGraphPane
           project={project}
           selectedRoomId={activeRoom.id}
-          onSelectRoom={setSelectedRoomId}
+          onSelectRoom={handleSelectRoomFromGraph}
           onChangeProject={handleChangeProject}
         />
 
         <WalkableStage
           project={project}
           room={activeRoom}
+          fromRoomId={fromRoomId}
           csrfToken={bootstrap?.csrfToken ?? ''}
           defaultWorkerUrl={bootstrap?.defaultOpenSourceWorkerUrl ?? 'ws://127.0.0.1:8090'}
           genie4Configured={Boolean(bootstrap?.genie4Configured)}
-          onNavigateRoom={(targetId) => setSelectedRoomId(targetId)}
+          rpgState={rpgState}
+          rpgBusy={rpgBusy}
+          rpgError={rpgError}
+          onStartRpg={handleStartRpg}
+          onStopRpg={handleStopRpg}
+          onSubmitRpgAction={handleSubmitRpgAction}
+          onAdvanceRpg={handleAdvanceRpg}
+          onSaveRpg={handleSaveRpg}
+          onNavigateRoom={(targetId) => handleNavigateRoom(targetId)}
           onPinCanvasFrame={(dataUrl, slot) =>
             handleUploadAnchor(
               activeRoom.id,
@@ -419,6 +649,9 @@ export const App: React.FC = () => {
           project={project}
           room={activeRoom}
           serverDiagnostic={compiledRooms[activeRoom.id]}
+          fromRoomId={fromRoomId}
+          activeRoomVisualKey={rpgMatchesActiveRoom ? rpgState?.roomVisualKey : undefined}
+          presentEntityIds={rpgMatchesActiveRoom ? rpgState?.presentEntityIds : undefined}
           onChangeProject={handleChangeProject}
           onUploadAnchor={(roomId, slot, base64, archOnly) =>
             handleUploadAnchor(roomId, slot, base64, archOnly, 'manual-upload')
@@ -426,6 +659,80 @@ export const App: React.FC = () => {
           onDeleteAnchor={handleDeleteAnchor}
         />
       </main>
+
+      {/* Local Open-Source GPU Worker Probe Modal */}
+      {workerModalOpen && (
+        <div className="modal-backdrop" onClick={() => setWorkerModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">Open-Source World-Model Worker Probe</h3>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
+              <span
+                className={`pill ${
+                  workerProbe?.online ? (workerProbe.busy ? 'sky' : 'emerald') : 'warn'
+                }`}
+              >
+                <span className="dot" />
+                {workerProbe?.online
+                  ? workerProbe.busy
+                    ? 'Online (Active Stream)'
+                    : 'Online & Idle'
+                  : 'Offline'}
+              </span>
+              <span className="pill">
+                {workerProbe?.workerUrl ?? bootstrap?.defaultOpenSourceWorkerUrl ?? 'ws://127.0.0.1:8090'}
+              </span>
+              {workerProbe?.worker && (
+                <>
+                  <span className="pill sky">{workerProbe.worker.modelId}</span>
+                  <span className="pill">
+                    {workerProbe.worker.nativeWidth}×{workerProbe.worker.nativeHeight} @{' '}
+                    {workerProbe.worker.targetFps}fps
+                  </span>
+                  <span className="pill">{workerProbe.worker.gpuName}</span>
+                </>
+              )}
+            </div>
+            <div className="field-group">
+              <div className="field-label">Local Launch Command (Zero-CUDA Probe Safe)</div>
+              <div className="mono-box" style={{ maxHeight: 90 }}>
+                {workerProbe?.launchCommand ??
+                  'python bench/colab/ws_worker.py --backend zing-0.5 --host 127.0.0.1 --port 8090'}
+              </div>
+            </div>
+            {workerProbe?.error && !workerProbe.online && (
+              <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8 }}>
+                Last probe note: {workerProbe.error}
+              </div>
+            )}
+            <div className="modal-actions">
+              <button
+                type="button"
+                onClick={() => {
+                  const cmd =
+                    workerProbe?.launchCommand ??
+                    'python bench/colab/ws_worker.py --backend zing-0.5 --host 127.0.0.1 --port 8090';
+                  void navigator.clipboard?.writeText(cmd).then(() => {
+                    showToast('Copied ws_worker.py launch command.');
+                  });
+                }}
+              >
+                Copy Launch Cmd
+              </button>
+              <button
+                type="button"
+                className="emerald"
+                disabled={probingWorker}
+                onClick={() => void refreshWorkerProbe()}
+              >
+                {probingWorker ? 'Probing…' : 'Re-probe :8090'}
+              </button>
+              <button type="button" onClick={() => setWorkerModalOpen(false)}>
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Create New Room / Town Modal */}
       {newModalKind && (

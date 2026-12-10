@@ -2,6 +2,10 @@
 // Right Pane: Space / Cast & Rules / <=44 KB Anchors / Live Prompt Compiler & Linter / World Settings.
 
 import React, { useMemo, useRef, useState } from 'react';
+import {
+  getAuthoredDefaultVisualKey,
+  resolveRoomAnchor,
+} from '../../shared/anchor-resolver.js';
 import { ART_STYLE_PRESETS } from '../../shared/art-presets.js';
 import {
   compileRoomSeed,
@@ -20,7 +24,11 @@ import {
   type RoomOccupant,
   type WalkWorldProject,
 } from '../../shared/schema.js';
-import { anchorImageUrl, type RoomCompiledDiagnostic } from '../api.js';
+import {
+  anchorImageUrl,
+  type ClientAnchorSlot,
+  type RoomCompiledDiagnostic,
+} from '../api.js';
 
 type InspectorTab = 'space' | 'cast' | 'anchors' | 'prompt' | 'world';
 
@@ -28,30 +36,40 @@ interface RoomInspectorProps {
   project: WalkWorldProject;
   room: RoomNode;
   serverDiagnostic?: RoomCompiledDiagnostic;
+  fromRoomId?: string;
+  activeRoomVisualKey?: string;
+  presentEntityIds?: string[];
   onChangeProject(next: WalkWorldProject): void;
   onUploadAnchor(
     roomId: string,
-    slot: 'canonical' | 'architectural',
+    slot: ClientAnchorSlot,
     base64Data: string,
     architecturalOnly: boolean,
   ): Promise<void>;
-  onDeleteAnchor(roomId: string, slot: 'canonical' | 'architectural'): Promise<void>;
+  onDeleteAnchor(roomId: string, slot: ClientAnchorSlot): Promise<void>;
 }
 
 export const RoomInspector: React.FC<RoomInspectorProps> = ({
   project,
   room,
   serverDiagnostic,
+  fromRoomId,
+  activeRoomVisualKey,
+  presentEntityIds,
   onChangeProject,
   onUploadAnchor,
   onDeleteAnchor,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('space');
   const [previewArchOnly, setPreviewArchOnly] = useState(false);
-  const [uploadingSlot, setUploadingSlot] = useState<'canonical' | 'architectural' | null>(null);
+  const [uploadingSlot, setUploadingSlot] = useState<ClientAnchorSlot | null>(null);
   const [newFoleyCue, setNewFoleyCue] = useState('');
+  const [selectedEntryFromId, setSelectedEntryFromId] = useState<string>('');
+  const [customVariantKey, setCustomVariantKey] = useState<string>('');
   const canonicalInputRef = useRef<HTMLInputElement | null>(null);
   const archInputRef = useRef<HTMLInputElement | null>(null);
+  const entryInputRef = useRef<HTMLInputElement | null>(null);
+  const variantInputRef = useRef<HTMLInputElement | null>(null);
 
   const updateRoom = (updater: (r: RoomNode) => RoomNode) => {
     onChangeProject({
@@ -76,7 +94,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   }, [previewArchOnly, project, room, serverDiagnostic]);
 
   const handleFileSelected = async (
-    slot: 'canonical' | 'architectural',
+    slot: ClientAnchorSlot,
     file: File | undefined,
   ) => {
     if (!file) return;
@@ -150,6 +168,29 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   const roomExits = project.exits.filter(
     (e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id),
   );
+
+  const neighborRooms = useMemo(() => {
+    const ids = new Set<string>();
+    for (const ex of project.exits) {
+      if (ex.toRoomId === room.id) ids.add(ex.fromRoomId);
+      if (ex.bidirectional && ex.fromRoomId === room.id) ids.add(ex.toRoomId);
+    }
+    return project.rooms.filter((r) => r.id !== room.id && ids.has(r.id));
+  }, [project.exits, project.rooms, room.id]);
+
+  const effectiveEntryFromId =
+    selectedEntryFromId && project.rooms.some((r) => r.id === selectedEntryFromId && r.id !== room.id)
+      ? selectedEntryFromId
+      : neighborRooms[0]?.id ?? project.rooms.find((r) => r.id !== room.id)?.id ?? '';
+
+  const defaultVisualKey = getAuthoredDefaultVisualKey(room);
+  const currentVisualKey = activeRoomVisualKey ?? defaultVisualKey;
+  const targetVariantKey = customVariantKey.trim() || currentVisualKey;
+  const resolvedAnchor = resolveRoomAnchor(room, {
+    fromRoomId,
+    roomVisualKey: currentVisualKey,
+    presentEntityIds,
+  });
 
   const errorCount = livePreview.lint.issues.filter((i) => i.severity === 'error').length;
   const warnCount = livePreview.lint.issues.filter((i) => i.severity === 'warning').length;
@@ -718,12 +759,32 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
           </>
         )}
 
-        {/* TAB 3: <= 44 KB 16:9 ANCHORS (HYBRID C SEAM) */}
+        {/* TAB 3: 4-TIER HYBRID ANCHOR MANAGER (<= 44 KB 16:9 JPEGS) */}
         {tab === 'anchors' && (
           <>
             <div className="subcard">
               <div className="subcard-header">
-                <span>Canonical Room Anchor (Phase 1 Active)</span>
+                <span>Active Resolution Precedence</span>
+                <span className={`pill ${resolvedAnchor.anchor ? 'emerald' : 'warn'}`}>
+                  {resolvedAnchor.tier}
+                </span>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 6 }}>
+                4-tier order: <code>variant[from@key]</code> → <code>variant[key]</code> →{' '}
+                <code>entry[from]</code> → empty-room <code>architectural</code> → <code>canonical</code>.
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <span className="pill sky" title="Local visible room state signature">
+                  key: {currentVisualKey}
+                </span>
+                {fromRoomId && <span className="pill">from: {fromRoomId}</span>}
+                <span className="pill">slot: {resolvedAnchor.slotKey}</span>
+              </div>
+            </div>
+
+            <div className="subcard">
+              <div className="subcard-header">
+                <span>Canonical Room Anchor (Default Base)</span>
                 {room.neural.canonicalAnchor && (
                   <button
                     className="danger sm"
@@ -785,7 +846,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="subcard">
               <div className="subcard-header">
-                <span>Architectural Base Plate (Phase 2 Hybrid C)</span>
+                <span>Architectural Base Plate ($0 Zero-Ghost Fallback)</span>
                 {room.neural.architecturalAnchor && (
                   <button
                     className="danger sm"
@@ -796,7 +857,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 )}
               </div>
               <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 8 }}>
-                Unpopulated room plate used by Phase 2 (@ai-rpg-engine/sidecar) to composite dynamic NPC occupancy &amp; lighting shifts before world_setup (Exp 3C pivot).
+                Unpopulated room plate. Automatically activates at $0 during Play Mode when all occupants leave or fall, preventing phantom NPC ghosts from canonical anchors.
               </div>
               {room.neural.architecturalAnchor && (
                 <>
@@ -836,6 +897,152 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                 {uploadingSlot === 'architectural'
                   ? 'Compressing via sharp (≤44,000 B)…'
                   : 'Drop or click to upload Empty Architectural Base Plate'}
+              </div>
+            </div>
+
+            <div className="subcard">
+              <div className="subcard-header">
+                <span>Directional Entry Anchors ({Object.keys(room.neural.entryAnchors ?? {}).length})</span>
+                <span className="pill">Tier 3</span>
+              </div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 8 }}>
+                Match the exact doorway sightline when stepping in from a specific adjacent room.
+              </div>
+              {Object.entries(room.neural.entryAnchors ?? {}).map(([srcRoomId, ref]) => {
+                const srcName = project.rooms.find((r) => r.id === srcRoomId)?.name ?? srcRoomId;
+                return (
+                  <div key={srcRoomId} className="anchor-mini-row">
+                    <img
+                      className="anchor-thumb"
+                      src={anchorImageUrl(project.id, ref) ?? ''}
+                      alt={`Entry from ${srcName}`}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ fontWeight: 600, fontSize: 11.5 }}>From {srcName}</div>
+                      <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                        entry:{srcRoomId} · {(ref.byteLength / 1024).toFixed(1)} KB
+                      </div>
+                    </div>
+                    <button
+                      className="danger sm"
+                      onClick={() => void onDeleteAnchor(room.id, `entry:${srcRoomId}`)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                );
+              })}
+              {effectiveEntryFromId ? (
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                  <select
+                    value={effectiveEntryFromId}
+                    onChange={(e) => setSelectedEntryFromId(e.target.value)}
+                    aria-label="Entry Source Room"
+                  >
+                    {project.rooms
+                      .filter((r) => r.id !== room.id)
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          From: {r.name}
+                        </option>
+                      ))}
+                  </select>
+                  <input
+                    ref={entryInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={(e) => {
+                      if (effectiveEntryFromId) {
+                        void handleFileSelected(`entry:${effectiveEntryFromId}`, e.target.files?.[0]);
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    className="sm"
+                    style={{ whiteSpace: 'nowrap' }}
+                    disabled={uploadingSlot === `entry:${effectiveEntryFromId}`}
+                    onClick={() => entryInputRef.current?.click()}
+                  >
+                    {uploadingSlot === `entry:${effectiveEntryFromId}` ? 'Uploading…' : '+ Upload Entry'}
+                  </button>
+                </div>
+              ) : (
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  Add a second room to bind directional entry plates.
+                </div>
+              )}
+            </div>
+
+            <div className="subcard">
+              <div className="subcard-header">
+                <span>State Variant Anchors ({Object.keys(room.neural.variantAnchors ?? {}).length})</span>
+                <span className="pill accent">Tier 1–2</span>
+              </div>
+              <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 8 }}>
+                Keyed by local visible state (<code>occ:...|tod:...</code> or{' '}
+                <code>fromRoom@occ:...|tod:...</code>), overriding base anchors when NPCs arrive, depart, or lighting changes.
+              </div>
+              {Object.entries(room.neural.variantAnchors ?? {}).map(([vKey, ref]) => (
+                <div key={vKey} className="anchor-mini-row">
+                  <img
+                    className="anchor-thumb"
+                    src={anchorImageUrl(project.id, ref) ?? ''}
+                    alt={`Variant ${vKey}`}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontWeight: 600,
+                        fontSize: 11,
+                        fontFamily: 'var(--font-mono)',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                      title={vKey}
+                    >
+                      {vKey}
+                    </div>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                      {(ref.byteLength / 1024).toFixed(1)} KB · {ref.provenance.kind}
+                    </div>
+                  </div>
+                  <button
+                    className="danger sm"
+                    onClick={() => void onDeleteAnchor(room.id, `variant:${vKey}`)}
+                  >
+                    ✕
+                  </button>
+                </div>
+              ))}
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <input
+                  type="text"
+                  value={customVariantKey}
+                  placeholder={currentVisualKey}
+                  onChange={(e) => setCustomVariantKey(e.target.value)}
+                  aria-label="Room Visual Variant Key"
+                />
+                <input
+                  ref={variantInputRef}
+                  type="file"
+                  accept="image/*"
+                  style={{ display: 'none' }}
+                  onChange={(e) => {
+                    void handleFileSelected(`variant:${targetVariantKey}`, e.target.files?.[0]);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  className="sm"
+                  style={{ whiteSpace: 'nowrap' }}
+                  disabled={uploadingSlot === `variant:${targetVariantKey}`}
+                  onClick={() => variantInputRef.current?.click()}
+                >
+                  {uploadingSlot === `variant:${targetVariantKey}` ? 'Uploading…' : '+ Upload Variant'}
+                </button>
               </div>
             </div>
 

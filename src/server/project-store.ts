@@ -1,6 +1,7 @@
 // src/server/project-store.ts
 // Persistent local workspace storage for Charter Worlds (.charter.json + <=44 KB 16:9 JPEG anchors).
 
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -13,6 +14,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { encodeAnchorJpeg } from '../shared/anchor-codec.js';
+import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import {
   ANCHOR_MAX_BYTES,
   WalkWorldProjectSchema,
@@ -31,7 +33,11 @@ import {
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SAFE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.jpg$/;
 
-export type AnchorSlot = 'canonical' | 'architectural' | `entry:${string}`;
+export type AnchorSlot =
+  | 'canonical'
+  | 'architectural'
+  | `entry:${string}`
+  | `variant:${string}`;
 
 export interface ProjectSummary {
   id: string;
@@ -180,7 +186,17 @@ export class ProjectStore {
     const pFile = this.projectFile(id);
     if (!existsSync(pFile)) return null;
     const raw = JSON.parse(readFileSync(pFile, 'utf8'));
-    return WalkWorldProjectSchema.parse(raw);
+    const parsed = WalkWorldProjectSchema.parse(raw);
+    if (!parsed.artPresetId) {
+      return {
+        ...parsed,
+        artPresetId: selectDefaultArtPreset(
+          `${parsed.genre} ${parsed.name} ${parsed.id}`,
+          parsed.tones,
+        ).id,
+      };
+    }
+    return parsed;
   }
 
   saveProject(input: unknown): WalkWorldProject {
@@ -264,12 +280,18 @@ export class ProjectStore {
 
     const encoded = await encodeAnchorJpeg(params.imageBuffer, ANCHOR_MAX_BYTES);
     const safeRoom = slugifyId(params.roomId, 'room');
-    const safeSlot =
-      params.slot === 'canonical'
-        ? 'canonical'
-        : params.slot === 'architectural'
-          ? 'architectural'
-          : `entry-${slugifyId(params.slot.slice('entry:'.length), 'from')}`;
+    let safeSlot: string;
+    if (params.slot === 'canonical') {
+      safeSlot = 'canonical';
+    } else if (params.slot === 'architectural') {
+      safeSlot = 'architectural';
+    } else if (params.slot.startsWith('entry:')) {
+      safeSlot = `entry-${slugifyId(params.slot.slice('entry:'.length), 'from')}`;
+    } else {
+      const variantKey = params.slot.slice('variant:'.length);
+      const shortHash = createHash('sha256').update(variantKey).digest('hex').slice(0, 12);
+      safeSlot = `variant-${shortHash}`;
+    }
     const filename = `${safeRoom}.${safeSlot}.jpg`;
 
     const aDir = this.anchorsDir(project.id);
@@ -303,6 +325,12 @@ export class ProjectStore {
         ...(room.neural.entryAnchors ?? {}),
         [fromRoomId]: anchorRef,
       };
+    } else if (params.slot.startsWith('variant:')) {
+      const variantKey = params.slot.slice('variant:'.length);
+      room.neural.variantAnchors = {
+        ...(room.neural.variantAnchors ?? {}),
+        [variantKey]: anchorRef,
+      };
     }
 
     const saved = this.saveProject(project);
@@ -331,6 +359,12 @@ export class ProjectStore {
       removedPath = room.neural.entryAnchors?.[fromRoomId]?.relativePath;
       if (room.neural.entryAnchors) {
         delete room.neural.entryAnchors[fromRoomId];
+      }
+    } else if (params.slot.startsWith('variant:')) {
+      const variantKey = params.slot.slice('variant:'.length);
+      removedPath = room.neural.variantAnchors?.[variantKey]?.relativePath;
+      if (room.neural.variantAnchors) {
+        delete room.neural.variantAnchors[variantKey];
       }
     }
 

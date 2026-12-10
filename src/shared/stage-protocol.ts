@@ -51,6 +51,9 @@ export type ClientStageMessage =
       narration?: string;
       workerUrl?: string; // optional override e.g. ws://127.0.0.1:8090
       confirmPaidSpend?: boolean; // explicit opt-in required for genie-4-cloud
+      fromRoomId?: string; // directional entry anchor lookup
+      roomVisualKey?: string; // local visible state signature for variantAnchors
+      presentEntityIds?: string[]; // enables $0 zero-ghost architectural fallback when empty
     }
   | {
       type: 'stage.control';
@@ -69,7 +72,7 @@ export type ClientStageMessage =
     }
   | {
       type: 'stage.pin_frame';
-      slot: 'canonical' | 'architectural';
+      slot: 'canonical' | 'architectural' | `entry:${string}` | `variant:${string}`;
     };
 
 /** Local Node Relay -> Browser JSON Events */
@@ -140,7 +143,7 @@ export type ServerStageMessage =
   | {
       type: 'stage.pinned';
       roomId: string;
-      slot: 'canonical' | 'architectural';
+      slot: 'canonical' | 'architectural' | `entry:${string}` | `variant:${string}`;
       anchorRef: AnchorImageRef;
       qualityUsed: number;
       project: WalkWorldProject;

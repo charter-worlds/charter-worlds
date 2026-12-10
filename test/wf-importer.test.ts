@@ -5,6 +5,7 @@ import {
   StrictSidecarSubmitActionParamsSchema,
   WalkWorldProjectSchema,
   buildStrictSidecarMoveAction,
+  createStarterTownProject,
 } from '../src/shared/schema.js';
 import {
   importFromWorldForge,
@@ -22,6 +23,8 @@ describe('wf-importer (world-forge@5.2.0 -> WalkWorldProject v1)', () => {
 
     expect(() => WalkWorldProjectSchema.parse(project)).not.toThrow();
     expect(project.startingRoomId).toBe('chapel-entrance');
+    expect(project.artPresetId).toBe('chiaroscuro-oil-impasto');
+    expect(createStarterTownProject().artPresetId).toBe('storybook-gouache');
     expect(project.rooms.map((r) => r.id)).toEqual([
       'chapel-entrance',
       'chapel-nave',

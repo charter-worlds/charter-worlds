@@ -69,7 +69,27 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
   },
 ] as const;
 
+export const DEFAULT_TOWN_ART_PRESET_ID = 'storybook-gouache';
+export const DEFAULT_DARK_ART_PRESET_ID = 'chiaroscuro-oil-impasto';
+
 export function getArtStylePreset(id: string | undefined): ArtStylePreset | undefined {
   if (!id) return undefined;
   return ART_STYLE_PRESETS.find((p) => p.id === id);
+}
+
+/**
+ * Selects between the two Window-1/2 empirically promoted default presets:
+ * - `chiaroscuro-oil-impasto` for dark-fantasy / gothic / crypt / dungeon / solemn worlds
+ * - `storybook-gouache` for frontier towns, harbors, inns, courtyards, and general rooms
+ */
+export function selectDefaultArtPreset(
+  genre?: string,
+  tones?: readonly string[],
+): ArtStylePreset {
+  const text = `${genre ?? ''} ${(tones ?? []).join(' ')}`.toLowerCase();
+  const isDark = /\b(dark|gothic|horror|crypt|chapel|dungeon|grim|bleak|solemn|occult|vampire|undead)\b/.test(
+    text,
+  );
+  const targetId = isDark ? DEFAULT_DARK_ART_PRESET_ID : DEFAULT_TOWN_ART_PRESET_ID;
+  return getArtStylePreset(targetId) ?? ART_STYLE_PRESETS[0]!;
 }

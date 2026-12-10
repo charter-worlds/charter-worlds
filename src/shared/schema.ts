@@ -1,5 +1,6 @@
 // src/shared/schema.ts
 import { z } from 'zod';
+import { selectDefaultArtPreset } from './art-presets.js';
 
 export const ANCHOR_MAX_BYTES = 44_000;
 export const WEBRTC_SCTP_MAX_BYTES = 65_536;
@@ -279,14 +280,16 @@ export function createBlankRoomProject(
   genre: string = 'atmospheric fiction',
 ): WalkWorldProject {
   const id = slugifyId(name, 'untitled-room');
+  const resolvedGenre = genre.trim() || 'atmospheric fiction';
+  const preset = selectDefaultArtPreset(resolvedGenre);
   return WalkWorldProjectSchema.parse({
     schemaVersion: '1.0.0',
     id,
     name: name.trim() || 'Untitled Room',
-    genre: genre.trim() || 'atmospheric fiction',
-    tones: ['grounded', 'tactile'],
-    artDirectionPrompt:
-      'Stylized painterly illustration with grounded architectural proportions, rich surface textures, and natural bounce light',
+    genre: resolvedGenre,
+    tones: [...preset.tones],
+    artPresetId: preset.id,
+    artDirectionPrompt: preset.artDirectionPrompt,
     startingRoomId: 'main-room',
     districts: [
       {
@@ -364,14 +367,16 @@ export function createStarterTownProject(
   genre: string = 'low-fantasy frontier',
 ): WalkWorldProject {
   const id = slugifyId(name, 'harbor-crossing');
+  const resolvedGenre = genre.trim() || 'low-fantasy frontier';
+  const preset = selectDefaultArtPreset(resolvedGenre);
   return WalkWorldProjectSchema.parse({
     schemaVersion: '1.0.0',
     id,
     name: name.trim() || 'Harbor Crossing',
-    genre: genre.trim() || 'low-fantasy frontier',
-    tones: ['lived-in', 'atmospheric'],
-    artDirectionPrompt:
-      'Stylized painterly illustration with crisp architectural silhouettes, tactile brushwork, and warm golden-hour contrast',
+    genre: resolvedGenre,
+    tones: [...preset.tones],
+    artPresetId: preset.id,
+    artDirectionPrompt: preset.artDirectionPrompt,
     startingRoomId: 'market-square',
     districts: [
       {
@@ -611,78 +616,242 @@ export function createStarterTownProject(
 }
 
 /**
+ * Keys matching @ai-rpg-engine/content-schema gate.ts SIM_AFFECTING_KEYS verbatim.
+ * Used to compute the canonical contentHash in manifest.json.
+ */
+export const SIDECAR_SIM_AFFECTING_KEYS = [
+  'entities',
+  'zones',
+  'dialogues',
+  'quests',
+  'abilities',
+  'statuses',
+  'verbs',
+  'itemUseEffects',
+  'districts',
+  'placements',
+  'encounterAnchors',
+  'hazardDefinitions',
+] as const;
+
+/**
+ * Deterministic key-sorted JSON serializer matching @ai-rpg-engine/content-schema gate.ts canonicalize().
+ */
+export function canonicalizeSimValue(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalizeSimValue).join(',')}]`;
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj)
+    .filter((k) => obj[k] !== undefined)
+    .sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeSimValue(obj[k])}`).join(',')}}`;
+}
+
+export function selectHostPackForGenre(genre: string): string {
+  const g = genre.toLowerCase();
+  if (g.includes('cyber') || g.includes('neon') || g.includes('sci-fi')) return 'neon-lockbox';
+  if (g.includes('detective') || g.includes('mystery') || g.includes('noir') || g.includes('victorian')) {
+    return 'gaslight-detective';
+  }
+  if (g.includes('pirate') || g.includes('nautical') || g.includes('sea')) return 'black-flag-requiem';
+  if (g.includes('merchant') || g.includes('trade') || g.includes('harbor') || g.includes('coastal')) {
+    return 'salt-road-ledger';
+  }
+  if (g.includes('west') || g.includes('frontier')) return 'dust-devils-bargain';
+  if (g.includes('vampire') || g.includes('court')) return 'crimson-court';
+  if (g.includes('zombie') || g.includes('apoc')) return 'ashfall-dead';
+  return 'chapel-threshold';
+}
+
+function lightForTimeOfDay(tod: AmbientSpec['timeOfDay']): number {
+  switch (tod) {
+    case 'day':
+      return 9;
+    case 'dawn':
+      return 6;
+    case 'dusk':
+      return 5;
+    case 'night':
+      return 3;
+    case 'underground':
+      return 2;
+  }
+}
+
+function noiseForScaleKind(scaleKind: RoomNode['scaleKind']): number {
+  switch (scaleKind) {
+    case 'street':
+      return 6;
+    case 'courtyard':
+      return 5;
+    case 'clearing':
+      return 4;
+    case 'interior-room':
+      return 3;
+    case 'corridor':
+      return 2;
+  }
+}
+
+/**
  * Phase 2 Two-File Export Seam: splits WalkWorldProject cleanly into:
- * 1) contentPack: deterministic @ai-rpg-engine/content-schema skeleton (RoomSchema + EntitySchema IDs 1:1)
+ * 1) contentPack: load-gate-valid @ai-rpg-engine/content-schema 4.5.0 ContentPack
+ *    (strict ALLOWED_PACK_KEYS only; zero dropped keys on applyContentPack!)
  * 2) stageManifest: presentation-only neural anchors, Foley, and causal rules (mutating never changes sim hashes)
  */
 export function buildPhase2SplitExport(project: WalkWorldProject): {
   contentPack: Record<string, unknown>;
   stageManifest: Record<string, unknown>;
+  hostPackId: string;
 } {
+  const roomIds = new Set(project.rooms.map((r) => r.id));
+
   const zones = project.rooms.map((room) => {
     const connected = project.exits
       .filter((e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id))
       .map((e) => ({
         targetZoneId: e.fromRoomId === room.id ? e.toRoomId : e.fromRoomId,
         label: e.transitionLabel,
-        kind: e.kind,
-      }));
+      }))
+      .filter((c) => roomIds.has(c.targetZoneId) && c.targetZoneId !== room.id);
+
+    const isOutdoor = room.scaleKind === 'street' || room.scaleKind === 'courtyard' || room.scaleKind === 'clearing';
+    const tags = [isOutdoor ? 'outdoor' : 'indoor', room.scaleKind];
+
+    // Emit ONLY runtime-ingested ZoneState fields (no prose `description` or `exits` — those belong in stageManifest!)
     return {
       id: room.id,
       name: room.name,
-      description: room.architectureAndMaterials,
-      districtId: room.districtId,
+      tags,
       neighbors: Array.from(new Set(connected.map((c) => c.targetZoneId))),
-      exits: connected,
-      interactables: room.interactables.map((ia) => ({
-        id: ia.engineInteractableId ?? ia.id,
-        name: ia.name,
-        label: ia.actionLabel ?? `Inspect ${ia.name}`,
-      })),
+      light: lightForTimeOfDay(room.ambient.timeOfDay),
+      noise: noiseForScaleKind(room.scaleKind),
+      interactables: room.interactables.map((ia) => ia.name),
+      scene: {
+        timeOfDay: room.ambient.timeOfDay,
+        dressingDensity: 'normal' as const,
+      },
     };
   });
 
-  const entities = project.rooms.flatMap((room) =>
-    room.occupants.map((occ) => ({
-      id: occ.engineEntityId ?? occ.id,
-      name: occ.name,
-      role: occ.role,
-      zoneId: room.id,
-      greetingLine: occ.greetingDialogue,
-    })),
-  );
+  const seenEntities = new Set<string>();
+  const entities: Array<Record<string, unknown>> = [];
+  const placements: Array<{ entityId: string; zoneId: string }> = [];
+  const stageDialogues: Array<Record<string, unknown>> = [];
 
-  return {
-    contentPack: {
-      schemaVersion: '1.0.0',
-      target: '@ai-rpg-engine/content-schema',
-      id: project.id,
-      name: project.name,
-      genre: project.genre,
-      tones: project.tones,
-      startingZoneId: project.startingRoomId,
-      districts: project.districts.map((d) => ({
+  for (const room of project.rooms) {
+    for (const occ of room.occupants) {
+      const entityId = occ.engineEntityId ?? occ.id;
+      placements.push({ entityId, zoneId: room.id });
+      if (!seenEntities.has(entityId)) {
+        seenEntities.add(entityId);
+        const isHostile = occ.role === 'hostile';
+        entities.push({
+          id: entityId,
+          type: isHostile ? 'enemy' : 'npc',
+          name: occ.name,
+          tags: isHostile ? ['hostile', 'enemy'] : ['named', occ.role],
+          baseStats: isHostile
+            ? { vigor: 4, instinct: 3, will: 3 }
+            : { vigor: 2, instinct: 3, will: 4 },
+          baseResources: {
+            hp: isHostile ? 18 : 12,
+            stamina: 6,
+          },
+        });
+        if (occ.greetingDialogue && occ.greetingDialogue.trim().length > 0) {
+          stageDialogues.push({
+            id: `dlg-${entityId}`,
+            speakers: [entityId],
+            entryNodeId: 'greet',
+            nodes: {
+              greet: {
+                id: 'greet',
+                speaker: occ.name,
+                text: occ.greetingDialogue.trim(),
+              },
+            },
+          });
+        }
+      }
+    }
+  }
+
+  const factions: Record<string, { id: string; name: string; reputation: number; disposition: string }> = {};
+  const districts = project.districts
+    .map((d) => {
+      const zoneIds = project.rooms.filter((r) => r.districtId === d.id).map((r) => r.id);
+      if (zoneIds.length === 0) return null;
+      const base: Record<string, unknown> = {
         id: d.id,
         name: d.name,
-        safety: d.safety,
-        controllingFaction: d.controllingFaction,
+        zoneIds,
         tags: d.tags,
-      })),
-      zones,
-      entities,
-    },
+        baseMetrics: {
+          commerce: 50,
+          morale: d.safety === 'safe' ? 65 : d.safety === 'tense' ? 40 : 25,
+          stability: d.safety === 'safe' ? 75 : d.safety === 'tense' ? 45 : 20,
+          surveillance: 40,
+        },
+      };
+      if (d.controllingFaction) {
+        const fid = d.controllingFaction.trim();
+        if (fid.length > 0) {
+          base.controllingFaction = fid;
+          if (!factions[fid]) {
+            const label = fid
+              .split(/[-_]+/)
+              .filter(Boolean)
+              .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+              .join(' ');
+            factions[fid] = {
+              id: fid,
+              name: label || fid,
+              reputation: 0,
+              disposition: d.safety === 'hostile' ? 'hostile' : 'neutral',
+            };
+          }
+        }
+      }
+      return base;
+    })
+    .filter((d): d is Record<string, unknown> => d !== null);
+
+  const rawPack: Record<string, unknown> = {
+    schemaVersion: '4.5.0',
+    zones,
+  };
+  if (entities.length > 0) rawPack.entities = entities;
+  if (placements.length > 0) rawPack.placements = placements;
+  if (districts.length > 0) rawPack.districts = districts;
+  if (Object.keys(factions).length > 0) rawPack.factions = factions;
+
+  // JSON round-trip guarantees undefined keys never create hash drift between RAM and disk
+  const contentPack = JSON.parse(JSON.stringify(rawPack)) as Record<string, unknown>;
+
+  return {
+    contentPack,
+    hostPackId: selectHostPackForGenre(project.genre),
     stageManifest: {
       schemaVersion: '1.0.0',
       projectId: project.id,
+      projectName: project.name,
+      startingRoomId: project.startingRoomId,
+      genre: project.genre,
+      tones: project.tones,
       artDirectionPrompt: project.artDirectionPrompt,
+      artPresetId: project.artPresetId,
       rooms: project.rooms.map((room) => ({
         roomId: room.id,
         scaleKind: room.scaleKind,
         povOpeningClause: room.povOpeningClause,
+        architectureAndMaterials: room.architectureAndMaterials,
         ambient: room.ambient,
         landmarks: room.landmarks,
         neural: room.neural,
       })),
+      exits: project.exits,
+      dialogues: stageDialogues,
       buildings: project.buildings,
     },
   };

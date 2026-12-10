@@ -5,14 +5,24 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LocomotionControl, WorldModelCapabilities } from '../../adapters/world-model-adapter.js';
+import {
+  getAuthoredDefaultVisualKey,
+  resolveRoomAnchor,
+} from '../../shared/anchor-resolver.js';
 import { getArtStylePreset, type GrainOverlayKind } from '../../shared/art-presets.js';
+import type {
+  RpgAvailableActionChip,
+  RpgSessionState,
+  RpgVisualBeat,
+} from '../../shared/rpg-types.js';
+import { ImpulseCooldownGate } from '../../shared/rpg-visual-translator.js';
 import type { AnchorImageRef, ExitEdge, RoomNode, WalkWorldProject } from '../../shared/schema.js';
 import type {
   BackendDescriptor,
   ServerStageMessage,
   StageBackendId,
 } from '../../shared/stage-protocol.js';
-import { anchorImageUrl } from '../api.js';
+import { anchorImageUrl, type ClientAnchorSlot } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
 import { StageClient } from '../stage-client.js';
 
@@ -41,11 +51,23 @@ interface LiveStreamInfo {
 interface WalkableStageProps {
   project: WalkWorldProject;
   room: RoomNode;
+  fromRoomId?: string;
   csrfToken: string;
   defaultWorkerUrl: string;
   genie4Configured: boolean;
+  rpgState: RpgSessionState | null;
+  rpgBusy: boolean;
+  rpgError: string | null;
+  onStartRpg(): Promise<void>;
+  onStopRpg(): Promise<void>;
+  onSubmitRpgAction(
+    chip: RpgAvailableActionChip,
+    nativeAudioOutput: boolean,
+  ): Promise<RpgVisualBeat | null>;
+  onAdvanceRpg(nativeAudioOutput: boolean): Promise<RpgVisualBeat | null>;
+  onSaveRpg(): Promise<void>;
   onNavigateRoom(targetRoomId: string, viaExit?: ExitEdge): void;
-  onPinCanvasFrame(base64DataUrl: string, slot: 'canonical' | 'architectural'): Promise<void>;
+  onPinCanvasFrame(base64DataUrl: string, slot: ClientAnchorSlot): Promise<void>;
   onProjectFromServer(project: WalkWorldProject, toastMsg: string): void;
   onSpendSummaryUpdate(summary: {
     cumulativeActualUsd: number;
@@ -93,9 +115,18 @@ function drawCenterCover(
 export const WalkableStage: React.FC<WalkableStageProps> = ({
   project,
   room,
+  fromRoomId,
   csrfToken,
   defaultWorkerUrl,
   genie4Configured,
+  rpgState,
+  rpgBusy,
+  rpgError,
+  onStartRpg,
+  onStopRpg,
+  onSubmitRpgAction,
+  onAdvanceRpg,
+  onSaveRpg,
   onNavigateRoom,
   onPinCanvasFrame,
   onProjectFromServer,
@@ -108,6 +139,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const anchorImgRef = useRef<HTMLImageElement | null>(null);
   const liveBitmapRef = useRef<ImageBitmap | null>(null);
   const keysHeldRef = useRef<Set<LocomotionControl>>(new Set());
+  const impulseGateRef = useRef<ImpulseCooldownGate | null>(null);
 
   // Camera state for Stub parallax when backendId === 'stub'
   const camRef = useRef({ x: 0, z: 0, yaw: 0, pitch: 0, phase: 0, stepAccum: 0 });
@@ -139,6 +171,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const [activeVisualEffect, setActiveVisualEffect] = useState<string | null>(null);
   const [anchorLoadedTick, setAnchorLoadedTick] = useState<number>(0);
   const [hasServerFrame, setHasServerFrame] = useState<boolean>(false);
+  const [showMoreVerbs, setShowMoreVerbs] = useState<boolean>(false);
 
   const presetGrain = getArtStylePreset(project.artPresetId)?.recommendedGrain ?? 'none';
   const [grainMode, setGrainMode] = useState<GrainOverlayKind>(presetGrain);
@@ -289,8 +322,43 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     };
   }, [csrfToken, onProjectFromServer, onSpendSummaryUpdate, onToast]);
 
-  // Load room canonical anchor JPEG whenever room or anchor changes
-  const anchorSrc = anchorImageUrl(project.id, room.neural.canonicalAnchor);
+  const rpgActive = Boolean(rpgState?.active);
+  const rpgMatchesRoom = Boolean(rpgActive && rpgState?.locationId === room.id);
+  const effectiveVisualKey =
+    rpgMatchesRoom && rpgState?.roomVisualKey
+      ? rpgState.roomVisualKey
+      : getAuthoredDefaultVisualKey(room);
+  const effectivePresentIds = rpgMatchesRoom ? rpgState?.presentEntityIds : undefined;
+
+  const resolvedAnchor = useMemo(
+    () =>
+      resolveRoomAnchor(room, {
+        fromRoomId,
+        roomVisualKey: effectiveVisualKey,
+        presentEntityIds: effectivePresentIds,
+      }),
+    [effectivePresentIds, effectiveVisualKey, fromRoomId, room],
+  );
+
+  // Single-slot 2.0s trailing cooldown gate for Play Mode visual impulses
+  useEffect(() => {
+    const gate = new ImpulseCooldownGate(2000, (kind, text) => {
+      stageClientRef.current?.send({
+        type: 'stage.impulse',
+        kind,
+        text,
+        speaker: 'RPG Engine',
+      });
+    });
+    impulseGateRef.current = gate;
+    return () => {
+      gate.clear();
+      impulseGateRef.current = null;
+    };
+  }, []);
+
+  // Load room's resolved 4-tier hybrid anchor JPEG whenever resolution changes
+  const anchorSrc = anchorImageUrl(project.id, resolvedAnchor.anchor);
   useEffect(() => {
     anchorImgRef.current = null;
     if (!anchorSrc) {
@@ -339,7 +407,18 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   }, []);
 
   const launchBurstNow = useCallback(
-    (freshEntry: boolean, narrationOverride?: string, confirmPaidSpend?: boolean) => {
+    (
+      freshEntry: boolean,
+      narrationOverride?: string,
+      confirmPaidSpend?: boolean,
+      roomOverride?: {
+        roomId: string;
+        fromRoomId?: string;
+        roomVisualKey?: string;
+        presentEntityIds?: string[];
+        hasAnchor?: boolean;
+      },
+    ) => {
       if (!wsConnected) {
         onToast('Stage WebSocket is still connecting to 127.0.0.1…');
         return;
@@ -351,26 +430,40 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         setResumeHops((h) => h + 1);
       }
       foleyRef.current?.playThresholdLatch();
+      const targetRoomId = roomOverride?.roomId ?? room.id;
+      const targetFromRoomId = roomOverride ? roomOverride.fromRoomId : fromRoomId;
+      const targetVisualKey = roomOverride?.roomVisualKey ?? effectiveVisualKey;
+      const targetPresentIds = roomOverride ? roomOverride.presentEntityIds : effectivePresentIds;
+      const targetHasAnchor =
+        roomOverride?.hasAnchor !== undefined
+          ? roomOverride.hasAnchor
+          : Boolean(resolvedAnchor.anchor);
       stageClientRef.current?.send({
         type: 'stage.start',
         projectId: project.id,
-        roomId: room.id,
+        roomId: targetRoomId,
         backendId: selectedBackend,
         burstDurationSec,
         freshEntry,
-        useAnchor: Boolean(room.neural.canonicalAnchor),
+        useAnchor: targetHasAnchor,
         ttffMode,
         narration: narrationOverride,
         workerUrl: selectedBackend === 'open-source-ws' ? workerUrl : undefined,
         confirmPaidSpend,
+        fromRoomId: targetFromRoomId,
+        roomVisualKey: targetVisualKey,
+        presentEntityIds: targetPresentIds,
       });
     },
     [
       burstDurationSec,
+      effectivePresentIds,
+      effectiveVisualKey,
+      fromRoomId,
       onToast,
       project.id,
+      resolvedAnchor.anchor,
       room.id,
-      room.neural.canonicalAnchor,
       selectedBackend,
       ttffMode,
       workerUrl,
@@ -389,6 +482,58 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     [launchBurstNow, selectedBackend],
   );
 
+  const handleVisualBeat = useCallback(
+    (beat: RpgVisualBeat | null) => {
+      if (!beat) return;
+      if (beat.subtitle) {
+        setSubtitle({
+          speaker: beat.subtitle.speaker,
+          text: beat.subtitle.text,
+          burstProgress: 1,
+          burstTotal: 1,
+          expiresAt: Date.now() + 5500,
+        });
+      }
+      if (beat.locationChanged) {
+        foleyRef.current?.playThresholdLatch();
+        impulseGateRef.current?.clear();
+        const wasLive = mode === 'LIVE_BURST';
+        if (wasLive) freezeStage('room_exit');
+        if (wasLive && selectedBackend !== 'genie-4-cloud') {
+          window.setTimeout(() => {
+            launchBurstNow(true, undefined, false, {
+              roomId: beat.toRoomId,
+              fromRoomId: beat.fromRoomId,
+              roomVisualKey: beat.roomVisualKey,
+              hasAnchor: Boolean(beat.resolvedAnchor.anchor),
+            });
+          }, 80);
+        }
+        return;
+      }
+      if (beat.impulseText && mode === 'LIVE_BURST') {
+        lastActivityRef.current = Date.now();
+        impulseGateRef.current?.enqueue(beat.impulseKind, beat.impulseText);
+      }
+    },
+    [freezeStage, launchBurstNow, mode, selectedBackend],
+  );
+
+  const handleRpgChipClick = useCallback(
+    async (chip: RpgAvailableActionChip) => {
+      const nativeAudio = Boolean(liveInfo?.capabilities.nativeAudioOutput && mode === 'LIVE_BURST');
+      const beat = await onSubmitRpgAction(chip, nativeAudio);
+      handleVisualBeat(beat);
+    },
+    [handleVisualBeat, liveInfo?.capabilities.nativeAudioOutput, mode, onSubmitRpgAction],
+  );
+
+  const handleRpgAdvanceClick = useCallback(async () => {
+    const nativeAudio = Boolean(liveInfo?.capabilities.nativeAudioOutput && mode === 'LIVE_BURST');
+    const beat = await onAdvanceRpg(nativeAudio);
+    handleVisualBeat(beat);
+  }, [handleVisualBeat, liveInfo?.capabilities.nativeAudioOutput, mode, onAdvanceRpg]);
+
   const handleExitClick = useCallback(
     (targetId: string, exit: ExitEdge) => {
       const wasLive = mode === 'LIVE_BURST';
@@ -397,11 +542,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       onNavigateRoom(targetId, exit);
       if (wasLive && selectedBackend !== 'genie-4-cloud') {
         window.setTimeout(() => {
-          launchBurstNow(true, exit.transitionNarration, false);
+          launchBurstNow(true, exit.transitionNarration, false, {
+            roomId: targetId,
+            fromRoomId: room.id,
+          });
         }, 60);
       }
     },
-    [freezeStage, launchBurstNow, mode, onNavigateRoom, selectedBackend],
+    [freezeStage, launchBurstNow, mode, onNavigateRoom, room.id, selectedBackend],
   );
 
   const triggerImpulse = useCallback(
@@ -726,7 +874,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     return () => window.cancelAnimationFrame(rafId);
   }, [activeVisualEffect, anchorLoadedTick, grainMode, liveInfo, mode, room]);
 
-  const handlePinFrame = async (slot: 'canonical' | 'architectural') => {
+  const handlePinFrame = async (slot: ClientAnchorSlot) => {
     if (pinning) return;
     setPinning(true);
     try {
@@ -759,6 +907,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const genieBackendMeta = backends.find((b) => b.id === 'genie-4-cloud');
   const genieReady = genieBackendMeta ? genieBackendMeta.available : genie4Configured;
 
+  const groupedRpgActions = useMemo(() => {
+    const actions = rpgState?.availableActions ?? [];
+    return {
+      move: actions.filter((a) => a.group === 'move'),
+      interact: actions.filter((a) => a.group === 'interact'),
+      combat: actions.filter((a) => a.group === 'combat'),
+      other: actions.filter((a) => a.group === 'other'),
+    };
+  }, [rpgState?.availableActions]);
+
   return (
     <section className="stage-pane">
       {/* Stage Controls Toolbar */}
@@ -767,9 +925,12 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           <strong style={{ fontSize: 14 }}>{room.name}</strong>
           <span className="pill">{room.scaleKind}</span>
           {district && <span className="pill sky">{district.name}</span>}
-          {room.neural.canonicalAnchor ? (
-            <span className="pill emerald">
-              Anchor {(room.neural.canonicalAnchor.byteLength / 1024).toFixed(1)} / 44 KB
+          {resolvedAnchor.anchor ? (
+            <span
+              className="pill emerald"
+              title={`Active 4-tier hybrid anchor: ${resolvedAnchor.tier} (${resolvedAnchor.slotKey})`}
+            >
+              {resolvedAnchor.tier} · {(resolvedAnchor.anchor.byteLength / 1024).toFixed(1)} KB
             </span>
           ) : (
             <span className="pill warn">Unanchored</span>
@@ -782,6 +943,26 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {rpgActive ? (
+            <button
+              className="danger sm"
+              disabled={rpgBusy}
+              onClick={() => void onStopRpg()}
+              title="Stop live @ai-rpg-engine/sidecar session and return to Author Mode"
+            >
+              ⏹ Stop RPG
+            </button>
+          ) : (
+            <button
+              className="emerald sm"
+              disabled={rpgBusy}
+              onClick={() => void onStartRpg()}
+              title="Boot real @ai-rpg-engine/sidecar over stdio JSON-RPC to play this world deterministically"
+            >
+              {rpgBusy ? 'Booting Sidecar…' : '⚔ Play RPG (Sidecar)'}
+            </button>
+          )}
+
           <select
             style={{ width: 206 }}
             value={selectedBackend}
@@ -858,6 +1039,70 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           </button>
         </div>
       </div>
+
+      {/* RPG Sidecar Error Banner (e.g., SIDECAR_NOT_FOUND 503) */}
+      {rpgError && (
+        <div className="rpg-banner-error">
+          <strong>RPG Sidecar Unavailable:</strong> {rpgError}
+        </div>
+      )}
+
+      {/* Phase 2 Determinism HUD Strip when Sidecar Play Mode is Active */}
+      {rpgActive && rpgState && (
+        <div className="rpg-hud-bar">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+            <span className="pill emerald">
+              <span className="dot" /> PLAY MODE · SIDECAR
+            </span>
+            <span className="pill">Tick #{rpgState.tick}</span>
+            <span className="pill" style={{ fontFamily: 'var(--font-mono)' }} title={rpgState.stateHash}>
+              Hash {rpgState.stateHash.slice(0, 8)}
+            </span>
+            {rpgState.hostPackId && <span className="pill sky">Host: {rpgState.hostPackId}</span>}
+            {rpgState.playerVitals.hp !== undefined && (
+              <span className="pill accent">
+                HP {rpgState.playerVitals.hp}
+                {rpgState.playerVitals.maxHp !== undefined ? `/${rpgState.playerVitals.maxHp}` : ''}
+              </span>
+            )}
+            {rpgState.playerVitals.stamina !== undefined && (
+              <span className="pill">
+                STA {rpgState.playerVitals.stamina}
+                {rpgState.playerVitals.maxStamina !== undefined
+                  ? `/${rpgState.playerVitals.maxStamina}`
+                  : ''}
+              </span>
+            )}
+            <span
+              className={`pill ${rpgState.packIntake.dropped.length === 0 ? 'emerald' : 'warn'}`}
+              title={
+                rpgState.packIntake.dropped.length === 0
+                  ? 'Zero dropped content-pack keys during sidecar intake'
+                  : rpgState.packIntake.dropped.map((d) => `${d.path}: ${d.detail}`).join('\n')
+              }
+            >
+              Intake: {rpgState.packIntake.dropped.length} dropped
+            </span>
+            <span
+              className="pill"
+              style={{ fontFamily: 'var(--font-mono)', fontSize: 10.5 }}
+              title="Local visible room visual state key for variantAnchors"
+            >
+              {effectiveVisualKey}
+            </span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <button
+              className="sm"
+              disabled={rpgBusy}
+              onClick={() => void onSaveRpg()}
+              title="Save deterministic engine checkpoint JSON"
+            >
+              💾 Save JSON
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Center 16:9 Viewport + HUD Plaques */}
       <div className="stage-center">
@@ -947,6 +1192,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               >
                 {pinning ? 'Pinning…' : '📌 Pin Frame (≤44 KB)'}
               </button>
+              {rpgActive && (
+                <button
+                  className="sm"
+                  onClick={() => void handlePinFrame(`variant:${effectiveVisualKey}`)}
+                  disabled={pinning || mode === 'WARMING_UP'}
+                  title={`Pin current frame as state variant anchor for ${effectiveVisualKey}`}
+                >
+                  🏷 Pin State
+                </button>
+              )}
             </div>
           </div>
 
@@ -959,7 +1214,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 <div className="progress-fill" style={{ width: `${warmupProgress}%` }} />
               </div>
               <div style={{ fontSize: 11, color: '#9aa7bd' }}>
-                Seeding via {selectedBackend} ({room.neural.canonicalAnchor ? 'Canonical Anchor' : 'Text Prompt'})…
+                Seeding via {selectedBackend} ({resolvedAnchor.anchor ? `Anchor: ${resolvedAnchor.tier}` : 'Text Prompt'})…
               </div>
             </div>
           )}
@@ -976,77 +1231,199 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           )}
         </div>
 
-        {/* Always-Active HUD Plaques */}
-        <div className="controls-strip">
-          <div className="plaque-row">
-            <div className="plaque-group">
-              <span className="plaque-label">Exits (Active Frozen or Live)</span>
-              {connectedExits.length === 0 ? (
-                <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                  No exits linked yet — use “+ Exit” on the left graph.
-                </span>
-              ) : (
-                connectedExits.map(({ exit, targetId, targetName }, idx) => (
-                  <button
-                    key={exit.id}
-                    className="sm"
-                    onClick={() => handleExitClick(targetId, exit)}
-                    title={`${exit.kind}: ${exit.visualPortalPrompt}`}
-                  >
-                    <span className="kbd">{idx + 1}</span>
-                    {exit.transitionLabel} → {targetName}
-                  </button>
-                ))
-              )}
+        {/* Always-Active HUD Plaques (Play Mode Sidecar Actions OR Author Mode Plaques) */}
+        {rpgActive && rpgState ? (
+          <div className="controls-strip">
+            <div className="plaque-row">
+              <div className="plaque-group">
+                <span className="plaque-label">Move</span>
+                {groupedRpgActions.move.length === 0 ? (
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>No exits available</span>
+                ) : (
+                  groupedRpgActions.move.map((chip, idx) => (
+                    <button
+                      key={`move-${idx}-${chip.label}`}
+                      className="sm"
+                      disabled={rpgBusy || !chip.available}
+                      title={chip.reason ?? `Submit deterministic move (${chip.targetIds?.join(', ') ?? ''})`}
+                      onClick={() => void handleRpgChipClick(chip)}
+                    >
+                      → {chip.label}
+                    </button>
+                  ))
+                )}
+              </div>
+              <div className="plaque-group">
+                <button
+                  className="sm"
+                  disabled={rpgBusy}
+                  onClick={() => void handleRpgAdvanceClick()}
+                  title="Advance deterministic simulation by 1 round"
+                >
+                  ⏭ Advance Tick
+                </button>
+              </div>
             </div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              <span className="kbd">WASD</span> Move · <span className="kbd">Arrows</span> Look ·{' '}
-              <span className="kbd">Space</span> Walk/Freeze
-            </div>
-          </div>
 
-          <div className="plaque-row">
-            <div className="plaque-group">
-              <span className="plaque-label">Room Actions &amp; Cast</span>
-              {room.interactables.map((ia) => (
-                <button
-                  key={ia.id}
-                  className="sm"
-                  onClick={() =>
-                    triggerImpulse(
-                      ia.name,
-                      ia.impulsePrompt ?? `You ${ia.actionLabel ?? 'interact with'} the ${ia.name}.`,
-                      'interaction',
-                    )
-                  }
-                >
-                  {ia.actionKey && <span className="kbd">{ia.actionKey.replace('Key', '')}</span>}
-                  {ia.actionLabel ?? ia.name}
-                </button>
-              ))}
-              {room.occupants.map((occ) => (
-                <button
-                  key={occ.id}
-                  className="sm"
-                  onClick={() =>
-                    triggerImpulse(
-                      occ.name,
-                      occ.greetingDialogue ?? `${occ.name} watches silently from the shadows.`,
-                      'npc_speech',
-                    )
-                  }
-                >
-                  💬 {occ.name}
-                </button>
-              ))}
-              {room.interactables.length === 0 && room.occupants.length === 0 && (
-                <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
-                  Add interactables or cast members in the right inspector to test impulses.
-                </span>
+            <div className="plaque-row">
+              <div className="plaque-group">
+                <span className="plaque-label">Interact &amp; Speak</span>
+                {groupedRpgActions.interact.map((chip, idx) => (
+                  <button
+                    key={`int-${idx}-${chip.label}`}
+                    className="sm"
+                    disabled={rpgBusy || !chip.available}
+                    title={chip.reason}
+                    onClick={() => void handleRpgChipClick(chip)}
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+                {groupedRpgActions.combat.map((chip, idx) => (
+                  <button
+                    key={`cmb-${idx}-${chip.label}`}
+                    className="danger sm"
+                    disabled={rpgBusy || !chip.available}
+                    title={chip.reason}
+                    onClick={() => void handleRpgChipClick(chip)}
+                  >
+                    ⚔ {chip.label}
+                  </button>
+                ))}
+                {groupedRpgActions.other.length > 0 && (
+                  <button
+                    className="ghost sm"
+                    onClick={() => setShowMoreVerbs((v) => !v)}
+                    title="Show or hide secondary RPG module verbs"
+                  >
+                    {showMoreVerbs
+                      ? 'Hide Extra Verbs'
+                      : `+ ${groupedRpgActions.other.length} More Verbs`}
+                  </button>
+                )}
+                {rpgState.presentEntities.length > 0 && (
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary)', marginLeft: 4 }}>
+                    Present:{' '}
+                    {rpgState.presentEntities
+                      .map((e) => (e.hp !== undefined ? `${e.name} (${e.hp} HP)` : e.name))
+                      .join(', ')}
+                  </span>
+                )}
+              </div>
+              {showMoreVerbs && groupedRpgActions.other.length > 0 && (
+                <div className="plaque-group" style={{ width: '100%', paddingTop: 4 }}>
+                  <span className="plaque-label">Module Verbs</span>
+                  {groupedRpgActions.other.map((chip, idx) => (
+                    <button
+                      key={`oth-${idx}-${chip.label}`}
+                      className="sm"
+                      disabled={rpgBusy || !chip.available}
+                      title={chip.reason}
+                      onClick={() => void handleRpgChipClick(chip)}
+                    >
+                      {chip.label}
+                    </button>
+                  ))}
+                </div>
               )}
             </div>
+
+            <div className="narration-drawer">
+              <div className="narration-header">
+                <span>Deterministic Narration Log ({rpgState.narrationLog.length})</span>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  Room cutovers freeze/swap at $0.00 · Live impulses gated at 2.0s
+                </span>
+              </div>
+              <div className="narration-entries">
+                {rpgState.narrationLog.length === 0 ? (
+                  <div className="narration-entry system">
+                    Session booted in {room.name}. Choose a Move or Interact chip above.
+                  </div>
+                ) : (
+                  [...rpgState.narrationLog].reverse().map((entry) => (
+                    <div key={entry.id} className={`narration-entry ${entry.kind}`}>
+                      <span className="narration-tick">[T{entry.tick}]</span>
+                      {entry.speaker && <strong>{entry.speaker}: </strong>}
+                      <span>{entry.text}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="controls-strip">
+            <div className="plaque-row">
+              <div className="plaque-group">
+                <span className="plaque-label">Exits (Active Frozen or Live)</span>
+                {connectedExits.length === 0 ? (
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                    No exits linked yet — use “+ Exit” on the left graph.
+                  </span>
+                ) : (
+                  connectedExits.map(({ exit, targetId, targetName }, idx) => (
+                    <button
+                      key={exit.id}
+                      className="sm"
+                      onClick={() => handleExitClick(targetId, exit)}
+                      title={`${exit.kind}: ${exit.visualPortalPrompt}`}
+                    >
+                      <span className="kbd">{idx + 1}</span>
+                      {exit.transitionLabel} → {targetName}
+                    </button>
+                  ))
+                )}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                <span className="kbd">WASD</span> Move · <span className="kbd">Arrows</span> Look ·{' '}
+                <span className="kbd">Space</span> Walk/Freeze
+              </div>
+            </div>
+
+            <div className="plaque-row">
+              <div className="plaque-group">
+                <span className="plaque-label">Room Actions &amp; Cast</span>
+                {room.interactables.map((ia) => (
+                  <button
+                    key={ia.id}
+                    className="sm"
+                    onClick={() =>
+                      triggerImpulse(
+                        ia.name,
+                        ia.impulsePrompt ?? `You ${ia.actionLabel ?? 'interact with'} the ${ia.name}.`,
+                        'interaction',
+                      )
+                    }
+                  >
+                    {ia.actionKey && <span className="kbd">{ia.actionKey.replace('Key', '')}</span>}
+                    {ia.actionLabel ?? ia.name}
+                  </button>
+                ))}
+                {room.occupants.map((occ) => (
+                  <button
+                    key={occ.id}
+                    className="sm"
+                    onClick={() =>
+                      triggerImpulse(
+                        occ.name,
+                        occ.greetingDialogue ?? `${occ.name} watches silently from the shadows.`,
+                        'npc_speech',
+                      )
+                    }
+                  >
+                    💬 {occ.name}
+                  </button>
+                ))}
+                {room.interactables.length === 0 && room.occupants.length === 0 && (
+                  <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
+                    Add interactables or cast members in the right inspector to test impulses.
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Explicit Paid-Spend Confirmation Gate for Genie 4 Premium Cloud */}

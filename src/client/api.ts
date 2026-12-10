@@ -1,11 +1,36 @@
 // src/client/api.ts
-// Browser-only loopback API client for Charter Worlds ($0 offline Phase 1A).
+// Browser-only loopback API client for Charter Worlds (Stub / Open-Source WS / Phase 2 Sidecar).
 // Never accesses GEMINI_API_KEY; attaches per-boot X-Charter-Token CSRF header on mutations.
 
 import type { WorldModelCapabilities, WorldSeedPayload } from '../adapters/world-model-adapter.js';
 import type { PromptLintResult } from '../shared/prompt-compiler.js';
+import type {
+  RpgSessionState,
+  RpgVisualBeat,
+  WorkerProbeResult,
+} from '../shared/rpg-types.js';
 import type { AnchorImageRef, WalkWorldProject } from '../shared/schema.js';
 import type { FidelityReport } from '../shared/wf-importer.js';
+
+export type ClientAnchorSlot =
+  | 'canonical'
+  | 'architectural'
+  | `entry:${string}`
+  | `variant:${string}`;
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly expectedPath?: string;
+
+  constructor(message: string, status: number, code?: string, expectedPath?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.expectedPath = expectedPath;
+  }
+}
 
 export interface BootstrapResponse {
   appName: string;
@@ -53,6 +78,14 @@ export interface ProjectBundleResponse {
   compiledRooms: Record<string, RoomCompiledDiagnostic>;
 }
 
+export interface Phase2SplitExportResponse {
+  hostPackId: string;
+  startingZoneId: string;
+  contentPack: Record<string, unknown>;
+  manifest: Record<string, unknown>;
+  stageManifest: Record<string, unknown>;
+}
+
 let cachedCsrfToken = '';
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -65,9 +98,18 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
     }
   }
   const resp = await fetch(url, { ...init, headers });
-  const data = (await resp.json()) as T & { error?: string; message?: string };
+  const data = (await resp.json()) as T & {
+    error?: string;
+    message?: string;
+    expectedPath?: string;
+  };
   if (!resp.ok) {
-    throw new Error(data.message ?? data.error ?? `HTTP ${resp.status}`);
+    throw new ApiError(
+      data.message ?? data.error ?? `HTTP ${resp.status}`,
+      resp.status,
+      data.error,
+      data.expectedPath,
+    );
   }
   return data;
 }
@@ -76,6 +118,11 @@ export async function fetchBootstrap(): Promise<BootstrapResponse> {
   const res = await requestJson<BootstrapResponse>('/api/bootstrap');
   cachedCsrfToken = res.csrfToken;
   return res;
+}
+
+export async function probeLocalWorker(workerUrl?: string): Promise<WorkerProbeResult> {
+  const query = workerUrl ? `?workerUrl=${encodeURIComponent(workerUrl)}` : '';
+  return requestJson<WorkerProbeResult>(`/api/worker/probe${query}`);
 }
 
 export async function listProjects(): Promise<ProjectSummary[]> {
@@ -128,7 +175,7 @@ export async function importWorldForgeProject(params: {
 export async function uploadRoomAnchor(params: {
   projectId: string;
   roomId: string;
-  slot: 'canonical' | 'architectural' | `entry:${string}`;
+  slot: ClientAnchorSlot;
   base64Data: string;
   architecturalOnly?: boolean;
   provenanceKind?: 'manual-upload' | 'still-pregen' | 'pinned-walk-frame';
@@ -157,7 +204,7 @@ export async function uploadRoomAnchor(params: {
 export async function deleteRoomAnchor(params: {
   projectId: string;
   roomId: string;
-  slot: 'canonical' | 'architectural' | `entry:${string}`;
+  slot: ClientAnchorSlot;
 }): Promise<ProjectBundleResponse> {
   return requestJson(
     `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/anchor/${encodeURIComponent(params.slot)}`,
@@ -165,14 +212,78 @@ export async function deleteRoomAnchor(params: {
   );
 }
 
-export async function fetchPhase2SplitExport(id: string): Promise<{
-  contentPack: Record<string, unknown>;
-  stageManifest: Record<string, unknown>;
-}> {
-  return requestJson(`/api/projects/${encodeURIComponent(id)}/export/split`);
+export async function fetchPhase2SplitExport(id: string): Promise<Phase2SplitExportResponse> {
+  return requestJson<Phase2SplitExportResponse>(
+    `/api/projects/${encodeURIComponent(id)}/export/split`,
+  );
 }
 
-export function anchorImageUrl(projectId: string, ref?: AnchorImageRef): string | null {
+// Phase 2 Live @ai-rpg-engine/sidecar Play Mode API
+
+export async function startRpgSession(
+  projectId: string,
+  opts?: { hostPackId?: string; seed?: number; startRoomId?: string },
+): Promise<RpgSessionState> {
+  return requestJson<RpgSessionState>(`/api/projects/${encodeURIComponent(projectId)}/rpg/start`, {
+    method: 'POST',
+    body: JSON.stringify(opts ?? {}),
+  });
+}
+
+export async function fetchRpgState(projectId: string): Promise<RpgSessionState> {
+  return requestJson<RpgSessionState>(`/api/projects/${encodeURIComponent(projectId)}/rpg/state`);
+}
+
+export async function submitRpgAction(
+  projectId: string,
+  body: {
+    verb: string;
+    targetIds?: string[];
+    toolId?: string;
+    parameters?: Record<string, string | number | boolean>;
+    actorId?: string;
+    nativeAudioOutput?: boolean;
+  },
+): Promise<{ state: RpgSessionState; visualBeat: RpgVisualBeat }> {
+  return requestJson<{ state: RpgSessionState; visualBeat: RpgVisualBeat }>(
+    `/api/projects/${encodeURIComponent(projectId)}/rpg/action`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    },
+  );
+}
+
+export async function advanceRpgTurn(
+  projectId: string,
+  body?: { rounds?: number; nativeAudioOutput?: boolean },
+): Promise<{ state: RpgSessionState; visualBeat: RpgVisualBeat }> {
+  return requestJson<{ state: RpgSessionState; visualBeat: RpgVisualBeat }>(
+    `/api/projects/${encodeURIComponent(projectId)}/rpg/advance`,
+    {
+      method: 'POST',
+      body: JSON.stringify(body ?? { rounds: 1 }),
+    },
+  );
+}
+
+export async function saveRpgCheckpoint(
+  projectId: string,
+): Promise<{ serialized: string; tick: number }> {
+  return requestJson<{ serialized: string; tick: number }>(
+    `/api/projects/${encodeURIComponent(projectId)}/rpg/save`,
+    { method: 'POST', body: '{}' },
+  );
+}
+
+export async function stopRpgSession(projectId: string): Promise<{ stopped: boolean }> {
+  return requestJson<{ stopped: boolean }>(
+    `/api/projects/${encodeURIComponent(projectId)}/rpg/stop`,
+    { method: 'POST', body: '{}' },
+  );
+}
+
+export function anchorImageUrl(projectId: string, ref?: AnchorImageRef | null): string | null {
   if (!ref) return null;
   const filename = ref.relativePath.replace(/^anchors\//, '');
   return `/api/projects/${encodeURIComponent(projectId)}/anchors/${encodeURIComponent(filename)}?h=${ref.sha256.slice(0, 8)}`;
