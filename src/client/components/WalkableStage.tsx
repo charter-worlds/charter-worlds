@@ -31,7 +31,11 @@ import type {
 } from '../../shared/stage-protocol.js';
 import { anchorImageUrl, fetchRoomSplatBytes, type ClientAnchorSlot } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
-import { PortalOverlayController, type PortalOverlayItem } from '../portal-overlay.js';
+import {
+  PortalOverlayController,
+  type HotspotOverlayItem,
+  type PortalOverlayItem,
+} from '../portal-overlay.js';
 import {
   sharedSplatLruCache,
   decodeSplatOffThread,
@@ -655,13 +659,38 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         triggerRadiusMeters: anchor.triggerRadiusMeters,
         walkThroughEnabled: anchor.walkThroughEnabled,
         transitionNarration: exit.transitionNarration,
+        locked: Boolean(exit.requiresFlag),
+        lockedMessage: exit.lockedMessage,
       });
     }
     return items;
   }, [bakedSplat?.portalAnchors, connectedExits, isBakedSplatActive]);
 
+  const hotspotOverlayItems = useMemo<HotspotOverlayItem[]>(() => {
+    if (!isBakedSplatActive || !bakedSplat?.hotspotAnchors) return [];
+    const items: HotspotOverlayItem[] = [];
+    for (const ia of room.interactables) {
+      const pin = bakedSplat.hotspotAnchors[ia.id];
+      if (!pin) continue;
+      items.push({
+        interactableId: ia.id,
+        label: ia.actionLabel?.trim() || ia.name,
+        iconKind: ia.iconKind,
+        position: [pin.position[0], pin.position[1], pin.position[2]],
+        locked: Boolean(ia.requiresFlag),
+      });
+    }
+    return items;
+  }, [bakedSplat?.hotspotAnchors, isBakedSplatActive, room.interactables]);
+
   const portalItemsRef = useRef(portalOverlayItems);
   portalItemsRef.current = portalOverlayItems;
+  const hotspotItemsRef = useRef(hotspotOverlayItems);
+  hotspotItemsRef.current = hotspotOverlayItems;
+  const roomInteractablesRef = useRef(room.interactables);
+  roomInteractablesRef.current = room.interactables;
+  const onToastRef = useRef(onToast);
+  onToastRef.current = onToast;
   const handleExitClickRef = useRef(handleExitClick);
   handleExitClickRef.current = handleExitClick;
   const resolvedPoseRef = useRef(resolvedSplatPose.pose);
@@ -692,6 +721,19 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           onNavigateRoom(portal.targetRoomId);
         }
       },
+      onLockedPortalAttempt: (portal) => {
+        foleyRef.current?.playThresholdLatch();
+        onToastRef.current?.(
+          portal.lockedMessage?.trim() ||
+            `Doorway "${portal.label}" requires a discovery flag in standalone Player mode.`,
+        );
+      },
+      onActivateHotspot: (hotspot) => {
+        const ia = roomInteractablesRef.current.find((i) => i.id === hotspot.interactableId);
+        const body = ia?.inspectText?.trim() || ia?.visualPrompt || hotspot.label;
+        const flagNote = ia?.setsFlag ? ` [sets flag: ${ia.setsFlag}]` : '';
+        onToastRef.current?.(`${hotspot.label}: ${body}${flagNote}`);
+      },
       onSetFovYDeg: (fov) => {
         splatRendererRef.current?.setFovYDeg(fov);
       },
@@ -701,6 +743,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     });
     portalOverlayRef.current = ctrl;
     ctrl.setPortals(portalItemsRef.current);
+    ctrl.setHotspots(hotspotItemsRef.current);
     return () => {
       ctrl.dispose();
       if (portalOverlayRef.current === ctrl) {
@@ -709,10 +752,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     };
   }, [onNavigateRoom]);
 
-  // Keep pooled doorway buttons synced with placed portalAnchors
+  // Keep pooled doorway & hotspot buttons synced with placed anchors
   useEffect(() => {
     portalOverlayRef.current?.setPortals(portalOverlayItems);
   }, [portalOverlayItems]);
+
+  useEffect(() => {
+    portalOverlayRef.current?.setHotspots(hotspotOverlayItems);
+  }, [hotspotOverlayItems]);
 
   useEffect(() => {
     if (!isBakedSplatActive || !bakedSplat) {
@@ -761,6 +808,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         portalOverlayRef.current?.resetOnRoomEntry(
           resolvedPoseRef.current.position,
           portalItemsRef.current,
+          hotspotItemsRef.current,
         );
         renderer.setOnAfterRender(() => {
           portalOverlayRef.current?.updateFrame({
