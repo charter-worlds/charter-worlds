@@ -65,6 +65,8 @@ import { decodeSplatOffThread, sharedSplatLruCache } from '../splat-lru-cache.js
 import { HotspotAuthoringPanel } from './HotspotAuthoringPanel.js';
 import { PortalAuthoringPanel } from './PortalAuthoringPanel.js';
 import { SplatTransformPanel } from './SplatTransformPanel.js';
+import { WalkGridPanel } from './WalkGridPanel.js';
+import { extractWalkGrid } from '../../shared/walk-grid.js';
 
 type InspectorTab = 'space' | 'cast' | 'anchors' | 'prompt' | 'world';
 
@@ -113,9 +115,14 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   const [uploadingSplat, setUploadingSplat] = useState(false);
   const [aligningSplat, setAligningSplat] = useState(false);
   const [alignNotice, setAlignNotice] = useState<string | null>(null);
+  const [computingWalkGrid, setComputingWalkGrid] = useState(false);
+  const [walkGridNotice, setWalkGridNotice] = useState<string | null>(null);
+  const [snappedSpawnPos, setSnappedSpawnPos] = useState<[number, number, number] | null>(null);
   const [lockPosesToGeometry, setLockPosesToGeometry] = useState(true);
   useEffect(() => {
     setAlignNotice(null);
+    setWalkGridNotice(null);
+    setSnappedSpawnPos(null);
   }, [room.id]);
   const [newFoleyCue, setNewFoleyCue] = useState('');
   const [selectedEntryFromId, setSelectedEntryFromId] = useState<string>('');
@@ -308,6 +315,60 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
       setAlignNotice(`Auto-center failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setAligningSplat(false);
+    }
+  };
+
+  const handleComputeWalkGrid = async () => {
+    const splat = room.neural.bakedSplat;
+    if (!splat || computingWalkGrid) return;
+    setComputingWalkGrid(true);
+    setWalkGridNotice(null);
+    setSnappedSpawnPos(null);
+    try {
+      const cacheKey = `${project.id}:${room.id}:${splat.sha256}`;
+      let cloud = sharedSplatLruCache.get(cacheKey);
+      if (!cloud) {
+        const bytes = await fetchRoomSplatBytes(project.id, room.id, splat);
+        cloud = await decodeSplatOffThread(bytes, splat.format, {
+          maxSplats: 262_144,
+          minAlpha: 10,
+        });
+        sharedSplatLruCache.set(cacheKey, cloud);
+      }
+      const extracted = extractWalkGrid(cloud, {
+        transform: splat.transform,
+        spawnPose: splat.spawnPose,
+        entryPoses: splat.entryPoses,
+        portalAnchors: splat.portalAnchors,
+        walkOverrides: splat.walkOverrides,
+      });
+      updateRoom((r) => {
+        const cur = r.neural.bakedSplat;
+        if (!cur) return r;
+        return {
+          ...r,
+          neural: {
+            ...r.neural,
+            bakedSplat: {
+              ...cur,
+              walkGrid: extracted.walkGrid,
+            },
+          },
+        };
+      });
+      setSnappedSpawnPos(extracted.snappedSpawnPos ?? null);
+      const areaM2 = (
+        extracted.walkGrid.reachableCellCount *
+        extracted.walkGrid.cellSizeMeters *
+        extracted.walkGrid.cellSizeMeters
+      ).toFixed(1);
+      setWalkGridNotice(
+        `Extracted ${areaM2} m² walkable floor (${extracted.walkGrid.width}×${extracted.walkGrid.height}) from ${extracted.survivingSplatCount.toLocaleString()} surfels.`,
+      );
+    } catch (err) {
+      setWalkGridNotice(`WalkGrid failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setComputingWalkGrid(false);
     }
   };
 
@@ -1548,6 +1609,18 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     getCurrentSplatPose={getCurrentSplatPose}
                     onPatchRoom={updateRoom}
                     onPatchExit={updateExit}
+                  />
+
+                  {/* PR 7A: 10 cm 2.5D WalkGrid Bounds, Overrides & .collision.glb Panel */}
+                  <WalkGridPanel
+                    room={room}
+                    roomExits={roomExits}
+                    computingWalkGrid={computingWalkGrid}
+                    walkGridNotice={walkGridNotice}
+                    snappedSpawnPos={snappedSpawnPos}
+                    getCurrentSplatPose={getCurrentSplatPose}
+                    onComputeWalkGrid={() => void handleComputeWalkGrid()}
+                    onPatchRoom={updateRoom}
                   />
 
                   {room.neural.canonicalAnchor &&

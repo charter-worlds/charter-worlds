@@ -28,6 +28,9 @@
     "src/shared/splat-codec.ts",
     "src/shared/splat-math.ts",
     "src/shared/splat-lru-cache.ts",
+    "src/shared/walk-grid-runtime.ts",
+    "src/shared/walk-grid.ts",
+    "src/shared/glb-writer.ts",
     "src/adapters/world-model-adapter.ts"
   ],
   "exclude": [

@@ -171,6 +171,41 @@ export const PortalAnchor3DSchema = z.object({
 });
 export type PortalAnchor3D = z.infer<typeof PortalAnchor3DSchema>;
 
+export const WalkGridOverrideSchema = z
+  .object({
+    id: z.string().min(1).max(64),
+    kind: z.enum(['blocker', 'bridge']),
+    minX: z.number().finite(),
+    maxX: z.number().finite(),
+    minZ: z.number().finite(),
+    maxZ: z.number().finite(),
+    floorY: z.number().finite().optional(),
+    label: z.string().min(1).max(80).optional(),
+  })
+  .refine((o) => o.maxX > o.minX && o.maxZ > o.minZ, {
+    message: 'Walk override bounds must satisfy maxX > minX and maxZ > minZ',
+  });
+export type WalkGridOverride = z.infer<typeof WalkGridOverrideSchema>;
+
+export const WalkGridDataSchema = z.object({
+  version: z.literal(1),
+  cellSizeMeters: z.number().finite().min(0.05).max(1.0),
+  width: z.number().int().min(1).max(256),
+  height: z.number().int().min(1).max(256),
+  originX: z.number().finite(),
+  originY: z.number().finite(),
+  originZ: z.number().finite(),
+  heightStepMeters: z.number().finite().min(0.001).max(0.05).default(0.002),
+  rleBase64: z.string().min(1).max(65_536),
+  sourceTransformHash: z.string().min(1).max(64),
+  reachableCellCount: z.number().int().nonnegative(),
+  spawnSnappedFrom: z
+    .tuple([z.number().finite(), z.number().finite(), z.number().finite()])
+    .optional(),
+  warnings: z.array(z.string().min(1).max(240)).max(16).optional(),
+});
+export type WalkGridData = z.infer<typeof WalkGridDataSchema>;
+
 export const SplatProvenanceSchema = z
   .object({
     generatorId: z.string().min(1), // e.g. 'flashworld' | 'manual-upload'
@@ -208,6 +243,10 @@ export const BakedSplatRefSchema = z.object({
   portalAnchors: z.record(z.string().min(1), PortalAnchor3DSchema).optional(),
   /** Optional in-world 3D hotspot pins keyed by room interactable.id (rigidly co-transformed with SplatTransform). */
   hotspotAnchors: z.record(z.string().min(1), HotspotAnchor3DSchema).optional(),
+  /** Optional 10 cm 2.5D walkable heightfield + headroom collision grid (inline RLE Uint16). */
+  walkGrid: WalkGridDataSchema.optional(),
+  /** Optional Studio 2D blocker boxes (glass/mirrors) or walk bridges (sparse thresholds), max 64. */
+  walkOverrides: z.array(WalkGridOverrideSchema).max(64).optional(),
   provenance: SplatProvenanceSchema,
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;
