@@ -27,6 +27,7 @@ import {
   resolveContainedPath,
   verifyCsrfToken,
 } from './path-guard.js';
+import { exportEnginePack, isEngineExportTarget } from './engine-exporter.js';
 import { buildSignedPhase2Bundle } from './phase2-manifest.js';
 import { exportStaticPlayer } from './player-exporter.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
@@ -519,6 +520,46 @@ export async function createStudioServer(
           'Cache-Control': 'no-store',
           'X-Player-Sha256': exported.zipSha256!,
           'X-Player-Files': String(exported.fileCount),
+          'X-Bundle-Omitted-Count': String(exported.omittedAssets.length),
+        });
+        res.end(zipBuf);
+        return;
+      }
+
+      // 5b. Multi-Engine Pack ZIP Export (read-only RAM stream): GET /api/projects/:id/export/engine.zip?target=...
+      const engineZipMatch = pathname.match(/^\/api\/projects\/([^/]+)\/export\/engine\.zip$/);
+      if (method === 'GET' && engineZipMatch) {
+        const projectId = engineZipMatch[1]!;
+        const rawTarget = (urlObj.searchParams.get('target') ?? '').trim().toLowerCase();
+        if (!isEngineExportTarget(rawTarget)) {
+          sendJson(res, 400, {
+            error: 'INVALID_ENGINE_TARGET',
+            message: 'Invalid engine target. Expected one of: godot, unity, ue5, gltf.',
+          });
+          return;
+        }
+        const commercialOnly =
+          urlObj.searchParams.get('commercialOnly') === '1' ||
+          urlObj.searchParams.get('commercialOnly') === 'true';
+        const stripNc =
+          urlObj.searchParams.get('stripNc') === '1' ||
+          urlObj.searchParams.get('stripNc') === 'true';
+        const exported = exportEnginePack(store, projectId, {
+          target: rawTarget,
+          returnZipBuffer: true,
+          commercialOnly,
+          stripNc,
+        });
+        const zipBuf = exported.zipBuffer!;
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'application/zip',
+          'Content-Length': zipBuf.byteLength,
+          'Content-Disposition': `attachment; filename="${exported.projectId}-${exported.target}.zip"`,
+          'Cache-Control': 'no-store',
+          'X-Engine-Target': exported.target,
+          'X-Engine-Sha256': exported.zipSha256!,
+          'X-Engine-Files': String(exported.fileCount),
           'X-Bundle-Omitted-Count': String(exported.omittedAssets.length),
         });
         res.end(zipBuf);
