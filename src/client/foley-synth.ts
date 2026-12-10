@@ -1,19 +1,28 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
 // src/client/foley-synth.ts
-// Lightweight $0 local WebAudio broadband physical Foley fallback (wind draft + footsteps + door latch).
-// Automatically used whenever adapter.capabilities.nativeAudioOutput === false (Stub & future local video models).
+// Lightweight $0 local WebAudio broadband physical Foley fallback (room acoustic filter + footsteps + door/inspect cues).
+// Automatically used whenever adapter.capabilities.nativeAudioOutput === false (Stub, local workers, standalone Player).
+
+import {
+  ACOUSTIC_PROFILE_SPECS,
+  type RoomAcousticProfile,
+} from '../shared/player-state.js';
 
 export class LocalFoleySynth {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private ambientFilter: BiquadFilterNode | null = null;
   private ambientSource: AudioBufferSourceNode | null = null;
+  private activeProfile: RoomAcousticProfile = 'stone-hall';
   private muted = true;
 
   private ensureContext(): AudioContext | null {
-    if (typeof window === 'undefined' || typeof AudioContext === 'undefined') return null;
+    if (typeof globalThis === 'undefined' || typeof globalThis.AudioContext === 'undefined') {
+      return null;
+    }
     if (!this.ctx) {
-      this.ctx = new AudioContext();
+      this.ctx = new globalThis.AudioContext();
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 0;
       this.masterGain.connect(this.ctx.destination);
@@ -24,13 +33,35 @@ export class LocalFoleySynth {
     return this.ctx;
   }
 
+  getAcousticProfile(): RoomAcousticProfile {
+    return this.activeProfile;
+  }
+
+  /** Smoothly ramps the existing brown-noise lowpass filter + gain (capped <= 0.14) over 0.35 s. */
+  setAcousticProfile(profile: RoomAcousticProfile): void {
+    this.activeProfile = profile;
+    const spec = ACOUSTIC_PROFILE_SPECS[profile] ?? ACOUSTIC_PROFILE_SPECS['stone-hall'];
+    if (!this.ctx || !this.masterGain || !this.ambientFilter) return;
+    const now = this.ctx.currentTime;
+    this.ambientFilter.frequency.cancelScheduledValues(now);
+    this.ambientFilter.frequency.setValueAtTime(this.ambientFilter.frequency.value, now);
+    this.ambientFilter.frequency.linearRampToValueAtTime(spec.freqHz, now + 0.35);
+    this.ambientFilter.Q.cancelScheduledValues(now);
+    this.ambientFilter.Q.setValueAtTime(this.ambientFilter.Q.value, now);
+    this.ambientFilter.Q.linearRampToValueAtTime(spec.q, now + 0.35);
+    if (!this.muted) {
+      this.fadeAmbient(Math.min(0.14, spec.gain), 0.35);
+    }
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
     if (muted) {
       this.fadeAmbient(0, 0.25);
     } else {
       this.startAmbientLoop();
-      this.fadeAmbient(0.14, 0.25);
+      const spec = ACOUSTIC_PROFILE_SPECS[this.activeProfile] ?? ACOUSTIC_PROFILE_SPECS['stone-hall'];
+      this.fadeAmbient(Math.min(0.14, spec.gain), 0.25);
     }
   }
 
@@ -43,7 +74,7 @@ export class LocalFoleySynth {
     const now = this.ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
     this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
-    this.masterGain.gain.linearRampToValueAtTime(target, now + durationSec);
+    this.masterGain.gain.linearRampToValueAtTime(Math.min(0.14, Math.max(0, target)), now + durationSec);
   }
 
   private startAmbientLoop(): void {
@@ -61,9 +92,11 @@ export class LocalFoleySynth {
       data[i] = lastOut * 2.4;
     }
 
+    const spec = ACOUSTIC_PROFILE_SPECS[this.activeProfile] ?? ACOUSTIC_PROFILE_SPECS['stone-hall'];
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.value = 340;
+    filter.frequency.value = spec.freqHz;
+    filter.Q.value = spec.q;
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -71,6 +104,7 @@ export class LocalFoleySynth {
     src.connect(filter);
     filter.connect(this.masterGain);
     src.start();
+    this.ambientFilter = filter;
     this.ambientSource = src;
   }
 
@@ -110,6 +144,44 @@ export class LocalFoleySynth {
     osc.stop(now + 0.21);
   }
 
+  /** Subtle muted iron latch thud when bumping or clicking a locked doorway. */
+  playLockedLatch(): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    const now = ctx.currentTime;
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(62, now + 0.11);
+    gain.gain.setValueAtTime(0.24, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  /** Soft discovery chime when inspecting a hotspot or unlocking a flag. */
+  playInspectChime(): void {
+    if (this.muted) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.masterGain) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    const now = ctx.currentTime;
+    osc.frequency.setValueAtTime(520, now);
+    osc.frequency.exponentialRampToValueAtTime(660, now + 0.16);
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
   dispose(): void {
     try {
       this.ambientSource?.stop();
@@ -118,6 +190,7 @@ export class LocalFoleySynth {
       // ignore
     }
     this.ambientSource = null;
+    this.ambientFilter = null;
     this.ctx = null;
     this.masterGain = null;
   }

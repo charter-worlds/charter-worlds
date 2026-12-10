@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// src/player/town-map.ts
+// Zero-React static auto-fit SVG Town Map renderer (<=90 LOC, pure createElementNS, zero pan/zoom).
+
+import type { WalkWorldProject } from '../shared/schema.js';
+import { isExitLocked } from '../shared/town-audit.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+export interface TownMapModel {
+  viewBox: string;
+  nodes: Array<{ id: string; label: string; cx: number; cy: number; state: 'current' | 'visited' | 'neighbor' }>;
+  edges: Array<{ id: string; x1: number; y1: number; x2: number; y2: number; locked: boolean }>;
+}
+
+export function buildTownMapModel(
+  project: Pick<WalkWorldProject, 'rooms' | 'exits'>,
+  visitedRoomIds: ReadonlySet<string>,
+  currentRoomId: string,
+  activeFlags: ReadonlySet<string>,
+): TownMapModel {
+  const neighborIds = new Set<string>();
+  for (const ex of project.exits) {
+    if (visitedRoomIds.has(ex.fromRoomId) && !visitedRoomIds.has(ex.toRoomId)) neighborIds.add(ex.toRoomId);
+    if (ex.bidirectional && visitedRoomIds.has(ex.toRoomId) && !visitedRoomIds.has(ex.fromRoomId)) {
+      neighborIds.add(ex.fromRoomId);
+    }
+  }
+  const visible = project.rooms.filter((r) => visitedRoomIds.has(r.id) || neighborIds.has(r.id));
+  const posById = new Map<string, { cx: number; cy: number }>();
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  const nodes: TownMapModel['nodes'] = visible.map((r, idx) => {
+    const g = r.graphRect;
+    const cx = (g ? g.gridX + g.gridWidth * 0.5 : idx * 24) * 14;
+    const cy = (g ? g.gridY + g.gridHeight * 0.5 : 0) * 14;
+    posById.set(r.id, { cx, cy });
+    if (cx < minX) minX = cx;
+    if (cy < minY) minY = cy;
+    if (cx > maxX) maxX = cx;
+    if (cy > maxY) maxY = cy;
+    const state = r.id === currentRoomId ? 'current' : visitedRoomIds.has(r.id) ? 'visited' : 'neighbor';
+    return { id: r.id, label: state === 'neighbor' ? '?' : r.name, cx, cy, state };
+  });
+  const edges: TownMapModel['edges'] = [];
+  for (const ex of project.exits) {
+    const a = posById.get(ex.fromRoomId);
+    const b = posById.get(ex.toRoomId);
+    if (a && b && (visitedRoomIds.has(ex.fromRoomId) || visitedRoomIds.has(ex.toRoomId))) {
+      edges.push({ id: ex.id, x1: a.cx, y1: a.cy, x2: b.cx, y2: b.cy, locked: isExitLocked(ex, activeFlags) });
+    }
+  }
+  const pad = 76;
+  const vx = (Number.isFinite(minX) ? minX : 0) - pad;
+  const vy = (Number.isFinite(minY) ? minY : 0) - pad;
+  const w = Math.max(220, (Number.isFinite(minX) ? maxX - minX : 0) + pad * 2);
+  const h = Math.max(150, (Number.isFinite(minY) ? maxY - minY : 0) + pad * 2);
+  return { viewBox: `${vx} ${vy} ${w} ${h}`, nodes, edges };
+}
+
+function el(tag: string, attrs: Record<string, string>): SVGElement {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  return node;
+}
+
+export function renderTownMapSvg(host: HTMLElement, model: TownMapModel): void {
+  host.textContent = '';
+  const svg = el('svg', {
+    viewBox: model.viewBox,
+    class: 'player-map-svg',
+    role: 'img',
+    'aria-label': `Town map showing ${model.nodes.length} discovered or adjacent rooms`,
+  });
+  for (const e of model.edges) {
+    svg.appendChild(
+      el('line', { x1: String(e.x1), y1: String(e.y1), x2: String(e.x2), y2: String(e.y2), class: e.locked ? 'map-edge locked' : 'map-edge' }),
+    );
+  }
+  for (const n of model.nodes) {
+    const g = el('g', { class: `map-node ${n.state}` });
+    g.appendChild(el('rect', { x: String(n.cx - 46), y: String(n.cy - 18), width: '92', height: '36', rx: '8' }));
+    const text = el('text', { x: String(n.cx), y: String(n.cy + 4), 'text-anchor': 'middle' });
+    text.textContent = n.label.length > 14 ? `${n.label.slice(0, 13)}…` : n.label;
+    g.appendChild(text);
+    svg.appendChild(g);
+  }
+  host.appendChild(svg);
+}

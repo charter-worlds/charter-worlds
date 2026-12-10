@@ -4,17 +4,34 @@
 // Zero-React, zero-runtime-Zod standalone walkable Web Player for Charter Worlds.
 // Serves static exports (GitHub Pages subpaths, itch.io .zip) and `charter-worlds play`.
 
-import type { ExitEdge, RoomNode, WalkWorldProject } from '../shared/schema.js';
+import type { ExitEdge, RoomInteractable, RoomNode, WalkWorldProject } from '../shared/schema.js';
 import { resolveRoomAnchor } from '../shared/anchor-resolver.js';
+import {
+  SPLAT_QUALITY_PRESETS,
+  inferRoomAcousticProfile,
+  parseSafeRoomHash,
+  resolveQualityPreset,
+} from '../shared/player-state.js';
 import { resolveDirectionalSplatPose } from '../shared/splat-math.js';
+import {
+  countDiscoverableInteractables,
+  isDiscoverableInteractable,
+  isExitLocked,
+  isInteractableLocked,
+} from '../shared/town-audit.js';
 import { LocalFoleySynth } from '../client/foley-synth.js';
-import { PortalOverlayController, type PortalOverlayItem } from '../client/portal-overlay.js';
+import {
+  PortalOverlayController,
+  type HotspotOverlayItem,
+  type PortalOverlayItem,
+} from '../client/portal-overlay.js';
 import {
   SplatLruCache,
   decodeSplatOffThread,
   scheduleNeighborPrefetch,
 } from '../client/splat-lru-cache.js';
 import { BakedSplatRenderer } from '../client/splat-renderer.js';
+import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
 
 function toRelativeAssetUrl(relPath: string): string {
   const clean = relPath.replace(/^\/+/, '').replace(/^\.\//, '');
@@ -60,9 +77,21 @@ async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
   return new Uint8Array(await res.arrayBuffer());
 }
 
+function syncRoomHashSafe(roomId: string | null): void {
+  try {
+    const nextUrl = roomId
+      ? `#room=${encodeURIComponent(roomId)}`
+      : `${window.location.pathname}${window.location.search}`;
+    window.history.replaceState(null, '', nextUrl);
+  } catch {
+    // Sandboxed iframes (e.g., about:srcdoc) may disallow replaceState; degrade silently
+  }
+}
+
 async function bootPlayer(): Promise<void> {
   const titleEl = document.getElementById('world-title') as HTMLElement;
   const roomBadgeEl = document.getElementById('room-badge') as HTMLElement;
+  const clueBadgeEl = document.getElementById('clue-badge') as HTMLElement;
   const statusEl = document.getElementById('stage-status') as HTMLElement;
   const canvasEl = document.getElementById('splat-canvas') as HTMLCanvasElement;
   const anchorFallbackEl = document.getElementById('anchor-fallback') as HTMLElement;
@@ -70,14 +99,29 @@ async function bootPlayer(): Promise<void> {
   const anchorRoomNameEl = document.getElementById('anchor-room-name') as HTMLElement;
   const anchorRoomDescEl = document.getElementById('anchor-room-desc') as HTMLElement;
   const portalHostEl = document.getElementById('portal-host') as HTMLElement;
+  const reticleEl = document.getElementById('reticle') as HTMLElement;
+  const reticleHintEl = document.getElementById('reticle-hint') as HTMLElement;
+  const loreCardEl = document.getElementById('lore-card') as HTMLElement;
+  const loreTitleEl = document.getElementById('lore-title') as HTMLElement;
+  const loreBodyEl = document.getElementById('lore-body') as HTMLElement;
+  const loreFlagNoteEl = document.getElementById('lore-flag-note') as HTMLElement;
+  const loreCloseBtn = document.getElementById('lore-close-btn') as HTMLButtonElement;
+  const mapDrawerEl = document.getElementById('map-drawer') as HTMLElement;
+  const mapSvgHostEl = document.getElementById('map-svg-host') as HTMLElement;
+  const mapToggleBtn = document.getElementById('map-toggle-btn') as HTMLButtonElement;
+  const mapCloseBtn = document.getElementById('map-close-btn') as HTMLButtonElement;
   const bootOverlayEl = document.getElementById('boot-overlay') as HTMLElement;
   const bootTitleEl = document.getElementById('boot-title') as HTMLElement;
   const bootSubtitleEl = document.getElementById('boot-subtitle') as HTMLElement;
   const bootEnterBtn = document.getElementById('boot-enter-btn') as HTMLButtonElement;
+  const inspectBarEl = document.getElementById('inspect-bar') as HTMLElement;
   const exitBarEl = document.getElementById('exit-bar') as HTMLElement;
   const narrationBarEl = document.getElementById('narration-bar') as HTMLElement;
+  const qualitySelectEl = document.getElementById('quality-select') as HTMLSelectElement;
+  const fpsLookBtn = document.getElementById('fps-look-btn') as HTMLButtonElement;
   const audioToggleBtn = document.getElementById('audio-toggle-btn') as HTMLButtonElement;
   const resetPoseBtn = document.getElementById('reset-pose-btn') as HTMLButtonElement;
+  const resetWorldBtn = document.getElementById('reset-world-btn') as HTMLButtonElement;
   const fullscreenBtn = document.getElementById('fullscreen-btn') as HTMLButtonElement;
   const touchPadEl = document.getElementById('touch-pad') as HTMLElement;
   const viewportFrameEl = document.getElementById('viewport-frame') as HTMLElement;
@@ -119,6 +163,13 @@ async function bootPlayer(): Promise<void> {
     touchPadEl.hidden = false;
   }
 
+  // Opt-in Pointer-Lock FPS look (hidden gracefully if unsupported)
+  const pointerLockSupported = typeof canvasEl.requestPointerLock === 'function';
+  let isPointerLocked = false;
+  if (pointerLockSupported) {
+    fpsLookBtn.hidden = false;
+  }
+
   const foley = new LocalFoleySynth();
   let audioMuted = true;
   const setAudioMuted = (muted: boolean) => {
@@ -129,22 +180,274 @@ async function bootPlayer(): Promise<void> {
   };
   audioToggleBtn.addEventListener('click', () => setAudioMuted(!audioMuted));
 
+  // Strictly in-memory exploration state (zero localStorage/sessionStorage for sandboxed itch.io safety)
+  const activeFlags = new Set<string>();
+  const inspectedInteractableIds = new Set<string>();
+  const visitedRoomIds = new Set<string>();
+  const totalDiscoverables = countDiscoverableInteractables(project);
+
   const cache = new SplatLruCache();
+  let activeMaxSplats = SPLAT_QUALITY_PRESETS.standard.maxSplats;
   let renderer: BakedSplatRenderer | null = null;
   let rafId = 0;
   let cancelPrefetch: (() => void) | null = null;
   let loadSeq = 0;
-  let currentRoomId = project.startingRoomId;
+  const validRoomIds = project.rooms.map((r) => r.id);
+  const deepLinkedRoom = parseSafeRoomHash(window.location.hash, validRoomIds);
+  let currentRoomId = deepLinkedRoom ?? project.startingRoomId;
   let activeConnectedExits = getConnectedExits(project, currentRoomId);
+  let activeRoomObj: RoomNode =
+    project.rooms.find((r) => r.id === currentRoomId) ?? project.rooms[0]!;
+  let activeRoomIs3D = false;
 
   const keysHeld = new Set<string>();
   const touchHeld = { forward: false, backward: false, left: false, right: false };
   const dragState = { active: false, pointerId: -1, lastX: 0, lastY: 0 };
   const pendingLook = { yaw: 0, pitch: 0 };
 
+  function updateClueBadge(): void {
+    if (totalDiscoverables <= 0) {
+      clueBadgeEl.hidden = true;
+      return;
+    }
+    clueBadgeEl.hidden = false;
+    clueBadgeEl.textContent = `Clues ${inspectedInteractableIds.size}/${totalDiscoverables}`;
+  }
+
+  function closeLoreCard(): void {
+    loreCardEl.hidden = true;
+  }
+
+  function openMapDrawer(): void {
+    renderTownMapSvg(
+      mapSvgHostEl,
+      buildTownMapModel(project, visitedRoomIds, currentRoomId, activeFlags),
+    );
+    mapDrawerEl.hidden = false;
+    mapToggleBtn.setAttribute('aria-expanded', 'true');
+    mapCloseBtn.focus();
+  }
+
+  function closeMapDrawer(): void {
+    if (mapDrawerEl.hidden) return;
+    mapDrawerEl.hidden = true;
+    mapToggleBtn.setAttribute('aria-expanded', 'false');
+    mapToggleBtn.focus();
+  }
+
+  function togglePointerLock(): void {
+    if (!pointerLockSupported || !activeRoomIs3D || !bootOverlayEl.hidden) return;
+    if (document.pointerLockElement === canvasEl) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    try {
+      const maybePromise = canvasEl.requestPointerLock() as unknown;
+      if (maybePromise && typeof (maybePromise as Promise<unknown>).catch === 'function') {
+        void (maybePromise as Promise<unknown>).catch(() => {
+          narrationBarEl.textContent =
+            'Pointer lock is unavailable in this iframe — use drag-to-look.';
+        });
+      }
+    } catch {
+      narrationBarEl.textContent = 'Pointer lock is unavailable in this iframe — use drag-to-look.';
+    }
+  }
+
+  document.addEventListener('pointerlockchange', () => {
+    isPointerLocked = document.pointerLockElement === canvasEl;
+    fpsLookBtn.setAttribute('aria-pressed', String(isPointerLocked));
+    fpsLookBtn.textContent = isPointerLocked ? 'FPS Look: On (L)' : 'FPS Look (L)';
+    reticleEl.hidden = !isPointerLocked;
+    if (!isPointerLocked) {
+      reticleEl.classList.remove('aimed');
+      reticleHintEl.hidden = true;
+    }
+  });
+
+  fpsLookBtn.addEventListener('click', togglePointerLock);
+  mapToggleBtn.addEventListener('click', () => {
+    if (mapDrawerEl.hidden) openMapDrawer();
+    else closeMapDrawer();
+  });
+  mapCloseBtn.addEventListener('click', closeMapDrawer);
+  mapDrawerEl.addEventListener('click', (ev) => {
+    if (ev.target === mapDrawerEl) closeMapDrawer();
+  });
+  loreCloseBtn.addEventListener('click', closeLoreCard);
+
+  function buildPortalItems(room: RoomNode): PortalOverlayItem[] {
+    const splat = room.neural.bakedSplat;
+    if (!splat?.portalAnchors) return [];
+    const items: PortalOverlayItem[] = [];
+    for (const { exit, targetId, targetName } of activeConnectedExits) {
+      const anchor = splat.portalAnchors[exit.id];
+      if (!anchor) continue;
+      items.push({
+        exitId: exit.id,
+        targetRoomId: targetId,
+        label: anchor.label?.trim() || exit.transitionLabel,
+        targetName,
+        position: [anchor.position[0], anchor.position[1], anchor.position[2]],
+        triggerRadiusMeters: anchor.triggerRadiusMeters,
+        walkThroughEnabled: anchor.walkThroughEnabled,
+        transitionNarration: exit.transitionNarration,
+        locked: isExitLocked(exit, activeFlags),
+        lockedMessage: exit.lockedMessage,
+      });
+    }
+    return items;
+  }
+
+  function buildHotspotItems(room: RoomNode): HotspotOverlayItem[] {
+    const splat = room.neural.bakedSplat;
+    if (!splat?.hotspotAnchors) return [];
+    const items: HotspotOverlayItem[] = [];
+    for (const ia of room.interactables) {
+      // Never leak future gated clues before their required flag is obtained
+      if (isInteractableLocked(ia, activeFlags)) continue;
+      const pin = splat.hotspotAnchors[ia.id];
+      if (!pin) continue;
+      items.push({
+        interactableId: ia.id,
+        label: ia.actionLabel?.trim() || ia.name,
+        iconKind: ia.iconKind,
+        position: [pin.position[0], pin.position[1], pin.position[2]],
+        inspected: inspectedInteractableIds.has(`${room.id}:${ia.id}`),
+      });
+    }
+    return items;
+  }
+
+  function announceLockedDoor(label: string, lockedMessage?: string): void {
+    foley.playLockedLatch();
+    narrationBarEl.textContent = lockedMessage?.trim() || `${label} is locked.`;
+  }
+
+  function inspectInteractable(room: RoomNode, ia: RoomInteractable): void {
+    if (isInteractableLocked(ia, activeFlags)) return;
+    const key = `${room.id}:${ia.id}`;
+    if (isDiscoverableInteractable(ia)) {
+      inspectedInteractableIds.add(key);
+    }
+
+    let flagUnlockedMsg = '';
+    const setFlag = ia.setsFlag?.trim();
+    if (setFlag && !activeFlags.has(setFlag)) {
+      activeFlags.add(setFlag);
+      flagUnlockedMsg = `Discovery recorded (${setFlag}) — check doorways for newly unlocked paths.`;
+    } else if (setFlag) {
+      flagUnlockedMsg = `Discovery already recorded (${setFlag}).`;
+    }
+
+    // Strict textContent-only XSS-safe Lore Card (never calls exitPointerLock!)
+    loreTitleEl.textContent = ia.name;
+    loreBodyEl.textContent = ia.inspectText?.trim() || ia.visualPrompt;
+    if (flagUnlockedMsg) {
+      loreFlagNoteEl.textContent = flagUnlockedMsg;
+      loreFlagNoteEl.hidden = false;
+    } else {
+      loreFlagNoteEl.textContent = '';
+      loreFlagNoteEl.hidden = true;
+    }
+    loreCardEl.hidden = false;
+
+    foley.playInspectChime();
+    narrationBarEl.textContent = `${ia.name}: ${ia.inspectText?.trim() || ia.visualPrompt}`;
+    refreshInteractiveState();
+  }
+
+  function renderInspectBar(room: RoomNode): void {
+    inspectBarEl.textContent = '';
+    const pinnedIds = new Set(Object.keys(room.neural.bakedSplat?.hotspotAnchors ?? {}));
+    const chipItems = room.interactables.filter((ia) => {
+      if (isInteractableLocked(ia, activeFlags)) return false;
+      if (!isDiscoverableInteractable(ia)) return false;
+      // In 2D rooms show every discoverable clue; in 3D rooms show unpinned discoverable clues
+      return !activeRoomIs3D || !pinnedIds.has(ia.id);
+    });
+
+    if (chipItems.length === 0) {
+      inspectBarEl.hidden = true;
+      return;
+    }
+    inspectBarEl.hidden = false;
+    for (const ia of chipItems) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const done = inspectedInteractableIds.has(`${room.id}:${ia.id}`);
+      btn.className = done ? 'player-btn sm inspected' : 'player-btn sm';
+      btn.textContent = `${done ? '✓ ' : ''}Inspect ${ia.actionLabel?.trim() || ia.name}`;
+      btn.addEventListener('click', () => inspectInteractable(room, ia));
+      inspectBarEl.appendChild(btn);
+    }
+  }
+
+  function renderExitBar(room: RoomNode): void {
+    activeConnectedExits = getConnectedExits(project, room.id);
+    exitBarEl.textContent = '';
+
+    if (activeConnectedExits.length === 0) {
+      const span = document.createElement('span');
+      span.className = 'player-pill';
+      span.textContent = 'Single-room world (no exits)';
+      exitBarEl.appendChild(span);
+      return;
+    }
+
+    activeConnectedExits.forEach(({ exit, targetId, targetName }, idx) => {
+      const locked = isExitLocked(exit, activeFlags);
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = locked ? 'player-btn locked' : 'player-btn';
+      const kbd = document.createElement('span');
+      kbd.className = 'player-exit-kbd';
+      kbd.textContent = String(idx + 1);
+      btn.appendChild(kbd);
+      const suffix = locked ? ' (Locked)' : ` → ${targetName}`;
+      btn.appendChild(document.createTextNode(`${exit.transitionLabel}${suffix}`));
+      btn.addEventListener('click', () => {
+        if (isExitLocked(exit, activeFlags)) {
+          announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
+          return;
+        }
+        foley.playThresholdLatch();
+        void enterRoom(targetId, room.id, exit.transitionNarration);
+      });
+      exitBarEl.appendChild(btn);
+    });
+  }
+
+  function refreshInteractiveState(): void {
+    updateClueBadge();
+    renderExitBar(activeRoomObj);
+    renderInspectBar(activeRoomObj);
+    if (activeRoomIs3D) {
+      portalController.setPortals(buildPortalItems(activeRoomObj));
+      portalController.setHotspots(buildHotspotItems(activeRoomObj));
+    }
+    if (!mapDrawerEl.hidden) {
+      renderTownMapSvg(
+        mapSvgHostEl,
+        buildTownMapModel(project, visitedRoomIds, currentRoomId, activeFlags),
+      );
+    }
+  }
+
   const portalController = new PortalOverlayController(portalHostEl, {
     onActivatePortal: (portal) => {
       void enterRoom(portal.targetRoomId, currentRoomId, portal.transitionNarration);
+    },
+    onLockedPortalAttempt: (portal) => {
+      announceLockedDoor(portal.label, portal.lockedMessage);
+    },
+    onActivateHotspot: (hotspot) => {
+      const ia = activeRoomObj.interactables.find((i) => i.id === hotspot.interactableId);
+      if (ia) inspectInteractable(activeRoomObj, ia);
     },
     onSetFovYDeg: (fov) => {
       renderer?.setFovYDeg(fov);
@@ -166,9 +469,28 @@ async function bootPlayer(): Promise<void> {
     renderer?.resetCameraToSpawn();
   });
 
-  // Unified PointerEvent drag-to-look (mouse + touch)
+  resetWorldBtn.addEventListener('click', () => {
+    activeFlags.clear();
+    inspectedInteractableIds.clear();
+    visitedRoomIds.clear();
+    closeLoreCard();
+    closeMapDrawer();
+    syncRoomHashSafe(null);
+    foley.playThresholdLatch();
+    void enterRoom(project.startingRoomId, undefined, `Returned to ${project.name} start.`);
+  });
+
+  qualitySelectEl.addEventListener('change', () => {
+    const preset = resolveQualityPreset(qualitySelectEl.value);
+    activeMaxSplats = preset.maxSplats;
+    cache.clear();
+    narrationBarEl.textContent = `Switched 3D splat quality to ${preset.label}.`;
+    void enterRoom(currentRoomId);
+  });
+
+  // Unified PointerEvent drag-to-look (mouse + touch) + Pointer-Lock mousemove delta
   canvasEl.addEventListener('pointerdown', (ev) => {
-    if (!bootOverlayEl.hidden) return;
+    if (!bootOverlayEl.hidden || isPointerLocked) return;
     dragState.active = true;
     dragState.pointerId = ev.pointerId;
     dragState.lastX = ev.clientX;
@@ -181,6 +503,13 @@ async function bootPlayer(): Promise<void> {
   });
 
   canvasEl.addEventListener('pointermove', (ev) => {
+    if (isPointerLocked) {
+      if (Math.abs(ev.movementX) < 300 && Math.abs(ev.movementY) < 300) {
+        pendingLook.yaw -= ev.movementX * 0.0028;
+        pendingLook.pitch -= ev.movementY * 0.0024;
+      }
+      return;
+    }
     if (!dragState.active || ev.pointerId !== dragState.pointerId) return;
     const dx = ev.clientX - dragState.lastX;
     const dy = ev.clientY - dragState.lastY;
@@ -221,22 +550,85 @@ async function bootPlayer(): Promise<void> {
       }
       return;
     }
+
     const target = ev.target instanceof Element ? ev.target : null;
+    const typing = Boolean(target?.closest('input, textarea, select'));
+
+    if (ev.key === 'Escape') {
+      // When pointer-locked, let the browser release pointer lock natively without colliding
+      if (!isPointerLocked) {
+        if (!mapDrawerEl.hidden) {
+          ev.preventDefault();
+          closeMapDrawer();
+        } else if (!loreCardEl.hidden) {
+          ev.preventDefault();
+          closeLoreCard();
+        }
+      }
+      return;
+    }
+
+    // Non-blocking Lore Card dismissal via E / Space / Enter with repeat guard (Chromium Esc cooldown lock)
+    if (!loreCardEl.hidden && (ev.code === 'KeyE' || ev.code === 'Space' || ev.code === 'Enter')) {
+      if (ev.repeat) return;
+      ev.preventDefault();
+      closeLoreCard();
+      return;
+    }
+
+    if (typing) return;
+
+    if (ev.code === 'KeyM') {
+      if (ev.repeat) return;
+      ev.preventDefault();
+      if (mapDrawerEl.hidden) openMapDrawer();
+      else closeMapDrawer();
+      return;
+    }
+
+    if (!mapDrawerEl.hidden) return;
+
+    if (ev.code === 'KeyL' && pointerLockSupported) {
+      if (ev.repeat) return;
+      ev.preventDefault();
+      togglePointerLock();
+      return;
+    }
+
+    if (ev.code === 'KeyE') {
+      if (ev.repeat) return;
+      ev.preventDefault();
+      if (!portalController.activateReticleTarget()) {
+        // Fallback: inspect first unlocked discoverable interactable if none aimed in cone
+        const firstCue = activeRoomObj.interactables.find(
+          (ia) => !isInteractableLocked(ia, activeFlags) && isDiscoverableInteractable(ia),
+        );
+        if (firstCue) inspectInteractable(activeRoomObj, firstCue);
+      }
+      return;
+    }
+
     if (ev.code === 'KeyR') {
       ev.preventDefault();
       renderer?.resetCameraToSpawn();
       return;
     }
-    if (ev.key >= '1' && ev.key <= '9' && !target?.closest('input, textarea, select')) {
+
+    if (ev.key >= '1' && ev.key <= '9') {
       const idx = Number(ev.key) - 1;
       const hit = activeConnectedExits[idx];
       if (hit) {
         ev.preventDefault();
+        if (isExitLocked(hit.exit, activeFlags)) {
+          announceLockedDoor(hit.exit.transitionLabel, hit.exit.lockedMessage);
+          return;
+        }
         foley.playThresholdLatch();
         void enterRoom(hit.targetId, currentRoomId, hit.exit.transitionNarration);
         return;
       }
     }
+
     if (
       ev.code === 'KeyW' ||
       ev.code === 'KeyA' ||
@@ -256,39 +648,19 @@ async function bootPlayer(): Promise<void> {
     keysHeld.delete(ev.code);
   });
 
-  function renderExitBar(room: RoomNode): void {
-    activeConnectedExits = getConnectedExits(project, room.id);
-    exitBarEl.textContent = '';
-
-    if (activeConnectedExits.length === 0) {
-      const span = document.createElement('span');
-      span.className = 'player-pill';
-      span.textContent = 'Single-room world (no exits)';
-      exitBarEl.appendChild(span);
-      return;
-    }
-
-    activeConnectedExits.forEach(({ exit, targetId, targetName }, idx) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'player-btn';
-      const kbd = document.createElement('span');
-      kbd.className = 'player-exit-kbd';
-      kbd.textContent = String(idx + 1);
-      btn.appendChild(kbd);
-      btn.appendChild(document.createTextNode(`${exit.transitionLabel} → ${targetName}`));
-      btn.addEventListener('click', () => {
-        foley.playThresholdLatch();
-        void enterRoom(targetId, room.id, exit.transitionNarration);
-      });
-      exitBarEl.appendChild(btn);
-    });
-  }
-
   function showAnchorFallback(room: RoomNode, fromRoomId?: string): void {
+    activeRoomIs3D = false;
     canvasEl.hidden = true;
     anchorFallbackEl.hidden = false;
     portalController.setPortals([]);
+    portalController.setHotspots([]);
+    if (document.pointerLockElement === canvasEl) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+    }
 
     const resolved = resolveRoomAnchor(room, { fromRoomId });
     if (resolved.anchor) {
@@ -303,6 +675,7 @@ async function bootPlayer(): Promise<void> {
     anchorRoomNameEl.textContent = room.name;
     anchorRoomDescEl.textContent = `${room.povOpeningClause}. ${room.architectureAndMaterials}`;
     statusEl.textContent = `${room.name} · 2D Room Still`;
+    renderInspectBar(room);
   }
 
   function teardownRenderer(): void {
@@ -324,10 +697,18 @@ async function bootPlayer(): Promise<void> {
     narration?: string,
   ): Promise<void> {
     const mySeq = ++loadSeq;
+    const decodeMaxSplats = activeMaxSplats;
     const room = project.rooms.find((r) => r.id === roomId) ?? project.rooms[0]!;
     currentRoomId = room.id;
+    activeRoomObj = room;
+    visitedRoomIds.add(room.id);
+    closeLoreCard();
+
     roomBadgeEl.textContent = `${room.name} (${room.scaleKind})`;
     narrationBarEl.textContent = narration?.trim() || room.povOpeningClause;
+    foley.setAcousticProfile(inferRoomAcousticProfile(room));
+    syncRoomHashSafe(room.id);
+    updateClueBadge();
     renderExitBar(room);
     teardownRenderer();
 
@@ -337,22 +718,24 @@ async function bootPlayer(): Promise<void> {
       return;
     }
 
+    activeRoomIs3D = true;
+    renderInspectBar(room);
     canvasEl.hidden = false;
     anchorFallbackEl.hidden = true;
     canvasEl.setAttribute('aria-label', `Interactive 3D Gaussian Splat view of ${room.name}`);
     statusEl.textContent = `Loading ${room.name}…`;
 
-    const cacheKey = `${project.id}:${room.id}:${splat.sha256}`;
+    const cacheKey = `${project.id}:${room.id}:${splat.sha256}:${decodeMaxSplats}`;
     try {
       let cloud = cache.get(cacheKey);
       if (!cloud) {
         const bytes = await fetchRelativeBytes(splat.relativePath);
-        if (mySeq !== loadSeq) return;
+        if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats) return;
         cloud = await decodeSplatOffThread(bytes, splat.format, {
-          maxSplats: 262_144,
+          maxSplats: decodeMaxSplats,
           minAlpha: 10,
         });
-        if (mySeq !== loadSeq) return;
+        if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats) return;
         cache.set(cacheKey, cloud);
       }
 
@@ -362,25 +745,11 @@ async function bootPlayer(): Promise<void> {
       const resolvedPose = resolveDirectionalSplatPose(splat, fromRoomId);
       activeRenderer.setCloud(cloud, resolvedPose.pose, splat.transform);
 
-      const portalItems: PortalOverlayItem[] = [];
-      if (splat.portalAnchors) {
-        for (const { exit, targetId, targetName } of activeConnectedExits) {
-          const anchor = splat.portalAnchors[exit.id];
-          if (!anchor) continue;
-          portalItems.push({
-            exitId: exit.id,
-            targetRoomId: targetId,
-            label: anchor.label?.trim() || exit.transitionLabel,
-            targetName,
-            position: [anchor.position[0], anchor.position[1], anchor.position[2]],
-            triggerRadiusMeters: anchor.triggerRadiusMeters,
-            walkThroughEnabled: anchor.walkThroughEnabled,
-            transitionNarration: exit.transitionNarration,
-          });
-        }
-      }
-
-      portalController.resetOnRoomEntry(resolvedPose.pose.position, portalItems);
+      portalController.resetOnRoomEntry(
+        resolvedPose.pose.position,
+        buildPortalItems(room),
+        buildHotspotItems(room),
+      );
       activeRenderer.setOnAfterRender(() => {
         portalController.updateFrame({
           viewMatrix: activeRenderer.getViewMatrix(),
@@ -388,27 +757,48 @@ async function bootPlayer(): Promise<void> {
           aspect: activeRenderer.getAspect(),
           fovYDeg: activeRenderer.getFovYDeg(),
         });
+        if (isPointerLocked) {
+          const aim = portalController.getReticleTarget();
+          reticleEl.classList.toggle('aimed', Boolean(aim));
+          if (aim) {
+            reticleHintEl.textContent =
+              aim.kind === 'hotspot'
+                ? `[E] Inspect ${aim.item.label}`
+                : aim.item.locked
+                  ? `[E] ${aim.item.label} (Locked)`
+                  : `[E] ${aim.item.label}`;
+            reticleHintEl.hidden = false;
+          } else {
+            reticleHintEl.hidden = true;
+          }
+        }
       });
 
-      // Background 1-neighbor prefetch on idle (strictly CPU cache, 1-active-room GPU)
+      // Background 1-neighbor prefetch on idle (strictly CPU cache, 1-active-room GPU, quality-guarded)
       const neighbor = activeConnectedExits
+        .filter((c) => !isExitLocked(c.exit, activeFlags))
         .map((c) => project.rooms.find((r) => r.id === c.targetId))
         .find(
           (nr) =>
             nr?.neural.bakedSplat &&
-            !cache.has(`${project.id}:${nr.id}:${nr.neural.bakedSplat.sha256}`),
+            !cache.has(`${project.id}:${nr.id}:${nr.neural.bakedSplat.sha256}:${decodeMaxSplats}`),
         );
       if (neighbor?.neural.bakedSplat) {
         const nSplat = neighbor.neural.bakedSplat;
-        const nKey = `${project.id}:${neighbor.id}:${nSplat.sha256}`;
+        const nKey = `${project.id}:${neighbor.id}:${nSplat.sha256}:${decodeMaxSplats}`;
         cancelPrefetch = scheduleNeighborPrefetch(() => {
-          if (mySeq !== loadSeq || cache.has(nKey)) return;
+          if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats || cache.has(nKey)) return;
           void fetchRelativeBytes(nSplat.relativePath)
             .then((raw) =>
-              decodeSplatOffThread(raw, nSplat.format, { maxSplats: 262_144, minAlpha: 10 }),
+              decodeSplatOffThread(raw, nSplat.format, {
+                maxSplats: decodeMaxSplats,
+                minAlpha: 10,
+              }),
             )
             .then((decoded) => {
-              if (mySeq === loadSeq) cache.set(nKey, decoded);
+              if (mySeq === loadSeq && decodeMaxSplats === activeMaxSplats) {
+                cache.set(nKey, decoded);
+              }
             })
             .catch(() => {});
         });
@@ -478,7 +868,7 @@ async function bootPlayer(): Promise<void> {
     }
   }
 
-  await enterRoom(project.startingRoomId);
+  await enterRoom(currentRoomId);
 }
 
 void bootPlayer();

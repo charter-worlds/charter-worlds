@@ -444,12 +444,29 @@ export function buildStrictSidecarMoveAction(
   return StrictSidecarSubmitActionParamsSchema.parse(payload);
 }
 
+/**
+ * Linear O(n) slug normalizer (zero regex backtracking — immune to polynomial ReDoS on repeated dashes).
+ */
 export function slugifyId(input: string, fallback: string = 'world'): string {
-  const slug = input
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
+  let out = '';
+  let prevDash = true;
+  const lower = input.toLowerCase();
+  for (let i = 0; i < lower.length && out.length < 48; i++) {
+    const code = lower.charCodeAt(i);
+    const isAlnum = (code >= 97 && code <= 122) || (code >= 48 && code <= 57);
+    if (isAlnum) {
+      out += lower[i]!;
+      prevDash = false;
+    } else if (!prevDash && out.length > 0) {
+      out += '-';
+      prevDash = true;
+    }
+  }
+  let end = out.length;
+  while (end > 0 && out.charCodeAt(end - 1) === 45) {
+    end--;
+  }
+  const slug = end === out.length ? out : out.slice(0, end);
   return slug || fallback;
 }
 

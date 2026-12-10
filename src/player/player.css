@@ -101,9 +101,46 @@ button:focus-visible {
   font-weight: 600;
 }
 
+.player-pill.clue {
+  color: #7ee3b8;
+  border-color: rgba(79, 217, 162, 0.45);
+  background: rgba(16, 40, 32, 0.85);
+}
+
+.player-select {
+  appearance: auto;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.player-select:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
 .player-btn {
   padding: 4px 10px;
   font-size: 12px;
+}
+
+.player-btn.sm {
+  padding: 3px 8px;
+  font-size: 11.5px;
+}
+
+.player-btn.locked {
+  border-color: rgba(244, 198, 99, 0.55);
+  color: #f4d38a;
+}
+
+.player-btn.inspected {
+  border-color: rgba(79, 217, 162, 0.55);
 }
 
 .player-main {
@@ -422,4 +459,213 @@ button:focus-visible {
   opacity: 0;
   pointer-events: none;
   z-index: 6;
+}
+
+/* PR 6B: Reticle, Non-Blocking Lore Card, 2D Inspect Chips, and SVG Town Map Drawer */
+.player-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.player-reticle[hidden] {
+  display: none;
+}
+
+.player-reticle-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  border: 2px solid rgba(237, 242, 248, 0.85);
+  background: rgba(9, 12, 18, 0.5);
+  transition: transform 0.1s ease, border-color 0.1s ease;
+}
+
+.player-reticle.aimed .player-reticle-dot {
+  transform: scale(1.45);
+  border-color: var(--focus-ring);
+  background: rgba(255, 209, 102, 0.35);
+}
+
+.player-reticle-hint {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(11, 15, 22, 0.92);
+  border: 1px solid var(--focus-ring);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.player-reticle-hint[hidden] {
+  display: none;
+}
+
+.player-lore-card {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 28px));
+  z-index: 7;
+  background: rgba(16, 22, 32, 0.96);
+  border: 1px solid rgba(115, 184, 255, 0.65);
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+}
+
+.player-lore-card[hidden] {
+  display: none;
+}
+
+.player-lore-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.player-lore-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.player-lore-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.player-lore-flag {
+  margin-top: 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #7ee3b8;
+}
+
+.player-lore-flag[hidden] {
+  display: none;
+}
+
+.player-inspect-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.player-inspect-bar[hidden] {
+  display: none;
+}
+
+.player-map-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(7, 10, 16, 0.8);
+}
+
+.player-map-overlay[hidden] {
+  display: none;
+}
+
+.player-map-card {
+  width: min(560px, 100%);
+  background: var(--bg-panel);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  padding: 14px;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.72);
+}
+
+.player-map-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.player-map-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.player-map-host {
+  width: 100%;
+  height: 260px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #090d14;
+  overflow: hidden;
+}
+
+.player-map-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.map-edge {
+  stroke: #5b6d8c;
+  stroke-width: 2.5;
+}
+
+.map-edge.locked {
+  stroke: #eab054;
+  stroke-dasharray: 5 4;
+}
+
+.map-node rect {
+  fill: #1b2435;
+  stroke: #465775;
+  stroke-width: 1.8;
+}
+
+.map-node.current rect {
+  fill: #24334b;
+  stroke: #ffd166;
+  stroke-width: 2.8;
+}
+
+.map-node.neighbor rect {
+  fill: #111722;
+  stroke: #52637f;
+  stroke-dasharray: 4 3;
+}
+
+.map-node text {
+  fill: #edf2f8;
+  font-size: 11px;
+  font-weight: 600;
+  font-family: var(--font-sans);
+}
+
+.map-node.neighbor text {
+  fill: #b4c1d6;
+}
+
+.player-map-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
 }
