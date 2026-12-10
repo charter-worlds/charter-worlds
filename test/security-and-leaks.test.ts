@@ -305,7 +305,12 @@ describe('PR 4A-1 Filesystem Containment & Traversal Hardening (Real FS & HTTP)'
       byteLength: 1024,
       sha256: '0'.repeat(64),
       gaussianCount: 100,
-      provenance: { generatorId: 'test', bakedAt: new Date().toISOString() },
+      provenance: {
+        generatorId: 'test',
+        bakedAt: new Date().toISOString(),
+        license: 'UNSPECIFIED',
+        commercialUseAllowed: true,
+      },
     };
     srv.store.saveProject(escapeProject);
 

@@ -32,6 +32,12 @@ import { ProjectStore, type AnchorSlot } from './project-store.js';
 import { SidecarManager, SidecarNotFoundError } from './sidecar-bridge.js';
 import { SpendGuard, getPacificDateKey } from './spend-guard.js';
 import { attachStageRelay, type Genie4ClientFactory } from './stage-relay.js';
+import {
+  BUNDLE_MAX_COMPRESSED_BYTES,
+  TarBundleError,
+  exportProjectBundle,
+  importProjectBundle,
+} from './tar-bundle.js';
 
 const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024; // Supports up to ~10 MB image uploads before sharp <=44 KB compression
 
@@ -62,6 +68,7 @@ export interface StudioServerOptions {
   chapelPhase0AnchorPath?: string;
   staticClientDir?: string;
   splatMaxBytes?: number;
+  bundleMaxBytes?: number;
   genie4ClientFactory?: Genie4ClientFactory;
   genie4ImpulseIntervalMs?: number;
   genie4CompleteWaitMs?: number;
@@ -210,6 +217,10 @@ export async function createStudioServer(
   const maxCumulativeSpendUsd = options.maxCumulativeSpendUsd ?? 18.0;
   const dailyRpdLimit = options.dailyRpdLimit ?? 50;
   const splatMaxBytes = Math.min(SPLAT_MAX_BYTES, Math.max(1024, options.splatMaxBytes ?? SPLAT_MAX_BYTES));
+  const bundleMaxBytes = Math.min(
+    BUNDLE_MAX_COMPRESSED_BYTES,
+    Math.max(1024, options.bundleMaxBytes ?? BUNDLE_MAX_COMPRESSED_BYTES),
+  );
 
   const readSpendSummary = () => {
     const guard = new SpendGuard({
@@ -344,6 +355,71 @@ export async function createStudioServer(
           ...imported,
           compiledRooms: compileProjectDiagnostics(imported.project, store),
         });
+        return;
+      }
+
+      // 3b. Portable .cwbundle.tgz import: POST /api/projects/import-bundle
+      if (method === 'POST' && pathname === '/api/projects/import-bundle') {
+        const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+        let bundleBuf: Buffer;
+        let requestedProjectId = urlObj.searchParams.get('projectId') ?? undefined;
+        let overwrite = urlObj.searchParams.get('overwrite') === '1';
+
+        if (contentType.includes('application/json')) {
+          const body = (await readJsonBody(req, Math.ceil(bundleMaxBytes * 1.38))) as {
+            base64Data?: string;
+            projectId?: string;
+            overwrite?: boolean;
+          };
+          if (!body.base64Data || typeof body.base64Data !== 'string') {
+            sendJson(res, 400, {
+              error: 'INVALID_BUNDLE',
+              message: 'base64Data is required for JSON bundle import',
+            });
+            return;
+          }
+          bundleBuf = Buffer.from(body.base64Data, 'base64');
+          if (body.projectId !== undefined) requestedProjectId = body.projectId;
+          if (body.overwrite !== undefined) overwrite = Boolean(body.overwrite);
+        } else {
+          bundleBuf = await readRawBody(req, bundleMaxBytes);
+        }
+
+        const imported = importProjectBundle(store, bundleBuf, {
+          projectId: requestedProjectId,
+          overwrite,
+          maxCompressedBytes: bundleMaxBytes,
+        });
+        sendJson(res, 201, {
+          project: imported.project,
+          manifest: imported.manifest,
+          omittedAssets: imported.omittedAssets,
+          compiledRooms: compileProjectDiagnostics(imported.project, store),
+        });
+        return;
+      }
+
+      // 3c. Portable .cwbundle.tgz export: GET /api/projects/:id/bundle
+      const bundleGetMatch = pathname.match(/^\/api\/projects\/([^/]+)\/bundle$/);
+      if (method === 'GET' && bundleGetMatch) {
+        const projectId = bundleGetMatch[1]!;
+        const commercialOnly =
+          urlObj.searchParams.get('commercialOnly') === '1' ||
+          urlObj.searchParams.get('commercialOnly') === 'true';
+        const stripNc =
+          urlObj.searchParams.get('stripNc') === '1' ||
+          urlObj.searchParams.get('stripNc') === 'true';
+        const exported = exportProjectBundle(store, projectId, { commercialOnly, stripNc });
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'application/gzip',
+          'Content-Length': exported.tgzBuffer.byteLength,
+          'Content-Disposition': `attachment; filename="${projectId}.cwbundle.tgz"`,
+          'Cache-Control': 'no-store',
+          'X-Bundle-Sha256': exported.sha256,
+          'X-Bundle-Omitted-Count': String(exported.manifest.omittedAssets.length),
+        });
+        res.end(exported.tgzBuffer);
         return;
       }
 
@@ -794,6 +870,22 @@ export async function createStudioServer(
     } catch (err) {
       if (err instanceof PathContainmentError) {
         sendJson(res, 403, { error: err.code, message: err.message });
+        return;
+      }
+      if (err instanceof TarBundleError) {
+        const status =
+          err.code === 'PROJECT_NOT_FOUND'
+            ? 404
+            : err.code === 'PAYLOAD_TOO_LARGE' || err.code === 'GZIP_BOMB'
+              ? 413
+              : err.code === 'NON_COMMERCIAL_ASSET' || err.code === 'PROJECT_ALREADY_EXISTS'
+                ? 409
+                : 400;
+        sendJson(res, status, {
+          error: err.code,
+          message: err.message,
+          ...(err.offendingAssets ? { offendingAssets: err.offendingAssets } : {}),
+        });
         return;
       }
       if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {

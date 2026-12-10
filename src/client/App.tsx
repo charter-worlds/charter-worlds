@@ -12,14 +12,17 @@ import type {
 } from '../shared/rpg-types.js';
 import type { WalkWorldProject } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
+import type { SplatSpawnPose } from '../shared/splat-math.js';
 import {
   ApiError,
   advanceRpgTurn,
   createProject,
   deleteRoomAnchor,
   deleteRoomSplat,
+  downloadProjectBundle,
   fetchBootstrap,
   fetchPhase2SplitExport,
+  importProjectBundleBytes,
   importWorldForgeProject,
   listProjects,
   loadProject,
@@ -78,6 +81,11 @@ export const App: React.FC = () => {
   const [newGenre, setNewGenre] = useState('low-fantasy frontier');
   const [reimportIntoCurrent, setReimportIntoCurrent] = useState(false);
   const wfFileInputRef = useRef<HTMLInputElement | null>(null);
+  const bundleFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [bundleModalOpen, setBundleModalOpen] = useState(false);
+  const [bundleCommercialOnly, setBundleCommercialOnly] = useState(false);
+  const [bundleStripNc, setBundleStripNc] = useState(false);
+  const [bundleBusy, setBundleBusy] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -340,6 +348,91 @@ export const App: React.FC = () => {
     showToast(`Removed baked 3DGS splat from ${roomId}.`);
   };
 
+  const handleCaptureEntryPose = useCallback(
+    async (roomId: string, sourceRoomId: string, pose: SplatSpawnPose) => {
+      if (!project) return;
+      const updated: WalkWorldProject = {
+        ...project,
+        rooms: project.rooms.map((r) => {
+          if (r.id !== roomId || !r.neural.bakedSplat) return r;
+          return {
+            ...r,
+            neural: {
+              ...r.neural,
+              bakedSplat: {
+                ...r.neural.bakedSplat,
+                entryPoses: {
+                  ...(r.neural.bakedSplat.entryPoses ?? {}),
+                  [sourceRoomId]: pose,
+                },
+              },
+            },
+          };
+        }),
+      };
+      try {
+        const res = await saveProject(updated);
+        setProject(res.project);
+        setCompiledRooms(res.compiledRooms);
+        setDirty(false);
+        showToast(
+          `Captured directional entry pose for ${roomId} ← ${sourceRoomId} (${pose.yawDeg.toFixed(0)}°).`,
+        );
+      } catch (err) {
+        showToast(`Capture entry pose failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    },
+    [project, showToast],
+  );
+
+  const handleExportBundle = async () => {
+    if (!project || bundleBusy) return;
+    setBundleBusy(true);
+    try {
+      if (dirty) await handleSave();
+      const { blob, sha256, omittedCount } = await downloadProjectBundle(project.id, {
+        commercialOnly: bundleCommercialOnly,
+        stripNc: bundleCommercialOnly && bundleStripNc,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${project.id}.cwbundle.tgz`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBundleModalOpen(false);
+      const omitNote = omittedCount > 0 ? ` · stripped ${omittedCount} NC asset(s)` : '';
+      showToast(
+        `Exported ${project.id}.cwbundle.tgz (${(blob.size / 1024).toFixed(1)} KB · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
+      );
+    } catch (err) {
+      showToast(`Bundle export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBundleBusy(false);
+    }
+  };
+
+  const handleImportBundleFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const res = await importProjectBundleBytes(bytes);
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      setSelectedRoomId(res.project.startingRoomId);
+      setFromRoomId(undefined);
+      setDirty(false);
+      await refreshSummaries();
+      const omitNote =
+        res.omittedAssets.length > 0 ? ` (${res.omittedAssets.length} omitted NC assets noted)` : '';
+      showToast(
+        `Imported bundle "${res.project.name}" (${res.manifest.files.length} verified files${omitNote}).`,
+      );
+    } catch (err) {
+      showToast(`Bundle import failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const handleExportSplit = async () => {
     if (!project) return;
     if (dirty) await handleSave();
@@ -597,6 +690,30 @@ export const App: React.FC = () => {
         </div>
 
         <div className="topbar-right">
+          <input
+            ref={bundleFileInputRef}
+            type="file"
+            accept=".tgz,.gz,application/gzip"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              void handleImportBundleFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <button
+            className="sm"
+            onClick={() => bundleFileInputRef.current?.click()}
+            title="Import a verified portable .cwbundle.tgz world archive"
+          >
+            Import .cwbundle
+          </button>
+          <button
+            className="sm"
+            onClick={() => setBundleModalOpen(true)}
+            title="Export portable SHA-256 verified .cwbundle.tgz archive with license provenance manifest"
+          >
+            Export .cwbundle
+          </button>
           <button
             className="sm"
             onClick={() => downloadJsonFile(`${project.id}.charter.json`, project)}
@@ -674,6 +791,7 @@ export const App: React.FC = () => {
           onAdvanceRpg={handleAdvanceRpg}
           onSaveRpg={handleSaveRpg}
           onNavigateRoom={(targetId) => handleNavigateRoom(targetId)}
+          onCaptureEntryPose={handleCaptureEntryPose}
           onPinCanvasFrame={(dataUrl, slot) =>
             handleUploadAnchor(
               activeRoom.id,
@@ -704,6 +822,54 @@ export const App: React.FC = () => {
           onDeleteSplat={handleDeleteSplat}
         />
       </main>
+
+      {/* Export Portable .cwbundle.tgz Modal */}
+      {bundleModalOpen && (
+        <div className="modal-backdrop" onClick={() => setBundleModalOpen(false)}>
+          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+            <h3 className="modal-title">Export Portable World Bundle (.cwbundle.tgz)</h3>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
+              Packs <code>project.charter.json</code>, all room anchors, baked 3DGS splats, and a
+              SHA-256 verified <code>bundle-manifest.json</code> into a standard{' '}
+              <code>tar -xzf</code> archive.
+            </div>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
+              <input
+                type="checkbox"
+                checked={bundleCommercialOnly}
+                onChange={(e) => {
+                  setBundleCommercialOnly(e.target.checked);
+                  if (!e.target.checked) setBundleStripNc(false);
+                }}
+              />
+              Commercial-Only License Gate (reject non-commercial CC-BY-NC-SA-4.0 assets)
+            </label>
+            {bundleCommercialOnly && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 10, paddingLeft: 18 }}>
+                <input
+                  type="checkbox"
+                  checked={bundleStripNc}
+                  onChange={(e) => setBundleStripNc(e.target.checked)}
+                />
+                Strip non-commercial assets instead of failing (record in <code>omittedAssets[]</code>)
+              </label>
+            )}
+            <div className="modal-actions">
+              <button type="button" onClick={() => setBundleModalOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="primary"
+                disabled={bundleBusy}
+                onClick={() => void handleExportBundle()}
+              >
+                {bundleBusy ? 'Exporting…' : 'Download .cwbundle.tgz'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Local Open-Source GPU Worker Probe Modal */}
       {workerModalOpen && (

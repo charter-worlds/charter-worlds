@@ -59,6 +59,8 @@ function makeFakeAnchor(name: string, architecturalOnly = false): AnchorImageRef
       kind: 'manual-upload',
       capturedAt: new Date().toISOString(),
       synthIdWatermarked: false,
+      license: 'UNSPECIFIED',
+      commercialUseAllowed: true,
     },
   };
 }

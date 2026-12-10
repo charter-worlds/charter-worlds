@@ -11,7 +11,13 @@ import type {
   RpgVisualBeat,
   WorkerProbeResult,
 } from '../shared/rpg-types.js';
-import type { AnchorImageRef, BakedSplatRef, WalkWorldProject } from '../shared/schema.js';
+import type {
+  AnchorImageRef,
+  BakedSplatRef,
+  BundleManifest,
+  BundleOmittedAsset,
+  WalkWorldProject,
+} from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
 import type { FidelityReport } from '../shared/wf-importer.js';
 
@@ -356,4 +362,66 @@ export async function fetchRoomSplatBytes(
     throw new ApiError(`Failed to load splat (HTTP ${resp.status})`, resp.status);
   }
   return new Uint8Array(await resp.arrayBuffer());
+}
+
+export async function downloadProjectBundle(
+  projectId: string,
+  opts?: { commercialOnly?: boolean; stripNc?: boolean },
+): Promise<{ blob: Blob; sha256: string; omittedCount: number }> {
+  const qs = new URLSearchParams();
+  if (opts?.commercialOnly) qs.set('commercialOnly', '1');
+  if (opts?.stripNc) qs.set('stripNc', '1');
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/bundle${query}`);
+  if (!resp.ok) {
+    const errBody = (await resp.json().catch(() => ({}))) as {
+      error?: string;
+      message?: string;
+    };
+    throw new ApiError(
+      errBody.message ?? errBody.error ?? `Bundle export failed (HTTP ${resp.status})`,
+      resp.status,
+      errBody.error,
+    );
+  }
+  const blob = await resp.blob();
+  const sha256 = resp.headers.get('x-bundle-sha256') ?? '';
+  const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
+  return { blob, sha256, omittedCount };
+}
+
+export async function importProjectBundleBytes(
+  bytes: Uint8Array,
+  opts?: { projectId?: string },
+): Promise<
+  ProjectBundleResponse & {
+    manifest: BundleManifest;
+    omittedAssets: BundleOmittedAsset[];
+  }
+> {
+  const qs = new URLSearchParams();
+  if (opts?.projectId) qs.set('projectId', opts.projectId);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const headers = new Headers({ 'Content-Type': 'application/gzip' });
+  if (cachedCsrfToken) {
+    headers.set('X-Charter-Token', cachedCsrfToken);
+  }
+  const body = new Uint8Array(bytes.byteLength);
+  body.set(bytes);
+  const resp = await fetch(`/api/projects/import-bundle${query}`, {
+    method: 'POST',
+    headers,
+    body,
+  });
+  const data = (await resp.json()) as (ProjectBundleResponse & {
+    manifest: BundleManifest;
+    omittedAssets: BundleOmittedAsset[];
+  }) & {
+    error?: string;
+    message?: string;
+  };
+  if (!resp.ok) {
+    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
+  }
+  return data;
 }

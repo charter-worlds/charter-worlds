@@ -35,6 +35,76 @@ export const AmbientSpecSchema = z.object({
 });
 export type AmbientSpec = z.infer<typeof AmbientSpecSchema>;
 
+export const SPDX_ASSET_LICENSES = [
+  'Apache-2.0',
+  'MIT',
+  'CC0-1.0',
+  'CC-BY-4.0',
+  'CC-BY-SA-4.0',
+  'CC-BY-NC-SA-4.0',
+  'PROPRIETARY',
+  'UNSPECIFIED',
+] as const;
+
+export const SpdxAssetLicenseSchema = z.enum(SPDX_ASSET_LICENSES);
+export type SpdxAssetLicense = z.infer<typeof SpdxAssetLicenseSchema>;
+
+export function isLicenseCommerciallyPermissive(license: SpdxAssetLicense): boolean {
+  return license !== 'CC-BY-NC-SA-4.0';
+}
+
+/**
+ * Infers conservative SPDX license provenance from a generator or provider ID.
+ * - flashworld / lingbot-world-2 -> CC-BY-NC-SA-4.0 (commercialUseAllowed: false)
+ * - zing-0.5 / iris-5b / abot-world-0.5 / synthetic -> Apache-2.0 (commercialUseAllowed: true)
+ * - genie-4* -> PROPRIETARY (commercialUseAllowed: true under Paid Services terms)
+ * - manual / unknown -> UNSPECIFIED (commercialUseAllowed: true)
+ */
+export function inferAssetLicenseProvenance(generatorOrProviderId?: string): {
+  license: SpdxAssetLicense;
+  commercialUseAllowed: boolean;
+} {
+  const key = (generatorOrProviderId ?? '').trim().toLowerCase();
+  if (key.includes('flashworld') || key.includes('lingbot')) {
+    return { license: 'CC-BY-NC-SA-4.0', commercialUseAllowed: false };
+  }
+  if (
+    key.includes('zing') ||
+    key.includes('iris') ||
+    key.includes('abot') ||
+    key.includes('synthetic')
+  ) {
+    return { license: 'Apache-2.0', commercialUseAllowed: true };
+  }
+  if (key.includes('genie')) {
+    return { license: 'PROPRIETARY', commercialUseAllowed: true };
+  }
+  return { license: 'UNSPECIFIED', commercialUseAllowed: true };
+}
+
+export const AnchorProvenanceSchema = z
+  .object({
+    kind: z.enum(['manual-upload', 'still-pregen', 'pinned-walk-frame']),
+    providerId: z.string().optional(),
+    capturedAt: z.string().min(1),
+    synthIdWatermarked: z.boolean(),
+    license: SpdxAssetLicenseSchema.optional(),
+    commercialUseAllowed: z.boolean().optional(),
+    attribution: z.string().min(1).optional(),
+  })
+  .transform((p) => {
+    const inferred = inferAssetLicenseProvenance(p.providerId);
+    const license = p.license ?? inferred.license;
+    const commercialUseAllowed =
+      p.commercialUseAllowed ??
+      (p.license !== undefined ? isLicenseCommerciallyPermissive(p.license) : inferred.commercialUseAllowed);
+    return {
+      ...p,
+      license,
+      commercialUseAllowed,
+    };
+  });
+
 export const AnchorImageRefSchema = z.object({
   relativePath: z.string().min(1),
   mimeType: z.literal('image/jpeg'),
@@ -43,14 +113,37 @@ export const AnchorImageRefSchema = z.object({
   byteLength: z.number().int().positive().max(ANCHOR_MAX_BYTES),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   architecturalOnly: z.boolean(),
-  provenance: z.object({
-    kind: z.enum(['manual-upload', 'still-pregen', 'pinned-walk-frame']),
-    providerId: z.string().optional(),
-    capturedAt: z.string().min(1),
-    synthIdWatermarked: z.boolean(),
-  }),
+  provenance: AnchorProvenanceSchema,
 });
 export type AnchorImageRef = z.infer<typeof AnchorImageRefSchema>;
+
+export const SplatSpawnPoseSchema = z.object({
+  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+  yawDeg: z.number().finite(),
+  moveRadiusMeters: z.number().positive().max(25), // e.g. 2.5m clamp before single-view disocclusion fringes
+});
+
+export const SplatProvenanceSchema = z
+  .object({
+    generatorId: z.string().min(1), // e.g. 'flashworld' | 'manual-upload'
+    sourceAnchorSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    bakedAt: z.string().min(1),
+    license: SpdxAssetLicenseSchema.optional(),
+    commercialUseAllowed: z.boolean().optional(),
+    attribution: z.string().min(1).optional(),
+  })
+  .transform((p) => {
+    const inferred = inferAssetLicenseProvenance(p.generatorId);
+    const license = p.license ?? inferred.license;
+    const commercialUseAllowed =
+      p.commercialUseAllowed ??
+      (p.license !== undefined ? isLicenseCommerciallyPermissive(p.license) : inferred.commercialUseAllowed);
+    return {
+      ...p,
+      license,
+      commercialUseAllowed,
+    };
+  });
 
 export const BakedSplatRefSchema = z.object({
   relativePath: z.string().min(1), // e.g. 'splats/chapel-nave.spz'
@@ -58,20 +151,38 @@ export const BakedSplatRefSchema = z.object({
   byteLength: z.number().int().positive(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   gaussianCount: z.number().int().positive().optional(),
-  spawnPose: z
-    .object({
-      position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-      yawDeg: z.number().finite(),
-      moveRadiusMeters: z.number().positive().max(25), // e.g. 2.5m clamp before single-view disocclusion fringes
-    })
-    .optional(),
-  provenance: z.object({
-    generatorId: z.string().min(1), // e.g. 'flashworld' | 'manual-upload'
-    sourceAnchorSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-    bakedAt: z.string().min(1),
-  }),
+  spawnPose: SplatSpawnPoseSchema.optional(),
+  /** Optional directional arrival poses keyed by the source room ID the player walked from. */
+  entryPoses: z.record(z.string().min(1), SplatSpawnPoseSchema).optional(),
+  provenance: SplatProvenanceSchema,
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;
+
+export const BundleManifestFileEntrySchema = z.object({
+  path: z.string().min(1),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  byteLength: z.number().int().nonnegative(),
+  license: SpdxAssetLicenseSchema,
+  commercialUseAllowed: z.boolean(),
+});
+export type BundleManifestFileEntry = z.infer<typeof BundleManifestFileEntrySchema>;
+
+export const BundleOmittedAssetSchema = z.object({
+  path: z.string().min(1),
+  reason: z.string().min(1),
+  license: SpdxAssetLicenseSchema,
+});
+export type BundleOmittedAsset = z.infer<typeof BundleOmittedAssetSchema>;
+
+export const BundleManifestSchema = z.object({
+  schemaVersion: z.literal(1),
+  projectId: z.string().min(1),
+  exportedAt: z.string().min(1),
+  commercialOnly: z.boolean(),
+  files: z.array(BundleManifestFileEntrySchema),
+  omittedAssets: z.array(BundleOmittedAssetSchema),
+});
+export type BundleManifest = z.infer<typeof BundleManifestSchema>;
 
 export const CausalRuleSpecSchema = z.object({
   id: z.string().min(1),

@@ -57,6 +57,63 @@ export function clampPositionToSpawnRadius(
   };
 }
 
+export const DEFAULT_SPLAT_SPAWN_POSE: Readonly<SplatSpawnPose> = Object.freeze({
+  position: [0, 1.65, 3.2] as [number, number, number],
+  yawDeg: 0,
+  moveRadiusMeters: 3.5,
+});
+
+export interface ResolvedSplatPose {
+  pose: SplatSpawnPose;
+  source: 'entryPose' | 'spawnPose' | 'default';
+  fromRoomId?: string;
+}
+
+/** Resolves directional arrival pose (`entryPoses[fromRoomId]`) with fallback to `spawnPose` then default. */
+export function resolveDirectionalSplatPose(
+  splat: {
+    spawnPose?: SplatSpawnPose;
+    entryPoses?: Record<string, SplatSpawnPose>;
+  } | null | undefined,
+  fromRoomId?: string,
+): ResolvedSplatPose {
+  if (fromRoomId && splat?.entryPoses?.[fromRoomId]) {
+    const ep = splat.entryPoses[fromRoomId]!;
+    return {
+      pose: {
+        position: [ep.position[0], ep.position[1], ep.position[2]],
+        yawDeg: ep.yawDeg,
+        moveRadiusMeters: ep.moveRadiusMeters,
+      },
+      source: 'entryPose',
+      fromRoomId,
+    };
+  }
+  if (splat?.spawnPose) {
+    const sp = splat.spawnPose;
+    return {
+      pose: {
+        position: [sp.position[0], sp.position[1], sp.position[2]],
+        yawDeg: sp.yawDeg,
+        moveRadiusMeters: sp.moveRadiusMeters,
+      },
+      source: 'spawnPose',
+    };
+  }
+  return {
+    pose: {
+      position: [
+        DEFAULT_SPLAT_SPAWN_POSE.position[0],
+        DEFAULT_SPLAT_SPAWN_POSE.position[1],
+        DEFAULT_SPLAT_SPAWN_POSE.position[2],
+      ],
+      yawDeg: DEFAULT_SPLAT_SPAWN_POSE.yawDeg,
+      moveRadiusMeters: DEFAULT_SPLAT_SPAWN_POSE.moveRadiusMeters,
+    },
+    source: 'default',
+  };
+}
+
 /** Builds column-major OpenGL view matrix for right-handed Y-up camera (yaw=0 faces -Z). */
 export function computeViewMatrix(cam: SplatCameraState, out: Float32Array): Float32Array {
   const cosY = Math.cos(cam.yawRad);

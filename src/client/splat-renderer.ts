@@ -240,9 +240,48 @@ export class BakedSplatRenderer {
   private visibleCount = 0;
   private readonly viewMat = new Float32Array(16);
   private lastSortKey = '';
+  private contextLost = false;
+  private readonly handleContextLost: (ev: Event) => void;
+  private readonly handleContextRestored: () => void;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
+
+    this.handleContextLost = (ev: Event) => {
+      ev.preventDefault();
+      this.contextLost = true;
+      this.disposeGpuResources();
+    };
+
+    this.handleContextRestored = () => {
+      this.contextLost = false;
+      const restoredGl = this.canvas.getContext('webgl2', {
+        alpha: false,
+        antialias: false,
+        depth: false,
+        powerPreference: 'high-performance',
+        preserveDrawingBuffer: true,
+      });
+      if (!restoredGl) return;
+      try {
+        this.initWebGL2(restoredGl);
+        this.gl = restoredGl;
+        this.rendererKind = 'webgl2';
+        if (this.cloud) {
+          this.uploadCloudToGpu(this.cloud);
+          this.lastSortKey = '';
+          this.render();
+        }
+      } catch {
+        this.gl = null;
+        this.ctx2d = this.canvas.getContext('2d');
+        this.rendererKind = 'canvas2d-fallback';
+      }
+    };
+
+    this.canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
+    this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
+
     const gl = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
@@ -336,49 +375,70 @@ export class BakedSplatRenderer {
     this.sortedIndices = new Uint32Array(n);
     this.lastSortKey = '';
 
-    if (this.gl) {
-      const gl = this.gl;
-      this.destroyTextures();
-      const maxTex = Math.min(2048, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
-      this.texWidth = Math.max(1, Math.min(maxTex, Math.ceil(Math.sqrt(n))));
-      const texHeight = Math.max(1, Math.ceil(n / this.texWidth));
-      const texels = this.texWidth * texHeight;
-
-      const posData = new Float32Array(texels * 4);
-      const scaleData = new Float32Array(texels * 4);
-      const rotData = new Float32Array(texels * 4);
-      const colorData = new Float32Array(texels * 4);
-
-      for (let i = 0; i < n; i++) {
-        posData[i * 4] = cloud.positions[i * 3]!;
-        posData[i * 4 + 1] = cloud.positions[i * 3 + 1]!;
-        posData[i * 4 + 2] = cloud.positions[i * 3 + 2]!;
-        posData[i * 4 + 3] = 1;
-
-        scaleData[i * 4] = cloud.scales[i * 3]!;
-        scaleData[i * 4 + 1] = cloud.scales[i * 3 + 1]!;
-        scaleData[i * 4 + 2] = cloud.scales[i * 3 + 2]!;
-        scaleData[i * 4 + 3] = 0;
-
-        rotData[i * 4] = cloud.rotations[i * 4]!;
-        rotData[i * 4 + 1] = cloud.rotations[i * 4 + 1]!;
-        rotData[i * 4 + 2] = cloud.rotations[i * 4 + 2]!;
-        rotData[i * 4 + 3] = cloud.rotations[i * 4 + 3]!;
-
-        colorData[i * 4] = cloud.colors[i * 4]! / 255;
-        colorData[i * 4 + 1] = cloud.colors[i * 4 + 1]! / 255;
-        colorData[i * 4 + 2] = cloud.colors[i * 4 + 2]! / 255;
-        colorData[i * 4 + 3] = cloud.colors[i * 4 + 3]! / 255;
-      }
-
-      this.posTex = createFloatTexture(gl, this.texWidth, texHeight, posData);
-      this.scaleTex = createFloatTexture(gl, this.texWidth, texHeight, scaleData);
-      this.rotTex = createFloatTexture(gl, this.texWidth, texHeight, rotData);
-      this.colorTex = createFloatTexture(gl, this.texWidth, texHeight, colorData);
-
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.indexVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, this.sortedIndices.byteLength, gl.DYNAMIC_DRAW);
+    if (this.gl && !this.contextLost) {
+      this.uploadCloudToGpu(cloud);
     }
+  }
+
+  private uploadCloudToGpu(cloud: DecodedSplatCloud): void {
+    const gl = this.gl;
+    if (!gl) return;
+    const n = cloud.count;
+    this.destroyTextures();
+    const maxTex = Math.min(2048, gl.getParameter(gl.MAX_TEXTURE_SIZE) as number);
+    this.texWidth = Math.max(1, Math.min(maxTex, Math.ceil(Math.sqrt(n))));
+    const texHeight = Math.max(1, Math.ceil(n / this.texWidth));
+    const texels = this.texWidth * texHeight;
+
+    const posData = new Float32Array(texels * 4);
+    const scaleData = new Float32Array(texels * 4);
+    const rotData = new Float32Array(texels * 4);
+    const colorData = new Float32Array(texels * 4);
+
+    for (let i = 0; i < n; i++) {
+      posData[i * 4] = cloud.positions[i * 3]!;
+      posData[i * 4 + 1] = cloud.positions[i * 3 + 1]!;
+      posData[i * 4 + 2] = cloud.positions[i * 3 + 2]!;
+      posData[i * 4 + 3] = 1;
+
+      scaleData[i * 4] = cloud.scales[i * 3]!;
+      scaleData[i * 4 + 1] = cloud.scales[i * 3 + 1]!;
+      scaleData[i * 4 + 2] = cloud.scales[i * 3 + 2]!;
+      scaleData[i * 4 + 3] = 0;
+
+      rotData[i * 4] = cloud.rotations[i * 4]!;
+      rotData[i * 4 + 1] = cloud.rotations[i * 4 + 1]!;
+      rotData[i * 4 + 2] = cloud.rotations[i * 4 + 2]!;
+      rotData[i * 4 + 3] = cloud.rotations[i * 4 + 3]!;
+
+      colorData[i * 4] = cloud.colors[i * 4]! / 255;
+      colorData[i * 4 + 1] = cloud.colors[i * 4 + 1]! / 255;
+      colorData[i * 4 + 2] = cloud.colors[i * 4 + 2]! / 255;
+      colorData[i * 4 + 3] = cloud.colors[i * 4 + 3]! / 255;
+    }
+
+    this.posTex = createFloatTexture(gl, this.texWidth, texHeight, posData);
+    this.scaleTex = createFloatTexture(gl, this.texWidth, texHeight, scaleData);
+    this.rotTex = createFloatTexture(gl, this.texWidth, texHeight, rotData);
+    this.colorTex = createFloatTexture(gl, this.texWidth, texHeight, colorData);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.indexVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this.sortedIndices.byteLength, gl.DYNAMIC_DRAW);
+  }
+
+  /** Returns the current live camera position and facing yaw for directional entryPose capture. */
+  getCurrentPose(): SplatSpawnPose {
+    const deg = ((this.camera.yawRad * 180) / Math.PI) % 360;
+    const normalizedDeg = deg > 180 ? deg - 360 : deg < -180 ? deg + 360 : deg;
+    return {
+      position: [
+        Number(this.camera.x.toFixed(3)),
+        Number(this.camera.y.toFixed(3)),
+        Number(this.camera.z.toFixed(3)),
+      ],
+      yawDeg: Number(normalizedDeg.toFixed(1)),
+      moveRadiusMeters: this.spawnPose.moveRadiusMeters,
+    };
   }
 
   updateSpawnPose(spawnPose: SplatSpawnPose): void {
@@ -516,6 +576,7 @@ export class BakedSplatRenderer {
   }
 
   render(): void {
+    if (this.contextLost) return;
     computeViewMatrix(this.camera, this.viewMat);
     this.sortBackToFront();
 
@@ -613,7 +674,8 @@ export class BakedSplatRenderer {
     this.colorTex = null;
   }
 
-  dispose(): void {
+  /** Releases all WebGL2 textures, VAOs, buffers, and programs cleanly (1-active-room GPU ceiling). */
+  disposeGpuResources(): void {
     this.destroyTextures();
     if (this.gl) {
       if (this.quadVbo) this.gl.deleteBuffer(this.quadVbo);
@@ -621,6 +683,21 @@ export class BakedSplatRenderer {
       if (this.vao) this.gl.deleteVertexArray(this.vao);
       if (this.program) this.gl.deleteProgram(this.program);
     }
+    this.quadVbo = null;
+    this.indexVbo = null;
+    this.vao = null;
+    this.program = null;
+    this.uViewLoc = null;
+    this.uViewportLoc = null;
+    this.uFocalLoc = null;
+    this.uTanFovLoc = null;
+    this.uTexWidthLoc = null;
+  }
+
+  dispose(): void {
+    this.canvas.removeEventListener('webglcontextlost', this.handleContextLost, false);
+    this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
+    this.disposeGpuResources();
     this.gl = null;
     this.ctx2d = null;
     this.cloud = null;

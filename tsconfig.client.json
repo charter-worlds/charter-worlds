@@ -25,6 +25,8 @@
     "src/shared/rpg-types.ts",
     "src/shared/rpg-visual-translator.ts",
     "src/shared/splat-codec.ts",
+    "src/shared/splat-math.ts",
+    "src/shared/splat-lru-cache.ts",
     "src/adapters/world-model-adapter.ts"
   ],
   "exclude": [
