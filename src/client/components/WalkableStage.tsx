@@ -26,9 +26,14 @@ import type {
   ServerStageMessage,
   StageBackendId,
 } from '../../shared/stage-protocol.js';
-import { anchorImageUrl, type ClientAnchorSlot } from '../api.js';
+import { anchorImageUrl, fetchRoomSplatBytes, type ClientAnchorSlot } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
+import {
+  BakedSplatRenderer,
+  type SplatTelemetry,
+} from '../splat-renderer.js';
 import { StageClient } from '../stage-client.js';
+import { decodeSplatBytes } from '../../shared/splat-codec.js';
 
 type StageMode = 'STILL_FREEZE' | 'WARMING_UP' | 'LIVE_BURST';
 
@@ -132,6 +137,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   onToast,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const splatCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const splatRendererRef = useRef<BakedSplatRenderer | null>(null);
+  const splatDragRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+  });
+  const pendingMouseLookRef = useRef<{ yaw: number; pitch: number }>({ yaw: 0, pitch: 0 });
   const foleyRef = useRef<LocalFoleySynth | null>(null);
   const stageClientRef = useRef<StageClient | null>(null);
   const anchorImgRef = useRef<HTMLImageElement | null>(null);
@@ -170,6 +183,12 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const [anchorLoadedTick, setAnchorLoadedTick] = useState<number>(0);
   const [hasServerFrame, setHasServerFrame] = useState<boolean>(false);
   const [showMoreVerbs, setShowMoreVerbs] = useState<boolean>(false);
+  const [splatLoading, setSplatLoading] = useState<boolean>(false);
+  const [splatError, setSplatError] = useState<string | null>(null);
+  const [splatTelemetry, setSplatTelemetry] = useState<SplatTelemetry | null>(null);
+
+  const isBakedSplatMode = selectedBackend === 'baked-splat-3d';
+  const isBakedSplatActive = isBakedSplatMode && Boolean(room.neural.bakedSplat);
 
   const presetGrain = getArtStylePreset(project.artPresetId)?.recommendedGrain ?? 'none';
   const [grainMode, setGrainMode] = useState<GrainOverlayKind>(presetGrain);
@@ -567,6 +586,118 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     [],
   );
 
+  // Load & run WebGL2 3DGS Baked Splat Renderer at 60-120 FPS whenever Baked 3DGS mode is active
+  const bakedSplat = room.neural.bakedSplat;
+  useEffect(() => {
+    if (!isBakedSplatActive || !bakedSplat) {
+      splatRendererRef.current?.dispose();
+      splatRendererRef.current = null;
+      setSplatTelemetry(null);
+      setSplatLoading(false);
+      setSplatError(null);
+      return;
+    }
+
+    const canvas = splatCanvasRef.current;
+    if (!canvas) return;
+
+    let cancelled = false;
+    let rafId = 0;
+    const renderer = new BakedSplatRenderer(canvas);
+    splatRendererRef.current = renderer;
+    setSplatLoading(true);
+    setSplatError(null);
+
+    void fetchRoomSplatBytes(project.id, room.id, bakedSplat)
+      .then((bytes) => decodeSplatBytes(bytes, bakedSplat.format))
+      .then((cloud) => {
+        if (cancelled) return;
+        renderer.setCloud(cloud, bakedSplat.spawnPose);
+        setSplatLoading(false);
+
+        let lastTs = performance.now();
+        let fpsFrames = 0;
+        let fpsWindowStart = lastTs;
+        let currentFps = 60;
+        let stepAccum = 0;
+
+        const loop = (ts: number) => {
+          if (cancelled) return;
+          rafId = window.requestAnimationFrame(loop);
+          const dt = Math.min(0.08, Math.max(0.001, (ts - lastTs) / 1000));
+          lastTs = ts;
+
+          const held = keysHeldRef.current;
+          const forward = (held.has('move_forward') ? 1 : 0) - (held.has('move_backward') ? 1 : 0);
+          const strafe = (held.has('strafe_right') ? 1 : 0) - (held.has('strafe_left') ? 1 : 0);
+          const keyYaw = ((held.has('look_left') ? 1 : 0) - (held.has('look_right') ? 1 : 0)) * 1.8 * dt;
+          const keyPitch = ((held.has('look_up') ? 1 : 0) - (held.has('look_down') ? 1 : 0)) * 1.4 * dt;
+
+          const mouseYaw = pendingMouseLookRef.current.yaw;
+          const mousePitch = pendingMouseLookRef.current.pitch;
+          pendingMouseLookRef.current.yaw = 0;
+          pendingMouseLookRef.current.pitch = 0;
+
+          renderer.stepCamera({
+            forward,
+            strafe,
+            yawDeltaRad: keyYaw + mouseYaw,
+            pitchDeltaRad: keyPitch + mousePitch,
+            dtSec: dt,
+          });
+
+          if (forward !== 0 || strafe !== 0) {
+            stepAccum += dt;
+            if (stepAccum > 0.45) {
+              stepAccum = 0;
+              foleyRef.current?.playFootstep();
+            }
+          }
+
+          renderer.render();
+
+          fpsFrames++;
+          const elapsed = ts - fpsWindowStart;
+          if (elapsed >= 400) {
+            currentFps = (fpsFrames * 1000) / elapsed;
+            fpsFrames = 0;
+            fpsWindowStart = ts;
+            setSplatTelemetry(renderer.getTelemetry(currentFps));
+          }
+        };
+
+        renderer.render();
+        setSplatTelemetry(renderer.getTelemetry(60));
+        rafId = window.requestAnimationFrame(loop);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setSplatLoading(false);
+          setSplatError(err instanceof Error ? err.message : String(err));
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      renderer.dispose();
+      if (splatRendererRef.current === renderer) {
+        splatRendererRef.current = null;
+      }
+    };
+  }, [bakedSplat?.sha256, bakedSplat?.format, isBakedSplatActive, project.id, room.id]);
+
+  // Live-update clamp radius if edited in RoomInspector while walking a baked splat
+  useEffect(() => {
+    if (isBakedSplatActive && bakedSplat?.spawnPose && splatRendererRef.current) {
+      splatRendererRef.current.updateSpawnPose(bakedSplat.spawnPose);
+    }
+  }, [
+    bakedSplat?.spawnPose?.moveRadiusMeters,
+    bakedSplat?.spawnPose?.yawDeg,
+    isBakedSplatActive,
+  ]);
+
   // Burst countdown + idle auto-freeze while LIVE_BURST
   useEffect(() => {
     if (mode !== 'LIVE_BURST') return;
@@ -615,9 +746,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       if (isTyping(e.target)) return;
 
       if (e.code === 'Space') {
+        if (isBakedSplatActive) return;
         e.preventDefault();
         if (mode === 'LIVE_BURST') freezeStage('user_freeze');
         else if (mode === 'STILL_FREEZE') requestStartLiveBurst(false);
+        return;
+      }
+
+      if (e.code === 'KeyR' && isBakedSplatActive && !e.shiftKey) {
+        e.preventDefault();
+        splatRendererRef.current?.resetCameraToSpawn();
         return;
       }
 
@@ -644,11 +782,13 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       }
 
       const control = KEY_TO_CONTROL[e.code];
-      if (control && mode === 'LIVE_BURST') {
+      if (control && (mode === 'LIVE_BURST' || isBakedSplatActive)) {
         e.preventDefault();
         if (!keysHeldRef.current.has(control)) {
           keysHeldRef.current.add(control);
-          stageClientRef.current?.send({ type: 'stage.control', control, state: 'down' });
+          if (mode === 'LIVE_BURST') {
+            stageClientRef.current?.send({ type: 'stage.control', control, state: 'down' });
+          }
         }
         lastActivityRef.current = Date.now();
         setIdleCountdownSec(null);
@@ -659,7 +799,9 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       const control = KEY_TO_CONTROL[e.code];
       if (control && keysHeldRef.current.has(control)) {
         keysHeldRef.current.delete(control);
-        stageClientRef.current?.send({ type: 'stage.control', control, state: 'up' });
+        if (mode === 'LIVE_BURST') {
+          stageClientRef.current?.send({ type: 'stage.control', control, state: 'up' });
+        }
       }
     };
 
@@ -669,7 +811,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [connectedExits, freezeStage, handleExitClick, mode, requestStartLiveBurst, room.interactables, triggerImpulse]);
+  }, [
+    connectedExits,
+    freezeStage,
+    handleExitClick,
+    isBakedSplatActive,
+    mode,
+    requestStartLiveBurst,
+    room.interactables,
+    triggerImpulse,
+  ]);
 
   // 1280x720 24 fps Canvas Renderer with 16:9 center-cover blit + optional canvas/paper grain overlay
   useEffect(() => {
@@ -876,7 +1027,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         const sent = stageClientRef.current?.send({ type: 'stage.pin_frame', slot });
         if (sent) return;
       }
-      const canvas = canvasRef.current;
+      const canvas = isBakedSplatActive ? splatCanvasRef.current : canvasRef.current;
       if (!canvas) {
         setPinning(false);
         return;
@@ -929,9 +1080,17 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             <span className="pill warn">Unanchored</span>
           )}
           {room.neural.bakedSplat && (
-            <span className="pill sky">
-              3DGS .{room.neural.bakedSplat.format} (60–120 FPS ready)
-            </span>
+            <button
+              type="button"
+              className={`pill ${isBakedSplatMode ? 'emerald' : 'sky'}`}
+              style={{ cursor: 'pointer' }}
+              disabled={mode !== 'STILL_FREEZE'}
+              onClick={() => setSelectedBackend('baked-splat-3d')}
+              title="Switch stage to 60–120 FPS WebGL2 3DGS Splat viewer ($0/s)"
+            >
+              🧊 3DGS .{room.neural.bakedSplat.format}{' '}
+              {isBakedSplatMode ? '(Active)' : '(Walk 60–120 FPS)'}
+            </button>
           )}
         </div>
 
@@ -957,15 +1116,18 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           )}
 
           <select
-            style={{ width: 206 }}
+            style={{ width: 224 }}
             value={selectedBackend}
             disabled={mode !== 'STILL_FREEZE'}
             onChange={(e) => setSelectedBackend(e.target.value as StageBackendId)}
             aria-label="World Model Backend"
-            title="Choose Stub ($0), Open-Source WS Worker (Colab/5090 $0), or Genie 4 Premium Cloud (~$0.10/s)"
+            title="Choose Stub ($0), Open-Source WS Worker ($0), Baked 3DGS Splat ($0 · 60-120 FPS), or Genie 4 Cloud"
           >
             <option value="stub">Stub (Offline · $0/s)</option>
             <option value="open-source-ws">Open-Source Worker ($0 · Zing/Iris)</option>
+            <option value="baked-splat-3d">
+              Baked 3DGS Splat ($0 · 60–120 FPS){room.neural.bakedSplat ? '' : ' [No Splat]'}
+            </option>
             <option value="genie-4-cloud" disabled={!genieReady}>
               Genie 4 Cloud (~$0.10/s){genieReady ? '' : ' [No Key]'}
             </option>
@@ -1100,32 +1262,94 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       {/* Center 16:9 Viewport + HUD Plaques */}
       <div className="stage-center">
         <div className="viewport-frame">
-          <canvas ref={canvasRef} width={1280} height={720} className="viewport-canvas" />
+          <canvas
+            ref={canvasRef}
+            width={1280}
+            height={720}
+            className="viewport-canvas"
+            style={{ display: isBakedSplatActive ? 'none' : 'block' }}
+          />
+          {isBakedSplatActive && (
+            <canvas
+              ref={splatCanvasRef}
+              width={1280}
+              height={720}
+              className="viewport-canvas splat-canvas"
+              onMouseDown={(e) => {
+                splatDragRef.current = { dragging: true, lastX: e.clientX, lastY: e.clientY };
+              }}
+              onMouseMove={(e) => {
+                if (!splatDragRef.current.dragging) return;
+                const dx = e.clientX - splatDragRef.current.lastX;
+                const dy = e.clientY - splatDragRef.current.lastY;
+                splatDragRef.current.lastX = e.clientX;
+                splatDragRef.current.lastY = e.clientY;
+                pendingMouseLookRef.current.yaw -= dx * 0.0045;
+                pendingMouseLookRef.current.pitch -= dy * 0.0035;
+              }}
+              onMouseUp={() => {
+                splatDragRef.current.dragging = false;
+              }}
+              onMouseLeave={() => {
+                splatDragRef.current.dragging = false;
+              }}
+            />
+          )}
 
           {/* Top Viewport HUD */}
           <div className="stage-hud-top">
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              {mode === 'STILL_FREEZE' && (
-                <span className="hud-badge-dark" style={{ color: '#3ec28d' }}>
-                  <span className="dot" /> FROZEN STAGE · $0.00/s · {wsConnected ? 'WS Ready' : 'Connecting…'}
+              {isBakedSplatActive ? (
+                <>
+                  <span className="hud-badge-dark" style={{ color: '#58a6ff' }}>
+                    <span className="dot" />{' '}
+                    {splatLoading
+                      ? 'LOADING 3DGS SPLAT…'
+                      : splatError
+                        ? `3DGS ERROR: ${splatError}`
+                        : `LIVE 3DGS · ${splatTelemetry?.rendererKind === 'webgl2' ? 'WebGL2' : '2D'} · ${splatTelemetry?.fps ?? 60} FPS · ${((splatTelemetry?.gaussianCount ?? room.neural.bakedSplat?.gaussianCount ?? 0) / 1000).toFixed(1)}k splats · $0.00/s`}
+                  </span>
+                  {splatTelemetry && (
+                    <span
+                      className="hud-badge-dark"
+                      style={{ color: splatTelemetry.atClampBoundary ? '#f3cc73' : '#9aa7bd' }}
+                      title="Horizontal distance from spawnPose vs moveRadiusMeters boundary"
+                    >
+                      Clamp {splatTelemetry.distanceFromSpawn.toFixed(1)}/
+                      {splatTelemetry.moveRadiusMeters.toFixed(1)}m
+                      {splatTelemetry.atClampBoundary ? ' (Boundary)' : ''}
+                    </span>
+                  )}
+                </>
+              ) : isBakedSplatMode && !room.neural.bakedSplat ? (
+                <span className="hud-badge-dark" style={{ color: '#f3cc73' }}>
+                  <span className="dot" /> NO BAKED SPLAT IN ROOM · FALLBACK STILL ($0.00/s)
                 </span>
+              ) : (
+                <>
+                  {mode === 'STILL_FREEZE' && (
+                    <span className="hud-badge-dark" style={{ color: '#3ec28d' }}>
+                      <span className="dot" /> FROZEN STAGE · $0.00/s · {wsConnected ? 'WS Ready' : 'Connecting…'}
+                    </span>
+                  )}
+                  {mode === 'WARMING_UP' && (
+                    <span className="hud-badge-dark" style={{ color: '#e0a045' }}>
+                      <span className="dot" /> WARMING UP THRESHOLD…
+                    </span>
+                  )}
+                  {mode === 'LIVE_BURST' && liveInfo && (
+                    <span className="hud-badge-dark" style={{ color: '#f4bd62' }}>
+                      <span className="dot" /> LIVE · {liveInfo.modelId} ({liveInfo.nativeWidth}×
+                      {liveInfo.nativeHeight} @ {liveInfo.targetFps}fps ·{' '}
+                      {liveInfo.estimatedCostPerSecUsd > 0
+                        ? `~$${liveInfo.estimatedCostPerSecUsd.toFixed(2)}/s`
+                        : '$0.00/s'}
+                      ) · {burstRemainingSec}s
+                    </span>
+                  )}
+                </>
               )}
-              {mode === 'WARMING_UP' && (
-                <span className="hud-badge-dark" style={{ color: '#e0a045' }}>
-                  <span className="dot" /> WARMING UP THRESHOLD…
-                </span>
-              )}
-              {mode === 'LIVE_BURST' && liveInfo && (
-                <span className="hud-badge-dark" style={{ color: '#f4bd62' }}>
-                  <span className="dot" /> LIVE · {liveInfo.modelId} ({liveInfo.nativeWidth}×
-                  {liveInfo.nativeHeight} @ {liveInfo.targetFps}fps ·{' '}
-                  {liveInfo.estimatedCostPerSecUsd > 0
-                    ? `~$${liveInfo.estimatedCostPerSecUsd.toFixed(2)}/s`
-                    : '$0.00/s'}
-                  ) · {burstRemainingSec}s
-                </span>
-              )}
-              {resumeHops > 0 && (
+              {!isBakedSplatMode && resumeHops > 0 && (
                 <span
                   className="hud-badge-dark"
                   style={{ color: resumeHops > 2 ? '#ff8e96' : '#9aa7bd' }}
@@ -1134,7 +1358,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   {resumeHops > 2 ? ' (Reset to Anchor advised)' : ''}
                 </span>
               )}
-              {idleCountdownSec !== null && (
+              {!isBakedSplatMode && idleCountdownSec !== null && (
                 <span className="hud-badge-dark" style={{ color: '#f3cc73' }}>
                   Auto-freezing in {idleCountdownSec}s (Hold W to stay live)
                 </span>
@@ -1147,7 +1371,15 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             </div>
 
             <div style={{ display: 'flex', gap: 6 }}>
-              {mode === 'LIVE_BURST' ? (
+              {isBakedSplatActive ? (
+                <button
+                  className="sm"
+                  onClick={() => splatRendererRef.current?.resetCameraToSpawn()}
+                  title="Reset 3DGS camera back to spawnPose (hotkey: R)"
+                >
+                  <span className="kbd">R</span> Reset Pose
+                </button>
+              ) : isBakedSplatMode ? null : mode === 'LIVE_BURST' ? (
                 <button className="emerald sm" onClick={() => freezeStage('user_freeze')}>
                   <span className="kbd">Space</span> Freeze ($0/s)
                 </button>

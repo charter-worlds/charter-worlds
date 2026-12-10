@@ -388,6 +388,15 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         notes: `Promoted Apache-2.0 Zing-0.5 causal streaming backend (832x480, live WASD + mid-stream text steering) over ${defaultWorkerUrl} (native Windows SM120 / WSL2 RTX 5090 or Colab SSH tunnel; Iris-5B low-RAM supported).`,
       },
       {
+        id: 'baked-splat-3d',
+        label: 'Baked 3DGS Splat (WebGL2 · 60–120 FPS · $0/s)',
+        tier: 'baked-3dgs',
+        available: true,
+        estimatedCostPerSecUsd: 0,
+        defaultBurstSec: 300,
+        notes: 'Browser-local WebGL2 3D Gaussian Splat renderer (.spz / .ply) with 360° permanence, spawnPose clamp, and $0/s streaming.',
+      },
+      {
         id: 'genie-4-cloud',
         label: 'Genie 4 (Premium Cloud)',
         tier: 'premium-cloud',

@@ -21,6 +21,10 @@
     "src/shared/stage-protocol.ts",
     "src/shared/prompt-compiler.ts",
     "src/shared/wf-importer.ts",
+    "src/shared/anchor-resolver.ts",
+    "src/shared/rpg-types.ts",
+    "src/shared/rpg-visual-translator.ts",
+    "src/shared/splat-codec.ts",
     "src/adapters/world-model-adapter.ts"
   ],
   "exclude": [

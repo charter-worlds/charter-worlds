@@ -103,6 +103,7 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
     expect(hello.availableBackends.map((b) => b.id)).toEqual([
       'stub',
       'open-source-ws',
+      'baked-splat-3d',
       'genie-4-cloud',
     ]);
 

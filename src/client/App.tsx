@@ -9,11 +9,13 @@ import type {
   WorkerProbeResult,
 } from '../shared/rpg-types.js';
 import type { WalkWorldProject } from '../shared/schema.js';
+import type { SplatFormat } from '../shared/splat-codec.js';
 import {
   ApiError,
   advanceRpgTurn,
   createProject,
   deleteRoomAnchor,
+  deleteRoomSplat,
   fetchBootstrap,
   fetchPhase2SplitExport,
   importWorldForgeProject,
@@ -26,6 +28,7 @@ import {
   stopRpgSession,
   submitRpgAction,
   uploadRoomAnchor,
+  uploadRoomSplat,
   type BootstrapResponse,
   type ClientAnchorSlot,
   type ProjectSummary,
@@ -295,6 +298,44 @@ export const App: React.FC = () => {
     setCompiledRooms(res.compiledRooms);
     await refreshSummaries();
     showToast(`Removed ${slot} anchor from ${roomId}.`);
+  };
+
+  const handleUploadSplat = async (
+    roomId: string,
+    bytes: Uint8Array,
+    format?: SplatFormat,
+    generatorId?: string,
+  ) => {
+    if (!project) return;
+    if (dirty) {
+      await saveProject(project);
+      setDirty(false);
+    }
+    const res = await uploadRoomSplat({
+      projectId: project.id,
+      roomId,
+      bytes,
+      format,
+      generatorId,
+    });
+    setProject(res.project);
+    setCompiledRooms(res.compiledRooms);
+    await refreshSummaries();
+    const gLabel = res.splatRef.gaussianCount
+      ? ` · ${res.splatRef.gaussianCount.toLocaleString()} gaussians`
+      : '';
+    showToast(
+      `Uploaded .${res.splatRef.format} 3DGS splat (${(res.splatRef.byteLength / 1024).toFixed(1)} KB${gLabel}).`,
+    );
+  };
+
+  const handleDeleteSplat = async (roomId: string) => {
+    if (!project) return;
+    const res = await deleteRoomSplat({ projectId: project.id, roomId });
+    setProject(res.project);
+    setCompiledRooms(res.compiledRooms);
+    await refreshSummaries();
+    showToast(`Removed baked 3DGS splat from ${roomId}.`);
   };
 
   const handleExportSplit = async () => {
@@ -657,6 +698,8 @@ export const App: React.FC = () => {
             handleUploadAnchor(roomId, slot, base64, archOnly, 'manual-upload')
           }
           onDeleteAnchor={handleDeleteAnchor}
+          onUploadSplat={handleUploadSplat}
+          onDeleteSplat={handleDeleteSplat}
         />
       </main>
 
