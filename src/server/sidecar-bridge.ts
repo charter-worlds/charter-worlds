@@ -57,6 +57,51 @@ export function resolveAiRpgEngineCliPath(): string {
   return DEFAULT_AI_RPG_ENGINE_CLI_PATH;
 }
 
+export const MAX_LSP_HEADER_BYTES = 8_192;
+export const MAX_LSP_FRAME_BYTES = 16_777_216; // 16 MiB
+
+export const SAFE_SUBPROCESS_ENV_KEYS = [
+  'PATH',
+  'PATHEXT',
+  'SystemRoot',
+  'WINDIR',
+  'TEMP',
+  'TMP',
+  'HOME',
+  'USERPROFILE',
+  'LANG',
+  'NODE_ENV',
+  'NO_COLOR',
+] as const;
+
+const SAFE_SUBPROCESS_ENV_UPPER = new Set(SAFE_SUBPROCESS_ENV_KEYS.map((k) => k.toUpperCase()));
+
+/**
+ * Builds a minimal, secret-free environment map for spawned sidecar processes.
+ * Matches allowlisted keys case-insensitively (for Windows Path/SystemRoot/windir) while
+ * stripping GEMINI_API_KEY, GOOGLE_API_KEY, GITHUB_TOKEN, and all other unlisted variables.
+ */
+export function buildSafeSubprocessEnv(
+  sourceEnv: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  const safe: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(sourceEnv)) {
+    if (value === undefined) continue;
+    if (SAFE_SUBPROCESS_ENV_UPPER.has(key.toUpperCase())) {
+      safe[key] = value;
+    }
+  }
+  return safe;
+}
+
+export class LspFrameError extends Error {
+  readonly code = 'LSP_FRAME_LIMIT_EXCEEDED';
+  constructor(message: string) {
+    super(message);
+    this.name = 'LspFrameError';
+  }
+}
+
 /** Byte-exact LSP Content-Length encoder (UTF-8 byte length, never string.length). */
 export function encodeLspFrame(message: Record<string, unknown>): Buffer {
   const body = Buffer.from(JSON.stringify(message), 'utf8');
@@ -64,17 +109,66 @@ export function encodeLspFrame(message: Record<string, unknown>): Buffer {
   return Buffer.concat([header, body]);
 }
 
-/** Incremental Buffer-based LSP Content-Length decoder safe against multi-byte UTF-8 splits. */
+/** Incremental Buffer-based LSP Content-Length decoder safe against multi-byte UTF-8 splits and OOM floods. */
 export class LspFrameReader {
   private buf: Buffer = Buffer.alloc(0);
 
-  constructor(private readonly onMessage: (msg: Record<string, unknown>) => void) {}
+  constructor(
+    private readonly onMessage: (msg: Record<string, unknown>) => void,
+    private readonly onError?: (err: Error) => void,
+  ) {}
+
+  get bufferedBytes(): number {
+    return this.buf.byteLength;
+  }
+
+  private fail(err: Error): void {
+    this.buf = Buffer.alloc(0);
+    if (this.onError) {
+      this.onError(err);
+      return;
+    }
+    throw err;
+  }
 
   push(chunk: Buffer): void {
+    if (chunk.byteLength === 0) return;
+    // Fast pre-concat guard against headerless floods exceeding MAX_LSP_HEADER_BYTES
+    if (
+      this.buf.byteLength > 0 &&
+      this.buf.indexOf('\r\n\r\n') < 0 &&
+      chunk.indexOf('\r\n\r\n') < 0 &&
+      this.buf.byteLength + chunk.byteLength > MAX_LSP_HEADER_BYTES + 4
+    ) {
+      this.fail(
+        new LspFrameError(
+          `LSP header exceeded ${MAX_LSP_HEADER_BYTES} bytes without terminator`,
+        ),
+      );
+      return;
+    }
+
     this.buf = this.buf.byteLength === 0 ? chunk : Buffer.concat([this.buf, chunk]);
     for (;;) {
       const headerEnd = this.buf.indexOf('\r\n\r\n');
-      if (headerEnd < 0) return;
+      if (headerEnd < 0) {
+        if (this.buf.byteLength > MAX_LSP_HEADER_BYTES) {
+          this.fail(
+            new LspFrameError(
+              `LSP header exceeded ${MAX_LSP_HEADER_BYTES} bytes without terminator`,
+            ),
+          );
+        }
+        return;
+      }
+      if (headerEnd > MAX_LSP_HEADER_BYTES) {
+        this.fail(
+          new LspFrameError(
+            `LSP header length ${headerEnd} exceeds ${MAX_LSP_HEADER_BYTES} byte limit`,
+          ),
+        );
+        return;
+      }
       const headerStr = this.buf.subarray(0, headerEnd).toString('ascii');
       const match = /Content-Length:\s*(\d+)/i.exec(headerStr);
       if (!match) {
@@ -82,6 +176,14 @@ export class LspFrameReader {
         continue;
       }
       const byteLen = Number(match[1]);
+      if (!Number.isSafeInteger(byteLen) || byteLen < 0 || byteLen > MAX_LSP_FRAME_BYTES) {
+        this.fail(
+          new LspFrameError(
+            `LSP Content-Length ${match[1]} exceeds ${MAX_LSP_FRAME_BYTES} byte limit`,
+          ),
+        );
+        return;
+      }
       const bodyStart = headerEnd + 4;
       if (this.buf.byteLength < bodyStart + byteLen) return;
       const bodyStr = this.buf.subarray(bodyStart, bodyStart + byteLen).toString('utf8');
@@ -98,42 +200,67 @@ export class LspFrameReader {
   }
 }
 
-type StatePatch =
+export type StatePatch =
   | { op: 'set'; path: readonly (string | number)[]; value: unknown }
   | { op: 'remove'; path: readonly (string | number)[] };
 
-function applyStatePatches(root: Record<string, unknown>, patches: readonly StatePatch[]): void {
+const FORBIDDEN_PATCH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+export function applyStatePatches(root: Record<string, unknown>, patches: readonly StatePatch[]): void {
   for (const patch of patches) {
     if (patch.path.length === 0) continue;
+    if (patch.path.some((seg) => FORBIDDEN_PATCH_KEYS.has(String(seg)))) {
+      continue;
+    }
     let cursor: Record<string, unknown> | unknown[] = root;
+    let validPath = true;
     for (let i = 0; i < patch.path.length - 1; i++) {
       const seg = patch.path[i]!;
       if (Array.isArray(cursor)) {
         const idx = Number(seg);
+        if (!Number.isInteger(idx) || idx < 0) {
+          validPath = false;
+          break;
+        }
         if (cursor[idx] === undefined || cursor[idx] === null || typeof cursor[idx] !== 'object') {
           cursor[idx] = typeof patch.path[i + 1] === 'number' ? [] : {};
         }
         cursor = cursor[idx] as Record<string, unknown> | unknown[];
       } else {
         const key = String(seg);
-        if (cursor[key] === undefined || cursor[key] === null || typeof cursor[key] !== 'object') {
+        if (
+          !Object.prototype.hasOwnProperty.call(cursor, key) ||
+          cursor[key] === undefined ||
+          cursor[key] === null ||
+          typeof cursor[key] !== 'object'
+        ) {
           cursor[key] = typeof patch.path[i + 1] === 'number' ? [] : {};
         }
         cursor = cursor[key] as Record<string, unknown> | unknown[];
       }
     }
+    if (!validPath) continue;
     const last = patch.path[patch.path.length - 1]!;
     if (patch.op === 'set') {
       if (Array.isArray(cursor)) {
-        cursor[Number(last)] = patch.value;
+        const idx = Number(last);
+        if (Number.isInteger(idx) && idx >= 0) {
+          cursor[idx] = patch.value;
+        }
       } else {
         cursor[String(last)] = patch.value;
       }
     } else if (patch.op === 'remove') {
       if (Array.isArray(cursor)) {
-        cursor.splice(Number(last), 1);
+        const idx = Number(last);
+        if (Number.isInteger(idx) && idx >= 0) {
+          cursor.splice(idx, 1);
+        }
       } else {
-        delete cursor[String(last)];
+        const key = String(last);
+        if (Object.prototype.hasOwnProperty.call(cursor, key)) {
+          delete cursor[key];
+        }
       }
     }
   }
@@ -330,7 +457,22 @@ export class ActiveSidecarSession {
     this.tempDir = params.tempDir;
     this.child = params.child;
 
-    const reader = new LspFrameReader((msg) => this.handleIncoming(msg));
+    const reader = new LspFrameReader(
+      (msg) => this.handleIncoming(msg),
+      (err) => {
+        this.closed = true;
+        for (const [id, p] of this.pending) {
+          clearTimeout(p.timer);
+          p.reject(err);
+          this.pending.delete(id);
+        }
+        try {
+          if (!this.child.killed) this.child.kill();
+        } catch {
+          // ignore
+        }
+      },
+    );
     this.child.stdout.on('data', (chunk: Buffer) => reader.push(chunk));
     this.child.stderr.on('data', (chunk: Buffer) => {
       const lines = chunk.toString('utf8').split(/\r?\n/).filter((l) => l.trim().length > 0);
@@ -855,6 +997,7 @@ export class SidecarManager {
       {
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
+        env: buildSafeSubprocessEnv(process.env),
       },
     );
 

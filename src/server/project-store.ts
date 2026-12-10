@@ -7,12 +7,14 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { resolve } from 'node:path';
+import { resolveContainedPath } from './path-guard.js';
 import { encodeAnchorJpeg } from '../shared/anchor-codec.js';
 import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import {
@@ -79,6 +81,7 @@ function atomicWriteJson(filePath: string, data: unknown): void {
 
 export class ProjectStore {
   private readonly worldsDir: string;
+  private readonly worldsDirReal: string;
   private readonly chapelFixturePath?: string;
   private readonly chapelPhase0AnchorPath?: string;
 
@@ -87,22 +90,26 @@ export class ProjectStore {
     this.chapelFixturePath = options.chapelFixturePath;
     this.chapelPhase0AnchorPath = options.chapelPhase0AnchorPath;
     mkdirSync(this.worldsDir, { recursive: true });
+    this.worldsDirReal = realpathSync(this.worldsDir);
   }
 
   private projectDir(id: string): string {
-    return join(this.worldsDir, assertSafeId(id, 'projectId'));
+    return resolveContainedPath(this.worldsDirReal, assertSafeId(id, 'projectId'));
   }
 
   private projectFile(id: string): string {
-    return join(this.projectDir(id), 'project.charter.json');
+    return resolveContainedPath(
+      this.worldsDirReal,
+      `${assertSafeId(id, 'projectId')}/project.charter.json`,
+    );
   }
 
   private anchorsDir(id: string): string {
-    return join(this.projectDir(id), 'anchors');
+    return resolveContainedPath(this.worldsDirReal, `${assertSafeId(id, 'projectId')}/anchors`);
   }
 
   private splatsDir(id: string): string {
-    return join(this.projectDir(id), 'splats');
+    return resolveContainedPath(this.worldsDirReal, `${assertSafeId(id, 'projectId')}/splats`);
   }
 
   private uniqueId(base: string): string {
@@ -193,6 +200,9 @@ export class ProjectStore {
   }
 
   getProject(id: string): WalkWorldProject | null {
+    if (id.includes('..') || id.includes('/') || id.includes('\\') || id.includes('\0')) {
+      resolveContainedPath(this.worldsDirReal, id);
+    }
     if (!SAFE_ID_RE.test(id)) return null;
     const pFile = this.projectFile(id);
     if (!existsSync(pFile)) return null;
@@ -229,6 +239,9 @@ export class ProjectStore {
   }
 
   deleteProject(id: string): boolean {
+    if (id.includes('..') || id.includes('/') || id.includes('\\') || id.includes('\0')) {
+      resolveContainedPath(this.worldsDirReal, id);
+    }
     if (!SAFE_ID_RE.test(id)) return false;
     const dir = this.projectDir(id);
     if (!existsSync(dir)) return false;
@@ -307,7 +320,11 @@ export class ProjectStore {
 
     const aDir = this.anchorsDir(project.id);
     mkdirSync(aDir, { recursive: true });
-    writeFileSync(join(aDir, filename), encoded.buffer);
+    const destPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${assertSafeId(project.id, 'projectId')}/anchors/${filename}`,
+    );
+    writeFileSync(destPath, encoded.buffer);
 
     const anchorRef: AnchorImageRef = {
       relativePath: `anchors/${filename}`,
@@ -383,8 +400,12 @@ export class ProjectStore {
     if (removedPath) {
       const filename = removedPath.replace(/^anchors\//, '');
       if (SAFE_FILENAME_RE.test(filename)) {
-        const diskPath = join(this.anchorsDir(project.id), filename);
-        if (existsSync(diskPath)) {
+        const diskPath = resolveContainedPath(
+          this.worldsDirReal,
+          `${assertSafeId(project.id, 'projectId')}/anchors/${filename}`,
+          { mustExist: true },
+        );
+        if (diskPath) {
           rmSync(diskPath, { force: true });
         }
       }
@@ -393,9 +414,13 @@ export class ProjectStore {
   }
 
   readAnchorBuffer(projectId: string, filename: string): Buffer | null {
+    const diskPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${projectId}/anchors/${filename}`,
+      { mustExist: true },
+    );
     if (!SAFE_ID_RE.test(projectId) || !SAFE_FILENAME_RE.test(filename)) return null;
-    const diskPath = join(this.anchorsDir(projectId), filename);
-    if (!existsSync(diskPath)) return null;
+    if (!diskPath) return null;
     return readFileSync(diskPath);
   }
 
@@ -435,12 +460,20 @@ export class ProjectStore {
     if (prevRel) {
       const prevName = prevRel.replace(/^splats\//, '');
       if (prevName !== filename && SAFE_SPLAT_FILENAME_RE.test(prevName)) {
-        const prevDisk = join(sDir, prevName);
-        if (existsSync(prevDisk)) rmSync(prevDisk, { force: true });
+        const prevDisk = resolveContainedPath(
+          this.worldsDirReal,
+          `${assertSafeId(project.id, 'projectId')}/splats/${prevName}`,
+          { mustExist: true },
+        );
+        if (prevDisk) rmSync(prevDisk, { force: true });
       }
     }
 
-    writeFileSync(join(sDir, filename), params.buffer);
+    const destSplatPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${assertSafeId(project.id, 'projectId')}/splats/${filename}`,
+    );
+    writeFileSync(destSplatPath, params.buffer);
     const sha256 = createHash('sha256').update(params.buffer).digest('hex');
 
     const existingPose = room.neural.bakedSplat?.spawnPose;
@@ -500,8 +533,12 @@ export class ProjectStore {
     if (removedPath) {
       const filename = removedPath.replace(/^splats\//, '');
       if (SAFE_SPLAT_FILENAME_RE.test(filename)) {
-        const diskPath = join(this.splatsDir(project.id), filename);
-        if (existsSync(diskPath)) {
+        const diskPath = resolveContainedPath(
+          this.worldsDirReal,
+          `${assertSafeId(project.id, 'projectId')}/splats/${filename}`,
+          { mustExist: true },
+        );
+        if (diskPath) {
           rmSync(diskPath, { force: true });
         }
       }
@@ -519,9 +556,13 @@ export class ProjectStore {
     const splat = room?.neural.bakedSplat;
     if (!splat) return null;
     const filename = splat.relativePath.replace(/^splats\//, '');
+    const diskPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${projectId}/splats/${filename}`,
+      { mustExist: true },
+    );
     if (!SAFE_SPLAT_FILENAME_RE.test(filename)) return null;
-    const diskPath = join(this.splatsDir(projectId), filename);
-    if (!existsSync(diskPath)) return null;
+    if (!diskPath) return null;
     return {
       buffer: readFileSync(diskPath),
       format: splat.format,

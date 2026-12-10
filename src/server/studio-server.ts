@@ -3,9 +3,9 @@
 // Zero raw API keys in browser; per-boot CSRF + loopback Origin enforcement on all mutations.
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, resolve } from 'node:path';
 import { StubWorldModelAdapter } from '../adapters/stub-adapter.js';
 import {
   compileRoomSeed,
@@ -19,6 +19,12 @@ import {
   type WalkWorldProject,
 } from '../shared/schema.js';
 import { SPLAT_MAX_BYTES, type SplatFormat } from '../shared/splat-codec.js';
+import {
+  PathContainmentError,
+  SECURITY_HEADERS,
+  resolveContainedPath,
+  verifyCsrfToken,
+} from './path-guard.js';
 import { buildSignedPhase2Bundle } from './phase2-manifest.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
 import { SidecarManager, SidecarNotFoundError } from './sidecar-bridge.js';
@@ -85,9 +91,9 @@ function isAllowedOrigin(origin: string | undefined): boolean {
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const payload = JSON.stringify(body);
   res.writeHead(status, {
+    ...SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff',
   });
   res.end(payload);
 }
@@ -223,7 +229,28 @@ export async function createStudioServer(
   const server = createServer(async (req, res) => {
     try {
       const method = req.method ?? 'GET';
-      const urlObj = new URL(req.url ?? '/', `http://${host}`);
+      const rawReqUrl = req.url ?? '/';
+      const rawPathPart = rawReqUrl.split('?')[0] ?? '/';
+      let decodedRawPath: string;
+      try {
+        decodedRawPath = decodeURIComponent(rawPathPart);
+      } catch {
+        sendJson(res, 400, { error: 'MALFORMED_URI', message: 'Malformed percent-encoding in URL path' });
+        return;
+      }
+      if (
+        rawPathPart.includes('\0') ||
+        decodedRawPath.includes('\0') ||
+        rawPathPart.includes('\\') ||
+        decodedRawPath.includes('\\') ||
+        /(^|[/\\])\.\.([/\\]|$)/.test(rawPathPart) ||
+        /(^|[/\\])\.\.([/\\]|$)/.test(decodedRawPath)
+      ) {
+        sendJson(res, 403, { error: 'FORBIDDEN_PATH', message: 'Path traversal rejected' });
+        return;
+      }
+
+      const urlObj = new URL(rawReqUrl, `http://${host}`);
       const pathname = decodeURIComponent(urlObj.pathname);
 
       // Origin guard on every /api/* request
@@ -232,10 +259,10 @@ export async function createStudioServer(
           sendJson(res, 403, { error: 'FORBIDDEN_ORIGIN', message: 'Non-loopback Origin rejected' });
           return;
         }
-        // CSRF token mandatory on all mutating /api/* routes
+        // CSRF token mandatory on all mutating /api/* routes (constant-time comparison)
         if (method !== 'GET' && method !== 'HEAD') {
           const headerToken = req.headers['x-charter-token'];
-          if (headerToken !== csrfToken) {
+          if (!verifyCsrfToken(headerToken, csrfToken)) {
             sendJson(res, 403, {
               error: 'INVALID_CSRF_TOKEN',
               message: 'Missing or invalid X-Charter-Token header',
@@ -551,15 +578,18 @@ export async function createStudioServer(
         const [, projectId, filename] = anchorGetMatch;
         const buf = store.readAnchorBuffer(projectId!, filename!);
         if (!buf) {
-          res.writeHead(404);
+          res.writeHead(404, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'text/plain; charset=utf-8',
+          });
           res.end('Anchor not found');
           return;
         }
         res.writeHead(200, {
+          ...SECURITY_HEADERS,
           'Content-Type': 'image/jpeg',
           'Content-Length': buf.byteLength,
           'Cache-Control': 'no-cache',
-          'X-Content-Type-Options': 'nosniff',
         });
         res.end(buf);
         return;
@@ -579,12 +609,12 @@ export async function createStudioServer(
             return;
           }
           res.writeHead(200, {
+            ...SECURITY_HEADERS,
             'Content-Type': 'application/octet-stream',
             'Content-Length': found.buffer.byteLength,
             'Cache-Control': 'no-cache',
             'ETag': `"${found.sha256}"`,
             'X-Splat-Format': found.format,
-            'X-Content-Type-Options': 'nosniff',
           });
           res.end(found.buffer);
           return;
@@ -684,6 +714,9 @@ export async function createStudioServer(
               compiledRooms: compileProjectDiagnostics(saved.project, store),
             });
           } catch (err) {
+            if (err instanceof PathContainmentError) {
+              throw err;
+            }
             if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
               throw err;
             }
@@ -703,20 +736,42 @@ export async function createStudioServer(
 
       // 9. Static Vite production client serving (dist/client)
       if (staticDir && existsSync(staticDir)) {
-        const safeRel = normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.(\/|\\|$))+/, '');
-        let targetFile = resolve(staticDir, safeRel.replace(/^[/\\]+/, ''));
-        if (!targetFile.startsWith(staticDir)) {
-          res.writeHead(403);
-          res.end('Forbidden');
-          return;
+        const staticDirReal = realpathSync(staticDir);
+        const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+        let targetFile: string | null;
+        try {
+          targetFile = resolveContainedPath(staticDirReal, relPath, { mustExist: true });
+        } catch (err) {
+          if (err instanceof PathContainmentError) {
+            res.writeHead(403, {
+              ...SECURITY_HEADERS,
+              'Content-Type': 'text/plain; charset=utf-8',
+            });
+            res.end('Forbidden');
+            return;
+          }
+          throw err;
         }
-        if (!existsSync(targetFile) || statSync(targetFile).isDirectory()) {
-          targetFile = join(staticDir, 'index.html');
+        if (!targetFile || statSync(targetFile).isDirectory()) {
+          try {
+            targetFile = resolveContainedPath(staticDirReal, 'index.html', { mustExist: true });
+          } catch (err) {
+            if (err instanceof PathContainmentError) {
+              res.writeHead(403, {
+                ...SECURITY_HEADERS,
+                'Content-Type': 'text/plain; charset=utf-8',
+              });
+              res.end('Forbidden');
+              return;
+            }
+            throw err;
+          }
         }
-        if (existsSync(targetFile)) {
+        if (targetFile && existsSync(targetFile)) {
           const content = readFileSync(targetFile);
           const mime = STATIC_MIME_TYPES[extname(targetFile).toLowerCase()] ?? 'application/octet-stream';
           res.writeHead(200, {
+            ...SECURITY_HEADERS,
             'Content-Type': mime,
             'Content-Length': content.byteLength,
           });
@@ -725,9 +780,16 @@ export async function createStudioServer(
         }
       }
 
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'text/plain; charset=utf-8',
+      });
       res.end('Charter Worlds API server running. Run `npm run dev` or `npm run build` for the Studio UI.');
     } catch (err) {
+      if (err instanceof PathContainmentError) {
+        sendJson(res, 403, { error: err.code, message: err.message });
+        return;
+      }
       if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
         sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds upload size limit' });
         return;
