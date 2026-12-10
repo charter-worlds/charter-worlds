@@ -13,6 +13,7 @@ import {
   compressGzipBytes,
   decodeSplatBytes,
   encodeSpzUncompressed,
+  encodeSpzV3Uncompressed,
   generateSyntheticChapelSplatPly,
   inspectSplatBytes,
 } from '../src/shared/splat-codec.js';
@@ -99,6 +100,83 @@ describe('Phase 3A 3DGS Splat Codec (.ply & .spz NGSP) & Camera Clamp', () => {
       expect(decoded.positions[idx * 3 + 1]!).toBeCloseTo(original.positions[idx * 3 + 1]!, 2);
       expect(decoded.positions[idx * 3 + 2]!).toBeCloseTo(original.positions[idx * 3 + 2]!, 2);
       expect(Math.abs(decoded.colors[idx * 4]! - original.colors[idx * 4]!)).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it('round-trips SPZ v3 smallest-three quaternions, fine sub-mm scales, and budgeted maxSplats decimation', async () => {
+    // Non-trivial asymmetric quaternions testing all 4 largest-component cases (x, y, z, w) + sub-mm FlashWorld scales
+    const quats: Array<[number, number, number, number]> = [
+      [0.85, 0.25, -0.35, 0.3], // w largest
+      [0.12, -0.92, 0.28, -0.24], // x largest (negative -> tests sign flip)
+      [0.18, 0.22, 0.91, -0.3], // y largest
+      [-0.2, 0.31, -0.15, 0.91], // z largest
+    ];
+    const n = 40;
+    const positions = new Float32Array(n * 3);
+    const scales = new Float32Array(n * 3);
+    const rotations = new Float32Array(n * 4);
+    const colors = new Uint8Array(n * 4);
+
+    for (let i = 0; i < n; i++) {
+      positions[i * 3] = (i - 20) * 0.05;
+      positions[i * 3 + 1] = 0.1;
+      positions[i * 3 + 2] = -1.2 - i * 0.02;
+      scales[i * 3] = 0.0008; // FlashWorld sub-mm scale (must not clamp up to 0.002!)
+      scales[i * 3 + 1] = 0.0012;
+      scales[i * 3 + 2] = 0.0005;
+      const [qw, qx, qy, qz] = quats[i % 4]!;
+      const len = Math.hypot(qw, qx, qy, qz);
+      rotations[i * 4] = qw / len;
+      rotations[i * 4 + 1] = qx / len;
+      rotations[i * 4 + 2] = qy / len;
+      rotations[i * 4 + 3] = qz / len;
+      colors[i * 4] = 180;
+      colors[i * 4 + 1] = 140;
+      colors[i * 4 + 2] = 90;
+      colors[i * 4 + 3] = i < 15 ? 4 : 200 + (i % 50); // 15 low-alpha dust + 25 opaque splats
+    }
+
+    const rawV3 = encodeSpzV3Uncompressed({
+      format: 'spz',
+      count: n,
+      positions,
+      scales,
+      rotations,
+      colors,
+      boundsMin: [-1, 0, -2],
+      boundsMax: [1, 1, -1],
+    });
+    const gzV3 = await compressGzipBytes(rawV3);
+    const info = await inspectSplatBytes(gzV3);
+    expect(info.format).toBe('spz');
+    expect(info.version).toBe(3);
+    expect(info.gaussianCount).toBe(n);
+
+    const decodedFull = await decodeSplatBytes(gzV3);
+    expect(decodedFull.count).toBe(n);
+    // Sub-mm FlashWorld scales preserved (< 0.0015, never clamped up to 0.002)
+    expect(decodedFull.scales[0]).toBeLessThan(0.0011);
+    expect(decodedFull.scales[0]).toBeGreaterThan(0.0006);
+    expect(decodedFull.scales[2]).toBeLessThan(0.0007);
+
+    // Verify all 4 quaternion largest-index slots decode back to exact same rotation (q == +q or -q)
+    for (let i = 0; i < 4; i++) {
+      const dot =
+        Math.abs(
+          decodedFull.rotations[i * 4]! * rotations[i * 4]! +
+            decodedFull.rotations[i * 4 + 1]! * rotations[i * 4 + 1]! +
+            decodedFull.rotations[i * 4 + 2]! * rotations[i * 4 + 2]! +
+            decodedFull.rotations[i * 4 + 3]! * rotations[i * 4 + 3]!,
+        );
+      expect(dot).toBeGreaterThan(0.999);
+    }
+
+    // Verify budgeted decimation skips minAlpha dust and caps output count cleanly
+    const decimated = await decodeSplatBytes(gzV3, 'spz', { maxSplats: 12, minAlpha: 10 });
+    expect(decimated.originalCount).toBe(n);
+    expect(decimated.count).toBe(12);
+    for (let i = 0; i < decimated.count; i++) {
+      expect(decimated.colors[i * 4 + 3]!).toBeGreaterThanOrEqual(200);
     }
   });
 

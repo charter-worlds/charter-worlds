@@ -609,7 +609,12 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     setSplatError(null);
 
     void fetchRoomSplatBytes(project.id, room.id, bakedSplat)
-      .then((bytes) => decodeSplatBytes(bytes, bakedSplat.format))
+      .then((bytes) =>
+        decodeSplatBytes(bytes, bakedSplat.format, {
+          maxSplats: 262_144,
+          minAlpha: 10,
+        }),
+      )
       .then((cloud) => {
         if (cancelled) return;
         renderer.setCloud(cloud, bakedSplat.spawnPose);

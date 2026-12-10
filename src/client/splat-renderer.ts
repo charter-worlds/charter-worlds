@@ -123,7 +123,7 @@ void main() {
 
   vec4 cam = uView * vec4(pos, 1.0);
   // Camera looks along -Z in view space; cull behind or right on near plane
-  if (cam.z > -0.15 || col.a < 0.01) {
+  if (cam.z > -0.05 || col.a < 0.01) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vLocal = vec2(0.0);
     vColor = vec4(0.0);
@@ -156,10 +156,10 @@ void main() {
   mat3 T = J * W;
   mat3 cov = T * V * transpose(T);
 
-  // Low-pass filter (0.3 px^2) prevents sub-pixel aliasing
-  float a = cov[0][0] + 0.35;
+  // Low-pass filter (0.30 px^2) prevents sub-pixel aliasing on high-density FlashWorld splats
+  float a = cov[0][0] + 0.30;
   float b = cov[0][1];
-  float c = cov[1][1] + 0.35;
+  float c = cov[1][1] + 0.30;
 
   float mid = 0.5 * (a + c);
   float det = max(0.0, a * c - b * b);
@@ -174,8 +174,8 @@ void main() {
   vec2 e2 = vec2(-e1.y, e1.x);
 
   float sigmaLimit = 2.8;
-  vec2 axis1 = e1 * min(220.0, sigmaLimit * sqrt(lambda1));
-  vec2 axis2 = e2 * min(220.0, sigmaLimit * sqrt(lambda2));
+  vec2 axis1 = e1 * min(180.0, sigmaLimit * sqrt(lambda1));
+  vec2 axis2 = e2 * min(180.0, sigmaLimit * sqrt(lambda2));
 
   // Standard OpenGL perspective NDC from view-space point (cam.z < 0)
   vec2 ndcCenter = vec2(
@@ -505,7 +505,7 @@ export class BakedSplatRenderer {
     this.camera.yawRad += input.yawDeltaRad;
     this.camera.pitchRad = Math.max(-1.15, Math.min(1.15, this.camera.pitchRad + input.pitchDeltaRad));
 
-    const speed = 2.4; // meters / sec
+    const speed = Math.min(2.4, Math.max(0.45, this.spawnPose.moveRadiusMeters * 0.5)); // meters / sec scaled to room radius
     const sinY = Math.sin(this.camera.yawRad);
     const cosY = Math.cos(this.camera.yawRad);
     // Forward in XZ = (-sinY, -cosY); Right = (cosY, -sinY)
@@ -551,7 +551,7 @@ export class BakedSplatRenderer {
     for (let i = 0; i < n; i++) {
       const d = -(m2 * pos[i * 3]! + m6 * pos[i * 3 + 1]! + m10 * pos[i * 3 + 2]! + m14);
       this.depths[i] = d;
-      if (d > 0.12) {
+      if (d > 0.05) {
         vis++;
         if (d < minD) minD = d;
         if (d > maxD) maxD = d;
@@ -570,7 +570,7 @@ export class BakedSplatRenderer {
     // Invert bucket index so farthest depths go FIRST (back-to-front painter's order)
     for (let i = 0; i < n; i++) {
       const d = this.depths[i]!;
-      if (d <= 0.12) continue;
+      if (d <= 0.05) continue;
       const b = SORT_BUCKETS - 1 - Math.min(SORT_BUCKETS - 1, Math.max(0, ((d - minD) * invRange) | 0));
       buckets[b] = (buckets[b] ?? 0) + 1;
     }
@@ -585,7 +585,7 @@ export class BakedSplatRenderer {
     const out = this.sortedIndices;
     for (let i = 0; i < n; i++) {
       const d = this.depths[i]!;
-      if (d <= 0.12) continue;
+      if (d <= 0.05) continue;
       const b = SORT_BUCKETS - 1 - Math.min(SORT_BUCKETS - 1, Math.max(0, ((d - minD) * invRange) | 0));
       const dst = buckets[b]!;
       buckets[b] = dst + 1;

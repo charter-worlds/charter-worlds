@@ -444,11 +444,20 @@ export class ProjectStore {
     const sha256 = createHash('sha256').update(params.buffer).digest('hex');
 
     const existingPose = room.neural.bakedSplat?.spawnPose;
-    const resolvedPose = params.spawnPose ?? existingPose ?? {
-      position: [0, 1.65, 3.2] as [number, number, number],
-      yawDeg: 0,
-      moveRadiusMeters: 3.5,
-    };
+    const isOriginCam = inspected.format === 'spz' && !(params.generatorId ?? '').startsWith('synthetic');
+    const resolvedPose = params.spawnPose ?? existingPose ?? (
+      isOriginCam
+        ? {
+            position: [0, 0, 0] as [number, number, number],
+            yawDeg: 0,
+            moveRadiusMeters: 1.5,
+          }
+        : {
+            position: [0, 1.65, 3.2] as [number, number, number],
+            yawDeg: 0,
+            moveRadiusMeters: 3.5,
+          }
+    );
 
     const sourceAnchorSha256 =
       params.sourceAnchorSha256 !== undefined

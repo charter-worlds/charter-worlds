@@ -58,6 +58,9 @@ def main() -> int:
     parser.add_argument("--artifacts-dir", required=True)
     parser.add_argument("--progress-dir", required=True)
     parser.add_argument("--chapel-anchor", default="")
+    parser.add_argument("--ckpt", default="")
+    parser.add_argument("--cells", default="", help="Optional comma-separated cellIds to bake")
+    parser.add_argument("--offload-vae", action="store_true", help="Offload VAE/decoder to CPU (~9GB VRAM, slow)")
     parser.add_argument("--setup-seconds", type=float, default=0.0)
     parser.add_argument("--pilot-only", action="store_true")
     parser.add_argument("--bundle-keyframes-dir", default="")
@@ -67,8 +70,10 @@ def main() -> int:
     from metrics_cv import score_video_file
 
     matrix = json.loads(Path(args.matrix).read_text(encoding="utf-8"))
-    # Bake 1 representative style per room (or all 4 if fast) — all 3 rooms x 4 presets = 12 scenes @ ~7s each (~84s!)
     flash_cells = [c for c in matrix["cells"] if c["modelId"] == "flashworld"]
+    if args.cells.strip():
+        wanted = {x.strip() for x in args.cells.split(",") if x.strip()}
+        flash_cells = [c for c in flash_cells if c["cellId"] in wanted]
     if args.pilot_only and flash_cells:
         flash_cells = flash_cells[:1]
     artifacts_dir = Path(args.artifacts_dir).resolve()
@@ -79,6 +84,9 @@ def main() -> int:
     out_dir = artifacts_dir / "flash_outputs"
     for d in (artifacts_dir, progress_dir, seeds_dir, strips_dir, in_dir, out_dir):
         d.mkdir(parents=True, exist_ok=True)
+    # Remove stale input JSONs so cli.py only bakes the requested cells in this invocation
+    for old_json in in_dir.glob("*.json"):
+        old_json.unlink()
 
     cameras = build_orbit_cameras(24, 704, 480)
     for cell in flash_cells:
@@ -111,9 +119,12 @@ def main() -> int:
         "--video_fps",
         "15",
         "--offload_t5",
-        "--offload_vae",
         "--offload_transformer_during_vae",
     ]
+    if args.offload_vae:
+        cmd.append("--offload_vae")
+    if args.ckpt:
+        cmd.extend(["--ckpt", str(Path(args.ckpt).resolve())])
     print(f"[gpu_flashworld] Running CLI over {len(flash_cells)} scenes: {' '.join(cmd)}", flush=True)
     env = os.environ.copy()
     env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")

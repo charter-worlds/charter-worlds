@@ -5,9 +5,17 @@
 
 export type SplatFormat = 'ply' | 'spz';
 
-export const SPLAT_MAX_BYTES = 64 * 1024 * 1024; // 64 MiB binary upload limit
+export const SPLAT_MAX_BYTES = 96 * 1024 * 1024; // 96 MiB binary upload limit (fits raw 4M-splat FlashWorld .spz)
+export const SPLAT_MAX_GAUSSIANS = 10_000_000; // Covers 24-view 704x480x2 FlashWorld clouds (4,055,040+)
 export const SPZ_MAGIC = 0x5053474e; // 'NGSP' little-endian
 export const SH_C0 = 0.28209479177387814;
+
+export interface DecodeSplatOptions {
+  /** Optional cap on decoded splat count for real-time WebGL2 rendering (selects highest-opacity splats evenly across views). */
+  maxSplats?: number;
+  /** Optional minimum alpha byte (0..255) to keep during decoding (skips near-invisible dust). */
+  minAlpha?: number;
+}
 
 export interface SplatHeaderInfo {
   format: SplatFormat;
@@ -19,6 +27,8 @@ export interface SplatHeaderInfo {
 export interface DecodedSplatCloud {
   format: SplatFormat;
   count: number;
+  /** Total Gaussians in source file prior to optional maxSplats/minAlpha decimation. */
+  originalCount?: number;
   /** XYZ positions in meters, length = count * 3 (right-handed Y-up). */
   positions: Float32Array;
   /** Positive linear Gaussian radii (sx, sy, sz) in meters, length = count * 3. */
@@ -260,8 +270,8 @@ export function parsePlyHeader(bytes: Uint8Array): ParsedPlyHeader {
   if (!Number.isInteger(gaussianCount) || gaussianCount <= 0) {
     throw new Error('Invalid PLY file: vertex count must be a positive integer');
   }
-  if (gaussianCount > 4_000_000) {
-    throw new Error(`PLY vertex count ${gaussianCount} exceeds 4,000,000 safety limit`);
+  if (gaussianCount > SPLAT_MAX_GAUSSIANS) {
+    throw new Error(`PLY vertex count ${gaussianCount} exceeds ${SPLAT_MAX_GAUSSIANS.toLocaleString()} safety limit`);
   }
 
   const propNames = new Set(properties.map((p) => p.name));
@@ -346,9 +356,9 @@ export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
       if (y > maxY) maxY = y;
       if (z > maxZ) maxZ = z;
 
-      scales[i * 3] = ps0 ? Math.min(2.5, Math.max(0.002, Math.exp(vals[ps0.index] ?? -3))) : 0.05;
-      scales[i * 3 + 1] = ps1 ? Math.min(2.5, Math.max(0.002, Math.exp(vals[ps1.index] ?? -3))) : 0.05;
-      scales[i * 3 + 2] = ps2 ? Math.min(2.5, Math.max(0.002, Math.exp(vals[ps2.index] ?? -3))) : 0.05;
+      scales[i * 3] = ps0 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps0.index] ?? -3))) : 0.05;
+      scales[i * 3 + 1] = ps1 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps1.index] ?? -3))) : 0.05;
+      scales[i * 3 + 2] = ps2 ? Math.min(25.0, Math.max(1e-5, Math.exp(vals[ps2.index] ?? -3))) : 0.05;
 
       let rw = pr0 ? (vals[pr0.index] ?? 1) : 1;
       let rx = pr1 ? (vals[pr1.index] ?? 0) : 0;
@@ -403,13 +413,13 @@ export function decodePlySplat(bytes: Uint8Array): DecodedSplatCloud {
       if (z > maxZ) maxZ = z;
 
       scales[i * 3] = ps0
-        ? Math.min(2.5, Math.max(0.002, Math.exp(readPlyScalar(view, base + ps0.spec.offset, ps0.spec.type))))
+        ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps0.spec.offset, ps0.spec.type))))
         : 0.05;
       scales[i * 3 + 1] = ps1
-        ? Math.min(2.5, Math.max(0.002, Math.exp(readPlyScalar(view, base + ps1.spec.offset, ps1.spec.type))))
+        ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps1.spec.offset, ps1.spec.type))))
         : 0.05;
       scales[i * 3 + 2] = ps2
-        ? Math.min(2.5, Math.max(0.002, Math.exp(readPlyScalar(view, base + ps2.spec.offset, ps2.spec.type))))
+        ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps2.spec.offset, ps2.spec.type))))
         : 0.05;
 
       let rw = pr0 ? readPlyScalar(view, base + pr0.spec.offset, pr0.spec.type) : 1;
@@ -490,7 +500,7 @@ export function parseSpzHeaderFromUncompressed(bytes: Uint8Array): SplatHeaderIn
     throw new Error(`Unsupported SPZ version ${version} (expected 1..3)`);
   }
   const numPoints = view.getUint32(8, true);
-  if (numPoints === 0 || numPoints > 4_000_000) {
+  if (numPoints === 0 || numPoints > SPLAT_MAX_GAUSSIANS) {
     throw new Error(`Invalid SPZ gaussian count ${numPoints}`);
   }
   const shDegree = view.getUint8(12);
@@ -508,28 +518,79 @@ export function parseSpzHeaderFromUncompressed(bytes: Uint8Array): SplatHeaderIn
 }
 
 /** Decodes uncompressed Niantic/Scaniverse SPZ v1/v2/v3 bytes into standard DecodedSplatCloud arrays. */
-export function decodeSpzUncompressed(bytes: Uint8Array): DecodedSplatCloud {
+export function decodeSpzUncompressed(
+  bytes: Uint8Array,
+  options?: DecodeSplatOptions,
+): DecodedSplatCloud {
   const hdr = parseSpzHeaderFromUncompressed(bytes);
   const count = hdr.gaussianCount;
   const version = hdr.version ?? 2;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
-  const posBytes = version === 1 ? count * 6 : count * 9;
+  const posStride = version === 1 ? 6 : 9;
+  const posOffset = 16;
+  const posBytes = count * posStride;
+  const alphaOffset = posOffset + posBytes;
   const alphaBytes = count;
+  const colorOffset = alphaOffset + alphaBytes;
   const colorBytes = count * 3;
+  const scaleOffset = colorOffset + colorBytes;
   const scaleBytes = count * 3;
+  const rotOffset = scaleOffset + scaleBytes;
   const rotBytes = version === 3 ? count * 4 : count * 3;
-  const required = 16 + posBytes + alphaBytes + colorBytes + scaleBytes + rotBytes;
+  const required = rotOffset + rotBytes;
   if (bytes.byteLength < required) {
     throw new Error(`Truncated SPZ v${version} body: expected >= ${required} bytes, got ${bytes.byteLength}`);
   }
 
-  const positions = new Float32Array(count * 3);
-  const scales = new Float32Array(count * 3);
-  const rotations = new Float32Array(count * 4);
-  const colors = new Uint8Array(count * 4);
+  // Fast O(N) opacity histogram decimation when a browser WebGL2 splat budget is supplied
+  const minAlpha = Math.max(0, Math.min(255, Math.round(options?.minAlpha ?? 0)));
+  const maxSplats =
+    options?.maxSplats && options.maxSplats > 0 ? Math.floor(options.maxSplats) : count;
+  let cutoffAlpha = minAlpha;
+  let cutoffTotal = 0;
+  let cutoffKeep = 0;
+  let outCount = count;
 
-  let cursor = 16;
+  if (minAlpha > 0 || maxSplats < count) {
+    const hist = new Uint32Array(256);
+    let passing = 0;
+    for (let i = 0; i < count; i++) {
+      const a = bytes[alphaOffset + i]!;
+      if (a >= minAlpha) {
+        hist[a] = (hist[a] ?? 0) + 1;
+        passing++;
+      }
+    }
+    if (passing <= maxSplats) {
+      outCount = passing;
+      cutoffAlpha = minAlpha;
+      cutoffTotal = 0;
+      cutoffKeep = 0;
+    } else {
+      let acc = 0;
+      cutoffAlpha = 255;
+      for (let b = 255; b >= minAlpha; b--) {
+        const c = hist[b]!;
+        if (acc + c >= maxSplats) {
+          cutoffAlpha = b;
+          cutoffTotal = c;
+          cutoffKeep = maxSplats - acc;
+          break;
+        }
+        acc += c;
+      }
+      outCount = maxSplats;
+    }
+  }
+
+  const positions = new Float32Array(outCount * 3);
+  const scales = new Float32Array(outCount * 3);
+  const rotations = new Float32Array(outCount * 4);
+  const colors = new Uint8Array(outCount * 4);
+
+  const posScale = version === 1 ? 1 : 1.0 / (1 << hdr.fractionalBits);
+  const invSqrt2 = Math.SQRT1_2;
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -537,113 +598,189 @@ export function decodeSpzUncompressed(bytes: Uint8Array): DecodedSplatCloud {
   let maxY = -Infinity;
   let maxZ = -Infinity;
 
-  // 1. Positions
-  if (version === 1) {
-    for (let i = 0; i < count * 3; i++) {
-      const val = decodeFloat16(view.getUint16(cursor, true));
-      cursor += 2;
-      positions[i] = val;
+  let outIdx = 0;
+  let bresenhamAcc = 0;
+  let cutoffTaken = 0;
+
+  for (let i = 0; i < count && outIdx < outCount; i++) {
+    const alphaByte = bytes[alphaOffset + i]!;
+    if (alphaByte < cutoffAlpha) continue;
+    if (cutoffTotal > 0 && alphaByte === cutoffAlpha) {
+      if (cutoffTaken >= cutoffKeep) continue;
+      bresenhamAcc += cutoffKeep;
+      if (bresenhamAcc < cutoffTotal) continue;
+      bresenhamAcc -= cutoffTotal;
+      cutoffTaken++;
     }
-  } else {
-    const scale = 1.0 / (1 << hdr.fractionalBits);
-    for (let i = 0; i < count * 3; i++) {
-      const b0 = bytes[cursor]!;
-      const b1 = bytes[cursor + 1]!;
-      const b2 = bytes[cursor + 2]!;
-      cursor += 3;
-      let fixed = b0 | (b1 << 8) | (b2 << 16);
-      if (fixed & 0x800000) fixed |= ~0xffffff; // sign-extend 24-bit signed int
-      positions[i] = fixed * scale;
+
+    // 1. Position
+    let x: number;
+    let y: number;
+    let z: number;
+    if (version === 1) {
+      const po = posOffset + i * 6;
+      x = decodeFloat16(view.getUint16(po, true));
+      y = decodeFloat16(view.getUint16(po + 2, true));
+      z = decodeFloat16(view.getUint16(po + 4, true));
+    } else {
+      const po = posOffset + i * 9;
+      let fx = bytes[po]! | (bytes[po + 1]! << 8) | (bytes[po + 2]! << 16);
+      if (fx & 0x800000) fx |= ~0xffffff;
+      let fy = bytes[po + 3]! | (bytes[po + 4]! << 8) | (bytes[po + 5]! << 16);
+      if (fy & 0x800000) fy |= ~0xffffff;
+      let fz = bytes[po + 6]! | (bytes[po + 7]! << 8) | (bytes[po + 8]! << 16);
+      if (fz & 0x800000) fz |= ~0xffffff;
+      x = fx * posScale;
+      y = fy * posScale;
+      z = fz * posScale;
     }
-  }
-  for (let i = 0; i < count; i++) {
-    const x = positions[i * 3]!;
-    const y = positions[i * 3 + 1]!;
-    const z = positions[i * 3 + 2]!;
+    positions[outIdx * 3] = x;
+    positions[outIdx * 3 + 1] = y;
+    positions[outIdx * 3 + 2] = z;
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (z < minZ) minZ = z;
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
     if (z > maxZ) maxZ = z;
-  }
 
-  // 2. Alphas
-  const alphaOffset = cursor;
-  cursor += alphaBytes;
-
-  // 3. Colors (SPZ stores SH DC normalized with colorScale=0.15 -> map back to sRGB)
-  const colorOffset = cursor;
-  cursor += colorBytes;
-  for (let i = 0; i < count; i++) {
+    // 2. Color + Alpha (SPZ stores SH DC normalized with colorScale=0.15)
+    const co = colorOffset + i * 3;
     for (let c = 0; c < 3; c++) {
-      const raw = bytes[colorOffset + i * 3 + c]! / 255;
+      const raw = bytes[co + c]! / 255;
       const shDc = (raw - 0.5) / 0.15;
-      colors[i * 4 + c] = Math.round(clamp01(0.5 + SH_C0 * shDc) * 255);
+      colors[outIdx * 4 + c] = Math.round(clamp01(0.5 + SH_C0 * shDc) * 255);
     }
-    colors[i * 4 + 3] = bytes[alphaOffset + i]!;
-  }
+    colors[outIdx * 4 + 3] = alphaByte;
 
-  // 4. Scales (log-encoded uint8: logScale = byte / 16 - 10)
-  const scaleOffset = cursor;
-  cursor += scaleBytes;
-  for (let i = 0; i < count * 3; i++) {
-    const logS = bytes[scaleOffset + i]! / 16 - 10;
-    scales[i] = Math.min(2.5, Math.max(0.002, Math.exp(logS)));
-  }
+    // 3. Scale (log-encoded uint8: logScale = byte / 16 - 10; preserve fine 1e-5 FlashWorld scales)
+    const so = scaleOffset + i * 3;
+    for (let c = 0; c < 3; c++) {
+      const logS = bytes[so + c]! / 16 - 10;
+      scales[outIdx * 3 + c] = Math.min(25.0, Math.max(1e-5, Math.exp(logS)));
+    }
 
-  // 5. Rotations
-  const rotOffset = cursor;
-  if (version === 3) {
-    // SPZ v3 smallest-three 32-bit packed quaternion
-    const invSqrt2 = Math.SQRT1_2;
-    for (let i = 0; i < count; i++) {
-      const packed = view.getUint32(rotOffset + i * 4, true);
-      const largestIdx = packed >>> 30;
+    // 4. Rotation
+    if (version === 3) {
+      // SPZ v3 smallest-three 32-bit packed quaternion (matches nianticlabs/spz load-spz.cc unpack order: c = 3 -> 0)
+      let comp = view.getUint32(rotOffset + i * 4, true);
+      const largestIdx = comp >>> 30;
       const comps = [0, 0, 0, 0];
       let sumSq = 0;
-      let bitShift = 0;
-      for (let c = 0; c < 4; c++) {
+      for (let c = 3; c >= 0; c--) {
         if (c === largestIdx) continue;
-        const mag = ((packed >>> bitShift) & 0x1ff) / 511.0;
-        const neg = ((packed >>> (bitShift + 9)) & 1) !== 0;
+        const mag = (comp & 0x1ff) / 511.0;
+        const neg = ((comp >>> 9) & 1) !== 0;
+        comp >>>= 10;
         const val = (neg ? -1 : 1) * mag * invSqrt2;
         comps[c] = val;
         sumSq += val * val;
-        bitShift += 10;
       }
       comps[largestIdx] = Math.sqrt(Math.max(0, 1 - sumSq));
       // SPZ component order is (x, y, z, w) -> store (w, x, y, z)
-      rotations[i * 4] = comps[3]!;
-      rotations[i * 4 + 1] = comps[0]!;
-      rotations[i * 4 + 2] = comps[1]!;
-      rotations[i * 4 + 3] = comps[2]!;
-    }
-  } else {
-    // SPZ v1/v2 store (x, y, z) quantized to uint8 in [-1, 1]; reconstruct w >= 0
-    for (let i = 0; i < count; i++) {
-      const qx = bytes[rotOffset + i * 3]! / 127.5 - 1.0;
-      const qy = bytes[rotOffset + i * 3 + 1]! / 127.5 - 1.0;
-      const qz = bytes[rotOffset + i * 3 + 2]! / 127.5 - 1.0;
+      rotations[outIdx * 4] = comps[3]!;
+      rotations[outIdx * 4 + 1] = comps[0]!;
+      rotations[outIdx * 4 + 2] = comps[1]!;
+      rotations[outIdx * 4 + 3] = comps[2]!;
+    } else {
+      // SPZ v1/v2 store (x, y, z) quantized to uint8 in [-1, 1]; reconstruct w >= 0
+      const ro = rotOffset + i * 3;
+      const qx = bytes[ro]! / 127.5 - 1.0;
+      const qy = bytes[ro + 1]! / 127.5 - 1.0;
+      const qz = bytes[ro + 2]! / 127.5 - 1.0;
       const qw = Math.sqrt(Math.max(0, 1 - (qx * qx + qy * qy + qz * qz)));
       const len = Math.hypot(qw, qx, qy, qz) || 1;
-      rotations[i * 4] = qw / len;
-      rotations[i * 4 + 1] = qx / len;
-      rotations[i * 4 + 2] = qy / len;
-      rotations[i * 4 + 3] = qz / len;
+      rotations[outIdx * 4] = qw / len;
+      rotations[outIdx * 4 + 1] = qx / len;
+      rotations[outIdx * 4 + 2] = qy / len;
+      rotations[outIdx * 4 + 3] = qz / len;
     }
+
+    outIdx++;
   }
 
   return {
     format: 'spz',
-    count,
-    positions,
-    scales,
-    rotations,
-    colors,
+    count: outIdx,
+    originalCount: count,
+    positions: outIdx === outCount ? positions : positions.subarray(0, outIdx * 3),
+    scales: outIdx === outCount ? scales : scales.subarray(0, outIdx * 3),
+    rotations: outIdx === outCount ? rotations : rotations.subarray(0, outIdx * 4),
+    colors: outIdx === outCount ? colors : colors.subarray(0, outIdx * 4),
     boundsMin: [Number.isFinite(minX) ? minX : 0, Number.isFinite(minY) ? minY : 0, Number.isFinite(minZ) ? minZ : 0],
     boundsMax: [Number.isFinite(maxX) ? maxX : 0, Number.isFinite(maxY) ? maxY : 0, Number.isFinite(maxZ) ? maxZ : 0],
   };
+}
+
+/** Encodes a DecodedSplatCloud into Niantic SPZ v3 uncompressed bytes (smallest-three 32-bit quaternions). */
+export function encodeSpzV3Uncompressed(cloud: DecodedSplatCloud, fractionalBits = 12): Uint8Array {
+  const count = cloud.count;
+  const totalBytes = 16 + count * 9 + count + count * 3 + count * 3 + count * 4;
+  const out = new Uint8Array(totalBytes);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, SPZ_MAGIC, true);
+  view.setUint32(4, 3, true); // version 3
+  view.setUint32(8, count, true);
+  view.setUint8(12, 0); // shDegree = 0
+  view.setUint8(13, fractionalBits);
+  view.setUint8(14, 0);
+  view.setUint8(15, 0);
+
+  let cursor = 16;
+  const posScale = 1 << fractionalBits;
+  for (let i = 0; i < count * 3; i++) {
+    const fixed = Math.max(-8388608, Math.min(8388607, Math.round(cloud.positions[i]! * posScale)));
+    out[cursor] = fixed & 0xff;
+    out[cursor + 1] = (fixed >> 8) & 0xff;
+    out[cursor + 2] = (fixed >> 16) & 0xff;
+    cursor += 3;
+  }
+  for (let i = 0; i < count; i++) {
+    out[cursor++] = cloud.colors[i * 4 + 3]!;
+  }
+  for (let i = 0; i < count; i++) {
+    for (let c = 0; c < 3; c++) {
+      const srgb = cloud.colors[i * 4 + c]! / 255;
+      const shDc = (srgb - 0.5) / SH_C0;
+      const enc = clamp01(shDc * 0.15 + 0.5);
+      out[cursor++] = Math.round(enc * 255);
+    }
+  }
+  for (let i = 0; i < count * 3; i++) {
+    const logS = Math.log(Math.max(1e-5, cloud.scales[i]!));
+    out[cursor++] = Math.max(0, Math.min(255, Math.round((logS + 10) * 16)));
+  }
+  const invSqrt2 = Math.SQRT1_2;
+  for (let i = 0; i < count; i++) {
+    // Convert (w, x, y, z) -> SPZ (x, y, z, w)
+    const q = [
+      cloud.rotations[i * 4 + 1]!,
+      cloud.rotations[i * 4 + 2]!,
+      cloud.rotations[i * 4 + 3]!,
+      cloud.rotations[i * 4]!,
+    ];
+    const len = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!) || 1;
+    q[0] = q[0]! / len;
+    q[1] = q[1]! / len;
+    q[2] = q[2]! / len;
+    q[3] = q[3]! / len;
+
+    let iLargest = 0;
+    for (let c = 1; c < 4; c++) {
+      if (Math.abs(q[c]!) > Math.abs(q[iLargest]!)) iLargest = c;
+    }
+    const negate = q[iLargest]! < 0;
+    let comp = iLargest >>> 0;
+    for (let c = 0; c < 4; c++) {
+      if (c === iLargest) continue;
+      const negbit = (q[c]! < 0) !== negate ? 1 : 0;
+      const mag = Math.min(511, Math.round((511 * Math.abs(q[c]!)) / invSqrt2));
+      comp = (((comp << 10) | (negbit << 9) | mag) >>> 0);
+    }
+    view.setUint32(cursor, comp, true);
+    cursor += 4;
+  }
+  return out;
 }
 
 /** Encodes a DecodedSplatCloud into standard SPZ v2 uncompressed bytes (gzip via compressGzipBytes for .spz file). */
@@ -753,16 +890,17 @@ export async function inspectSplatBytes(
 export async function decodeSplatBytes(
   bytes: Uint8Array,
   formatHint?: SplatFormat,
+  options?: DecodeSplatOptions,
 ): Promise<DecodedSplatCloud> {
   if (isPlyBytes(bytes)) {
     return decodePlySplat(bytes);
   }
   if (isGzipBytes(bytes)) {
     const uncompressed = await decompressGzipBytes(bytes);
-    return decodeSpzUncompressed(uncompressed);
+    return decodeSpzUncompressed(uncompressed, options);
   }
   if (isRawSpzBytes(bytes)) {
-    return decodeSpzUncompressed(bytes);
+    return decodeSpzUncompressed(bytes, options);
   }
   throw new Error(
     `Cannot decode splat${formatHint ? ` (.${formatHint})` : ''}: invalid .ply or .spz signature`,
