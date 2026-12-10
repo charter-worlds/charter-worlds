@@ -3,7 +3,7 @@ import type { SiteConfig } from '@mcptoolshop/site-theme';
 export const config: SiteConfig = {
   title: 'Charter Worlds',
   description:
-    'Walkable neural room & town authoring studio — multi-room 60–120 FPS WebGL2 baked 3DGS (.spz / .ply), portable .cwbundle.tgz bundles with SPDX license provenance, open-source world models, and @ai-rpg-engine/sidecar Play Mode.',
+    'Walkable neural & 3DGS room studio — normalize any .spz/.ply scan with SplatTransform, place walkable 3D doorway portals, publish a 19 KB standalone Web Player for GitHub Pages or itch.io, and run open-source world models or @ai-rpg-engine/sidecar.',
   logoBadge: 'CW',
   brandName: 'charter-worlds',
   repoUrl: 'https://github.com/charter-worlds/charter-worlds',
@@ -12,18 +12,18 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v0.3.0 · MIT',
-    headline: 'Walkable neural worlds,',
-    headlineAccent: 'authored locally first.',
+    badge: 'v0.4.0 · MIT',
+    headline: 'Walkable 3DGS worlds,',
+    headlineAccent: 'playable anywhere.',
     description:
-      'Design connected rooms, streets, districts, cast members, and <= 44 KB 16:9 visual anchors in a $0 WCAG 2.1 AA offline studio — walk multi-room baked 3DGS (.spz / .ply) spaces via Web Worker + LRU cache, package license-verified .cwbundle.tgz towns, stream Zing-0.5, Iris-5B, or opt-in Genie 4, and play through @ai-rpg-engine/sidecar.',
+      'Import any Polycam, Scaniverse, PostShot, Brush, Nerfstudio, or FlashWorld .spz/.ply scan, level it non-destructively at 60 FPS, connect rooms with walkable 3D doorway portals, and publish a 19 KB zero-React standalone Web Player for local play, GitHub Pages, or itch.io.',
     primaryCta: { href: '#usage', label: 'Quick Start' },
     secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
     previews: [
-      { label: 'Run CLI', code: 'npx charter-worlds --port 4310' },
-      { label: 'Bundle', code: 'charter-worlds bundle export chapel-threshold --out chapel.cwbundle.tgz --commercial-only' },
-      { label: '3DGS Codec', code: "import { decodeSplatBytes } from 'charter-worlds/splat-codec'" },
-      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.3.0.tgz --repo charter-worlds/charter-worlds' },
+      { label: 'Studio', code: 'npx charter-worlds --port 4310' },
+      { label: 'Play', code: 'charter-worlds play chapel-threshold.cwbundle.tgz' },
+      { label: 'Export itch.io', code: 'charter-worlds export player chapel-threshold --out ./dist-player --zip ./chapel-itch.zip' },
+      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.4.0.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -31,39 +31,39 @@ export const config: SiteConfig = {
     {
       kind: 'features',
       id: 'features',
-      title: 'Why Charter Worlds',
-      subtitle: 'Built for multi-room 3DGS continuity, portable license-verified town bundles, and verifiable supply-chain trust.',
+      title: 'Why Charter Worlds v0.4.0',
+      subtitle: 'One cohesive creator-to-player loop: normalize any 3DGS capture, wire spatial doorways, and publish zero-chrome playable worlds.',
       features: [
         {
-          title: 'Multi-Room 60–120 FPS Baked 3DGS (.spz / .ply)',
-          desc: 'Off-main-thread module Web Worker decoding, 3-room / <= 36 MiB CPU LRU cache, 1-neighbor idle prefetch, explicit WebGL2 disposal + context-loss recovery, and directional entryPoses with [Capture Entry Pose].',
+          title: 'Universal 3DGS Normalization (SplatTransform + FLAG_ANTIALIASED)',
+          desc: 'Non-destructive Y-Up (.SPZ/Scaniverse), Y-Down (.PLY/COLMAP/PostShot/Polycam), and Z-Up (Blender/Nerfstudio) presets, live 60 FPS sliders, Niantic SPZ Mip-Splatting antialiasing, rigid ΔM portal locking, and floater-resistant [Auto-Center & Floor].',
         },
         {
-          title: 'Portable .cwbundle.tgz & Asset License Provenance',
-          desc: 'Zero-dependency deterministic POSIX ustar bundles inspectable with standard tar -tzf, per-file SHA-256 verification, 256 MiB gzip-bomb caps, and --commercial-only / --strip-nc guards for CC-BY-NC-SA-4.0 assets.',
+          title: 'Walkable 3D Doorway Portals & Spatial Hysteresis',
+          desc: 'Place per-room 3D doorway plaques over 60–120 FPS WebGL2 splats with [Place Portal Ahead], anti-ping-pong PortalTriggerGuard walk-through hysteresis, smooth fade transitions, and < 15 ms LRU room swaps.',
         },
         {
-          title: 'Open-Source World Models & Sidecar Play Mode',
-          desc: 'Stream Apache-2.0 Zing-0.5 or Iris-5B over loopback ws://127.0.0.1:8090, rehearse offline at $0/s, and run @ai-rpg-engine/sidecar Play Mode with canonical sha256: packs and allowlisted subprocess env.',
+          title: '19 KB Zero-React Standalone Web Player (GitHub Pages & itch.io)',
+          desc: 'Export any town to a relative-path static folder or 1-click root-index.html itch.io .zip (write-only PKZIP) with an iframe-focusing [Enter] plaque, touch controls, and 2D anchor fallback — or launch locally via charter-worlds play.',
         },
         {
-          title: 'Audited Security, Fuzzing & Attested Releases',
-          desc: 'realpathSync containment, timing-safe CSRF, strict CSP (0 Chromium violations), 0 WCAG 2.1 AA axe violations, fast-check fuzzing, 90/80 coverage, reproducible builds, CycloneDX SBOM, and Sigstore provenance.',
+          title: 'OpenSSF Grade B (8.1 / 189%) & Real Subpath Chromium CI',
+          desc: '14 WCAG 2.1 AA axe audits across Studio & non-root subpath static Player (0 CSP/console errors), 6 fast-check fuzz suites, 93.5%/82.3% coverage, reproducible builds, CycloneDX SBOM, and Sigstore attestations.',
         },
       ],
     },
     {
       kind: 'code-cards',
       id: 'usage',
-      title: 'Launch, Bundle & Verify',
+      title: 'Author, Play & Publish',
       cards: [
         {
-          title: 'Start the Studio Server ($0 Offline Default)',
-          code: 'npm install -g charter-worlds\ncharter-worlds --port 4310 --data-dir ./my-worlds\n# Open http://127.0.0.1:4310',
+          title: 'Start Studio or Play a Town Locally ($0)',
+          code: 'npm install -g charter-worlds\ncharter-worlds --port 4310 --data-dir ./my-worlds\ncharter-worlds play ./chapel-threshold.cwbundle.tgz',
         },
         {
-          title: 'Export a Commercial-Safe Town Bundle (.cwbundle.tgz)',
-          code: 'charter-worlds bundle export chapel-threshold --out chapel.cwbundle.tgz --commercial-only --strip-nc\ntar -tzf chapel.cwbundle.tgz',
+          title: 'Export Static Web Player + itch.io .zip (Commercial-Safe)',
+          code: 'charter-worlds export player chapel-threshold --out ./dist-player --zip ./chapel-itch.zip --commercial-only --strip-nc\ncharter-worlds bundle inspect ./chapel-threshold.cwbundle.tgz',
         },
       ],
     },

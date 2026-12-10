@@ -16,20 +16,20 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 - `#version 300 es` WebGL2 instanced EWA renderer (`60–120 FPS`, `$0/s`), spawn-radius clamping, `Pin Frame (<= 44 KB)`, and room splat CRUD endpoints.
 
 ### `v0.3.0` — Multi-Room 3DGS Continuity, `.cwbundle.tgz` & Trust-to-Gold Hardening
-- **Runtime-sandbox & supply-chain hardening:** `realpathSync` path containment (`src/server/path-guard.ts`), allowlisted sidecar subprocess env, `__proto__` patch blocking, LSP frame byte caps, timing-safe SHA-256 CSRF, strict CSP (`z.config({ jitless: true })` for `0` CSP violations), and `.ply` decimation parity.
-- **OpenSSF Gold engineering bar:** Direct `fast-check` property-based fuzzing + weekly `fuzz.yml`, `90/80` V8 coverage gate, ESLint flat config + SPDX headers, cross-platform reproducible build gate (`verify-reproducible-build.mjs`), and Node 24 OIDC releases with CycloneDX SBOM, `SHA256SUMS`, and Sigstore build provenance (`actions/attest-build-provenance`).
-- **Multi-room 3DGS & portable bundles:** Module Web Worker (`splat-decode.worker.ts`) with Transferable typed arrays, 3-room / `<= 36 MiB` CPU LRU cache, 1-neighbor idle prefetch, explicit WebGL2 disposal + context-loss recovery, directional `entryPoses` + `[Capture Entry Pose]`, SPDX asset license provenance (`CC-BY-NC-SA-4.0` vs. commercial), and zero-dependency `.cwbundle.tgz` export/import (`--commercial-only` / `--strip-nc`).
-- **Accessibility & real browser CI:** WCAG 2.1 AA Studio UI polish verified in headless Chromium via `@axe-core/playwright` (`0` CSP violations, `0` console/page errors, `0` axe violations).
+- Runtime-sandbox hardening (`realpathSync` path containment, allowlisted sidecar subprocess env, `__proto__` patch blocking, LSP frame caps, timing-safe SHA-256 CSRF, strict CSP with `z.config({ jitless: true })`, `.ply` decimation parity).
+- OpenSSF Gold engineering bar (`fast-check` fuzzing + weekly `fuzz.yml`, `90/80` V8 coverage gate, ESLint + SPDX headers, cross-platform reproducible build gate, Node 24 OIDC + CycloneDX SBOM + Sigstore provenance — OpenSSF Scorecard `8.1 / 10` Grade B, OpenSSF Best Practices `#17933` at `189%`).
+- Module Web Worker decoding, 3-room / `<= 36 MiB` CPU LRU cache, 1-neighbor prefetch, directional `entryPoses`, SPDX asset license provenance, deterministic `.cwbundle.tgz` bundles, and WCAG 2.1 AA Chromium E2E CI.
+
+### `v0.4.0` — Spatial Worlds & Zero-React Standalone Web Player
+- **Universal 3DGS Scan Normalization (`SplatTransform` + `FLAG_ANTIALIASED`):** Non-destructive `opengl-y-up` / `opencv-y-down` / `z-up` presets, separated `uModelScale` + `SO(3)` rotation shader math, Niantic SPZ Mip-Splatting antialiasing, rigid `ΔM` co-transform locking placed doorways to geometry, and floater-resistant `[Auto-Center & Floor]`.
+- **In-World 3D Doorway Portals:** Per-room `portalAnchors[exitId]` projected via shared zero-React `PortalOverlayController` with `PortalTriggerGuard` spatial hysteresis, smooth `140 ms / 180 ms` threshold transitions, and `[Place Portal Ahead]` Studio authoring.
+- **Zero-React Standalone Web Player & itch.io Export:** `19.10 kB` gz standalone player (`dist/player/`, `base: './'`, itch.io iframe boot plaque, 2D anchor fallback), `charter-worlds play <bundle|project>`, `charter-worlds export player --out <dir> --zip <itch.zip>` (write-only zero-dep PKZIP), `charter-worlds bundle inspect`, Studio **Town Audit**, non-root subpath Chromium E2E (`14` WCAG 2.1 AA audits), and atomic draft-publish Immutable Releases.
 
 ---
 
 ## Upcoming & Intentionally Deferred
 
-### `v0.4.0` — In-World Doorway Anchors & Multi-Room Authoring Polish
-- 2D-projected doorway plaques overlaid cleanly onto the WebGL2 3DGS stage with occlusion/distance scaling (building on `v0.3.0`'s directional `entryPoses` and Always-Active HUD Exit Bar).
-- Multi-room thumbnail filmstrips and batch anchor/splat staleness review in the town graph.
-
-### Phase 5 — Optional Tooling & Commercial 3DGS Bake Lanes
-- **Optional MCP Server:** Deferred until an external agent consumer requires direct MCP tool control over Charter Worlds projects, keeping the `npx charter-worlds` dependency tree minimal in the meantime.
-- **Commercial-licensed single-image 3DGS bake workers:** Today's fast single-image 3DGS models (such as FlashWorld) carry non-commercial (`CC-BY-NC-SA-4.0`) weight terms. Charter Worlds remains format-agnostic on `.spz`/`.ply` import and tracks Apache-2.0 / MIT 3DGS generators as they mature.
+### Phase 6 — Optional Tooling & Commercial 3DGS Bake Lanes
+- **Optional MCP Server (`charter-worlds mcp`):** Deferred until an external agent consumer requires direct MCP control over Charter Worlds projects, keeping the `npx charter-worlds` dependency tree minimal in the meantime.
+- **Commercial-licensed single-image 3DGS bake workers:** Fast single-image 3DGS models such as FlashWorld currently carry non-commercial (`CC-BY-NC-SA-4.0`) weight terms. Charter Worlds remains format-agnostic on `.spz`/`.ply` import (now normalized across Polycam, Scaniverse, PostShot, Brush, Nerfstudio, and Blender via `SplatTransform`) and tracks Apache-2.0 / MIT 3DGS generators as they mature.
 - **Multi-maintainer OpenSSF Gold governance:** Welcoming external co-maintainers to reach `bus factor >= 2` and two-person PR review (see [GOVERNANCE.md](GOVERNANCE.md)).
