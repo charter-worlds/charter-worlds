@@ -38,7 +38,27 @@ import {
   TarBundleError,
   exportProjectBundle,
   importProjectBundle,
+  type TarBundleErrorCode,
 } from './tar-bundle.js';
+
+const TAR_BUNDLE_PUBLIC_MESSAGES: Record<TarBundleErrorCode, string> = {
+  PROJECT_NOT_FOUND: 'Requested project was not found.',
+  NON_COMMERCIAL_ASSET:
+    'Refusing commercial-only export because non-commercial assets are present. Retry with stripNc=1 to omit them.',
+  PAYLOAD_TOO_LARGE: 'Compressed bundle exceeds maximum allowed upload size.',
+  INVALID_GZIP: 'Bundle payload is not a valid gzip archive.',
+  GZIP_BOMB: 'Decompressed bundle exceeds maximum safety size ceiling.',
+  INVALID_TAR_HEADER: 'Archive contains a malformed or truncated POSIX ustar header.',
+  FORBIDDEN_TAR_TYPEFLAG: 'Archive contains a disallowed non-regular tar entry.',
+  FORBIDDEN_TAR_PATH: 'Archive contains an unsafe or disallowed entry path.',
+  DUPLICATE_TAR_ENTRY: 'Archive contains a duplicate entry path.',
+  TOO_MANY_ENTRIES: 'Archive exceeds the maximum allowed entry count.',
+  MISSING_MANIFEST: 'Bundle is missing required bundle-manifest.json.',
+  MANIFEST_MISMATCH: 'Bundle contents do not match bundle-manifest.json.',
+  SHA256_MISMATCH: 'Bundle asset failed SHA-256 integrity verification.',
+  INVALID_PROJECT: 'Bundle project.charter.json failed schema validation.',
+  PROJECT_ALREADY_EXISTS: 'Target project ID already exists.',
+};
 
 const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024; // Supports up to ~10 MB image uploads before sharp <=44 KB compression
 
@@ -541,9 +561,10 @@ export async function createStudioServer(
         } catch (err) {
           if (err instanceof SidecarNotFoundError) {
             sendJson(res, 503, {
-              error: err.code,
+              error: 'SIDECAR_NOT_FOUND',
               expectedPath: err.expectedPath,
-              message: err.message,
+              message:
+                'Sidecar CLI binary not found. Build @ai-rpg-engine/cli or set AI_RPG_ENGINE_CLI_PATH.',
             });
             return;
           }
@@ -837,7 +858,7 @@ export async function createStudioServer(
             }
             sendJson(res, 400, {
               error: 'INVALID_SPLAT',
-              message: err instanceof Error ? err.message : String(err),
+              message: 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
             });
           }
           return;
@@ -902,7 +923,10 @@ export async function createStudioServer(
       res.end('Charter Worlds API server running. Run `npm run dev` or `npm run build` for the Studio UI.');
     } catch (err) {
       if (err instanceof PathContainmentError) {
-        sendJson(res, 403, { error: err.code, message: err.message });
+        sendJson(res, 403, {
+          error: 'PATH_CONTAINMENT_VIOLATION',
+          message: 'Path escapes allowed workspace directory.',
+        });
         return;
       }
       if (err instanceof TarBundleError) {
@@ -916,17 +940,22 @@ export async function createStudioServer(
                 : 400;
         sendJson(res, status, {
           error: err.code,
-          message: err.message,
+          message: TAR_BUNDLE_PUBLIC_MESSAGES[err.code] ?? 'Bundle operation failed.',
           ...(err.offendingAssets ? { offendingAssets: err.offendingAssets } : {}),
         });
         return;
       }
       if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-        sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds upload size limit' });
+        sendJson(res, 413, {
+          error: 'PAYLOAD_TOO_LARGE',
+          message: 'Request body exceeds upload size limit',
+        });
         return;
       }
-      const message = err instanceof Error ? err.message : String(err);
-      sendJson(res, 400, { error: 'REQUEST_ERROR', message });
+      sendJson(res, 400, {
+        error: 'REQUEST_ERROR',
+        message: 'Invalid request payload or parameters.',
+      });
     }
   });
 

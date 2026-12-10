@@ -16,14 +16,44 @@
         <div class="player-topbar-group">
           <h1 id="world-title" class="player-brand">Charter Worlds</h1>
           <span id="room-badge" class="player-pill">Loading…</span>
+          <span id="clue-badge" class="player-pill clue" hidden>Clues 0/0</span>
         </div>
         <div class="player-topbar-group">
+          <select
+            id="quality-select"
+            class="player-select"
+            aria-label="3D Splat Quality Budget"
+            title="Select 3D Gaussian Splat quality budget"
+          >
+            <option value="low">Low (64k)</option>
+            <option value="standard" selected>Standard (262k)</option>
+            <option value="high">High (524k)</option>
+          </select>
+          <button
+            id="fps-look-btn"
+            type="button"
+            class="player-btn"
+            aria-pressed="false"
+            hidden
+            title="Toggle opt-in pointer-lock FPS look (hotkey: L; E to interact)"
+          >
+            FPS Look (L)
+          </button>
+          <button
+            id="map-toggle-btn"
+            type="button"
+            class="player-btn"
+            aria-expanded="false"
+            title="Open Town Map (hotkey: M)"
+          >
+            Map (M)
+          </button>
           <button
             id="audio-toggle-btn"
             type="button"
             class="player-btn"
             aria-pressed="false"
-            title="Toggle ambient Foley audio"
+            title="Toggle ambient room Foley audio"
           >
             Audio: Off
           </button>
@@ -34,6 +64,14 @@
             title="Reset camera to arrival pose (hotkey: R)"
           >
             Reset Pose (R)
+          </button>
+          <button
+            id="reset-world-btn"
+            type="button"
+            class="player-btn"
+            title="Reset clues, flags, map progress, and return to start"
+          >
+            Reset
           </button>
           <button
             id="fullscreen-btn"
@@ -68,9 +106,32 @@
 
           <div id="portal-host" class="portal-overlay-host"></div>
 
+          <div id="reticle" class="player-reticle" aria-hidden="true" hidden>
+            <span class="player-reticle-dot"></span>
+            <span id="reticle-hint" class="player-reticle-hint" hidden></span>
+          </div>
+
           <div id="stage-status" class="player-status" role="status" aria-live="polite">
             Loading world…
           </div>
+
+          <section
+            id="lore-card"
+            class="player-lore-card"
+            role="region"
+            aria-labelledby="lore-title"
+            aria-live="polite"
+            hidden
+          >
+            <div class="player-lore-header">
+              <h2 id="lore-title" class="player-lore-title"></h2>
+              <button id="lore-close-btn" type="button" class="player-btn sm">
+                Dismiss (E)
+              </button>
+            </div>
+            <p id="lore-body" class="player-lore-body"></p>
+            <div id="lore-flag-note" class="player-lore-flag" hidden></div>
+          </section>
 
           <div id="touch-pad" class="player-touch-pad" role="group" aria-label="Touch movement controls" hidden>
             <button type="button" class="player-touch-btn" data-move="forward" aria-label="Walk forward">▲</button>
@@ -78,6 +139,29 @@
               <button type="button" class="player-touch-btn" data-move="left" aria-label="Strafe left">◀</button>
               <button type="button" class="player-touch-btn" data-move="backward" aria-label="Walk backward">▼</button>
               <button type="button" class="player-touch-btn" data-move="right" aria-label="Strafe right">▶</button>
+            </div>
+          </div>
+
+          <div
+            id="map-drawer"
+            class="player-map-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="map-title"
+            hidden
+          >
+            <div class="player-map-card">
+              <div class="player-map-header">
+                <h2 id="map-title" class="player-map-title">Town Map</h2>
+                <button id="map-close-btn" type="button" class="player-btn sm">Close (M)</button>
+              </div>
+              <div id="map-svg-host" class="player-map-host"></div>
+              <div class="player-map-legend">
+                <span class="player-pill">Ring: Current</span>
+                <span class="player-pill">Solid: Visited</span>
+                <span class="player-pill">? Unexplored</span>
+                <span class="player-pill">Dashed Line: Locked</span>
+              </div>
             </div>
           </div>
 
@@ -91,7 +175,7 @@
             <div class="player-boot-card">
               <h2 id="boot-title" class="player-boot-title">Charter Worlds</h2>
               <p id="boot-subtitle" class="player-boot-subtitle">
-                Drag to look · WASD to walk · Click doorways or press 1–9 to move between rooms.
+                Drag to look · WASD to walk · Click hotspots &amp; doorways, press 1–9 for exits, or M for Map.
               </p>
               <button id="boot-enter-btn" type="button" class="player-enter-btn">
                 Enter World
@@ -102,6 +186,7 @@
       </main>
 
       <footer class="player-footer">
+        <div id="inspect-bar" class="player-inspect-bar" role="group" aria-label="Room Clues and Props" hidden></div>
         <nav id="exit-bar" class="player-exit-bar" aria-label="Room Exits"></nav>
         <div id="narration-bar" class="player-narration" role="status" aria-live="polite"></div>
       </footer>
