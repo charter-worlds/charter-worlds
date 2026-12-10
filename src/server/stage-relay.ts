@@ -19,7 +19,7 @@ import type {
   TerminationReason,
   WorldModelCapabilities,
 } from '../adapters/world-model-adapter.js';
-import { extractUsageFromTerminalEvent, sanitizeWsEvent, type SanitizedWsEvent } from '../../spike/ws-audit.js';
+import { extractUsageFromTerminalEvent, sanitizeWsEvent, type SanitizedWsEvent } from './ws-audit.js';
 import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../shared/anchor-codec.js';
 import { resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import {

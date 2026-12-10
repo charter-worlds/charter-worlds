@@ -1,5 +1,6 @@
+#!/usr/bin/env node
 // src/server/cli.ts
-// Entrypoint for the local 127.0.0.1 Charter Worlds Studio server ($0 offline stub mode).
+// CLI entrypoint for Charter Worlds Studio (127.0.0.1 loopback by default, $0 offline stub mode).
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -7,47 +8,268 @@ import { fileURLToPath } from 'node:url';
 import { createStudioServer } from './studio-server.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(THIS_DIR, '../..');
+const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
 
-function loadDotEnvIfPresent(): void {
-  const envPath = resolve(REPO_ROOT, '.env');
-  if (!existsSync(envPath)) return;
-  for (const rawLine of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line || line.startsWith('#')) continue;
-    const eq = line.indexOf('=');
-    if (eq <= 0) continue;
-    const key = line.slice(0, eq).trim();
-    const val = line.slice(eq + 1).trim();
-    if (!(key in process.env) || process.env[key] === '') {
-      process.env[key] = val;
-    }
+type LogLevel = 'silent' | 'normal' | 'verbose' | 'debug';
+
+interface StructuredCliError {
+  code: string;
+  message: string;
+  hint: string;
+  retryable: boolean;
+  exitCode: 1 | 2;
+}
+
+class CliExitError extends Error {
+  readonly structured: StructuredCliError;
+  constructor(structured: StructuredCliError, cause?: unknown) {
+    super(structured.message, cause ? { cause } : undefined);
+    this.name = 'CliExitError';
+    this.structured = structured;
   }
 }
 
-loadDotEnvIfPresent();
+interface CliOptions {
+  help: boolean;
+  version: boolean;
+  host: string;
+  port: number;
+  dataDir: string;
+  allowNonLoopback: boolean;
+  logLevel: LogLevel;
+  debug: boolean;
+}
 
-const port = Number(process.env.CHARTER_STUDIO_PORT ?? '4310');
-const host = process.env.CHARTER_STUDIO_HOST ?? '127.0.0.1';
+function readPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    return typeof pkg.version === 'string' && pkg.version ? pkg.version : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
 
-async function main() {
+export function redactSecrets(input: string): string {
+  let out = input.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[REDACTED]');
+  for (const envKey of ['GEMINI_API_KEY', 'GOOGLE_API_KEY']) {
+    const val = process.env[envKey];
+    if (val && val.length >= 6) {
+      out = out.split(val).join('[REDACTED]');
+    }
+  }
+  return out;
+}
+
+function loadDotEnvIfPresent(dataDir: string): void {
+  const candidates = [resolve(dataDir, '.env'), resolve(process.cwd(), '.env')];
+  for (const envPath of candidates) {
+    if (!existsSync(envPath)) continue;
+    for (const rawLine of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      const val = line.slice(eq + 1).trim();
+      if (!(key in process.env) || process.env[key] === '') {
+        process.env[key] = val;
+      }
+    }
+    break;
+  }
+}
+
+function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase();
+  return normalized === '127.0.0.1' || normalized === 'localhost' || normalized === '::1';
+}
+
+function printHelp(version: string): void {
+  console.log(`charter-worlds v${version} — Walkable neural room & town authoring studio
+
+Usage:
+  charter-worlds [options]
+
+Options:
+  --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
+  --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
+  --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
+  --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
+  --log-level <level>      Log verbosity: silent|normal|verbose|debug (default: normal)
+  --debug                  Include redacted stack traces on fatal errors
+  -V, --version            Show version and exit
+  -h, --help               Show this help message and exit
+
+Environment:
+  CHARTER_STUDIO_PORT      Override default port (4310)
+  CHARTER_STUDIO_HOST      Override default bind host (127.0.0.1)
+  CHARTER_DATA_DIR         Override default local data directory (./data)
+  GEMINI_API_KEY           Optional server-side key for opt-in genie-4 bursts`);
+}
+
+function parseCliArgs(argv: readonly string[]): CliOptions {
+  let help = false;
+  let version = false;
+  let host = process.env.CHARTER_STUDIO_HOST?.trim() || '127.0.0.1';
+  const rawEnvPort = process.env.CHARTER_STUDIO_PORT?.trim() || '4310';
+  let port = Number(rawEnvPort);
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let allowNonLoopback = false;
+  let logLevel: LogLevel = 'normal';
+  let debug = false;
+
+  const takeValue = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: `Run "charter-worlds --help" to see valid flags.`,
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+    } else if (arg === '--version' || arg === '-V') {
+      version = true;
+    } else if (arg === '--allow-non-loopback') {
+      allowNonLoopback = true;
+    } else if (arg === '--debug') {
+      debug = true;
+      logLevel = 'debug';
+    } else if (arg === '--port') {
+      const val = takeValue(i, arg);
+      i++;
+      port = Number(val);
+    } else if (arg.startsWith('--port=')) {
+      port = Number(arg.slice('--port='.length));
+    } else if (arg === '--host') {
+      host = takeValue(i, arg);
+      i++;
+    } else if (arg.startsWith('--host=')) {
+      host = arg.slice('--host='.length);
+    } else if (arg === '--data-dir') {
+      dataDir = resolve(takeValue(i, arg));
+      i++;
+    } else if (arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (arg === '--log-level') {
+      const val = takeValue(i, arg) as LogLevel;
+      i++;
+      if (!['silent', 'normal', 'verbose', 'debug'].includes(val)) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_LOG_LEVEL',
+          message: `Invalid log level "${val}".`,
+          hint: 'Use one of: silent, normal, verbose, debug.',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      logLevel = val;
+      if (val === 'debug') debug = true;
+    } else {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown CLI argument: ${arg}`,
+        hint: 'Run "charter-worlds --help" for usage.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+  }
+
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_PORT',
+      message: `Invalid port "${String(port)}".`,
+      hint: 'Specify an integer port between 0 and 65535 (default 4310).',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (!help && !version && !isLoopbackHost(host) && !allowNonLoopback) {
+    throw new CliExitError({
+      code: 'PERM_NON_LOOPBACK_HOST',
+      message: `Refusing to bind non-loopback host "${host}" without explicit opt-in.`,
+      hint: 'Use --host 127.0.0.1 (default) or pass --allow-non-loopback if intentional.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return { help, version, host, port, dataDir, allowNonLoopback, logLevel, debug };
+}
+
+function formatStructuredError(err: unknown, debug: boolean): { exitCode: number; payload: string } {
+  const structured: StructuredCliError =
+    err instanceof CliExitError
+      ? err.structured
+      : {
+          code: 'RUNTIME_START_FAILED',
+          message: err instanceof Error ? err.message : String(err),
+          hint: 'Check port availability and directory permissions, or pass --debug for details.',
+          retryable: true,
+          exitCode: 2,
+        };
+
+  const out: Record<string, unknown> = {
+    code: structured.code,
+    message: redactSecrets(structured.message),
+    hint: structured.hint,
+    retryable: structured.retryable,
+  };
+  if (debug && err instanceof Error && err.stack) {
+    out.stack = redactSecrets(err.stack);
+  }
+  return { exitCode: structured.exitCode, payload: JSON.stringify(out) };
+}
+
+async function main(): Promise<void> {
+  const version = readPackageVersion();
+  const opts = parseCliArgs(process.argv.slice(2));
+
+  if (opts.version) {
+    console.log(version);
+    return;
+  }
+  if (opts.help) {
+    printHelp(version);
+    return;
+  }
+
+  loadDotEnvIfPresent(opts.dataDir);
+
+  const archAnchorCandidate = resolve(PACKAGE_ROOT, 'spike/evidence/chapel-nave.arch.jpg');
   const instance = await createStudioServer({
-    host,
-    port,
-    worldsDir: resolve(REPO_ROOT, 'data/worlds'),
-    ledgerPath: resolve(REPO_ROOT, 'data/spend-ledger.json'),
-    activeRescuePath: resolve(REPO_ROOT, 'data/active-genie4-session.json'),
-    chapelFixturePath: resolve(REPO_ROOT, 'spike/fixtures/chapel-threshold.json'),
-    chapelPhase0AnchorPath: resolve(REPO_ROOT, 'spike/evidence/chapel-nave.arch.jpg'),
-    staticClientDir: resolve(REPO_ROOT, 'dist/client'),
+    host: opts.host,
+    port: opts.port,
+    worldsDir: resolve(opts.dataDir, 'worlds'),
+    ledgerPath: resolve(opts.dataDir, 'spend-ledger.json'),
+    activeRescuePath: resolve(opts.dataDir, 'active-genie4-session.json'),
+    chapelFixturePath: resolve(PACKAGE_ROOT, 'spike/fixtures/chapel-threshold.json'),
+    chapelPhase0AnchorPath: existsSync(archAnchorCandidate) ? archAnchorCandidate : undefined,
+    staticClientDir: resolve(PACKAGE_ROOT, 'dist/client'),
   });
 
-  console.log(
-    `[charter-worlds] Studio Server listening at ${instance.url} (ws=${instance.url.replace('http', 'ws')}/api/stage · default=stub $0.00/s)`,
-  );
+  if (opts.logLevel !== 'silent') {
+    console.log(
+      `[charter-worlds] v${version} Studio Server listening at ${instance.url} (ws=${instance.url.replace('http', 'ws')}/api/stage · default=stub $0.00/s)`,
+    );
+  }
 
   const shutdown = async (signal: string) => {
-    console.log(`\n[charter-worlds] Received ${signal}, shutting down cleanly...`);
+    if (opts.logLevel !== 'silent') {
+      console.log(`\n[charter-worlds] Received ${signal}, shutting down cleanly...`);
+    }
     await instance.close();
     process.exit(0);
   };
@@ -57,6 +279,8 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('[charter-worlds] Failed to start studio server:', err instanceof Error ? err.message : err);
-  process.exit(1);
+  const debugFlag = process.argv.includes('--debug');
+  const formatted = formatStructuredError(err, debugFlag);
+  console.error(`[charter-worlds] ${formatted.payload}`);
+  process.exit(formatted.exitCode);
 });

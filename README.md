@@ -1,48 +1,126 @@
-# Charter Worlds
+<p align="center">
+  <a href="README.md">English</a> | <a href="README.ja.md">日本語</a> | <a href="README.zh.md">中文</a> | <a href="README.es.md">Español</a> | <a href="README.fr.md">Français</a> | <a href="README.hi.md">हिन्दी</a> | <a href="README.it.md">Italiano</a> | <a href="README.pt-BR.md">Português (BR)</a>
+</p>
 
-**Walkable neural room & town authoring studio — built open-source world-model first, with a swappable premium cloud option (`genie-4`) and a strict Phase 2 seam for `@ai-rpg-engine/sidecar`.**
+<p align="center">
+  <img src="https://raw.githubusercontent.com/mcp-tool-shop-org/brand/main/logos/charter-worlds/readme.png" alt="Charter Worlds" width="400">
+</p>
 
-Design rooms, streets, buildings, districts, cast members, and causal rules in a fast local-first studio (`$0.00` offline default), pin `<= 44 KB` 16:9 visual anchors for revisit permanence, walk spaces through a unified binary WebSocket stage, and export clean deterministic packs for real-time AI RPGs.
+<p align="center">
+  <strong>Walkable neural room &amp; town authoring studio — open-source world models first, with a swappable cloud option and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
+</p>
 
-## Architecture Highlights
+<p align="center">
+  <a href="https://github.com/charter-worlds/charter-worlds/actions/workflows/ci.yml"><img src="https://github.com/charter-worlds/charter-worlds/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/charter-worlds/charter-worlds/actions/workflows/codeql.yml"><img src="https://github.com/charter-worlds/charter-worlds/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
+  <a href="https://api.scorecard.dev/projects/github.com/charter-worlds/charter-worlds"><img src="https://api.scorecard.dev/projects/github.com/charter-worlds/charter-worlds/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://charter-worlds.github.io/charter-worlds/handbook/"><img src="https://img.shields.io/badge/docs-handbook-amber.svg" alt="Handbook"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
+</p>
 
-- **Open-Source World Models First (Charm Over Photorealism):**
-  - Curated "Constraint-Charm" stylized art presets (*Chiaroscuro Oil Impasto*, *Tinted Ink & Woodcut*, *Storybook Gouache*, *Weathered Fresco*, *Noir Charcoal & Rain*) with optional canvas/paper grain overlays and 16:9 center-cover viewport blitting (`832×480`, `1280×704`, `1280×720`).
-  - Native support for Apache-2.0 open-weight workers (`seedleap/zing-0.5`, `acvlab/ABot-World-0-5-5B-Iris`) over loopback WebSocket (`ws://127.0.0.1:8090` via Colab SSH tunnel or local WSL2 GPU) + `bakedSplat` (`.spz` / `.ply`) metadata slots for 60–120 FPS 3D Gaussian Splat rooms.
-  - Automated `colab-runner` open-source evaluation lane in [`bench/colab/`](bench/colab/README.md) with 5-Gate rubric scoring (Return-Gaze Permanence, Action Fidelity, Style Durability, Mid-Stream Steering, and 5090 Portability).
-- **Unified Binary WS Stage (`ws://127.0.0.1:4310/api/stage`):**
-  - Single wire contract (`0x01` JPEG frames, `0x02` optional 48 kHz Int16 stereo PCM w/ `250 ms` jitter buffer, JSON controls) shared across **Offline Stub (`$0/s`)**, **Open-Source Worker (`$0/s`)**, and **Genie 4 Premium Cloud (`~$0.10/s`, strict opt-in)**.
-  - Implements `Live Burst + Still-Frame Freeze ($0/s)`, Always-Active HUD Exit Plaque (`1`–`9`), `[E]/[Q]/[R]` & Cast impulses with Dual-Track RPG Subtitles, local WebAudio physical Foley fallback, 4-frame VAE chunk pacing, and lossless server-side `sharp` `[Pin Frame (<=44 KB)]`.
-- **Hard Spend & Security Boundaries:**
-  - Server binds strictly to `127.0.0.1:4310` with per-boot `X-Charter-Token` CSRF + loopback `Origin` guards.
-  - Separate `tsconfig.server.json` and `tsconfig.client.json` (`types: []`, `src/server/**` excluded) enforce zero API keys in browser bundles at build time.
-  - Optional `genie-4` bursts are protected by persistent `SpendGuard` (`+8` frame flush-tail reserve, Tier 1 RPD cap, hard cumulative dollar cap) and empirically verified `526 ms` WS Rescue-Attach crash recovery ([`spike/evidence/report.md`](spike/evidence/report.md)).
-- **`world-forge` & `@ai-rpg-engine/sidecar` Seams:**
-  - Pure one-way & non-destructive `.wfproject.json` re-import (`sourceHash` + `lockOverride` preserving pinned anchors and custom prompts).
-  - Phase 2 two-file export (`content-pack.json` + `stage.neural.json`) preserving 1:1 `RoomNode.id === Zone.id` and strict-in `@ai-rpg-engine/sidecar@3.12.0` `submitAction` validation.
+<p align="center">
+  <a href="README.ja.md">日本語</a> | <a href="README.zh.md">中文</a> | <a href="README.es.md">Español</a> | <a href="README.fr.md">Français</a> | <a href="README.hi.md">हिन्दी</a> | <a href="README.it.md">Italiano</a> | <a href="README.pt-BR.md">Português</a>
+</p>
 
-## Quick Start (`$0.00` Offline Studio)
+Design connected rooms, streets, districts, cast members, and causal rules in a `$0.00` local-first studio (`127.0.0.1:4310`), pin `<= 44 KB` 16:9 JPEG visual anchors for revisit permanence, walk spaces live over a unified binary WebSocket stage, and export canonical `sha256:` content packs for `@ai-rpg-engine/sidecar`.
+
+---
+
+## Key Capabilities
+
+- **Open-Source World Models First (`$0/s`):** Stream Apache-2.0 open-weight models (`seedleap/zing-0.5` at `832×480` with mid-stream text steering, or `acvlab/ABot-World-0-5-5B-Iris` at `1280×704`) over loopback WebSocket (`ws://127.0.0.1:8090`), or rehearse offline with the built-in **Offline Stub** (`$0.00/s`).
+- **4-Tier Hybrid Visual Anchors (`<= 44 KB`):** Resolve room entry images deterministically (`variant-directional` > `variant-state` > `entry-directional` > `$0` zero-ghost `architectural` > `canonical`) using server-side `sharp` compression beneath the `44,000`-byte envelope.
+- **Unified Binary WS Stage (`/api/stage`):** One wire protocol (`0x01` JPEG frames, `0x02` optional 48 kHz Int16 PCM audio, JSON control plane) shared across **Offline Stub**, **Open-Source Worker**, and **Genie 4 Cloud** (`opt-in`, `SpendGuard` protected).
+- **Phase 2 `@ai-rpg-engine/sidecar` Live Play Mode:** Exports `@ai-rpg-engine/content-schema` `4.5.0` packs with canonical `sha256:` manifests, runs byte-exact LSP `Content-Length` stdio JSON-RPC (`submitAction` strict 5-key schema), filters internal `*-tick` verbs, and translates RPG turns into cooldown-gated (`2.0 s`) stage impulses.
+- **Track B RTX 5090 / Colab Evaluation (`bench/colab/`):** 5-Gate CV evaluator (`metrics_cv.py`), SM120 FP8 FFN quantization + tiled/chunked `Wan2.2` VAE decode (`zing_optim.py`, peak VRAM `21.2–23.3 GiB`), low-RAM `Iris-5B` staged loader, and a 2-second `vitals_monitor.py` soft-abort guard.
+- **Non-Destructive `world-forge` Import:** Idempotent `.wfproject.json` import preserving pinned anchors and custom room prompts via `sourceHash` + `lockOverride`.
+
+---
+
+## Quick Start (`$0.00` Local Studio)
+
+### Run via `npx` or Global CLI
+
+Requires **Node.js `>= 22.0.0`** (tested on Linux, macOS, and Windows).
 
 ```bash
-npm install
-npm run typecheck
-npm test
-npm run build
+npx charter-worlds --data-dir ./my-worlds
+```
+
+Or install globally:
+
+```bash
+npm install -g charter-worlds
+charter-worlds --port 4310 --data-dir ./my-worlds
+```
+
+Open **`http://127.0.0.1:4310`** to author `Chapel Threshold` (`chiaroscuro-oil-impasto`) and `Harbor Crossing` (`storybook-gouache`), inspect rooms, and enter Play Mode.
+
+### CLI Options
+
+```text
+charter-worlds [options]
+
+  --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
+  --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
+  --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
+  --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
+  --log-level <level>      Log verbosity: silent|normal|verbose|debug (default: normal)
+  --debug                  Include redacted stack traces on fatal errors
+  -V, --version            Show version and exit
+  -h, --help               Show this help message and exit
+```
+
+### Build & Verify from Source
+
+```bash
+git clone https://github.com/charter-worlds/charter-worlds.git
+cd charter-worlds
+npm ci
+npm run verify
 npm start
-# Open http://127.0.0.1:4310
 ```
 
-For hot-reloading UI development alongside the loopback server:
+---
+
+## Optional Open-Source GPU Worker (`ws://127.0.0.1:8090`)
+
+For local RTX 5090 / CUDA GPUs or Colab SSH tunnels (`Python >= 3.11`):
 
 ```bash
-# Terminal 1
-npm run dev:server
+# Offline $0 CPU smoke check
+python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 
-# Terminal 2
-npm run dev:client
-# Open http://127.0.0.1:5173
+# Live Zing-0.5 streaming WebSocket worker on loopback :8090
+python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
+
+Use the topbar **Worker Probe** (`GET /api/worker/probe`) inside Studio to inspect `worker.hello` capabilities without disturbing active GPU state.
+
+---
+
+## Security & Threat Model
+
+- **Data touched vs. not touched:** Stores user-authored world JSON, JPEG anchors, and local spend/session ledgers strictly inside `--data-dir` (`./data` by default). Does not collect analytics, usage metrics, or telemetry (`zero telemetry`).
+- **Loopback isolation by default:** The server binds to `127.0.0.1:4310` and refuses non-loopback `--host` values unless `--allow-non-loopback` is explicitly supplied (`PERM_NON_LOOPBACK_HOST`, exit `1`).
+- **CSRF, Origin, and bundle isolation:** All state-changing HTTP routes require the per-boot CSPRNG `X-Charter-Token` header; `/api/stage` WebSocket upgrades check both token and loopback `Origin`. `tsconfig.client.json` enforces build-time separation (`types: []`, `src/server/**` excluded), verified in CI against `dist/client`.
+- **Network egress & spend caps:** Outbound network calls are off by default (`Stub` and loopback `:8090` workers). Opt-in `genie-4` cloud bursts activate only when `GEMINI_API_KEY` is configured and are constrained by persistent `SpendGuard` caps (`src/server/spend-guard.ts`).
+- **Private vulnerability reporting:** Report issues via [GitHub Security Advisories](https://github.com/charter-worlds/charter-worlds/security/advisories/new) or see [SECURITY.md](SECURITY.md).
+
+---
+
+## Documentation
+
+- **[Landing Page](https://charter-worlds.github.io/charter-worlds/)**
+- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — Getting Started, Studio & Play Mode, CLI/Protocol Reference, Architecture, and Security
+- **[Contributing Guide](CONTRIBUTING.md)** · **[Changelog](CHANGELOG.md)**
+
+---
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+<p align="center">
+  Built by <a href="https://mcp-tool-shop.github.io/">MCP Tool Shop</a>
+</p>

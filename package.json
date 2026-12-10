@@ -1,16 +1,20 @@
 {
   "name": "charter-worlds",
-  "version": "0.2.0",
-  "private": true,
+  "version": "0.1.0",
   "license": "MIT",
+  "author": "mcp-tool-shop <64996768+mcp-tool-shop@users.noreply.github.com>",
   "description": "Walkable neural room & town authoring studio — open-source world models first (Zing-0.5 / Iris-5B / FlashWorld), Genie 4 premium cloud option, and @ai-rpg-engine/sidecar seam",
-  "homepage": "https://github.com/charter-worlds/charter-worlds",
+  "homepage": "https://charter-worlds.github.io/charter-worlds/",
   "repository": {
     "type": "git",
-    "url": "https://github.com/charter-worlds/charter-worlds.git"
+    "url": "git+https://github.com/charter-worlds/charter-worlds.git"
   },
   "bugs": {
     "url": "https://github.com/charter-worlds/charter-worlds/issues"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "keywords": [
     "charter-worlds",
@@ -24,6 +28,36 @@
     "open-source"
   ],
   "type": "module",
+  "bin": {
+    "charter-worlds": "./dist/server/cli.js"
+  },
+  "main": "./dist/shared/schema.js",
+  "types": "./dist/shared/schema.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/shared/schema.d.ts",
+      "default": "./dist/shared/schema.js"
+    },
+    "./server": {
+      "types": "./dist/server/studio-server.d.ts",
+      "default": "./dist/server/studio-server.js"
+    }
+  },
+  "files": [
+    "dist",
+    "spike/fixtures/chapel-threshold.json",
+    "README.md",
+    "README.ja.md",
+    "README.zh.md",
+    "README.es.md",
+    "README.fr.md",
+    "README.hi.md",
+    "README.it.md",
+    "README.pt-BR.md",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
   "engines": {
     "node": ">=22.0.0"
   },
@@ -33,10 +67,14 @@
     "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "build": "vite build",
+    "test:coverage": "vitest run --coverage",
+    "build:client": "vite build",
+    "build:server": "tsc -p tsconfig.build.json",
+    "build": "npm run build:client && npm run build:server",
     "dev:server": "tsx watch src/server/cli.ts",
     "dev:client": "vite",
-    "start": "tsx src/server/cli.ts",
+    "start": "node dist/server/cli.js",
+    "verify": "npm run typecheck && npm run build && npm test && node dist/server/cli.js --help",
     "spike:stub": "tsx spike/run-spike.ts --backend=stub",
     "spike": "tsx spike/run-spike.ts"
   },
@@ -54,6 +92,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^5.2.0",
+    "@vitest/coverage-v8": "^5.1.2",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "vite": "^7.3.8",

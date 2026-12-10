@@ -1,5 +1,7 @@
 node_modules/
 dist/
+coverage/
+*.tgz
 .env
 .env.local
 .env.*.local
@@ -11,3 +13,7 @@ spike/evidence/*
 !spike/evidence/exp1b-receipt.json
 !spike/evidence/report.md
 *.log
+site/.astro/
+site/dist/
+site/node_modules/
+.polyglot-cache.json

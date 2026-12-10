@@ -42,14 +42,12 @@ jobs:
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
 
-      - name: TypeScript typecheck (server + client)
-        run: npm run typecheck
+      - name: Verify types, builds, tests, and CLI
+        run: npm run verify
 
-      - name: Run Vitest suite
-        run: npm test
-
-      - name: Build client production bundle
-        run: npm run build
+      - name: Run Vitest coverage report
+        if: matrix.node-version == 22
+        run: npm run test:coverage
 
       - name: Client bundle secret & server-import check
         run: |
@@ -57,6 +55,14 @@ jobs:
             echo "ERROR: Server secret or Node built-in leaked into dist/client"
             exit 1
           fi
+
+      - name: Build landing page & Starlight handbook
+        if: matrix.node-version == 24
+        working-directory: site
+        run: |
+          npm ci --no-fund --no-audit
+          npm audit --audit-level=high
+          npm run build
 
       - name: Python Track B syntax & offline CPU dry-run
         if: matrix.node-version == 24
