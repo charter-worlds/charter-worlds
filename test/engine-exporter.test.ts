@@ -183,9 +183,23 @@ describe('PR 7C Multi-Engine CLI Export (Godot · Unity · UE5 · glTF) & Python
       if (target === 'godot') {
         expect(existsSync(join(outDir, 'rooms/cloister-courtyard.ply'))).toBe(true);
         expect(existsSync(join(outDir, 'charter_collision_post_import.gd'))).toBe(true);
+        expect(existsSync(join(outDir, 'CharterRoomController.gd'))).toBe(true);
+        expect(zipNames).toContain('CharterRoomController.gd');
         const gd = readFileSync(join(outDir, 'charter_collision_post_import.gd'), 'utf8');
         expect(gd).toContain('EditorScenePostImport');
         expect(gd).toContain('CW_Floor_Nav');
+        const ctrl = readFileSync(join(outDir, 'CharterRoomController.gd'), 'utf8');
+        expect(ctrl).toContain('class_name CharterRoomController');
+        expect(ctrl).toContain('extends Node3D');
+        expect(ctrl).toContain('signal portal_entered');
+        expect(ctrl).toContain('signal hotspot_inspected');
+        expect(ctrl).toContain('world.cw.json');
+        expect(ctrl).toContain('CW_Portal_');
+        expect(ctrl).toContain('CW_Hotspot_');
+        expect(ctrl).toContain('portal_cooldown_sec');
+        expect(ctrl).toContain('KEY_E');
+        expect(ctrl).not.toMatch(/GDGS|GaussianSplat|SplatNode/i);
+        expect(importMd).toContain('CharterRoomController.gd');
         expect(importMd).toContain('GDGS v3.3.0');
         expect(importMd).toContain('bakedCentroidRub');
       } else if (target === 'unity') {
@@ -193,19 +207,86 @@ describe('PR 7C Multi-Engine CLI Export (Godot · Unity · UE5 · glTF) & Python
         expect(spzBytes[0]).toBe(0x1f);
         expect(spzBytes[1]).toBe(0x8b);
         expect(existsSync(join(outDir, 'Collisions/cloister-courtyard.collision.glb'))).toBe(true);
+        expect(existsSync(join(outDir, 'Scripts/CharterRoomTriggers.cs'))).toBe(true);
+        expect(zipNames).toContain('Scripts/CharterRoomTriggers.cs');
         const cs = readFileSync(join(outDir, 'Editor/CharterWorldSetup.cs'), 'utf8');
         expect(cs).toContain('#if UNITY_EDITOR');
         expect(cs).toContain('using UnityEditor;');
         expect(cs).not.toContain('GaussianSplatting');
+        const triggers = readFileSync(join(outDir, 'Scripts/CharterRoomTriggers.cs'), 'utf8');
+        expect(triggers).toContain('public class CharterRoomTriggers : MonoBehaviour');
+        expect(triggers).toContain('using UnityEngine;');
+        expect(triggers).toContain('using UnityEngine.Events;');
+        expect(triggers).toContain('world.cw.json');
+        expect(triggers).toContain('OnTriggerEnter');
+        expect(triggers).toContain('KeyCode.E');
+        expect(triggers).toContain('CW_Portal_');
+        expect(triggers).toContain('CW_Hotspot_');
+        expect(triggers).not.toContain('using UnityEditor');
+        expect(triggers).not.toMatch(/GaussianSplatting|UnitySplats|Newtonsoft/i);
+        expect(importMd).toContain('Scripts/CharterRoomTriggers.cs');
         expect(importMd).toContain('180°');
         expect(importMd).toContain('Euler(0, 0, 180)');
       } else if (target === 'ue5') {
         expect(existsSync(join(outDir, 'rooms/cloister-courtyard.ply'))).toBe(true);
-        const py = readFileSync(join(outDir, 'import_charter_world.py'), 'utf8');
+        const pyPath = join(outDir, 'import_charter_world.py');
+        const py = readFileSync(pyPath, 'utf8');
         expect(py).toContain('import unreal');
         expect(py).toContain('world.cw.json');
+        expect(py).toContain('unreal.PlayerStart');
+        expect(py).toContain('unreal.TriggerBox');
+        expect(py).toContain('CW_Spawn');
+        expect(py).toContain('cw:portal:');
+        expect(py).toContain('cw:hotspot:');
+        expect(py).not.toMatch(/BlueprintEditor|K2Node|XVERSE|Luma|Niagara3DGS/i);
+        // Verify emitted Python script parses and executes against a minimal unreal stub on the real world.cw.json
+        execFileSync('python', [
+          '-c',
+          [
+            'import ast, importlib.util, json, sys, types',
+            'py_path = sys.argv[1]',
+            'ast.parse(open(py_path, encoding="utf-8").read())',
+            'u = types.ModuleType("unreal")',
+            'class Vec:',
+            '  def __init__(self, x, y, z): self.x, self.y, self.z = x, y, z',
+            'class Rot:',
+            '  def __init__(self, p, r, y): self.p, self.r, self.y = p, r, y',
+            'class BoxComp:',
+            '  def __init__(self): self.extent = None',
+            '  def set_box_extent(self, v): self.extent = v',
+            'class Actor:',
+            '  def __init__(self, cls, loc, rot): self.cls, self.loc, self.rot, self.label, self.tags, self.box = cls, loc, rot, "", [], BoxComp()',
+            '  def set_actor_label(self, l): self.label = l',
+            '  def get_component_by_class(self, c): return self.box',
+            'spawned = []',
+            'class Sub:',
+            '  def get_all_level_actors(self): return []',
+            '  def spawn_actor_from_class(self, cls, loc, rot): a = Actor(cls, loc, rot); spawned.append(a); return a',
+            'class Tools:',
+            '  def import_asset_tasks(self, tasks): pass',
+            'class Task: pass',
+            'u.Vector, u.Rotator, u.Name, u.BoxComponent = Vec, Rot, str, BoxComp',
+            'u.PlayerStart, u.TriggerBox, u.EditorActorSubsystem = "PlayerStart", "TriggerBox", Sub',
+            'u.AssetImportTask = Task',
+            'u.AssetToolsHelpers = types.SimpleNamespace(get_asset_tools=lambda: Tools())',
+            'u.get_editor_subsystem = lambda cls: Sub()',
+            'u.log = lambda msg: None',
+            'u.log_warning = lambda msg: None',
+            'sys.modules["unreal"] = u',
+            'spec = importlib.util.spec_from_file_location("import_charter_world", py_path)',
+            'mod = importlib.util.module_from_spec(spec); spec.loader.exec_module(mod)',
+            'mod.import_charter_world()',
+            'assert any(a.cls == "PlayerStart" and "cw:spawn" in a.tags for a in spawned), spawned',
+            'assert any(a.cls == "TriggerBox" and any(t.startswith("cw:portal:") for t in a.tags) for a in spawned), spawned',
+            'assert any(a.cls == "TriggerBox" and any(t.startswith("cw:hotspot:") for t in a.tags) for a in spawned), spawned',
+          ].join('\n'),
+          pyPath,
+        ]);
         expect(importMd).toContain('RDF meters');
         expect(importMd).toContain('0.02');
+        expect(importMd).toContain('cw:portal:');
+        expect(importMd).toContain('cw:hotspot:');
+        expect(importMd).toContain('3-Step Blueprint Overlap Wiring');
       } else {
         const splatGlb = assertValidGlb(join(outDir, 'rooms/cloister-courtyard.splat.glb'));
         expect(splatGlb.extensionsUsed).toEqual(['KHR_gaussian_splatting']);
@@ -371,6 +452,8 @@ describe('PR 7C Studio Server Read-Only engine.zip Endpoint & Zero Player Bundle
     expect(builtText).not.toContain('exportEnginePack');
     expect(builtText).not.toContain('KHR_gaussian_splatting');
     expect(builtText).not.toContain('CharterWorldSetup');
+    expect(builtText).not.toContain('CharterRoomController');
+    expect(builtText).not.toContain('CharterRoomTriggers');
     expect(gzipSync(rawBuf, { level: 9 }).byteLength).toBeLessThanOrEqual(27.5 * 1024);
   });
 });

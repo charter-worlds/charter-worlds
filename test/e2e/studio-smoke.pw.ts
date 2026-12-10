@@ -737,10 +737,14 @@ async function run(): Promise<void> {
       );
       if (target === 'godot') {
         assert.equal(existsSync(join(targetDir, 'charter_collision_post_import.gd')), true);
+        assert.equal(existsSync(join(targetDir, 'CharterRoomController.gd')), true);
       } else if (target === 'unity') {
         assert.equal(existsSync(join(targetDir, 'Editor/CharterWorldSetup.cs')), true);
+        assert.equal(existsSync(join(targetDir, 'Scripts/CharterRoomTriggers.cs')), true);
       } else if (target === 'ue5') {
         assert.equal(existsSync(join(targetDir, 'import_charter_world.py')), true);
+        const uePy = readFileSync(join(targetDir, 'import_charter_world.py'), 'utf8');
+        assert.ok(uePy.includes('cw:portal:') && uePy.includes('cw:hotspot:'));
       } else {
         const splatGlb = readFileSync(join(targetDir, cyRoom.splatFile));
         const glbView = new DataView(splatGlb.buffer, splatGlb.byteOffset, splatGlb.byteLength);

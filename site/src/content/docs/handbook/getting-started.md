@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-description: Scaffold the 3-room MIT demo with charter-worlds init --demo, walk with WalkGrid collision and room depth fog, author in Studio, and export to Web, Godot 4, Unity 6, UE5, or glTF in Charter Worlds v0.6.0.
+description: Scaffold the 3-room MIT demo with charter-worlds init --demo, bake local Apache-2.0 rooms, walk with capture-aware WalkGrid collision and room depth fog, author in Studio, and export playable packs to Web, Godot 4, Unity 6, UE5, or glTF in Charter Worlds v0.7.0.
 sidebar:
   order: 1
 ---
@@ -8,7 +8,7 @@ sidebar:
 ## Prerequisites
 
 - **Node.js `>= 22.0.0`** (tested on Node 22 Maintenance LTS and Node 24 Active LTS).
-- **Optional Python `>= 3.11`** with CUDA/PyTorch when running the local RTX 5090 / Colab loopback GPU worker (`bench/colab/ws_worker.py`).
+- **Optional Local Apache-2.0 Baking Toolchain:** Python `>= 3.10` with PyTorch + `facebook/map-anything-apache`, `ArthurBrussee/brush v0.3.0`, and optional `ffmpeg` (verify anytime with `charter-worlds doctor --bake`; see [Local Apache-2.0 Room Baking](../local-baking/)).
 
 ## Instant 3-Room MIT Demo (`$0`, Zero Downloads)
 
@@ -50,7 +50,7 @@ npm run test:coverage
 node scripts/verify-reproducible-build.mjs
 ```
 
-To run the full `21`-audit headless Chromium + `@axe-core/playwright` E2E suite (Studio + WalkGrid + Atmosphere/Crop + Engine Export + subpath Player + 3-room `/charter-worlds/demo/` walkthrough):
+To run the full `23`-audit headless Chromium + `@axe-core/playwright` E2E suite (Studio + COLMAP Pose Import + WalkGrid + Atmosphere/Crop + Engine Export + subpath Player + 3-room `/charter-worlds/demo/` walkthrough):
 
 ```bash
 ./node_modules/.bin/playwright install chromium
