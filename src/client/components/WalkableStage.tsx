@@ -31,6 +31,7 @@ import type {
 } from '../../shared/stage-protocol.js';
 import { anchorImageUrl, fetchRoomSplatBytes, type ClientAnchorSlot } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
+import { PortalOverlayController, type PortalOverlayItem } from '../portal-overlay.js';
 import {
   sharedSplatLruCache,
   decodeSplatOffThread,
@@ -110,6 +111,7 @@ interface WalkableStageProps {
   onSaveRpg(): Promise<void>;
   onNavigateRoom(targetRoomId: string, viaExit?: ExitEdge): void;
   onCaptureEntryPose(roomId: string, fromRoomId: string, pose: SplatSpawnPose): Promise<void>;
+  onRegisterSplatPoseReader?(reader: (() => SplatSpawnPose | null) | null): void;
   onPinCanvasFrame(base64DataUrl: string, slot: ClientAnchorSlot): Promise<void>;
   onProjectFromServer(project: WalkWorldProject, toastMsg: string): void;
   onSpendSummaryUpdate(summary: {
@@ -172,6 +174,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   onSaveRpg,
   onNavigateRoom,
   onCaptureEntryPose,
+  onRegisterSplatPoseReader,
   onPinCanvasFrame,
   onProjectFromServer,
   onSpendSummaryUpdate,
@@ -179,6 +182,8 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splatCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const portalHostRef = useRef<HTMLDivElement | null>(null);
+  const portalOverlayRef = useRef<PortalOverlayController | null>(null);
   const splatRendererRef = useRef<BakedSplatRenderer | null>(null);
   const splatCacheRef = useRef(sharedSplatLruCache);
   const splatDragRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
@@ -635,6 +640,30 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     () => resolveDirectionalSplatPose(bakedSplat, fromRoomId),
     [bakedSplat, fromRoomId],
   );
+  const portalOverlayItems = useMemo<PortalOverlayItem[]>(() => {
+    if (!isBakedSplatActive || !bakedSplat?.portalAnchors) return [];
+    const items: PortalOverlayItem[] = [];
+    for (const { exit, targetId, targetName } of connectedExits) {
+      const anchor = bakedSplat.portalAnchors[exit.id];
+      if (!anchor) continue;
+      items.push({
+        exitId: exit.id,
+        targetRoomId: targetId,
+        label: anchor.label?.trim() || exit.transitionLabel,
+        targetName,
+        position: [anchor.position[0], anchor.position[1], anchor.position[2]],
+        triggerRadiusMeters: anchor.triggerRadiusMeters,
+        walkThroughEnabled: anchor.walkThroughEnabled,
+        transitionNarration: exit.transitionNarration,
+      });
+    }
+    return items;
+  }, [bakedSplat?.portalAnchors, connectedExits, isBakedSplatActive]);
+
+  const portalItemsRef = useRef(portalOverlayItems);
+  portalItemsRef.current = portalOverlayItems;
+  const handleExitClickRef = useRef(handleExitClick);
+  handleExitClickRef.current = handleExitClick;
   const resolvedPoseRef = useRef(resolvedSplatPose.pose);
   resolvedPoseRef.current = resolvedSplatPose.pose;
   const bakedTransformRef = useRef(bakedSplat?.transform);
@@ -643,6 +672,47 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   projectRoomsRef.current = project.rooms;
   const connectedExitsRef = useRef(connectedExits);
   connectedExitsRef.current = connectedExits;
+
+  // Register live 3DGS camera pose reader for RoomInspector's [Place Portal Ahead]
+  useEffect(() => {
+    onRegisterSplatPoseReader?.(() => splatRendererRef.current?.getCurrentPose() ?? null);
+    return () => onRegisterSplatPoseReader?.(null);
+  }, [onRegisterSplatPoseReader]);
+
+  // Mount shared zero-React PortalOverlayController once across room swaps so 140ms/180ms transitions run uninterrupted
+  useEffect(() => {
+    const host = portalHostRef.current;
+    if (!host) return;
+    const ctrl = new PortalOverlayController(host, {
+      onActivatePortal: (portal) => {
+        const match = connectedExitsRef.current.find((c) => c.exit.id === portal.exitId);
+        if (match) {
+          handleExitClickRef.current(match.targetId, match.exit);
+        } else {
+          onNavigateRoom(portal.targetRoomId);
+        }
+      },
+      onSetFovYDeg: (fov) => {
+        splatRendererRef.current?.setFovYDeg(fov);
+      },
+      onThresholdStep: () => {
+        foleyRef.current?.playThresholdLatch();
+      },
+    });
+    portalOverlayRef.current = ctrl;
+    ctrl.setPortals(portalItemsRef.current);
+    return () => {
+      ctrl.dispose();
+      if (portalOverlayRef.current === ctrl) {
+        portalOverlayRef.current = null;
+      }
+    };
+  }, [onNavigateRoom]);
+
+  // Keep pooled doorway buttons synced with placed portalAnchors
+  useEffect(() => {
+    portalOverlayRef.current?.setPortals(portalOverlayItems);
+  }, [portalOverlayItems]);
 
   useEffect(() => {
     if (!isBakedSplatActive || !bakedSplat) {
@@ -688,6 +758,18 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       .then((cloud) => {
         if (cancelled) return;
         renderer.setCloud(cloud, resolvedPoseRef.current, bakedTransformRef.current);
+        portalOverlayRef.current?.resetOnRoomEntry(
+          resolvedPoseRef.current.position,
+          portalItemsRef.current,
+        );
+        renderer.setOnAfterRender(() => {
+          portalOverlayRef.current?.updateFrame({
+            viewMatrix: renderer.getViewMatrix(),
+            cameraPos: renderer.getCameraPosition(),
+            aspect: renderer.getAspect(),
+            fovYDeg: renderer.getFovYDeg(),
+          });
+        });
         setSplatLoading(false);
 
         // Background 1-neighbor prefetch on idle (CPU decoded cache only; strictly 1-active-room GPU!)
@@ -1463,6 +1545,9 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               }}
             />
           )}
+
+          {/* Shared Zero-React In-World 3D Doorway Portal Overlay & Transition Curtain */}
+          <div ref={portalHostRef} className="portal-overlay-host" />
 
           {/* Top Viewport HUD */}
           <div className="stage-hud-top">

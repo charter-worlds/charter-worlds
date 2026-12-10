@@ -18,6 +18,11 @@ export interface SplatTransform {
 
 export const SPLAT_TRANSFORM_MIN_SCALE = 0.001;
 export const SPLAT_TRANSFORM_MAX_SCALE = 1000;
+export const DEFAULT_SPLAT_FOV_Y_DEG = 62;
+export const DEFAULT_PORTAL_TRIGGER_RADIUS = 0.75;
+export const PORTAL_REARM_DEADBAND = 0.45;
+export const PORTAL_MIN_REARM_RADIUS = 1.2;
+export const PORTAL_ENTRY_MOVE_THRESHOLD = 0.15;
 
 export const DEFAULT_SPLAT_TRANSFORM: Readonly<SplatTransform> = Object.freeze({
   preset: 'opengl-y-up',
@@ -574,7 +579,7 @@ export function coTransformPoseAndPortals<TPortal extends PortalLikeAnchor>(
       const nextPos = coTransformPoint(v.position, oldT, newT);
       const nextTrig =
         v.triggerRadiusMeters !== undefined
-          ? roundTo(clampFinite(v.triggerRadiusMeters * scaleRatio, 0.35, 3.0, v.triggerRadiusMeters), 2)
+          ? roundTo(clampFinite(v.triggerRadiusMeters * scaleRatio, 0.25, 3.0, v.triggerRadiusMeters), 2)
           : undefined;
       portalAnchors[k] = {
         ...v,
@@ -749,4 +754,277 @@ export function computeAutoCenterAndFloor(
     floorY: roundTo(floorY, 3),
     horizHalfExtent: roundTo(horizHalfExtent, 3),
   };
+}
+
+export interface ProjectWorldToScreenOptions {
+  nearClipMeters?: number;
+  maxDistMeters?: number;
+  fadeStartMeters?: number;
+  ndcMargin?: number;
+}
+
+export interface ProjectedScreenPoint {
+  visible: boolean;
+  uPct: number;
+  vPct: number;
+  ndcX: number;
+  ndcY: number;
+  distanceMeters: number;
+  scale: number;
+  opacity: number;
+}
+
+/**
+ * Projects a 3D world-space doorway anchor into normalized viewport percentage coordinates (0..100%)
+ * matching `BakedSplatRenderer`'s exact OpenGL perspective math (`focalX === focalY`, `-Z` view forward).
+ * Enforces strict frustum hide (`cam.z >= -0.25`, `distance > 12 m`, `|ndc| > 1.08`) plus distance x gaze opacity fade.
+ */
+export function projectWorldToScreen(
+  worldPos: readonly [number, number, number],
+  viewMatrix: Float32Array,
+  aspect: number,
+  fovYDeg: number = DEFAULT_SPLAT_FOV_Y_DEG,
+  opts?: ProjectWorldToScreenOptions,
+): ProjectedScreenPoint {
+  const nearClip = opts?.nearClipMeters ?? 0.25;
+  const maxDist = opts?.maxDistMeters ?? 12.0;
+  const fadeStart = Math.min(maxDist, opts?.fadeStartMeters ?? 6.0);
+  const ndcMargin = opts?.ndcMargin ?? 1.08;
+
+  const safeAspect = Number.isFinite(aspect) && aspect > 0.05 ? aspect : 16 / 9;
+  const safeFovDeg = clampFinite(fovYDeg, 20, 140, DEFAULT_SPLAT_FOV_Y_DEG);
+  const tanHalfY = Math.tan(((safeFovDeg * Math.PI) / 180) * 0.5);
+
+  const [camX, camY, camZ] = transformPointMat4(viewMatrix, worldPos);
+  const distanceMeters = Math.hypot(camX, camY, camZ);
+
+  if (!Number.isFinite(camZ) || camZ >= -nearClip || distanceMeters > maxDist) {
+    return {
+      visible: false,
+      uPct: -100,
+      vPct: -100,
+      ndcX: 0,
+      ndcY: 0,
+      distanceMeters: Number.isFinite(distanceMeters) ? roundTo(distanceMeters, 3) : maxDist + 1,
+      scale: 0.72,
+      opacity: 0,
+    };
+  }
+
+  const depth = -camZ;
+  const ndcX = camX / (depth * tanHalfY * safeAspect);
+  const ndcY = camY / (depth * tanHalfY);
+
+  if (
+    !Number.isFinite(ndcX) ||
+    !Number.isFinite(ndcY) ||
+    Math.abs(ndcX) > ndcMargin ||
+    Math.abs(ndcY) > ndcMargin
+  ) {
+    return {
+      visible: false,
+      uPct: (ndcX * 0.5 + 0.5) * 100,
+      vPct: (0.5 - ndcY * 0.5) * 100,
+      ndcX,
+      ndcY,
+      distanceMeters: roundTo(distanceMeters, 3),
+      scale: 0.72,
+      opacity: 0,
+    };
+  }
+
+  const uPct = (ndcX * 0.5 + 0.5) * 100;
+  const vPct = (0.5 - ndcY * 0.5) * 100;
+  const scale = roundTo(clampFinite(2.8 / Math.max(1.2, distanceMeters), 0.72, 1.15, 1), 3);
+
+  const distFade =
+    distanceMeters <= fadeStart
+      ? 1.0
+      : clampFinite((maxDist - distanceMeters) / Math.max(0.01, maxDist - fadeStart), 0, 1, 0);
+  const gazeFade = clampFinite(1.15 - 0.55 * Math.hypot(ndcX, ndcY), 0.42, 1.0, 0.42);
+  const opacity = roundTo(distFade * gazeFade, 3);
+
+  return {
+    visible: true,
+    uPct: roundTo(uPct, 3),
+    vPct: roundTo(vPct, 3),
+    ndcX: roundTo(ndcX, 4),
+    ndcY: roundTo(ndcY, 4),
+    distanceMeters: roundTo(distanceMeters, 3),
+    scale,
+    opacity,
+  };
+}
+
+/**
+ * Computes a clean doorway placement point ahead of the current camera pose at eye-line height (`cam.y - 0.15`),
+ * clamped within `[0.8, max(0.8, moveRadiusMeters)]` along horizontal XZ forward so no 3D gizmo is needed.
+ */
+export function computePortalAheadPosition(
+  pose: Pick<SplatSpawnPose, 'position' | 'yawDeg'> & { moveRadiusMeters?: number },
+  distanceMeters = 2.0,
+  moveRadiusMeters?: number,
+): [number, number, number] {
+  const maxReach = Math.max(0.8, moveRadiusMeters ?? pose.moveRadiusMeters ?? 3.5);
+  const d = clampFinite(distanceMeters, 0.8, maxReach, Math.min(2.0, maxReach));
+  const yawRad = (pose.yawDeg * Math.PI) / 180;
+  const fx = -Math.sin(yawRad);
+  const fz = -Math.cos(yawRad);
+  return [
+    roundTo(pose.position[0] + fx * d, 3),
+    roundTo(pose.position[1] - 0.15, 3),
+    roundTo(pose.position[2] + fz * d, 3),
+  ];
+}
+
+export interface PortalTriggerCandidate {
+  exitId: string;
+  position: readonly [number, number, number];
+  triggerRadiusMeters?: number;
+  walkThroughEnabled?: boolean;
+}
+
+/** Computes the spatial re-arm radius (`max(1.20 m, triggerRadius + 0.45 m)`) preventing doorway ping-pong loops. */
+export function computePortalRearmRadius(triggerRadiusMeters = DEFAULT_PORTAL_TRIGGER_RADIUS): number {
+  const safeTrig = clampFinite(triggerRadiusMeters, 0.25, 3.0, DEFAULT_PORTAL_TRIGGER_RADIUS);
+  return roundTo(Math.max(PORTAL_MIN_REARM_RADIUS, safeTrig + PORTAL_REARM_DEADBAND), 3);
+}
+
+/**
+ * Deterministic spatial + movement latch hysteresis state machine for walk-through 3D portals.
+ * Prevents room-to-room teleport ping-pong on arrival by requiring:
+ * 1. Player has moved >= 0.15 m horizontally from arrival pose (`movedSinceEntry`).
+ * 2. Portal is armed (if spawned inside `rearmRadius`, player must first step outside `rearmRadius`).
+ * 3. Player steps TOWARD the portal (`dot(moveStepXZ, portalXZ - prevXZ) > 0`), within horizontal `triggerRadius`
+ *    and vertical tolerance (`|dy| <= 1.6 m`), while `walkThroughEnabled` is true.
+ */
+export class PortalTriggerGuard {
+  private arrivalPos: [number, number, number] = [0, 1.65, 0];
+  private movedSinceEntry = false;
+  private inTransition = false;
+  private readonly armedByExitId = new Map<string, boolean>();
+
+  resetOnEntry(
+    arrivalPos: readonly [number, number, number],
+    portals: readonly PortalTriggerCandidate[],
+  ): void {
+    this.arrivalPos = [arrivalPos[0], arrivalPos[1], arrivalPos[2]];
+    this.movedSinceEntry = false;
+    this.inTransition = false;
+    this.armedByExitId.clear();
+
+    for (const portal of portals) {
+      const rearmR = computePortalRearmRadius(portal.triggerRadiusMeters);
+      const dist3d = Math.hypot(
+        portal.position[0] - arrivalPos[0],
+        portal.position[1] - arrivalPos[1],
+        portal.position[2] - arrivalPos[2],
+      );
+      this.armedByExitId.set(portal.exitId, dist3d >= rearmR);
+    }
+  }
+
+  hasMovedSinceEntry(): boolean {
+    return this.movedSinceEntry;
+  }
+
+  isPortalArmed(exitId: string): boolean {
+    return this.armedByExitId.get(exitId) ?? true;
+  }
+
+  markTransitionStarted(): void {
+    this.inTransition = true;
+  }
+
+  clearTransition(): void {
+    this.inTransition = false;
+  }
+
+  evaluateStep(
+    prevPos: readonly [number, number, number],
+    nextPos: readonly [number, number, number],
+    portals: readonly PortalTriggerCandidate[],
+  ): string | null {
+    if (this.inTransition) return null;
+
+    if (!this.movedSinceEntry) {
+      const travelFromArrival = Math.hypot(
+        nextPos[0] - this.arrivalPos[0],
+        nextPos[2] - this.arrivalPos[2],
+      );
+      if (travelFromArrival >= PORTAL_ENTRY_MOVE_THRESHOLD) {
+        this.movedSinceEntry = true;
+      }
+    }
+
+    const stepX = nextPos[0] - prevPos[0];
+    const stepZ = nextPos[2] - prevPos[2];
+    const stepped = Math.hypot(stepX, stepZ) > 1e-6;
+
+    let bestExitId: string | null = null;
+    let bestHorizDist = Infinity;
+
+    for (const portal of portals) {
+      const trigR = clampFinite(
+        portal.triggerRadiusMeters ?? DEFAULT_PORTAL_TRIGGER_RADIUS,
+        0.25,
+        3.0,
+        DEFAULT_PORTAL_TRIGGER_RADIUS,
+      );
+      const rearmR = computePortalRearmRadius(trigR);
+
+      const dx = portal.position[0] - nextPos[0];
+      const dy = portal.position[1] - nextPos[1];
+      const dz = portal.position[2] - nextPos[2];
+      const dist3d = Math.hypot(dx, dy, dz);
+      const horizDist = Math.hypot(dx, dz);
+
+      let armed = this.armedByExitId.get(portal.exitId);
+      if (armed === undefined) {
+        const arrivalDist = Math.hypot(
+          portal.position[0] - this.arrivalPos[0],
+          portal.position[1] - this.arrivalPos[1],
+          portal.position[2] - this.arrivalPos[2],
+        );
+        armed = arrivalDist >= rearmR;
+        this.armedByExitId.set(portal.exitId, armed);
+      }
+
+      if (!armed && dist3d >= rearmR) {
+        armed = true;
+        this.armedByExitId.set(portal.exitId, true);
+      }
+
+      if (
+        !this.movedSinceEntry ||
+        !armed ||
+        portal.walkThroughEnabled === false ||
+        !stepped ||
+        horizDist > trigR ||
+        Math.abs(dy) > 1.6
+      ) {
+        continue;
+      }
+
+      // Require forward intent toward the doorway (measured from prevPos so fast steps across center still trigger)
+      const toPortalPrevX = portal.position[0] - prevPos[0];
+      const toPortalPrevZ = portal.position[2] - prevPos[2];
+      const dot = stepX * toPortalPrevX + stepZ * toPortalPrevZ;
+      if (dot <= 1e-6) {
+        continue;
+      }
+
+      if (horizDist < bestHorizDist) {
+        bestHorizDist = horizDist;
+        bestExitId = portal.exitId;
+      }
+    }
+
+    if (bestExitId !== null) {
+      this.inTransition = true;
+      this.armedByExitId.set(bestExitId, false);
+    }
+
+    return bestExitId;
+  }
 }

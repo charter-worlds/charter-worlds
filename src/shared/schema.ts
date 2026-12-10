@@ -145,6 +145,14 @@ export const SplatSpawnPoseSchema = z.object({
   moveRadiusMeters: z.number().positive().max(25), // e.g. 2.5m clamp before single-view disocclusion fringes
 });
 
+export const PortalAnchor3DSchema = z.object({
+  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+  label: z.string().min(1).max(80).optional(),
+  triggerRadiusMeters: z.number().finite().min(0.25).max(3.0).default(0.75),
+  walkThroughEnabled: z.boolean().default(true),
+});
+export type PortalAnchor3D = z.infer<typeof PortalAnchor3DSchema>;
+
 export const SplatProvenanceSchema = z
   .object({
     generatorId: z.string().min(1), // e.g. 'flashworld' | 'manual-upload'
@@ -178,6 +186,8 @@ export const BakedSplatRefSchema = z.object({
   entryPoses: z.record(z.string().min(1), SplatSpawnPoseSchema).optional(),
   /** Optional non-destructive coordinate-system, leveling, scale, and floor offset transform. */
   transform: SplatTransformSchema.optional(),
+  /** Optional in-world 3D doorway portal anchors keyed by exitId (supports bidirectional exits independently per room). */
+  portalAnchors: z.record(z.string().min(1), PortalAnchor3DSchema).optional(),
   provenance: SplatProvenanceSchema,
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;

@@ -894,3 +894,67 @@ textarea {
   border: 1px solid var(--border-strong);
   flex-shrink: 0;
 }
+
+/* PR 5B: Shared Zero-React 3D Doorway Portal Overlay & Smooth Transition Curtain */
+.portal-overlay-host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 4;
+}
+
+.portal-overlay-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.portal-plaque {
+  position: absolute;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(11, 15, 22, 0.94);
+  border: 1px solid rgba(234, 176, 84, 0.72);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  opacity: var(--portal-opacity, 1);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+
+.portal-plaque[hidden] {
+  display: none;
+}
+
+.portal-plaque:hover,
+.portal-plaque:focus-visible {
+  opacity: 1;
+  background: rgba(20, 27, 39, 0.98);
+  border-color: var(--focus-ring);
+}
+
+.portal-plaque-title {
+  color: var(--text-primary);
+}
+
+.portal-plaque-dist {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--accent);
+}
+
+.portal-fade-curtain {
+  position: absolute;
+  inset: 0;
+  background: #06080c;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 6;
+}

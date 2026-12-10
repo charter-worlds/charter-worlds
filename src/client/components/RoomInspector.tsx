@@ -20,6 +20,7 @@ import {
   WEBRTC_SCTP_MAX_BYTES,
   slugifyId,
   type CausalRuleSpec,
+  type PortalAnchor3D,
   type RoomInteractable,
   type RoomLandmark,
   type RoomNode,
@@ -48,10 +49,13 @@ import {
   type SplatFormat,
 } from '../../shared/splat-codec.js';
 import {
+  DEFAULT_SPLAT_SPAWN_POSE,
   coTransformPoseAndPortals,
   computeAutoCenterAndFloor,
+  computePortalAheadPosition,
   normalizeSplatTransform,
   type SplatBasisPreset,
+  type SplatSpawnPose,
   type SplatTransform,
 } from '../../shared/splat-math.js';
 import {
@@ -86,6 +90,7 @@ interface RoomInspectorProps {
     generatorId?: string,
   ): Promise<void>;
   onDeleteSplat(roomId: string): Promise<void>;
+  getCurrentSplatPose?(): SplatSpawnPose | null;
 }
 
 export const RoomInspector: React.FC<RoomInspectorProps> = ({
@@ -100,6 +105,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   onDeleteAnchor,
   onUploadSplat,
   onDeleteSplat,
+  getCurrentSplatPose,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('space');
   const [previewArchOnly, setPreviewArchOnly] = useState(false);
@@ -202,11 +208,16 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             {
               spawnPose: splat.spawnPose,
               entryPoses: splat.entryPoses,
+              portalAnchors: splat.portalAnchors,
             },
             oldTransform,
             nextNormalized,
           )
-        : { spawnPose: splat.spawnPose, entryPoses: splat.entryPoses };
+        : {
+            spawnPose: splat.spawnPose,
+            entryPoses: splat.entryPoses,
+            portalAnchors: splat.portalAnchors,
+          };
 
       return {
         ...r,
@@ -217,6 +228,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             transform: rawNext ? nextNormalized : undefined,
             spawnPose: coTransformed.spawnPose,
             entryPoses: coTransformed.entryPoses,
+            portalAnchors: coTransformed.portalAnchors,
           },
         },
       };
@@ -249,11 +261,13 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
       updateRoom((r) => {
         const cur = r.neural.bakedSplat;
         if (!cur) return r;
-        const nextEntryPoses =
-          lockPosesToGeometry && cur.entryPoses
-            ? coTransformPoseAndPortals({ entryPoses: cur.entryPoses }, curTransform, res.transform)
-                .entryPoses
-            : cur.entryPoses;
+        const coAuto = lockPosesToGeometry
+          ? coTransformPoseAndPortals(
+              { entryPoses: cur.entryPoses, portalAnchors: cur.portalAnchors },
+              curTransform,
+              res.transform,
+            )
+          : { entryPoses: cur.entryPoses, portalAnchors: cur.portalAnchors };
         return {
           ...r,
           neural: {
@@ -262,7 +276,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
               ...cur,
               transform: res.transform,
               spawnPose: res.spawnPose,
-              entryPoses: nextEntryPoses,
+              entryPoses: coAuto.entryPoses,
+              portalAnchors: coAuto.portalAnchors,
             },
           },
         };
@@ -1740,6 +1755,243 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                       </div>
                     );
                   })()}
+
+                  {/* PR 5B: In-World 3D Doorway Portals (per outgoing exit, scoped to this room's splat) */}
+                  {roomExits.length > 0 && (
+                    <div
+                      style={{
+                        padding: 8,
+                        marginBottom: 8,
+                        borderRadius: 6,
+                        border: '1px solid var(--border)',
+                        background: 'rgba(255, 255, 255, 0.02)',
+                      }}
+                    >
+                      <div className="subcard-header" style={{ marginBottom: 6 }}>
+                        <span>
+                          3D Doorway Portals ({Object.keys(room.neural.bakedSplat.portalAnchors ?? {}).length}/
+                          {roomExits.length})
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                        Stand facing a doorway in 3DGS view and click “Place Portal Ahead” to drop a
+                        walk-through doorway plaque without a 3D gizmo.
+                      </div>
+                      {roomExits.map((ex) => {
+                        const targetId = ex.fromRoomId === room.id ? ex.toRoomId : ex.fromRoomId;
+                        const targetName = project.rooms.find((rr) => rr.id === targetId)?.name ?? targetId;
+                        const placed = room.neural.bakedSplat?.portalAnchors?.[ex.id];
+
+                        const updatePortal = (nextAnchor: PortalAnchor3D | undefined) => {
+                          updateRoom((r) => {
+                            const splat = r.neural.bakedSplat;
+                            if (!splat) return r;
+                            const nextMap = { ...(splat.portalAnchors ?? {}) };
+                            if (nextAnchor) nextMap[ex.id] = nextAnchor;
+                            else delete nextMap[ex.id];
+                            return {
+                              ...r,
+                              neural: {
+                                ...r.neural,
+                                bakedSplat: {
+                                  ...splat,
+                                  portalAnchors: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+                                },
+                              },
+                            };
+                          });
+                        };
+
+                        return (
+                          <div
+                            key={ex.id}
+                            style={{
+                              padding: 6,
+                              marginBottom: 6,
+                              borderRadius: 5,
+                              border: '1px solid var(--border)',
+                              background: 'rgba(11, 15, 22, 0.5)',
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 6,
+                                marginBottom: placed ? 6 : 0,
+                              }}
+                            >
+                              <span style={{ fontSize: 11.5, fontWeight: 600 }}>
+                                {ex.transitionLabel} → {targetName}
+                              </span>
+                              <div style={{ display: 'flex', gap: 4 }}>
+                                <button
+                                  type="button"
+                                  className="emerald sm"
+                                  onClick={() => {
+                                    const pose =
+                                      getCurrentSplatPose?.() ??
+                                      room.neural.bakedSplat?.spawnPose ??
+                                      DEFAULT_SPLAT_SPAWN_POSE;
+                                    const ahead = computePortalAheadPosition(
+                                      pose,
+                                      2.0,
+                                      pose.moveRadiusMeters,
+                                    );
+                                    updatePortal({
+                                      position: ahead,
+                                      label: placed?.label ?? ex.transitionLabel,
+                                      triggerRadiusMeters: placed?.triggerRadiusMeters ?? 0.75,
+                                      walkThroughEnabled: placed?.walkThroughEnabled ?? true,
+                                    });
+                                  }}
+                                  title={`Place doorway portal 2m ahead of current camera toward ${targetName}`}
+                                >
+                                  {placed ? 'Reposition Ahead' : 'Place Portal Ahead'}
+                                </button>
+                                {placed && (
+                                  <button
+                                    type="button"
+                                    className="ghost sm"
+                                    aria-label={`Remove 3D portal for ${ex.transitionLabel}`}
+                                    onClick={() => updatePortal(undefined)}
+                                  >
+                                    ✕
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            {placed && (
+                              <>
+                                <div
+                                  style={{
+                                    display: 'grid',
+                                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                                    gap: 5,
+                                    marginBottom: 6,
+                                  }}
+                                >
+                                  <div>
+                                    <label className="field-label" htmlFor={`portal-x-${ex.id}`}>
+                                      X (m)
+                                    </label>
+                                    <input
+                                      id={`portal-x-${ex.id}`}
+                                      type="number"
+                                      step={0.1}
+                                      value={placed.position[0]}
+                                      onChange={(e) => {
+                                        const v = Number(e.target.value);
+                                        if (!Number.isFinite(v)) return;
+                                        updatePortal({
+                                          ...placed,
+                                          position: [v, placed.position[1], placed.position[2]],
+                                        });
+                                      }}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="field-label" htmlFor={`portal-y-${ex.id}`}>
+                                      Y (m)
+                                    </label>
+                                    <input
+                                      id={`portal-y-${ex.id}`}
+                                      type="number"
+                                      step={0.1}
+                                      value={placed.position[1]}
+                                      onChange={(e) => {
+                                        const v = Number(e.target.value);
+                                        if (!Number.isFinite(v)) return;
+                                        updatePortal({
+                                          ...placed,
+                                          position: [placed.position[0], v, placed.position[2]],
+                                        });
+                                      }}
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="field-label" htmlFor={`portal-z-${ex.id}`}>
+                                      Z (m)
+                                    </label>
+                                    <input
+                                      id={`portal-z-${ex.id}`}
+                                      type="number"
+                                      step={0.1}
+                                      value={placed.position[2]}
+                                      onChange={(e) => {
+                                        const v = Number(e.target.value);
+                                        if (!Number.isFinite(v)) return;
+                                        updatePortal({
+                                          ...placed,
+                                          position: [placed.position[0], placed.position[1], v],
+                                        });
+                                      }}
+                                    />
+                                  </div>
+                                </div>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 8,
+                                  }}
+                                >
+                                  <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                                    <label
+                                      className="field-label"
+                                      htmlFor={`portal-radius-${ex.id}`}
+                                      style={{ marginBottom: 0 }}
+                                    >
+                                      Trigger (m)
+                                    </label>
+                                    <input
+                                      id={`portal-radius-${ex.id}`}
+                                      type="number"
+                                      min={0.25}
+                                      max={3.0}
+                                      step={0.05}
+                                      style={{ width: 68 }}
+                                      value={placed.triggerRadiusMeters}
+                                      onChange={(e) => {
+                                        const v = Number(e.target.value);
+                                        if (!Number.isFinite(v)) return;
+                                        updatePortal({
+                                          ...placed,
+                                          triggerRadiusMeters: Math.max(0.25, Math.min(3.0, v)),
+                                        });
+                                      }}
+                                    />
+                                  </div>
+                                  <label
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 5,
+                                      fontSize: 11,
+                                    }}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={placed.walkThroughEnabled}
+                                      onChange={(e) =>
+                                        updatePortal({
+                                          ...placed,
+                                          walkThroughEnabled: e.target.checked,
+                                        })
+                                      }
+                                    />
+                                    Walk-through
+                                  </label>
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                   {room.neural.canonicalAnchor &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 !==
