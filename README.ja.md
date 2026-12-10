@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural &amp; 3DGS room studio — import any <code>.spz</code>/<code>.ply</code> scan, place walkable 3D doorways &amp; inspectable hotspots with soft-lock auditing, publish a <code>23.8 kB</code> standalone Web Player (<a href="https://charter-worlds.github.io/charter-worlds/demo/">Try Live Demo →</a>), and run open-source world models or <code>@ai-rpg-engine/sidecar</code> Play Mode.</strong>
+  <strong>Walkable 3DGS &amp; neural room studio — normalize any <code>.spz</code>/<code>.ply</code> scan, extract walkable geometry &amp; shader mood, publish a <code>26.0 kB</code> standalone Web Player (<a href="https://charter-worlds.github.io/charter-worlds/demo/">Try Live Demo →</a>), and export co-registered 1-click packs for Godot 4, Unity 6, Unreal Engine 5, and glTF.</strong>
 </p>
 
 <p align="center">
@@ -21,26 +21,26 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-あらゆる現実世界の 3D ガウススプラッティングスキャン（`.spz` / `.ply`）をインポートし、60 FPS で非破壊的にレベルとスケールを調整し、ローカル優先の WCAG 2.1 AA 準拠の `$0.00` スタジオ（`127.0.0.1:4310`）で、歩行可能な 3D ドアウェイポータルで部屋を接続し、モノトーンの固定点 **タウン監査** によってチェックされた検査可能な 3D ホットスポット/フラグを検査したり、ゼロ React `23.8 kB` で gzip 圧縮されたスタンドアロン Web プレイヤー（SVG タウンマップ、オプションの FPS ポインターロック、品質プリセット、`#room=` ディープリンク、およびアコースティックルーム Foley を搭載）を公開したり、または **[ライブ 3 ルームインタラクティブデモ](https://charter-worlds.github.io/charter-worlds/demo/)** をブラウザで直接試すことができます。
+任意の現実世界の 3D ガウススプラッティングスキャン（`.spz` / `.ply`）をインポートし、60 FPS で `$0.00` ローカル優先 WCAG 2.1 AA スタジオ（`127.0.0.1:4310`）で非破壊的にレベルとグレードを調整し、天井の影響を受けない 10 cm の歩行可能なコリジョン（`WalkGrid` + バイナリ glTF 2.0 `room.collision.glb`）を抽出し、3D のドアウェイポータルで部屋を接続し、フィックスポイント **タウン監査** によってチェックされた検査可能なホットスポットを配置し、ゼロ React `26.0 kB` のスタンドアロン Web プレイヤーを公開するか、ワンクリックで共同登録されたパックを **Godot 4、Unity 6、Unreal Engine 5、および glTF 2.0（`KHR_gaussian_splatting`）** 用にエクスポートします。**[ライブ 3 ルームインタラクティブデモ](https://charter-worlds.github.io/charter-worlds/demo/)** をブラウザで直接試してください。
 
 ---
 
 ## 主な機能
 
-- **汎用 3DGS スキャン正規化（`SplatTransform` + `FLAG_ANTIALIASED`）：** 非破壊的な `opengl-y-up`（`.SPZ` / Scaniverse / World Labs）、`opencv-y-down`（`.PLY` / COLMAP / PostShot / Brush / Polycam）、および `z-up`（Blender / Nerfstudio）座標プリセット。ライブ 60 FPS のピッチ/ヨー/ロール/スケール/オフセットスライダー、Niantic SPZ `FLAG_ANTIALIASED` Mip-Splatting アルファ補正、配置されたドアウェイをジオメトリに固定する剛体 `ΔM` 共同変換、およびフローター耐性のある `[Auto-Center & Floor]` を搭載。
-- **3D ドアウェイポータル、インタラクティブホットスポット、および固定点タウン監査：** 各部屋に `portalAnchors[exitId]` と `hotspotAnchors[interactableId]` を配置し、60〜120 FPS の WebGL2 スプラット（`PortalOverlayController` + `PortalTriggerGuard` ヒステリシス、ロックされたドアの `1.20 m` デッドバンド、およびレチクルタイブレーキング）を配置し、軽量なブール型の検出フラグ（`setsFlag` / `requiresFlag` / `lockedMessage`）をワイヤリングし、到達不能な部屋、欠落したフラグプロデューサー、または循環的なソフトロックを静的に検出（`src/shared/town-audit.ts`、Studio **タウン監査**、および `bundle inspect`）します。
-- **没入感のある `23.8 kB` ゼロ React スタンドアロン Web プレイヤー（`init --demo`、`play`、`export player`）：** 任意のタウンを `23.8 kB` で gzip 圧縮された静的フォルダー（`base: './'`）またはルート `index.html` itch.io `.zip`（書き込み専用 PKZIP）にエクスポートします。XSS セーフな `textContent` のみ Lore Cards、`Clues X/Y` 検出カウンター、フォグ・オブ・ウォー SVG タウンマップ（`M`）、オプションの `[FPS Look (L)]` ポインターロック + 中央レチクル `[E]`、`64k`/`262k`/`524k` 品質プリセット、許可リストに登録された `#room=<id>` ディープリンク、ルームアコースティック Foley プロファイル、インメモリ `[Reset]`（ゼロ Web ストレージ）、および 2D アンカーフォールバックを搭載。または、3 ルームの MIT デモを `charter-worlds init ./my-world --demo` を使用してすぐに構築します。
-- **ポータブル `.cwbundle.tgz` タウンバンドルと SPDX ライセンスの出所：** 決定的な POSIX `ustar` アーカイブは、`tar -tzf` または `charter-worlds bundle inspect` で検査可能で、ファイルごとの SHA-256 検証、Studio **タウン監査**ドロワー、正直な `NC — Non-Commercial` / `Commercial OK` バッジ、およびバンドルと Web プレイヤーのエクスポートの両方で `--commercial-only` / `--strip-nc` を適用します。
-- **オープンソースの世界モデル、4 層ハイブリッドアンカー、および `@ai-rpg-engine/sidecar` プレイモード：** Apache-2.0 `Zing-0.5` または `Iris-5B` をループバック `ws://127.0.0.1:8090` 経由でストリーミングするか（または `$0/s` オフラインスタブとオプションの `SpendGuard` キャップ付き `genie-4` でリハーサルします）、`<= 44 KB` 16:9 JPEG アンカーをピン留めし、`.wfproject.json` を非破壊的にインポートし、決定的な `@ai-rpg-engine/sidecar` RPG セッションを標準的な `sha256:` コンテンツパックでプレイします。
+- **歩行可能なジオメトリ（`WalkGrid` + `room.collision.glb`）：** Studio 2Dのブロッカー/ブリッジのオーバーライドを使用して、任意の3DGSクラウドから、天井の影響を受けない10cmの2.5D歩行可能な高さマップを抽出。Web Playerで、滑らかなスライディングカプセル型の壁との衝突判定とステップでの移動を実現。決定的なバイナリ形式のglTF 2.0 `room.collision.glb`メッシュ（`CW_Floor_Nav`、内向きの`CW_Wall_Collider`、および埋め込まれた`CW_Spawn`、`CW_Entry_*`、`CW_Portal_*`、および`CW_Hotspot_*`の空間マーカー）を使用。
+- **ワンクリック・マルチエンジン・エクスポート（`Web · Godot 4 · Unity 6 · UE5 · glTF`）：** `charter-worlds export engine <project> --target <godot|unity|ue5|gltf>`を実行（またはStudioから直接エクスポート）して、SH0に準拠した正規化されたスプラット（`.spz` v3 RUBメートル、標準的なCOLMAP `.ply` RDFメートル、または承認済みのKhronos `KHR_gaussian_splatting` `.splat.glb`、および`COLOR_0`のフォールバック）を、共同登録された`room.collision.glb`、`world.cw.json`（`bakedCentroidRub`、音響、雰囲気、スポーン、ポータル、ホットスポット）とともに焼き付け。コンパイルしても安全なエンジン用スクリプトを、サードパーティのプラグインへの依存なしで作成。簡潔な`IMPORT.md`のガイドを提供。
+- **シェーダーによる深度フォグ、グレーディング、AABBクロップ＆スキャン正規化：** 非破壊的な`opengl-y-up`、`opencv-y-down`、および`z-up`の座標プリセット、Niantic SPZ `FLAG_ANTIALIASED`ミップスプラッティングアルファ補正、乗算アルファに対応した露出、RGBティント、指数関数的な深度フォグ、ワールド空間のAABBフロータークロップボックス、剛体ポータル/ホットスポットの共同変換、および`[Auto-Center & Floor]`。
+- **没入感のある`26.0 kB`、反応なしのスタンドアロンWeb Player（`init --demo`、`play`、`export player`）：** 任意の町をGitHub Pagesまたはitch.io `.zip`（書き込み専用のPKZIP）にエクスポート。WalkGridの壁による囲い込み、控えめな部屋の深度フォグ、XSSに対応したLore Cards、`Clues X/Y`カウンター、フォグ・オブ・ウォーSVGタウンマップ（`M`）、オプションのFPSポインターロック（`L`）+レチクル`[E]`、`64k`/`262k`/`524k`の品質プリセット、許可リストに登録された`#room=<id>`のディープリンク、音響的な部屋の Foley、Webストレージなし、および2Dアンカーのフォールバック。
+- **3Dのドアウェイ、ホットスポット、固定点タウン監査＆ポータブルバンドル：** ワイヤー検出フラグ（`setsFlag` / `requiresFlag` / `lockedMessage`）、**タウン監査**および`bundle inspect`を通じて、到達不能な部屋やソフトロックを静的に検出。バンドル、Web Player、およびエンジンパック全体で、`--commercial-only` / `--strip-nc` SPDXライセンスゲートを強制。オープンソースの世界モデル（`Zing-0.5` / `Iris-5B`）と`@ai-rpg-engine/sidecar`プレイモードをストリーミング。
 
 ---
 
-## クイックスタート（`$0.00` ローカルスタジオ＆プレイヤー）
+## クイックスタート（`$0.00` ローカルスタジオ、プレイヤー、およびマルチエンジンエクスポート）
 
 **Node.js `>= 22.0.0`** が必要です（Linux、macOS、および Windows でテスト済み）。
 
 ```bash
-# Scaffold the 3-room MIT interactive demo locally ($0, zero external downloads)
+# Scaffold the 3-room MIT interactive demo locally ($0, with WalkGrid & room fog)
 npx charter-worlds init ./my-world --demo
 
 # Play the demo immediately in zero-chrome read-only Player Mode
@@ -50,10 +50,13 @@ npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 npx charter-worlds --data-dir ./my-world
 
 # Export a static Web Player folder + itch.io-ready .zip (commercial-safe)
-charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only --strip-nc
+charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
 
-# Inspect a .cwbundle.tgz manifest, reachability audit, and asset licenses
-charter-worlds bundle inspect ./chapel-threshold.cwbundle.tgz
+# Export 1-click co-registered game engine packs (Godot 4, Unity 6, UE5, or glTF)
+charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only
+charter-worlds export engine ./my-world --target unity --zip ./unity-pack.zip --commercial-only
+charter-worlds export engine ./my-world --target ue5 --out ./ue5-pack --commercial-only
+charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only
 ```
 
 ### 完全な CLI 表面
@@ -64,6 +67,7 @@ Usage:
   charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
+  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
@@ -104,45 +108,45 @@ python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
 
-Studio 内の最上部の **ワーカープローブ**（`GET /api/worker/probe`）を使用して、アクティブな GPU 状態を妨げることなく `worker.hello` の機能を検査します。
+Studio 内の最上部の **ワーカープローブ**（`GET /api/worker/probe`）を使用して、アクティブな GPU 状態を妨げることなく、`worker.hello` の機能を検査します。
 
 ---
 
 ## セキュリティ、脅威モデル、および信頼マトリックス
 
-- **アクセスされたデータとアクセスされていないデータ：** ユーザーが作成したワールド JSON、JPEG アンカー、アップロードされた `.spz`/`.ply` ルームスプラット（`96 MiB` / `10M` ガウスキャップ）、`.cwbundle.tgz` アーカイブ（`256 MiB` gzip-bomb キャップ、通常ファイルのみの tar ガード、SHA-256 検証）、静的 Web プレイヤーのエクスポート（書き込み専用 PKZIP、ゼロ ZIP パーサー表面）、およびローカルの支出/セッション台帳を、厳密に `--data-dir` / 明示的なエクスポートターゲット内に保存します。**ゼロテレメトリ**を収集します。
-- **ランタイムサンドボックスによる隔離：** 厳密に `127.0.0.1` にバインドされ、`--allow-non-loopback` が提供された場合にのみ `PERM_NON_LOOPBACK_HOST`、終了 `1`。Studio は `resolveContainedPath()`（`path.relative` + `fs.realpathSync`）、許可リストに登録された `buildSafeSubprocessEnv()` + `__proto__` ブロッキング + `8 KiB`/`16 MiB` LSP キャップ、およびタイミングセーフな SHA-256 CSRF + 厳密な CSP（`z.config({ jitless: true })`）を使用します。`play` サーバーは、起動時にプリロードされた許可リスト `Map` と宣言されたプロジェクトアンカーからのみ `dist/player/` を提供します（`0` CodeQL アラート、`405` での変更）。
-- **ネットワークアウトバウンドと支出制限：** アウトバウンド呼び出しはデフォルトで無効です。オプションの `genie-4` クラウドバーストには、`GEMINI_API_KEY` と永続的な `SpendGuard` 制限が必要です。
+- **触れられたデータと触れられていないデータ：** ユーザーが作成したワールド JSON、JPEG アンカー、アップロードされた `.spz`/`.ply` 部屋のスプラット（`96 MiB` / `10M` ガウスキャップ）、`.cwbundle.tgz` アーカイブ（`256 MiB` gzip-bomb キャップ、通常ファイルのみの tar ガード、SHA-256 検証）、静的な Web プレイヤー、およびマルチエンジンエクスポート（書き込み専用 PKZIP、ゼロ ZIP パーサー表面）、および `--data-dir` または明示的なエクスポートパス内のローカルの支出/セッション台帳を保存します。**ゼロのテレメトリ**を収集します。
+- **ランタイムサンドボックス封じ込め：** 厳密に `127.0.0.1` にバインドされ、`--allow-non-loopback` が提供された場合にのみ `PERM_NON_LOOPBACK_HOST`、終了 `1` となります。Studio は `resolveContainedPath()`（`path.relative` + `fs.realpathSync`）、列挙型許可リストの読み取り専用 RAM ストリーミングを `/export/engine.zip` で強制し、許可リストに登録されたサブプロセス環境 + `__proto__` ブロッキング + LSP フレームキャップ、タイミングに安全な SHA-256 CSRF + 厳密な CSP（`z.config({ jitless: true })`）、および Zod で制限された `WalkGrid` RLE ペイロードを提供します。 `play` サーバーは、起動時にプリロードされた許可リストと宣言されたプロジェクトアンカーからのみ `dist/player/` を提供します（`0` CodeQL アラート、`405` 変更時）。
+- **ネットワークアウトバウンドと支出制限：** アウトバウンド呼び出しはデフォルトで無効になっています。オプションの `genie-4` クラウドバーストには、`GEMINI_API_KEY` と永続的な `SpendGuard` 制限が必要です。
 
-| 信頼と検証の制御 | `v0.5.0` ステータス | 検証 |
+| 信頼と検証の制御 | v0.6.0 ステータス | 検証 |
 |---|---|---|
-| **OpenSSF スコアカードとベストプラクティス** | **`8.2 / 10`** · **`191%`** | グレード B スコアカード（`Signed-Releases: 9`、`Fuzzing`/`Pinned-Deps`/`Vulns`/`SAST`/`CI-Tests`/`Packaging`：`10/10`）；`#17933` `100%` 合格 / **`91%` シルバー** |
-| **Static analysis (CodeQL)** | **`0` オープンアラート** | `js/polynomial-redos`（`slugifyId`）と `js/stack-trace-exposure`（`studio-server.ts`）は修正済み。`init` は CLI のみ |
-| **ランタイムサンドボックスと到達可能性テスト** | 合格（`143/143`） | `test/security-and-leaks.test.ts`, `test/town-audit.test.ts`, `test/player-immersion.test.ts`, `test/demo-init.test.ts` |
-| **Property-based fuzzing** | 合格（`7` スイート） | 直接 `fast-check` スイート（`test/fuzz/*.fuzz.test.ts`、`parseSafeRoomHash` ファジング + 毎週 `fuzz.yml`） |
-| **V8 code coverage gate** | `>= 90% / 80%` | 厳格な CI ゲート（`94.3%` ステートメント / `83.7%` ブランチ）で `src/{shared,server,adapters}/**/*.ts` を実行 |
-| **実際のブラウザ CSP と WCAG 2.1 AA** | `0` 違反（`18` 監査） | ヘッドレス Chromium + `@axe-core/playwright` を Studio、3D ポータル、サブパスプレイヤー、および完全な 3 ルーム `/charter-worlds/demo/` ウォークスルーで実行 |
-| **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs` を `dist/client`、`dist/player`、`dist/server`、および `npm pack` で実行 |
-| **依存関係、SAST、およびアテステーション** | `0` CVE + 不変 | `npm audit`（ルート + `site/`）、ESLint + SPDX、Node 24 OIDC + CycloneDX SBOM + Sigstore + GitHub 不変リリース |
-| **マルチ組織 OpenSSF ゴールドアイテム** | オープンマイルストーン | 単一のメンテナー組織（`bus factor = 1`）。マルチメンテナーパスは、[GOVERNANCE.md](GOVERNANCE.md) で公開されています。 |
+| OpenSSF スコアカードとベストプラクティス | 8.2 / 10 · 191% | グレード B スコアカード（署名付きリリース 9、ファジング、ピン留めされた依存関係、脆弱性、SAST、CI テスト、パッケージング 10/10）。ベストプラクティス #17933 は 100% 成功、91% シルバー。 |
+| 静的分析（CodeQL） | 0 件の未解決のアラート | サーバー、クライアント、プレイヤー、ベーカー、およびエンジンエクスポート全体で、ゼロ件の未解決のアラート |
+| 自動化されたユニット、数学、および統合テスト | 成功（169/169） | 33 個の Vitest スイートは、WalkGrid 抽出、glTF 2.0 ライター、共分散不変性、4 つのエンジンターゲット、およびサンドボックス制御をカバーします。 |
+| プロパティベースのファジング | 成功（8 スイート） | 直接的な高速チェックスイートは、WalkGrid RLE、コーデック、変換、到達可能性、tar、zip、パス、およびサイドカー RPC をカバーします。 |
+| V8 コードカバレッジゲート | >= 90% / 80% | ハード CI ゲート（94.4% ステートメント、83.7% ブランチ）は、共有、サーバー、およびアダプターコード全体に適用されます。 |
+| 実際のブラウザ CSP と WCAG 2.1 AA | 0 件の違反（21 件の監査） | ヘッドレス Chromium と axe-core は、Studio、WalkGrid、Atmosphere、エンジンエクスポートモーダル、サブパスプレイヤー、およびライブ 3 ルームデモ全体で実行されます。 |
+| 再現可能なビルドのパリティ | REPRODUCIBLE_BUILD_OK | クライアント、プレイヤー、サーバー、および npm パック出力全体でのクロスプラットフォームビルド検証 |
+| 依存関係、SAST、およびアテステーション | 0 件の CVE + 不変 | ルートおよびサイト npm 監査はクリーン、ESLint + SPDX ヘッダー、Node 24 OIDC、CycloneDX SBOM、Sigstore、および GitHub 不変リリース |
+| マルチ組織 OpenSSF ゴールドアイテム | オープンマイルストーン | 単一のメンテナーによる組織（バスファクター1）。複数のメンテナーによる運用方法は、GOVERNANCE.md に記載されています。 |
 
-任意のリリースを独立して検証します。
+すべてのリリースを独立して検証してください。
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-0.5.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-0.6.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 
-脆弱性を非公開で報告するには、[GitHub セキュリティアドバイザリー](https://github.com/charter-worlds/charter-worlds/security/advisories/new) を使用するか、[SECURITY.md](SECURITY.md) を参照してください。
+脆弱性については、[GitHub Security Advisories](https://github.com/charter-worlds/charter-worlds/security/advisories/new) を通じて非公開で報告するか、[SECURITY.md](SECURITY.md) を参照してください。
 
 ---
 
 ## ドキュメント
 
-- **[ライブインタラクティブ 3DGS デモ](https://charter-worlds.github.io/charter-worlds/demo/)** · **[ランディングページ](https://charter-worlds.github.io/charter-worlds/)**
-- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — 概要、Studio & プレイモード、CLI/プロトコルリファレンス、アーキテクチャ、およびセキュリティと信頼マトリックス
-- **[ガバナンス](GOVERNANCE.md)** · **[ロードマップ](ROADMAP.md)** · **[貢献ガイド](CONTRIBUTING.md)** · **[行動規範](CODE_OF_CONDUCT.md)** · **[変更履歴](CHANGELOG.md)**
+- **[インタラクティブな3DGSデモ](https://charter-worlds.github.io/charter-worlds/demo/)** · **[ランディングページ](https://charter-worlds.github.io/charter-worlds/)**
+- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — 概要、スタジオとプレイモード、マルチエンジンエクスポートガイド（Godot 4 · Unity 6 · UE5 · glTF）、CLI/プロトコルリファレンス、アーキテクチャ、およびセキュリティと信頼のマトリックス
+- **[ガバナンス](GOVERNANCE.md)** · **[ロードマップ](ROADMAP.md)** · **[コントリビューティングガイド](CONTRIBUTING.md)** · **[行動規範](CODE_OF_CONDUCT.md)** · **[変更履歴](CHANGELOG.md)**
 
 ---
 
