@@ -8,6 +8,15 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  BakeRunnerError,
+  bakeRoomLocal,
+  isBakePreset,
+  runBakeDoctor,
+  type BakePresetName,
+} from './bake-runner.js';
+import { ColmapHealthError, inspectColmapDir } from './colmap-health.js';
+import { ColmapParseError } from './colmap-parser.js';
+import {
   exportEnginePack,
   isEngineExportTarget,
   type EngineExportTarget,
@@ -109,6 +118,9 @@ Usage:
   charter-worlds [options]
   charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds inspect colmap <dir> [--json]
+  charter-worlds doctor --bake [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--dry-run] [--force-collapse] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -128,6 +140,14 @@ Options:
 Init Options:
   --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
   --force                  Overwrite an existing project JSON inside <dir>
+
+Local Apache-2.0 Bake & COLMAP Inspection Options:
+  --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
+  --project <id>           Target project ID inside --data-dir (auto-detected if unique)
+  --preset <name>          Local Brush preset: fast-5k (default, ~50s) | balanced-10k (~90s)
+  --dry-run                Validate inputs & print planned Apache-2.0 MapAnything + Brush argv without running
+  --force-collapse         Proceed with Brush even if inspect colmap flags OPPOSITE_VIEW_COLLAPSE
+  --bake                   Run local Apache-2.0 bake toolchain checks (python, mapanything, brush, ffmpeg)
 
 Bundle, Player & Engine Export Options:
   --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
@@ -207,6 +227,224 @@ export interface InitCliCommand {
   targetDir: string;
   demo: boolean;
   force: boolean;
+}
+
+export interface InspectColmapCliCommand {
+  kind: 'inspect-colmap';
+  dirPath: string;
+  json: boolean;
+}
+
+export interface DoctorBakeCliCommand {
+  kind: 'doctor-bake';
+  json: boolean;
+}
+
+export interface BakeCliCommand {
+  kind: 'bake';
+  inputPath: string;
+  roomId: string;
+  projectId?: string;
+  dataDir: string;
+  preset: BakePresetName;
+  dryRun: boolean;
+  forceCollapse: boolean;
+  json: boolean;
+}
+
+export function parseInspectArgs(argv: readonly string[]): InspectColmapCliCommand | null {
+  if (argv[0] !== 'inspect') return null;
+  const sub = argv[1];
+  if (sub !== 'colmap') {
+    throw new CliExitError({
+      code: 'INPUT_UNKNOWN_SUBCOMMAND',
+      message: `Unknown inspect subcommand "${sub ?? ''}". Expected "colmap".`,
+      hint: 'Example: charter-worlds inspect colmap ./sparse/0 --json',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+    } else if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown inspect colmap flag: ${arg}`,
+        hint: 'Use "charter-worlds inspect colmap <dir> [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const dirArg = positionals[0];
+  if (!dirArg) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_DIR',
+      message: 'inspect colmap requires a <dir> path.',
+      hint: 'Example: charter-worlds inspect colmap ./sparse/0 --json',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'inspect-colmap',
+    dirPath: resolve(dirArg),
+    json,
+  };
+}
+
+export function parseDoctorArgs(argv: readonly string[]): DoctorBakeCliCommand | null {
+  if (argv[0] !== 'doctor') return null;
+  let json = false;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--bake') {
+      // explicit bake mode
+    } else if (arg === '--json') {
+      json = true;
+    } else if (arg === '--debug') {
+      // handled at top-level error formatting
+    } else {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown doctor flag: ${arg}`,
+        hint: 'Use "charter-worlds doctor --bake [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+  }
+  return { kind: 'doctor-bake', json };
+}
+
+export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
+  if (argv[0] !== 'bake') return null;
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let roomId = '';
+  let projectId: string | undefined;
+  let presetRaw = 'fast-5k';
+  let dryRun = false;
+  let forceCollapse = false;
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds --help" to see bake flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+    } else if (!endOfOpts && arg === '--dry-run') {
+      dryRun = true;
+    } else if (!endOfOpts && arg === '--force-collapse') {
+      forceCollapse = true;
+    } else if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (!endOfOpts && arg === '--room') {
+      roomId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--room=')) {
+      roomId = arg.slice('--room='.length).trim();
+    } else if (!endOfOpts && (arg === '--project' || arg === '--project-id')) {
+      projectId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--project=')) {
+      projectId = arg.slice('--project='.length).trim();
+    } else if (!endOfOpts && arg.startsWith('--project-id=')) {
+      projectId = arg.slice('--project-id='.length).trim();
+    } else if (!endOfOpts && arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (!endOfOpts && arg === '--preset') {
+      presetRaw = takeVal(i, arg).trim().toLowerCase();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--preset=')) {
+      presetRaw = arg.slice('--preset='.length).trim().toLowerCase();
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown bake flag: ${arg}`,
+        hint: 'Use "charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--preset fast-5k|balanced-10k] [--dry-run] [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const inputPath = positionals[0];
+  if (!inputPath) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_PATH',
+      message: 'bake requires a <framesDir|video> argument.',
+      hint: 'Example: charter-worlds bake ./room-frames --room chapel-nave --preset fast-5k',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  if (!roomId) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_ROOM',
+      message: 'bake requires --room <room-id>.',
+      hint: 'Example: charter-worlds bake ./room-frames --room chapel-nave',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  if (!isBakePreset(presetRaw)) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_PRESET',
+      message: `Invalid bake preset "${presetRaw}". Expected "fast-5k" or "balanced-10k".`,
+      hint: 'Use --preset fast-5k (default, ~50s) or --preset balanced-10k (~90s).',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'bake',
+    inputPath,
+    roomId,
+    projectId,
+    dataDir,
+    preset: presetRaw,
+    dryRun,
+    forceCollapse,
+    json,
+  };
 }
 
 export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
@@ -820,11 +1058,155 @@ function mapTarBundleErrorToCli(err: TarBundleError): CliExitError {
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const version = readPackageVersion();
   if (
-    (argv[0] === 'init' || argv[0] === 'bundle' || argv[0] === 'export' || argv[0] === 'play') &&
+    (argv[0] === 'init' ||
+      argv[0] === 'bundle' ||
+      argv[0] === 'export' ||
+      argv[0] === 'play' ||
+      argv[0] === 'inspect' ||
+      argv[0] === 'doctor' ||
+      argv[0] === 'bake') &&
     (argv[1] === '--help' || argv[1] === '-h')
   ) {
     printHelp(version);
     return;
+  }
+
+  const inspectCmd = parseInspectArgs(argv);
+  if (inspectCmd) {
+    try {
+      const report = inspectColmapDir(inspectCmd.dirPath);
+      if (inspectCmd.json) {
+        console.log(JSON.stringify({ action: 'inspect-colmap', ...report }, null, 2));
+      } else {
+        const lines = [
+          `COLMAP Pose-Health: ${report.status.toUpperCase()} (${report.blocking ? 'BLOCKING' : 'OK to bake'})`,
+          `Directory: ${report.sparseDir ?? inspectCmd.dirPath}`,
+          `Cameras: ${report.cameraCount} · Images: ${report.imageCount} · Sparse 3D Points: ${report.point3DCount}`,
+          `Mode: ${report.mode} · Camera 0: ${report.camera0Name} · Yaw span: ${report.yawSpanDeg}°`,
+          `Metrics: camSpan=${report.metrics.camSpan} m · coreExtent=${report.metrics.coreExtent ?? 'n/a'} m · parallax=${report.metrics.parallaxRatio ?? 'n/a'} · collapseRatio=${report.metrics.collapseRatio ?? 'n/a'}`,
+        ];
+        if (report.findings.length > 0) {
+          lines.push('Findings:');
+          for (const f of report.findings) {
+            lines.push(`  [${f.severity.toUpperCase()}] ${f.code}: ${f.message} (${f.hint})`);
+          }
+        }
+        console.log(lines.join('\n'));
+      }
+      return;
+    } catch (err) {
+      if (err instanceof ColmapHealthError || err instanceof ColmapParseError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: 'Point inspect colmap to a directory containing COLMAP images.bin / images.txt (or sparse/0).',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
+  }
+
+  const doctorCmd = parseDoctorArgs(argv);
+  if (doctorCmd) {
+    const report = await runBakeDoctor();
+    if (doctorCmd.json) {
+      console.log(JSON.stringify({ action: 'doctor-bake', ...report }, null, 2));
+    } else {
+      const fmt = (ok: boolean) => (ok ? 'OK' : 'MISSING');
+      const lines = [
+        `Charter Worlds Local Bake Doctor (${report.commercialLicense} · ${report.modelId})`,
+        `Ready for local GPU bake: ${report.ready ? 'YES' : 'NO'}`,
+        `  python:     [${fmt(report.checks.python.found)}] ${report.checks.python.version ?? 'not found'}${report.checks.python.path ? ` (${report.checks.python.path})` : ''}`,
+        `  mapanything:[${fmt(report.checks.mapAnythingApache.ready)}] ${report.checks.mapAnythingApache.note}`,
+        `  brush:      [${fmt(report.checks.brush.found)}] ${report.checks.brush.version ?? 'not found'}${report.checks.brush.path ? ` (${report.checks.brush.path})` : ''}`,
+        `  ffmpeg:     [${report.checks.ffmpeg.found ? 'OK' : 'OPTIONAL'}] ${report.checks.ffmpeg.version ?? report.checks.ffmpeg.note ?? 'not found'}`,
+      ];
+      if (report.recommendations.length > 0) {
+        lines.push('Recommendations:');
+        for (const rec of report.recommendations) {
+          lines.push(`  - ${rec}`);
+        }
+      }
+      console.log(lines.join('\n'));
+    }
+    return;
+  }
+
+  const bakeCmd = parseBakeArgs(argv);
+  if (bakeCmd) {
+    const store = new ProjectStore({ worldsDir: resolve(bakeCmd.dataDir, 'worlds') });
+    try {
+      const result = await bakeRoomLocal({
+        store,
+        inputPath: bakeCmd.inputPath,
+        roomId: bakeCmd.roomId,
+        projectId: bakeCmd.projectId,
+        preset: bakeCmd.preset,
+        dryRun: bakeCmd.dryRun,
+        forceCollapse: bakeCmd.forceCollapse,
+        onProgress: bakeCmd.json ? undefined : (msg) => console.error(`[bake] ${msg}`),
+      });
+      if (bakeCmd.json) {
+        if (result.dryRun) {
+          console.log(JSON.stringify(result, null, 2));
+        } else {
+          const { project: _proj, ...summary } = result;
+          void _proj;
+          console.log(JSON.stringify(summary, null, 2));
+        }
+      } else if (result.dryRun) {
+        console.log(
+          [
+            `Dry-run bake plan (${result.license} · ${result.modelId} · preset=${result.preset.name} / ${result.preset.steps} steps):`,
+            `Target: project=${result.projectId}, room=${result.roomId}, input=${result.inputKind} (${result.inputPath})`,
+            ...result.plannedSteps.map(
+              (s, idx) => `  ${idx + 1}. ${s.step}: ${s.executable ?? s.tool} ${s.argv.join(' ')}`,
+            ),
+          ].join('\n'),
+        );
+      } else {
+        console.log(
+          [
+            `Baked room "${result.roomId}" in project "${result.projectId}" (${result.license} · ${result.preset.name})`,
+            `Frames: ${result.frameCount} · COLMAP health: ${result.colmapHealth.status.toUpperCase()} (${result.captureEnvelope.mode})`,
+            `Stored Splat: ${result.splatRelativePath} (${(result.splatByteLength / 1024).toFixed(1)} KB, ${result.gaussianCount ?? 0} gaussians, ${result.ingestReport.compressionRatio}x compaction)`,
+            `WalkGrid: ${result.walkGrid.width}x${result.walkGrid.height} (${result.walkGrid.reachableCellCount} walkable cells)`,
+          ].join('\n'),
+        );
+      }
+      return;
+    } catch (err) {
+      if (err instanceof BakeRunnerError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: err.hint,
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      if (err instanceof ColmapHealthError || err instanceof ColmapParseError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: 'Inspect the COLMAP output directory or run `charter-worlds inspect colmap <dir> --json`.',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
   }
 
   const initCmd = parseInitArgs(argv);
