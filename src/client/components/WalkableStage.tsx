@@ -49,27 +49,27 @@ function formatLicenseBadge(prov: {
   if (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0') {
     return {
       label: `NC — Non-Commercial (${prov.license})`,
-      color: '#f3cc73',
+      color: '#f4c663',
       title: 'Non-commercial license: excluded or rejected under --commercial-only bundle export',
     };
   }
   if (prov.license === 'UNSPECIFIED') {
     return {
       label: 'Unspecified',
-      color: '#9aa7bd',
+      color: '#b4c1d6',
       title: 'License not explicitly specified',
     };
   }
   if (prov.license === 'PROPRIETARY') {
     return {
       label: 'Proprietary (Paid Terms)',
-      color: '#58a6ff',
+      color: '#73b8ff',
       title: 'Proprietary hosted provider terms',
     };
   }
   return {
     label: `Commercial OK (${prov.license})`,
-    color: '#3ec28d',
+    color: '#4fd9a2',
     title: `Permissive license (${prov.license}) cleared for commercial bundle export`,
   };
 }
@@ -851,11 +851,25 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
     };
 
+    const isInteractiveElement = (target: EventTarget | null) => {
+      if (!(target instanceof Element)) return false;
+      const tag = target.tagName.toUpperCase();
+      if (tag === 'BUTTON' || tag === 'A') return true;
+      return Boolean(target.closest('[role="button"], [role="tab"], [role="dialog"]'));
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && confirmGenieModal) {
+        e.preventDefault();
+        setConfirmGenieModal(null);
+        return;
+      }
+
+      if (confirmGenieModal || document.querySelector('[role="dialog"]')) return;
       if (isTyping(e.target)) return;
 
       if (e.code === 'Space') {
-        if (isBakedSplatActive) return;
+        if (isBakedSplatActive || isInteractiveElement(e.target)) return;
         e.preventDefault();
         if (mode === 'LIVE_BURST') freezeStage('user_freeze');
         else if (mode === 'STILL_FREEZE') requestStartLiveBurst(false);
@@ -921,6 +935,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       window.removeEventListener('keyup', onKeyUp);
     };
   }, [
+    confirmGenieModal,
     connectedExits,
     freezeStage,
     handleExitClick,
@@ -1171,11 +1186,11 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   }, [rpgState?.availableActions]);
 
   return (
-    <section className="stage-pane">
+    <main className="stage-pane" aria-label="Walkable Stage">
       {/* Stage Controls Toolbar */}
       <div className="stage-toolbar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: 14 }}>{room.name}</strong>
+          <h2 className="stage-room-title">{room.name}</h2>
           <span className="pill">{room.scaleKind}</span>
           {district && <span className="pill sky">{district.name}</span>}
           {resolvedAnchor.anchor ? (
@@ -1206,6 +1221,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           {rpgActive ? (
             <button
+              type="button"
               className="danger sm"
               disabled={rpgBusy}
               onClick={() => void onStopRpg()}
@@ -1215,6 +1231,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             </button>
           ) : (
             <button
+              type="button"
               className="emerald sm"
               disabled={rpgBusy}
               onClick={() => void onStartRpg()}
@@ -1250,6 +1267,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               disabled={mode !== 'STILL_FREEZE'}
               onChange={(e) => setWorkerUrl(e.target.value)}
               placeholder="ws://127.0.0.1:8090"
+              aria-label="Open-source worker WebSocket URL"
               title="Loopback WebSocket URL for Colab SSH tunnel or local WSL2 GPU worker"
             />
           )}
@@ -1258,6 +1276,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             style={{ width: 84 }}
             value={burstDurationSec}
             onChange={(e) => setBurstDurationSec(Number(e.target.value))}
+            aria-label="Live burst duration ceiling"
             title="Live Burst duration ceiling"
           >
             <option value={15}>15s</option>
@@ -1272,6 +1291,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               style={{ width: 112 }}
               value={ttffMode}
               onChange={(e) => setTtffMode(e.target.value as 'dev' | 'rehearsal')}
+              aria-label="Stub warmup latency mode"
               title="Stub warmup delay: fast dev vs realistic 5.5s TTFF rehearsal"
             >
               <option value="dev">0.22s Dev</option>
@@ -1283,6 +1303,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             style={{ width: 92 }}
             value={grainMode}
             onChange={(e) => setGrainMode(e.target.value as GrainOverlayKind)}
+            aria-label="Canvas grain overlay mode"
             title="Subtle canvas/paper texture overlay that turns 480p softness into brushwork charm"
           >
             <option value="none">Grain: Off</option>
@@ -1290,12 +1311,20 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             <option value="paper">Paper</option>
           </select>
 
-          <button className="sm" onClick={toggleFoley} title="Toggle audio (Local WebAudio Foley or Native PCM)">
+          <button
+            type="button"
+            className="sm"
+            aria-pressed={!foleyMuted}
+            onClick={toggleFoley}
+            title="Toggle audio (Local WebAudio Foley or Native PCM)"
+          >
             {foleyMuted ? '🔇 Audio Off' : '🔊 Audio On'}
           </button>
 
           <button
+            type="button"
             className="sm"
+            aria-pressed={autoFreezeEnabled}
             onClick={() => setAutoFreezeEnabled((v) => !v)}
             title="Toggle 15s idle auto-freeze safety"
           >
@@ -1306,7 +1335,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
       {/* RPG Sidecar Error Banner (e.g., SIDECAR_NOT_FOUND 503) */}
       {rpgError && (
-        <div className="rpg-banner-error">
+        <div className="rpg-banner-error" role="alert">
           <strong>RPG Sidecar Unavailable:</strong> {rpgError}
         </div>
       )}
@@ -1376,6 +1405,8 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             width={1280}
             height={720}
             className="viewport-canvas"
+            role="img"
+            aria-label={`First-person stage viewport for ${room.name}`}
             style={{ display: isBakedSplatActive ? 'none' : 'block' }}
           />
           {isBakedSplatActive && (
@@ -1384,6 +1415,8 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               width={1280}
               height={720}
               className="viewport-canvas splat-canvas"
+              role="img"
+              aria-label={`Interactive WebGL2 3D Gaussian Splat viewport for ${room.name}`}
               onMouseDown={(e) => {
                 splatDragRef.current = { dragging: true, lastX: e.clientX, lastY: e.clientY };
               }}
@@ -1407,11 +1440,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
           {/* Top Viewport HUD */}
           <div className="stage-hud-top">
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div
+              role="status"
+              aria-live="polite"
+              aria-atomic="false"
+              style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
+            >
               {isBakedSplatActive ? (
                 <>
-                  <span className="hud-badge-dark" style={{ color: '#58a6ff' }}>
-                    <span className="dot" />{' '}
+                  <span className="hud-badge-dark" style={{ color: '#73b8ff' }}>
+                    <span className="dot" aria-hidden="true" />{' '}
                     {splatLoading
                       ? 'LOADING 3DGS SPLAT…'
                       : splatError
@@ -1421,7 +1459,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   {splatTelemetry && (
                     <span
                       className="hud-badge-dark"
-                      style={{ color: splatTelemetry.atClampBoundary ? '#f3cc73' : '#9aa7bd' }}
+                      style={{ color: splatTelemetry.atClampBoundary ? '#f4c663' : '#b4c1d6' }}
                       title="Horizontal distance from spawnPose vs moveRadiusMeters boundary"
                     >
                       Clamp {splatTelemetry.distanceFromSpawn.toFixed(1)}/
@@ -1444,7 +1482,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   {resolvedSplatPose.source === 'entryPose' && resolvedSplatPose.fromRoomId && (
                     <span
                       className="hud-badge-dark"
-                      style={{ color: '#3ec28d' }}
+                      style={{ color: '#4fd9a2' }}
                       title="Camera initialized from directional entryPoses[fromRoomId]"
                     >
                       Entry Pose ← {resolvedSplatPose.fromRoomId}
@@ -1452,24 +1490,24 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   )}
                 </>
               ) : isBakedSplatMode && !room.neural.bakedSplat ? (
-                <span className="hud-badge-dark" style={{ color: '#f3cc73' }}>
-                  <span className="dot" /> NO BAKED SPLAT IN ROOM · FALLBACK STILL ($0.00/s)
+                <span className="hud-badge-dark" style={{ color: '#f4c663' }}>
+                  <span className="dot" aria-hidden="true" /> NO BAKED SPLAT IN ROOM · FALLBACK STILL ($0.00/s)
                 </span>
               ) : (
                 <>
                   {mode === 'STILL_FREEZE' && (
-                    <span className="hud-badge-dark" style={{ color: '#3ec28d' }}>
-                      <span className="dot" /> FROZEN STAGE · $0.00/s · {wsConnected ? 'WS Ready' : 'Connecting…'}
+                    <span className="hud-badge-dark" style={{ color: '#4fd9a2' }}>
+                      <span className="dot" aria-hidden="true" /> FROZEN STAGE · $0.00/s · {wsConnected ? 'WS Ready' : 'Connecting…'}
                     </span>
                   )}
                   {mode === 'WARMING_UP' && (
-                    <span className="hud-badge-dark" style={{ color: '#e0a045' }}>
-                      <span className="dot" /> WARMING UP THRESHOLD…
+                    <span className="hud-badge-dark" style={{ color: '#eab054' }}>
+                      <span className="dot" aria-hidden="true" /> WARMING UP THRESHOLD…
                     </span>
                   )}
                   {mode === 'LIVE_BURST' && liveInfo && (
-                    <span className="hud-badge-dark" style={{ color: '#f4bd62' }}>
-                      <span className="dot" /> LIVE · {liveInfo.modelId} ({liveInfo.nativeWidth}×
+                    <span className="hud-badge-dark" style={{ color: '#f4c663' }}>
+                      <span className="dot" aria-hidden="true" /> LIVE · {liveInfo.modelId} ({liveInfo.nativeWidth}×
                       {liveInfo.nativeHeight} @ {liveInfo.targetFps}fps ·{' '}
                       {liveInfo.estimatedCostPerSecUsd > 0
                         ? `~$${liveInfo.estimatedCostPerSecUsd.toFixed(2)}/s`
@@ -1482,19 +1520,19 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               {!isBakedSplatMode && resumeHops > 0 && (
                 <span
                   className="hud-badge-dark"
-                  style={{ color: resumeHops > 2 ? '#ff8e96' : '#9aa7bd' }}
+                  style={{ color: resumeHops > 2 ? '#ff949c' : '#b4c1d6' }}
                 >
                   Continue Gaze Hop #{resumeHops}
                   {resumeHops > 2 ? ' (Reset to Anchor advised)' : ''}
                 </span>
               )}
               {!isBakedSplatMode && idleCountdownSec !== null && (
-                <span className="hud-badge-dark" style={{ color: '#f3cc73' }}>
+                <span className="hud-badge-dark" style={{ color: '#f4c663' }}>
                   Auto-freezing in {idleCountdownSec}s (Hold W to stay live)
                 </span>
               )}
               {impulseBurstActive && (
-                <span className="hud-badge-dark" style={{ color: '#58a6ff' }}>
+                <span className="hud-badge-dark" style={{ color: '#73b8ff' }}>
                   ⚡ {impulseBurstActive}
                 </span>
               )}
@@ -1505,6 +1543,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 <>
                   {(fromRoomId || connectedExits[0]) && (
                     <button
+                      type="button"
                       className="emerald sm"
                       onClick={() => {
                         const renderer = splatRendererRef.current;
@@ -1518,6 +1557,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                     </button>
                   )}
                   <button
+                    type="button"
                     className="sm"
                     onClick={() => splatRendererRef.current?.resetCameraToSpawn()}
                     title="Reset 3DGS camera back to spawnPose (hotkey: R)"
@@ -1526,12 +1566,13 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   </button>
                 </>
               ) : isBakedSplatMode ? null : mode === 'LIVE_BURST' ? (
-                <button className="emerald sm" onClick={() => freezeStage('user_freeze')}>
+                <button type="button" className="emerald sm" onClick={() => freezeStage('user_freeze')}>
                   <span className="kbd">Space</span> Freeze ($0/s)
                 </button>
               ) : (
                 <>
                   <button
+                    type="button"
                     className="primary sm"
                     onClick={() => requestStartLiveBurst(true)}
                     disabled={mode === 'WARMING_UP' || !wsConnected}
@@ -1546,6 +1587,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   </button>
                   {resumeHops > 0 && (
                     <button
+                      type="button"
                       className="sm"
                       onClick={() => requestStartLiveBurst(false)}
                       disabled={mode === 'WARMING_UP' || !wsConnected}
@@ -1556,6 +1598,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 </>
               )}
               <button
+                type="button"
                 className="sm"
                 onClick={() => void handlePinFrame('canonical')}
                 disabled={pinning || mode === 'WARMING_UP'}
@@ -1565,6 +1608,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               </button>
               {rpgActive && (
                 <button
+                  type="button"
                   className="sm"
                   onClick={() => void handlePinFrame(`variant:${effectiveVisualKey}`)}
                   disabled={pinning || mode === 'WARMING_UP'}
@@ -1578,13 +1622,13 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
           {/* Threshold Crossing Beat Overlay during TTFF Warmup */}
           {mode === 'WARMING_UP' && (
-            <div className="transition-overlay">
+            <div className="transition-overlay" role="status" aria-live="polite">
               <div className="transition-title">{room.name}</div>
               <div className="transition-narration">“{transitionNarration}”</div>
               <div className="progress-track">
                 <div className="progress-fill" style={{ width: `${warmupProgress}%` }} />
               </div>
-              <div style={{ fontSize: 11, color: '#9aa7bd' }}>
+              <div style={{ fontSize: 11, color: '#b4c1d6' }}>
                 Seeding via {selectedBackend} ({resolvedAnchor.anchor ? `Anchor: ${resolvedAnchor.tier}` : 'Text Prompt'})…
               </div>
             </div>
@@ -1592,7 +1636,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
           {/* Dual-Track RPG Subtitle Card */}
           {subtitle && (
-            <div className="subtitle-card">
+            <div className="subtitle-card" role="status" aria-live="polite">
               <div className="subtitle-speaker">{subtitle.speaker}</div>
               <div className="subtitle-text">“{subtitle.text}”</div>
               <div className="subtitle-meta">
@@ -1706,7 +1750,13 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   Room cutovers freeze/swap at $0.00 · Live impulses gated at 2.0s
                 </span>
               </div>
-              <div className="narration-entries">
+              <div
+                className="narration-entries"
+                tabIndex={0}
+                role="log"
+                aria-live="polite"
+                aria-label="Deterministic RPG Narration Log"
+              >
                 {rpgState.narrationLog.length === 0 ? (
                   <div className="narration-entry system">
                     Session booted in {room.name}. Choose a Move or Interact chip above.
@@ -1726,7 +1776,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         ) : (
           <div className="controls-strip">
             <div className="plaque-row">
-              <div className="plaque-group">
+              <nav className="plaque-group" aria-label="Room Exits">
                 <span className="plaque-label">Exits (Active Frozen or Live)</span>
                 {connectedExits.length === 0 ? (
                   <span style={{ color: 'var(--text-muted)', fontSize: 12 }}>
@@ -1735,6 +1785,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 ) : (
                   connectedExits.map(({ exit, targetId, targetName }, idx) => (
                     <button
+                      type="button"
                       key={exit.id}
                       className="sm"
                       onClick={() => handleExitClick(targetId, exit)}
@@ -1745,7 +1796,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                     </button>
                   ))
                 )}
-              </div>
+              </nav>
               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                 <span className="kbd">WASD</span> Move · <span className="kbd">Arrows</span> Look ·{' '}
                 <span className="kbd">Space</span> Walk/Freeze
@@ -1757,6 +1808,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 <span className="plaque-label">Room Actions &amp; Cast</span>
                 {room.interactables.map((ia) => (
                   <button
+                    type="button"
                     key={ia.id}
                     className="sm"
                     onClick={() =>
@@ -1773,6 +1825,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 ))}
                 {room.occupants.map((occ) => (
                   <button
+                    type="button"
                     key={occ.id}
                     className="sm"
                     onClick={() =>
@@ -1800,8 +1853,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       {/* Explicit Paid-Spend Confirmation Gate for Genie 4 Premium Cloud */}
       {confirmGenieModal && (
         <div className="modal-backdrop" onClick={() => setConfirmGenieModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h3 className="modal-title">Confirm Premium Cloud Burst (Genie 4)</h3>
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="genie-confirm-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="genie-confirm-modal-title" className="modal-title">
+              Confirm Premium Cloud Burst (Genie 4)
+            </h2>
             <p style={{ color: 'var(--text-secondary)', marginTop: 0 }}>
               Genie 4 bills at <strong>~$0.1008/sec</strong> on your Google AI Studio credits. This{' '}
               <strong>{burstDurationSec}s</strong> burst reserves up to{' '}
@@ -1809,7 +1870,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               off automatically via Node WS Relay + SpendGuard.
             </p>
             <div className="modal-actions">
-              <button type="button" onClick={() => setConfirmGenieModal(null)}>
+              <button type="button" autoFocus onClick={() => setConfirmGenieModal(null)}>
                 Cancel ($0)
               </button>
               <button
@@ -1827,6 +1888,6 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           </div>
         </div>
       )}
-    </section>
+    </main>
   );
 };

@@ -1,13 +1,13 @@
 ---
 title: Studio & Play Mode Guide
-description: Authoring rooms, walking baked 3DGS (.spz/.ply) scenes, managing 4-tier hybrid anchors, probing local GPU workers, and running @ai-rpg-engine/sidecar Play Mode.
+description: Authoring rooms, multi-room baked 3DGS (.spz/.ply) continuity, directional entry poses, SPDX license badges, .cwbundle.tgz bundles, 4-tier hybrid anchors, and @ai-rpg-engine/sidecar Play Mode.
 sidebar:
   order: 2
 ---
 
 ## Authoring Towns, Rooms, and Exits
 
-The left **Town & Room Graph** pane lets you create towns, rooms, buildings, and directed room exits (`fromRoomId -> toRoomId` with compass labels and entry narration). Selecting a room opens the right **Inspector** (`Space`, `Cast & Rules`, `Anchors`, `Prompt`, `World`).
+The left **Town & Room Graph** pane lets you create towns, rooms, buildings, and directed room exits (`fromRoomId -> toRoomId` with compass labels and entry narration). All interactive nodes, tabs, and dialogs support full keyboard navigation (`Tab`, `Enter`/`Space` on SVG graph nodes, `Escape` to dismiss modals) and meet **WCAG 2.1 AA** contrast and landmark standards.
 
 ### Constraint-Charm Stylized Art Presets
 
@@ -21,40 +21,33 @@ Instead of brittle photorealism, Charter Worlds defaults to painterly Constraint
 | `weathered-fresco` | Plaster mineral washes | Optional manual selection |
 | `noir-charcoal-rain` | Rain-slick ink & cold highlights | Optional manual selection |
 
+## Multi-Room Baked 3D Gaussian Splatting (`baked-splat-3d`, `.spz` / `.ply`)
+
+For static, revisit-permanent 3D rooms at **`$0/s`**, attach a baked `.spz` or `.ply` Gaussian Splat cloud per room in **RoomInspector → Anchors**:
+
+- **Upload or 1-Click Sample:** Upload binary/ASCII `.ply` or Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) files up to **`96 MiB`** / **`10M` Gaussians** (unified `O(N)` `256`-bin opacity decimation across both formats), or click **`Load Sample 3DGS (.ply)`** for the built-in synthetic gothic chapel nave.
+- **Off-Main-Thread Decoding & 3-Room LRU Cache:** Splat files decode inside a dedicated module Web Worker (`splat-decode.worker.ts`) using Transferable typed arrays, keeping decoded room payloads in a bounded 3-room / `<= 36 MiB` CPU LRU cache with `requestIdleCallback` 1-neighbor background prefetch. Active GPU textures are strictly disposed on room cutover (`disposeGpuResources()`) and recover cleanly on `webglcontextlost`/`webglcontextrestored`.
+- **Directional Doorway Continuity (`entryPoses`):** Moving from Room A into Room B automatically resolves `entryPoses[fromRoomId] ?? spawnPose`. Position your camera where the player should arrive from an incoming doorway and click **`[Capture Entry Pose]`** to persist that arrival pose.
+- **Spawn Clamp & Staleness Detection:** Walk with **`WASD`** + mouse look (**`KeyR`** resets pose), tune **`Spawn Clamp Radius (m)`** (`0.5–15 m`, default `3.5 m`), and pin the current WebGL2 frame via **`[Pin Frame (<= 44 KB)]`**. Each splat tracks `sourceAnchorSha256` to warn if its base anchor changed.
+
+## SPDX Asset License Provenance & `.cwbundle.tgz` Town Bundles
+
+Every visual anchor and baked splat tracks SPDX license provenance (`license`, `commercialUseAllowed`, `attribution`) with backward-compatible defaults (`flashworld` / `lingbot-world-2` → `CC-BY-NC-SA-4.0` non-commercial; `zing-0.5` / `iris-5b` → `Apache-2.0` commercial OK):
+
+- **Honest UI Badges:** Rooms clearly display **`NC — Non-Commercial`** vs. **`Commercial OK`** vs. **`Unspecified`** badges in the Inspector and Stage HUD so non-commercial research bakes never slip quietly into commercial builds.
+- **Export & Import `.cwbundle.tgz`:** Export your entire town (project JSON, anchors, splats, and SHA-256 `bundle-manifest.json`) from the top bar **`Export .cwbundle`** modal or CLI. Enabling **Commercial-only** blocks export if any `CC-BY-NC-SA-4.0` asset is present, or pairs with **Strip NC assets** (`--strip-nc`) to omit non-commercial files and record them cleanly in `manifest.omittedAssets[]`.
+
 ## 4-Tier Hybrid Anchors
 
-In **RoomInspector -> Anchors**, every room supports layered `1280x720` `<= 44 KB` JPEG anchors checked in strict precedence by `resolveRoomAnchor()`:
+In **RoomInspector → Anchors**, every room supports layered `1280x720` `<= 44 KB` JPEG anchors checked in strict precedence by `resolveRoomAnchor()`:
 
 1. **`variant-directional`** — `variantAnchors["from:<exit>@occ:<entities>|tod:<timeOfDay>"]`
 2. **`variant-state`** — `variantAnchors["occ:<entities>|tod:<timeOfDay>"]`
 3. **`entry-directional`** — `entryAnchors["from:<exit>"]`
-4. **`architectural`** — Empty-room unpopulated fallback (`architecturalOnly: true`) activated automatically when `presentEntityIds.length === 0` so dead or departed NPCs never reappear as phantom ghosts.
+4. **`architectural`** — Empty-room unpopulated fallback (`architecturalOnly: true`) activated automatically when `presentEntityIds.length === 0` so departed NPCs never reappear as phantom ghosts.
 5. **`canonical`** — Room default anchor (`canonicalAnchor`).
 
-During `LIVE_BURST` walking, click **`[Pin Frame (<= 44 KB)]`** in the stage HUD to capture the current live frame through lossless server-side `sharp` compression directly into a canonical or variant slot.
+## Open-Source Worker (`ws://127.0.0.1:8090`) & Play Mode (`@ai-rpg-engine/sidecar`)
 
-## Baked 3D Gaussian Splatting (`baked-splat-3d`, `.spz` / `.ply`)
-
-For static, revisit-permanent 3D rooms at **`$0/s`**, attach a baked `.spz` or `.ply` Gaussian Splat cloud per room in **RoomInspector -> Anchors**:
-
-- **Upload or 1-Click Sample:** Upload binary `.ply` (`binary_little_endian` / `ascii`) or Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) files up to **`96 MiB`** / **`10M` Gaussians**, or click **`Load Sample 3DGS (.ply)`** for the built-in synthetic gothic chapel nave.
-- **Stage Controls & Spawn Clamp:** Switch the stage toggle to **`Baked 3DGS (60fps)`** and walk freely with **`WASD`** + mouse look (**`KeyR`** resets to `spawnPose`). Set **`Spawn Clamp Radius (m)`** (`0.5–15 m`, default `3.5 m`) to keep horizontal movement inside the baked geometry volume and avoid splat-edge tearing.
-- **Anchor Staleness Detection:** Each baked splat stores `sourceAnchorSha256`; if you later re-pin the room's canonical anchor, the Inspector highlights that the baked 3DGS may be out of date with the new reference image.
-- **WebGL2 `Pin Frame` & Unbaked Fallback:** Click **`[Pin Frame (<= 44 KB)]`** directly from the WebGL2 3DGS canvas to save the current viewpoint into any canonical, architectural, directional, or variant anchor slot. Unbaked rooms automatically fall back to their resolved 2D anchor still while in `Baked 3DGS` mode.
-- **Play Mode Coexistence:** Enabling **`Play RPG`** keeps your 3DGS walkthrough live at 60–120 FPS alongside action chips, subtitles, and HUD narration logs.
-
-## Connecting the Open-Source Worker (`ws://127.0.0.1:8090`)
-
-Click the topbar **`Worker Probe`** badge (`GET /api/worker/probe`) to check if an open-weight worker is listening on `ws://127.0.0.1:8090`. When a worker is running:
-
-- **Idle probe:** Connects cleanly, reads `worker.hello` without allocating CUDA tensors, and displays model ID, resolution, target FPS, and GPU name.
-- **Concurrent stream probe:** While `/api/stage` owns `:8090`, probes return cached status (`busy: true`) from RAM so active video generation is never interrupted.
-
-## Play Mode (`@ai-rpg-engine/sidecar`)
-
-Click **`Play RPG`** in the stage toolbar to start a live deterministic sidecar session:
-
-- Exports the current town through `buildSignedPhase2Bundle()` and verifies `packIntake.dropped === []`.
-- Surfaces curated move, interact, speak, and combat chips while suppressing internal `*-tick` engine verbs.
-- Translates RPG outcomes via `translateRpgEventsToVisualBeat()` into `2.0 s` cooldown-gated `stage.impulse` cues (`ImpulseCooldownGate`), keeping `inspect`/`action.rejected` in the HUD Narration Log and preserving active spoken NPC subtitles across `stage.impulse_ack`.
-- Room cutovers freeze any active burst (`$0/s`) and swap instantly to the destination room's resolved anchor.
+- Click the topbar **`Worker Probe`** badge (`GET /api/worker/probe`) to inspect `worker.hello` capabilities without allocating CUDA tensors or interrupting an active stream.
+- Click **`Play RPG`** in the stage toolbar to export a canonical `sha256:` split pack (`buildSignedPhase2Bundle()`), drive deterministic `@ai-rpg-engine/sidecar` turns over LSP stdio JSON-RPC (with allowlisted subprocess env and `2.0 s` cooldown-gated stage impulses), and walk rooms live alongside curated action chips and an `aria-live="polite"` Narration Log.

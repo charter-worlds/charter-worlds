@@ -1,6 +1,6 @@
 {
   "name": "charter-worlds",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "MIT",
   "author": "mcp-tool-shop <64996768+mcp-tool-shop@users.noreply.github.com>",
   "description": "Walkable neural room & town authoring studio — open-source world models (Zing-0.5 / Iris-5B), 60-120 FPS WebGL2 baked 3DGS (.spz / .ply) rooms, Genie 4 cloud option, and @ai-rpg-engine/sidecar Play Mode",
@@ -74,6 +74,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:e2e": "tsx test/e2e/studio-smoke.pw.ts",
     "build:client": "vite build",
     "build:server": "tsc -p tsconfig.build.json",
     "build": "npm run build:client && npm run build:server",
@@ -93,6 +94,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@eslint/js": "^10.0.1",
     "@types/node": "^22.15.0",
     "@types/react": "^19.3.3",
@@ -102,6 +104,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "eslint": "^10.16.0",
     "fast-check": "^4.11.0",
+    "playwright": "^1.65.2",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.75.0",

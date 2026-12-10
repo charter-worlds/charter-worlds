@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural room &amp; town authoring studio — open-source world models first, 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>) rooms, a swappable cloud option, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
+  <strong>Walkable neural room &amp; town authoring studio — multi-room 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>), portable license-verified <code>.cwbundle.tgz</code> town bundles, open-source world models first, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
 </p>
 
 <p align="center">
@@ -20,27 +20,26 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-接続された部屋、通り、地区、登場人物、および因果関係のルールを、ローカル優先型のスタジオ（`$0.00`、`127.0.0.1:4310`）で設計し、再訪時に永続的に表示されるように、16:9のJPEG形式の視覚的なアンカー（`<= 44 KB`）を配置します。また、ローカルでレンダリングされた3Dガウススプラットの部屋（`.spz`/`.ply`）を`60–120 FPS`で操作したり、統一されたバイナリ形式（WebSocket）でライブのワールドモデルをストリーミングしたり、標準的なコンテンツパック（`sha256:`）を`@ai-rpg-engine/sidecar`用にエクスポートしたりできます。
+接続された部屋、通り、地区、キャストメンバー、および因果関係のルールを、ローカル優先の WCAG 2.1 AA 準拠の `$0.00` スタジオ (`127.0.0.1:4310`) で設計し、再訪時に永続的に表示されるように `<= 44 KB` 16:9 JPEG 形式の視覚的なアンカーを配置し、複数の部屋にわたるベイク処理された `.spz`/`.ply` 3D Gaussian Splat 空間を `60–120 FPS` メインスレッド外でレンダリングし、ライセンスが検証された `.cwbundle.tgz` 町のアーカイブをパッケージ化し、統合されたバイナリ WebSocket ステージ上でオープンウェイトのワールドモデルをストリーミングし、標準的な `sha256:` コンテンツパックを `@ai-rpg-engine/sidecar` 用にエクスポートします。
 
 ---
 
 ## 主な機能
 
-- **ベイク済み 3DGS ルームビューアー (`.spz` / `.ply`, `60–120 FPS` WebGL2, `$0/s`):** ゼロ依存のブラウザおよび Node コーデック (`charter-worlds/splat-codec`) により、標準的な 3DGS `.ply` (`binary_little_endian` / `ascii`) と gzip 圧縮された Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`、v3 最小3要素クォータニオン展開を含む) をデコードします。`O(N)` `256`-ビン不透明度ヒストグラム間引きにより、`4.05M` ガウシアンの FlashWorld `.spz` 点群 (`63–64 MiB`) を `~1.3 s` で `262,144` 個のソート済みスプラットとして読み込み、`#version 300 es` インスタンス化 EWA ウォークスルーを実現します（`WASD`、ポインターロック/ドラッグ視点操作、`KeyR` スポーンリセット、編集可能な `moveRadiusMeters` 移動半径制限、`1`-クリックで使える合成ゴシック礼拝堂 `.ply` フィクスチャ、WebGL2 `Pin Frame (<= 44 KB)`、`sourceAnchorSha256` 更新検知、`/api/projects/:id/rooms/:roomId/splat` `GET`/`POST`/`DELETE`）。
-- **オープンソース・ワールドモデル優先 (`$0/s`):** Apache-2.0 オープンウェイトモデル（`seedleap/zing-0.5` の `832×480` ストリーム途中テキスト制御、または `acvlab/ABot-World-0-5-5B-Iris` の `1280×704`）をループバック WebSocket (`ws://127.0.0.1:8090`) 経由でストリーミングするか、組み込みの **オフラインスタブ** (`$0.00/s`) でオフライン検証できます。
-- **4層ハイブリッド・ビジュアルアンカー (`<= 44 KB`):** サーバー側の `sharp` 圧縮を用いて `44,000` バイト上限内で部屋の入口画像を決定論的に解決します (`variant-directional` > `variant-state` > `entry-directional` > `$0` ゴーストなし `architectural` > `canonical`)。
-- **統合バイナリ WS ステージ (`/api/stage`):** 1つのワイヤプロトコル（`0x01` JPEG フレーム、`0x02` オプション 48 kHz Int16 PCM 音声、JSON 制御プレーン）を **オフラインスタブ**、**オープンソースワーカー**、**Genie 4 クラウド**（`opt-in`、`SpendGuard` 保護）間で共有します。
-- **Phase 2 `@ai-rpg-engine/sidecar` ライブプレイモード:** 正規化された `sha256:` マニフェスト付きの `@ai-rpg-engine/content-schema` `4.5.0` パックをエクスポートし、バイト正確な LSP `Content-Length` stdio JSON-RPC (`submitAction` 厳格5キースキーマ) を実行して内部 `*-tick` 動詞をフィルタし、RPG のターンをクールダウン制御された (`2.0 s`) ステージインパルスとしてベイク済み 3DGS やライブストリームステージに反映します。
-- **Track B RTX 5090 / Colab 評価 (`bench/colab/`):** 5-Gate CV 評価器 (`metrics_cv.py`)、SM120 FP8 FFN 量子化 + タイル/チャンク分割 `Wan2.2` VAE デコード (`zing_optim.py`、ピーク VRAM `21.2–23.3 GiB`)、低 RAM `Iris-5B` 段階ローダー、ローカル FlashWorld 24視点 3DGS `.spz` ベイク (`gpu_flashworld.py`、RTX 5090 で 1部屋あたり `21.6–29.4 s`、ピーク VRAM `25.6 GiB`)、2秒間隔の `vitals_monitor.py` ソフトアボート保護を備えています。
-- **非破壊 `world-forge` インポート:** `sourceHash` + `lockOverride` により、ピン留めされたアンカーとカスタムルームプロンプトを保持するべき等な `.wfproject.json` インポート。
+- **マルチルームベイク処理 3DGS ビューワー (`.spz` / `.ply`、`60–120 FPS` WebGL2、`$0/s`):** 依存関係のないブラウザおよび Node コーデック (`charter-worlds/splat-codec`) で、`.ply` (`binary_little_endian` / `ascii`) および Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) をデコードし、統合された `O(N)` `256`-bin 形式の不透明度ヒストグラムの削減 (`4.05M` ガウス → `262,144` スプラット) を行います。Transferable 型の配列を使用したモジュール Web Worker (`splat-decode.worker.ts`) 内でデコードを実行し、3 つの部屋 / `<= 36 MiB` CPU LRU キャッシュ、`requestIdleCallback` 1 近傍プリフェッチ、明示的な WebGL2 `disposeGpuResources()` + コンテキスト損失からの復旧、および方向性 `entryPoses[fromRoomId]` + `[Capture Entry Pose]` ドアウェイの連続性を実現します。
+- **ポータブル `.cwbundle.tgz` 町バンドルと SPDX ライセンスの出所:** 決定的な POSIX `ustar` + `node:zlib` アーカイブ (`src/server/tar-bundle.ts`) で、標準の `tar -tzf` を使用して検査可能であり、ファイルごとの SHA-256 ダイジェストと SPDX アセットの出所 (`CC-BY-NC-SA-4.0` 対 `Apache-2.0`/`MIT`) を持ち、正直な UI バッジ (`NC — Non-Commercial` / `Commercial OK`) と `--commercial-only` / `--strip-nc` の強制機能を備えています。
+- **オープンソースのワールドモデル優先 (`$0/s`):** Apache-2.0 オープンウェイトモデル (`seedleap/zing-0.5` を `832×480` で、ストリーム途中のテキストによる制御、または `acvlab/ABot-World-0-5-5B-Iris` を `1280×704` で) をループバック WebSocket (`ws://127.0.0.1:8090`) 経由でストリーミングするか、組み込みの **オフラインスタブ** (`$0.00/s`) を使用してオフラインでリハーサルを行います。
+- **4 層ハイブリッド視覚アンカー (`<= 44 KB`):** サーバー側の `sharp` 圧縮を使用して、部屋への入り口の画像を決定的に解決します (`variant-directional` > `variant-state` > `entry-directional` > `$0` ゼロゴースト `architectural` > `canonical`)。圧縮されたデータは `44,000` バイトの範囲内に収まります。
+- **統合されたバイナリ WS ステージ (`/api/stage`) と `@ai-rpg-engine/sidecar` 再生モード:** 1 つのワイヤプロトコル (`0x01` JPEG フレーム、`0x02` オプションの 48 kHz Int16 PCM オーディオ、JSON 制御プレーン) を、**オフラインスタブ**、**オープンソースワーカー**、および **Genie 4 Cloud** (`opt-in`、`SpendGuard` で保護) 間で共有し、標準的な `sha256:` `@ai-rpg-engine/content-schema` `4.5.0` パックとバイト単位で正確な LSP stdio JSON-RPC ターンと組み合わせます。
+- **トラック B RTX 5090 / Colab 評価 (`bench/colab/`) と `world-forge` インポート:** 5 ゲート CV 評価器 (`metrics_cv.py`)、SM120 FP8 FFN 量子化 + タイル化/チャンク化された `Wan2.2` VAE デコード (`zing_optim.py`)、低 RAM `Iris-5B` ステージングローダー、ローカル FlashWorld `.spz` ベンチマーク (`gpu_flashworld.py`)、2 秒の `vitals_monitor.py` ソフトアボートガード、および非破壊的な `.wfproject.json` インポート。
 
 ---
 
-## クイックスタート（`$0.00` ローカルスタジオ）
+## クイックスタート (`$0.00` ローカルスタジオ)
 
-### `npx` またはグローバルCLI経由で実行
+### `npx` またはグローバル CLI を介して実行
 
-**Node.js `>= 22.0.0`** が必要です（Linux、macOS、およびWindowsでテスト済み）。
+**Node.js `>= 22.0.0`** が必要です (Linux、macOS、および Windows でテスト済み)。
 
 ```bash
 npx charter-worlds --data-dir ./my-worlds
@@ -53,13 +52,17 @@ npm install -g charter-worlds
 charter-worlds --port 4310 --data-dir ./my-worlds
 ```
 
-**`http://127.0.0.1:4310`** を開いて、`Chapel Threshold`（`chiaroscuro-oil-impasto`）および`Harbor Crossing`（`storybook-gouache`）を作成し、部屋を検査し、プレイモードに入ります。
+**`http://127.0.0.1:4310`** を開いて、`Chapel Threshold` (`chiaroscuro-oil-impasto`) および `Harbor Crossing` (`storybook-gouache`) を作成し、複数の部屋にわたるベイク処理された 3DGS 空間を歩き回り、`.cwbundle.tgz` アーカイブをエクスポートし、再生モードに入ります。
 
-### CLIオプション
+### CLI とバンドルコマンド
 
 ```text
-charter-worlds [options]
+Usage:
+  charter-worlds [options]
+  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
+  charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
 
+Options:
   --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
   --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
   --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
@@ -70,21 +73,22 @@ charter-worlds [options]
   -h, --help               Show this help message and exit
 ```
 
-### ソースからのビルドと検証
+### ソースからビルド、検証、および監査
 
 ```bash
 git clone https://github.com/charter-worlds/charter-worlds.git
 cd charter-worlds
 npm ci
 npm run verify
-npm start
+npm run test:coverage
+node scripts/verify-reproducible-build.mjs
 ```
 
 ---
 
-## オプションのオープンソースGPUワーカー（`ws://127.0.0.1:8090`）
+## オプションのオープンソース GPU ワーカー (`ws://127.0.0.1:8090`)
 
-ローカルのRTX 5090 / CUDA GPUまたはColab SSHトンネル（`Python >= 3.11`）の場合：
+ローカル RTX 5090 / CUDA GPU または Colab SSH トンネル (`Python >= 3.11`) の場合:
 
 ```bash
 # Offline $0 CPU smoke check
@@ -94,25 +98,43 @@ python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
 
-スタジオ内の上部の**ワーカープローブ**（`GET /api/worker/probe`）を使用して、アクティブなGPUの状態を妨げることなく、`worker.hello` の機能を検査します。
+スタジオ内の上部の **ワーカープローブ** (`GET /api/worker/probe`) を使用して、アクティブな GPU 状態を妨げることなく、`worker.hello` の機能を検査します。
 
 ---
 
-## セキュリティと脅威モデル
+## セキュリティ、脅威モデル、および信頼マトリックス
 
-- **アクセスされたデータとアクセスされていないデータ：** ユーザーが作成したワールドJSON、JPEGアンカー、アップロードされた`.spz`/`.ply`の部屋のスプラット（`96 MiB` / `10M` Gaussianキャップ、マジックヘッダーの検証と`3x` gzip圧縮解除付き）、およびローカルの支出/セッションの台帳を、厳密に`--data-dir`（デフォルトでは`./data`）内に保存します。分析、使用状況のメトリック、またはテレメトリ（`zero telemetry`）は収集しません。
-- **デフォルトでのループバック分離：** サーバーは`127.0.0.1:4310`にバインドし、明示的に`--allow-non-loopback`が指定されない限り、非ループバックの`--host`値を拒否します（`PERM_NON_LOOPBACK_HOST`、終了 `1`）。
-- **CSRF、Origin、およびバンドル分離：** 状態を変更するすべてのHTTPルートには、ブートごとに生成されるCSPRNG `X-Charter-Token` ヘッダーが必要です。`/api/stage` WebSocket アップグレードでは、トークンとループバック `Origin` の両方がチェックされます。`tsconfig.client.json` は、ビルド時の分離（`types: []`、`src/server/**` は除く）を強制し、CIで`dist/client`に対して検証されます。
-- **ネットワークの送信と支出制限：** デフォルトでは、アウトバウンドネットワーク呼び出しはオフになっています（`Stub` およびループバック `:8090` ワーカー）。オプトインの`genie-4` クラウドバーストは、`GEMINI_API_KEY` が構成されている場合にのみアクティブになり、永続的な`SpendGuard` 制限（`src/server/spend-guard.ts`）によって制限されます。
-- **プライベートな脆弱性報告：** [GitHub セキュリティアドバイザリー](https://github.com/charter-worlds/charter-worlds/security/advisories/new) を介して問題を報告するか、[SECURITY.md](SECURITY.md) を参照してください。
+- **アクセスされたデータとアクセスされていないデータ:** ユーザーが作成したワールド JSON、JPEG アンカー、アップロードされた `.spz`/`.ply` 部屋のスプラット (`96 MiB` / `10M` ガウスキャップ)、`.cwbundle.tgz` バンドル (`256 MiB` gzip-bomb キャップ、通常ファイルのみの tar タイプフラグガード、SHA-256 検証)、およびローカルの支出/セッション台帳を、厳密に `--data-dir` 内に保存します。**ゼロテレメトリ**を収集します。
+- **ランタイムサンドボックスによる隔離:** 厳密に `127.0.0.1:4310` にバインドされ、`--allow-non-loopback` が渡された場合にのみ `PERM_NON_LOOPBACK_HOST` (終了 `1`) になります。ディスクアクセスは `resolveContainedPath()` (`path.relative` + `fs.realpathSync`) 経由でルーティングされ、`@ai-rpg-engine/sidecar` は `buildSafeSubprocessEnv()` 許可リスト + `__proto__` パッチブロック + `8 KiB`/`16 MiB` LSP キャップによって隔離され、タイミングセーフな SHA-256 `X-Charter-Token` CSRF、ループバック `Origin`、および厳密な CSP (`z.config({ jitless: true })`、`0` Chromium CSP 違反) が適用されます。
+- **ネットワークからのデータ送信と支出制限:** アウトバウンド呼び出しはデフォルトで無効になっています。オプトイン `genie-4` クラウドバーストには、`GEMINI_API_KEY` と永続的な `SpendGuard` 制限が必要です。
+
+| 信頼と検証の制御 | `v0.3.0` ステータス | 検証 |
+|---|---|---|
+| **ランタイムサンドボックスとリークテスト** | 合格 | `test/security-and-leaks.test.ts` + `test/tar-bundle.test.ts` |
+| **Property-based fuzzing** | 合格 | 直接 `fast-check` スイート (`test/fuzz/*.fuzz.test.ts` + 毎週 `fuzz.yml`) |
+| **V8 code coverage gate** | `>= 90% / 80%` | `src/{shared,server,adapters}/**/*.ts`に対して、`vitest.config.ts`でハードゲートをかける。 |
+| **実際のブラウザ CSP と WCAG 2.1 AA** | `0` 違反 | ヘッドレス Chromium + `@axe-core/playwright` (`e2e-browser-smoke` in `ci.yml`) |
+| **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs` (2 つのテンポラリディレクトリ、`git archive HEAD` から) |
+| **Dependencies, SAST & SBOM** | `0` CVE + Sigstore | `npm audit` (ルート + `site/`)、ESLint + SPDX、CodeQL、Node 24 OIDC + CycloneDX SBOM + `actions/attest-build-provenance` |
+| **マルチ組織 OpenSSF ゴールドアイテム** | オープンマイルストーン | 単一のメンテナー組織 (`bus factor = 1`)。マルチメンテナーのパスは、[GOVERNANCE.md](GOVERNANCE.md) で公開されています。 |
+
+任意のリリースを独立して検証します。
+
+```bash
+npm audit signatures
+gh attestation verify charter-worlds-0.3.0.tgz --repo charter-worlds/charter-worlds
+sha256sum -c SHA256SUMS
+```
+
+脆弱性を [GitHub セキュリティアドバイザリー](https://github.com/charter-worlds/charter-worlds/security/advisories/new) を介して非公開で報告するか、[SECURITY.md](SECURITY.md) を参照してください。
 
 ---
 
 ## ドキュメント
 
 - **[ランディングページ](https://charter-worlds.github.io/charter-worlds/)**
-- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — 概要、スタジオとプレイモード、CLI/プロトコルリファレンス、アーキテクチャ、およびセキュリティ
-- **[貢献ガイド](CONTRIBUTING.md)** · **[変更履歴](CHANGELOG.md)**
+- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — 概要、スタジオと再生モード、CLI/プロトコルリファレンス、アーキテクチャ、およびセキュリティと信頼マトリックス
+- **[ガバナンス](GOVERNANCE.md)** · **[ロードマップ](ROADMAP.md)** · **[貢献ガイド](CONTRIBUTING.md)** · **[行動規範](CODE_OF_CONDUCT.md)** · **[変更履歴](CHANGELOG.md)**
 
 ---
 
