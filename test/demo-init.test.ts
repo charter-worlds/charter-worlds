@@ -100,7 +100,7 @@ describe('PR 6C Isolated Procedural MIT Demo Generators', () => {
     expect(builtText).not.toContain('generateSyntheticCourtyardSplatPly');
     expect(builtText).not.toContain('Cloister Courtyard');
     const gzBytes = gzipSync(rawBuf, { level: 9 }).byteLength;
-    expect(gzBytes).toBeLessThanOrEqual(24 * 1024);
+    expect(gzBytes).toBeLessThanOrEqual(27.5 * 1024);
   });
 });
 

@@ -206,6 +206,36 @@ export const WalkGridDataSchema = z.object({
 });
 export type WalkGridData = z.infer<typeof WalkGridDataSchema>;
 
+export const SplatCropBoxSchema = z
+  .object({
+    min: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+    max: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+  })
+  .refine((b) => b.max[0] > b.min[0] && b.max[1] > b.min[1] && b.max[2] > b.min[2], {
+    message: 'Splat cropBox must satisfy max > min on all axes (X, Y, Z)',
+  });
+export type SplatCropBox = z.infer<typeof SplatCropBoxSchema>;
+
+export const SplatAtmosphereSchema = z.object({
+  exposure: z.number().finite().min(0.25).max(4.0).default(1.0),
+  tint: z
+    .tuple([
+      z.number().finite().min(0).max(2.0),
+      z.number().finite().min(0).max(2.0),
+      z.number().finite().min(0).max(2.0),
+    ])
+    .default([1, 1, 1]),
+  fogColor: z
+    .tuple([
+      z.number().finite().min(0).max(1.0),
+      z.number().finite().min(0).max(1.0),
+      z.number().finite().min(0).max(1.0),
+    ])
+    .default([0.06, 0.08, 0.12]),
+  fogDensity: z.number().finite().min(0).max(0.5).default(0),
+});
+export type SplatAtmosphere = z.infer<typeof SplatAtmosphereSchema>;
+
 export const SplatProvenanceSchema = z
   .object({
     generatorId: z.string().min(1), // e.g. 'flashworld' | 'manual-upload'
@@ -247,6 +277,10 @@ export const BakedSplatRefSchema = z.object({
   walkGrid: WalkGridDataSchema.optional(),
   /** Optional Studio 2D blocker boxes (glass/mirrors) or walk bridges (sparse thresholds), max 64. */
   walkOverrides: z.array(WalkGridOverrideSchema).max(64).optional(),
+  /** Optional world-space AABB crop box culling floater splats outside [min, max]. */
+  cropBox: SplatCropBoxSchema.optional(),
+  /** Optional non-destructive shader exposure, RGB tint, and exponential depth fog grading. */
+  atmosphere: SplatAtmosphereSchema.optional(),
   provenance: SplatProvenanceSchema,
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;

@@ -31,6 +31,29 @@ export const DEFAULT_SPLAT_TRANSFORM: Readonly<SplatTransform> = Object.freeze({
   offset: [0, 0, 0] as [number, number, number],
 });
 
+export interface SplatCropBox {
+  min: [number, number, number];
+  max: [number, number, number];
+}
+
+export interface SplatAtmosphere {
+  /** Linear color exposure multiplier clamped to [0.25, 4.0] (default 1.0). */
+  exposure: number;
+  /** Linear RGB color tint multiplier, each channel clamped to [0, 2.0] (default [1, 1, 1]). */
+  tint: [number, number, number];
+  /** Exponential depth fog RGB color, each channel clamped to [0, 1.0] (default [0.06, 0.08, 0.12]). */
+  fogColor: [number, number, number];
+  /** Exponential depth fog density coefficient (1/meters) clamped to [0, 0.5] (default 0). */
+  fogDensity: number;
+}
+
+export const DEFAULT_SPLAT_ATMOSPHERE: Readonly<SplatAtmosphere> = Object.freeze({
+  exposure: 1.0,
+  tint: [1, 1, 1] as [number, number, number],
+  fogColor: [0.06, 0.08, 0.12] as [number, number, number],
+  fogDensity: 0,
+});
+
 export interface SplatSpawnPose {
   position: [number, number, number];
   yawDeg: number;
@@ -228,6 +251,61 @@ export function normalizeSplatTransform(
       finiteOr(o?.[1] ?? 0, 0),
       finiteOr(o?.[2] ?? 0, 0),
     ],
+  };
+}
+
+/** Normalizes any optional/partial SplatAtmosphere into clamped finite shader parameters. */
+export function normalizeSplatAtmosphere(
+  input?: Partial<SplatAtmosphere> | null,
+): SplatAtmosphere {
+  const t = input?.tint;
+  const f = input?.fogColor;
+  return {
+    exposure: clampFinite(input?.exposure ?? 1.0, 0.25, 4.0, 1.0),
+    tint: [
+      clampFinite(t?.[0] ?? 1, 0, 2, 1),
+      clampFinite(t?.[1] ?? 1, 0, 2, 1),
+      clampFinite(t?.[2] ?? 1, 0, 2, 1),
+    ],
+    fogColor: [
+      clampFinite(f?.[0] ?? 0.06, 0, 1, 0.06),
+      clampFinite(f?.[1] ?? 0.08, 0, 1, 0.08),
+      clampFinite(f?.[2] ?? 0.12, 0, 1, 0.12),
+    ],
+    fogDensity: clampFinite(input?.fogDensity ?? 0, 0, 0.5, 0),
+  };
+}
+
+/** Validates and normalizes an optional world-space AABB crop box (returns null if invalid or absent). */
+export function normalizeSplatCropBox(
+  input?: {
+    readonly min: readonly [number, number, number];
+    readonly max: readonly [number, number, number];
+  } | null,
+): SplatCropBox | null {
+  if (!input) return null;
+  const minX = input.min[0];
+  const minY = input.min[1];
+  const minZ = input.min[2];
+  const maxX = input.max[0];
+  const maxY = input.max[1];
+  const maxZ = input.max[2];
+  if (
+    !Number.isFinite(minX) ||
+    !Number.isFinite(minY) ||
+    !Number.isFinite(minZ) ||
+    !Number.isFinite(maxX) ||
+    !Number.isFinite(maxY) ||
+    !Number.isFinite(maxZ) ||
+    maxX <= minX ||
+    maxY <= minY ||
+    maxZ <= minZ
+  ) {
+    return null;
+  }
+  return {
+    min: [minX, minY, minZ],
+    max: [maxX, maxY, maxZ],
   };
 }
 

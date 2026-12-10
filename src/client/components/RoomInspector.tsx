@@ -337,6 +337,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
       }
       const extracted = extractWalkGrid(cloud, {
         transform: splat.transform,
+        cropBox: splat.cropBox,
         spawnPose: splat.spawnPose,
         entryPoses: splat.entryPoses,
         portalAnchors: splat.portalAnchors,
@@ -1588,7 +1589,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     />
                   </div>
 
-                  {/* PR 5A / 6A: Extracted Non-Destructive SplatTransform Panel */}
+                  {/* PR 5A / 6A / 7B: Extracted Non-Destructive SplatTransform, Atmosphere & CropBox Panel */}
                   <SplatTransformPanel
                     room={room}
                     aligningSplat={aligningSplat}
@@ -1597,6 +1598,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                     alignNotice={alignNotice}
                     onToggleLockPoses={setLockPosesToGeometry}
                     onUpdateTransform={applySplatTransformUpdate}
+                    onPatchRoom={updateRoom}
                     onAutoCenterAndFloor={() => void handleAutoCenterAndFloor()}
                     onResetNotice={setAlignNotice}
                   />

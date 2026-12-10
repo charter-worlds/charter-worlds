@@ -6,10 +6,33 @@
 import React from 'react';
 import type { RoomNode } from '../../shared/schema.js';
 import {
+  normalizeSplatAtmosphere,
+  normalizeSplatCropBox,
   normalizeSplatTransform,
+  type SplatAtmosphere,
   type SplatBasisPreset,
+  type SplatCropBox,
   type SplatTransform,
 } from '../../shared/splat-math.js';
+
+function rgbUnitToHex(rgb: readonly [number, number, number]): string {
+  const toByte = (v: number) =>
+    Math.max(0, Math.min(255, Math.round(v * 255)))
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toByte(rgb[0])}${toByte(rgb[1])}${toByte(rgb[2])}`;
+}
+
+function hexToRgbUnit(hex: string): [number, number, number] | null {
+  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
+  if (!m) return null;
+  const n = Number.parseInt(m[1]!, 16);
+  return [
+    Number((((n >> 16) & 0xff) / 255).toFixed(3)),
+    Number((((n >> 8) & 0xff) / 255).toFixed(3)),
+    Number(((n & 0xff) / 255).toFixed(3)),
+  ];
+}
 
 export interface SplatTransformPanelProps {
   room: RoomNode;
@@ -19,6 +42,7 @@ export interface SplatTransformPanelProps {
   alignNotice: string | null;
   onToggleLockPoses: (locked: boolean) => void;
   onUpdateTransform: (updater: (current: SplatTransform) => SplatTransform | undefined) => void;
+  onPatchRoom?: (updater: (room: RoomNode) => RoomNode) => void;
   onAutoCenterAndFloor: () => void;
   onResetNotice: (msg: string) => void;
 }
@@ -31,6 +55,7 @@ export const SplatTransformPanel: React.FC<SplatTransformPanelProps> = ({
   alignNotice,
   onToggleLockPoses,
   onUpdateTransform,
+  onPatchRoom,
   onAutoCenterAndFloor,
   onResetNotice,
 }) => {
@@ -38,6 +63,48 @@ export const SplatTransformPanel: React.FC<SplatTransformPanelProps> = ({
   if (!bakedSplat) return null;
 
   const activeTransform = normalizeSplatTransform(bakedSplat.transform);
+  const activeAtmosphere = normalizeSplatAtmosphere(bakedSplat.atmosphere);
+  const activeCropBox = normalizeSplatCropBox(bakedSplat.cropBox);
+
+  const patchAtmosphere = (
+    updater: (cur: SplatAtmosphere) => SplatAtmosphere | undefined,
+  ) => {
+    if (!onPatchRoom) return;
+    onPatchRoom((r) => {
+      const cur = r.neural.bakedSplat;
+      if (!cur) return r;
+      const next = updater(normalizeSplatAtmosphere(cur.atmosphere));
+      return {
+        ...r,
+        neural: {
+          ...r.neural,
+          bakedSplat: {
+            ...cur,
+            atmosphere: next ? normalizeSplatAtmosphere(next) : undefined,
+          },
+        },
+      };
+    });
+  };
+
+  const patchCropBox = (next: SplatCropBox | undefined) => {
+    if (!onPatchRoom) return;
+    onPatchRoom((r) => {
+      const cur = r.neural.bakedSplat;
+      if (!cur) return r;
+      const normalized = next ? normalizeSplatCropBox(next) : null;
+      return {
+        ...r,
+        neural: {
+          ...r.neural,
+          bakedSplat: {
+            ...cur,
+            cropBox: normalized ?? undefined,
+          },
+        },
+      };
+    });
+  };
   const showPlyHint =
     bakedSplat.format === 'ply' &&
     bakedSplat.provenance.generatorId === 'manual-upload' &&
@@ -295,6 +362,261 @@ export const SplatTransformPanel: React.FC<SplatTransformPanelProps> = ({
         >
           {alignNotice}
         </div>
+      )}
+
+      {onPatchRoom && (
+        <>
+          <div
+            style={{
+              marginTop: 10,
+              paddingTop: 8,
+              borderTop: '1px solid var(--border)',
+            }}
+          >
+            <div className="subcard-header" style={{ marginBottom: 6 }}>
+              <span>Atmosphere &amp; Grading (Shader Mood)</span>
+              <button
+                type="button"
+                className="sm"
+                disabled={!bakedSplat.atmosphere}
+                onClick={() => patchAtmosphere(() => undefined)}
+              >
+                Reset Mood
+              </button>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 8,
+                marginBottom: 8,
+              }}
+            >
+              <div>
+                <label className="field-label" htmlFor="splat-atm-exposure">
+                  Exposure ({activeAtmosphere.exposure.toFixed(2)}×)
+                </label>
+                <input
+                  id="splat-atm-exposure"
+                  type="range"
+                  min={0.25}
+                  max={4}
+                  step={0.05}
+                  value={activeAtmosphere.exposure}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (!Number.isFinite(val)) return;
+                    patchAtmosphere((cur) => ({ ...cur, exposure: val }));
+                  }}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="splat-atm-fog-density">
+                  Fog Density ({activeAtmosphere.fogDensity.toFixed(3)})
+                </label>
+                <input
+                  id="splat-atm-fog-density"
+                  type="range"
+                  min={0}
+                  max={0.5}
+                  step={0.005}
+                  value={activeAtmosphere.fogDensity}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (!Number.isFinite(val)) return;
+                    patchAtmosphere((cur) => ({ ...cur, fogDensity: val }));
+                  }}
+                />
+              </div>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr 1fr 1fr',
+                gap: 6,
+                marginBottom: 8,
+              }}
+            >
+              <div>
+                <label className="field-label" htmlFor="splat-atm-tint-r">
+                  Tint R
+                </label>
+                <input
+                  id="splat-atm-tint-r"
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={activeAtmosphere.tint[0]}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (!Number.isFinite(val)) return;
+                    patchAtmosphere((cur) => ({
+                      ...cur,
+                      tint: [val, cur.tint[1], cur.tint[2]],
+                    }));
+                  }}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="splat-atm-tint-g">
+                  Tint G
+                </label>
+                <input
+                  id="splat-atm-tint-g"
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={activeAtmosphere.tint[1]}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (!Number.isFinite(val)) return;
+                    patchAtmosphere((cur) => ({
+                      ...cur,
+                      tint: [cur.tint[0], val, cur.tint[2]],
+                    }));
+                  }}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="splat-atm-tint-b">
+                  Tint B
+                </label>
+                <input
+                  id="splat-atm-tint-b"
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.05}
+                  value={activeAtmosphere.tint[2]}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    if (!Number.isFinite(val)) return;
+                    patchAtmosphere((cur) => ({
+                      ...cur,
+                      tint: [cur.tint[0], cur.tint[1], val],
+                    }));
+                  }}
+                />
+              </div>
+              <div>
+                <label className="field-label" htmlFor="splat-atm-fog-color">
+                  Fog Color
+                </label>
+                <input
+                  id="splat-atm-fog-color"
+                  type="color"
+                  value={rgbUnitToHex(activeAtmosphere.fogColor)}
+                  onChange={(e) => {
+                    const rgb = hexToRgbUnit(e.target.value);
+                    if (!rgb) return;
+                    patchAtmosphere((cur) => ({ ...cur, fogColor: rgb }));
+                  }}
+                  style={{ width: '100%', height: 28, padding: 2 }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              marginTop: 8,
+              paddingTop: 8,
+              borderTop: '1px solid var(--border)',
+            }}
+          >
+            <div className="subcard-header" style={{ marginBottom: 6 }}>
+              <span>World-Space AABB Crop Box (Cull Floaters)</span>
+              {activeCropBox && (
+                <button
+                  type="button"
+                  className="sm"
+                  onClick={() => patchCropBox(undefined)}
+                >
+                  Clear Crop
+                </button>
+              )}
+            </div>
+
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 11.5,
+                marginBottom: activeCropBox ? 6 : 0,
+              }}
+            >
+              <input
+                id="splat-crop-enabled"
+                type="checkbox"
+                checked={Boolean(activeCropBox)}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    patchCropBox({ min: [-8, -1, -8], max: [8, 6, 8] });
+                  } else {
+                    patchCropBox(undefined);
+                  }
+                }}
+              />
+              Enable AABB crop box (culls distant floaters in shader &amp; WalkGrid)
+            </label>
+
+            {activeCropBox && (
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr 1fr',
+                  gap: 6,
+                }}
+              >
+                {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                  <div key={`min-${axis}`}>
+                    <label className="field-label" htmlFor={`splat-crop-min-${axis.toLowerCase()}`}>
+                      Min {axis} (m)
+                    </label>
+                    <input
+                      id={`splat-crop-min-${axis.toLowerCase()}`}
+                      type="number"
+                      step={0.25}
+                      value={activeCropBox.min[idx]}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!Number.isFinite(val) || val >= activeCropBox.max[idx]!) return;
+                        const nextMin: [number, number, number] = [...activeCropBox.min];
+                        nextMin[idx] = val;
+                        patchCropBox({ min: nextMin, max: [...activeCropBox.max] });
+                      }}
+                    />
+                  </div>
+                ))}
+                {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
+                  <div key={`max-${axis}`}>
+                    <label className="field-label" htmlFor={`splat-crop-max-${axis.toLowerCase()}`}>
+                      Max {axis} (m)
+                    </label>
+                    <input
+                      id={`splat-crop-max-${axis.toLowerCase()}`}
+                      type="number"
+                      step={0.25}
+                      value={activeCropBox.max[idx]}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!Number.isFinite(val) || val <= activeCropBox.min[idx]!) return;
+                        const nextMax: [number, number, number] = [...activeCropBox.max];
+                        nextMax[idx] = val;
+                        patchCropBox({ min: [...activeCropBox.min], max: nextMax });
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </>
       )}
     </div>
   );

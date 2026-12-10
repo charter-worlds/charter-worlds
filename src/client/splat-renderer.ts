@@ -15,18 +15,29 @@ import {
   extractMat3FromMat4,
   mulMat3,
   mulMat4,
+  normalizeSplatAtmosphere,
+  normalizeSplatCropBox,
   normalizeSplatTransform,
+  type SplatAtmosphere,
   type SplatCameraState,
   type SplatClampResult,
+  type SplatCropBox,
   type SplatSpawnPose,
   type SplatTransform,
 } from '../shared/splat-math.js';
+import {
+  resolveWalkGridSlide,
+  sampleWalkGridFloorY,
+  type DecodedWalkGrid,
+} from '../shared/walk-grid-runtime.js';
 
 export {
   clampPositionToSpawnRadius,
   computeViewMatrix,
+  type SplatAtmosphere,
   type SplatCameraState,
   type SplatClampResult,
+  type SplatCropBox,
   type SplatSpawnPose,
   type SplatTransform,
 };
@@ -38,9 +49,10 @@ export interface SplatTelemetry {
   distanceFromSpawn: number;
   moveRadiusMeters: number;
   atClampBoundary: boolean;
+  hasWalkGrid: boolean;
 }
 
-const VERTEX_SHADER_SRC = `#version 300 es
+export const SPLAT_VERTEX_SHADER_SRC = `#version 300 es
 precision highp float;
 precision highp int;
 
@@ -53,16 +65,21 @@ uniform sampler2D uRotTex;
 uniform sampler2D uColorTex;
 uniform int uTexWidth;
 
+uniform mat4 uModel;
 uniform mat4 uModelView;
 uniform mat3 uModelRotView;
 uniform float uModelScale;
 uniform float uAntialiased;
+uniform float uCropEnabled;
+uniform vec3 uCropMin;
+uniform vec3 uCropMax;
 uniform vec2 uViewport;
 uniform vec2 uFocal;
 uniform vec2 uTanFov;
 
 out vec2 vLocal;
 out vec4 vColor;
+out float vDepth;
 
 ivec2 texCoordForIndex(uint idx) {
   int i = int(idx);
@@ -96,12 +113,24 @@ void main() {
   vec3 pos = posAlpha.xyz;
   vec4 col = texelFetch(uColorTex, tc, 0);
 
+  if (uCropEnabled > 0.5) {
+    vec3 worldPos = (uModel * vec4(pos, 1.0)).xyz;
+    if (any(lessThan(worldPos, uCropMin)) || any(greaterThan(worldPos, uCropMax))) {
+      gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      vLocal = vec2(0.0);
+      vColor = vec4(0.0);
+      vDepth = 0.0;
+      return;
+    }
+  }
+
   vec4 cam = uModelView * vec4(pos, 1.0);
   // Camera looks along -Z in view space; cull behind or right on near plane (in post-transform meters)
   if (cam.z > -0.05 || col.a < 0.01) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vLocal = vec2(0.0);
     vColor = vec4(0.0);
+    vDepth = 0.0;
     return;
   }
 
@@ -148,6 +177,7 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vLocal = vec2(0.0);
     vColor = vec4(0.0);
+    vDepth = 0.0;
     return;
   }
 
@@ -177,14 +207,19 @@ void main() {
   gl_Position = vec4(ndcCenter + ndcOffset, 0.0, 1.0);
   vLocal = aCorner * sigmaLimit;
   vColor = col;
+  vDepth = -cam.z;
 }
 `;
 
-const FRAGMENT_SHADER_SRC = `#version 300 es
+export const SPLAT_FRAGMENT_SHADER_SRC = `#version 300 es
 precision highp float;
+
+uniform vec4 uColorTintExposure;
+uniform vec4 uFogColorDensity;
 
 in vec2 vLocal;
 in vec4 vColor;
+in float vDepth;
 out vec4 fragColor;
 
 void main() {
@@ -192,7 +227,11 @@ void main() {
   if (r2 > 7.84) discard;
   float alpha = vColor.a * exp(-0.5 * r2);
   if (alpha < 0.008) discard;
-  fragColor = vec4(vColor.rgb * alpha, alpha);
+  // Apply exposure/tint grading and exponential depth fog strictly BEFORE premultiplying by alpha
+  vec3 graded = clamp(vColor.rgb * uColorTintExposure.rgb * uColorTintExposure.w, 0.0, 1.0);
+  float fogFactor = exp(-max(0.0, vDepth) * uFogColorDensity.w);
+  vec3 fogged = mix(uFogColorDensity.rgb, graded, fogFactor);
+  fragColor = vec4(fogged * alpha, alpha);
 }
 `;
 
@@ -244,10 +283,16 @@ export class BakedSplatRenderer {
   private colorTex: WebGLTexture | null = null;
   private texWidth = 1;
 
+  private uModelLoc: WebGLUniformLocation | null = null;
   private uModelViewLoc: WebGLUniformLocation | null = null;
   private uModelRotViewLoc: WebGLUniformLocation | null = null;
   private uModelScaleLoc: WebGLUniformLocation | null = null;
   private uAntialiasedLoc: WebGLUniformLocation | null = null;
+  private uCropEnabledLoc: WebGLUniformLocation | null = null;
+  private uCropMinLoc: WebGLUniformLocation | null = null;
+  private uCropMaxLoc: WebGLUniformLocation | null = null;
+  private uColorTintExposureLoc: WebGLUniformLocation | null = null;
+  private uFogColorDensityLoc: WebGLUniformLocation | null = null;
   private uViewportLoc: WebGLUniformLocation | null = null;
   private uFocalLoc: WebGLUniformLocation | null = null;
   private uTanFovLoc: WebGLUniformLocation | null = null;
@@ -255,6 +300,11 @@ export class BakedSplatRenderer {
 
   private cloud: DecodedSplatCloud | null = null;
   private transform: SplatTransform = normalizeSplatTransform();
+  private atmosphere: SplatAtmosphere = normalizeSplatAtmosphere();
+  private cropBox: SplatCropBox | null = null;
+  private walkGrid: DecodedWalkGrid | null = null;
+  private targetEyeHeight = 1.65;
+  private targetCameraY = 1.65;
   private spawnPose: SplatSpawnPose = {
     position: [0, 1.65, 3.2],
     yawDeg: 0,
@@ -345,8 +395,8 @@ export class BakedSplatRenderer {
   }
 
   private initWebGL2(gl: WebGL2RenderingContext): void {
-    const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SRC);
-    const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SRC);
+    const vs = compileShader(gl, gl.VERTEX_SHADER, SPLAT_VERTEX_SHADER_SRC);
+    const fs = compileShader(gl, gl.FRAGMENT_SHADER, SPLAT_FRAGMENT_SHADER_SRC);
     const prog = gl.createProgram();
     if (!prog) throw new Error('WebGL2 failed to create program');
     gl.attachShader(prog, vs);
@@ -361,10 +411,16 @@ export class BakedSplatRenderer {
     }
     this.program = prog;
 
+    this.uModelLoc = gl.getUniformLocation(prog, 'uModel');
     this.uModelViewLoc = gl.getUniformLocation(prog, 'uModelView');
     this.uModelRotViewLoc = gl.getUniformLocation(prog, 'uModelRotView');
     this.uModelScaleLoc = gl.getUniformLocation(prog, 'uModelScale');
     this.uAntialiasedLoc = gl.getUniformLocation(prog, 'uAntialiased');
+    this.uCropEnabledLoc = gl.getUniformLocation(prog, 'uCropEnabled');
+    this.uCropMinLoc = gl.getUniformLocation(prog, 'uCropMin');
+    this.uCropMaxLoc = gl.getUniformLocation(prog, 'uCropMax');
+    this.uColorTintExposureLoc = gl.getUniformLocation(prog, 'uColorTintExposure');
+    this.uFogColorDensityLoc = gl.getUniformLocation(prog, 'uFogColorDensity');
     this.uViewportLoc = gl.getUniformLocation(prog, 'uViewport');
     this.uFocalLoc = gl.getUniformLocation(prog, 'uFocal');
     this.uTanFovLoc = gl.getUniformLocation(prog, 'uTanFov');
@@ -442,14 +498,58 @@ export class BakedSplatRenderer {
     this.updateModelMatrices();
   }
 
+  /** Live-updates shader exposure, RGB tint, and exponential depth fog with zero GPU re-upload. */
+  setAtmosphere(atmosphere?: Partial<SplatAtmosphere> | null): void {
+    this.atmosphere = normalizeSplatAtmosphere(atmosphere);
+  }
+
+  /** Live-updates optional world-space AABB crop box with zero GPU re-upload. */
+  setCropBox(cropBox?: SplatCropBox | null): void {
+    this.cropBox = normalizeSplatCropBox(cropBox);
+  }
+
+  /** Attaches or clears the 10 cm 2.5D WalkGrid for sliding-capsule wall & step collision. */
+  setWalkGrid(walkGrid: DecodedWalkGrid | null): void {
+    this.walkGrid = walkGrid;
+    this.recomputeTargetEyeHeight();
+  }
+
+  private recomputeTargetEyeHeight(): void {
+    const [sx, sy, sz] = this.spawnPose.position;
+    if (this.walkGrid) {
+      const floorY = sampleWalkGridFloorY(this.walkGrid, sx, sz);
+      if (floorY !== null) {
+        this.targetEyeHeight = Math.max(0.5, Math.min(2.5, sy - floorY));
+        this.targetCameraY = floorY + this.targetEyeHeight;
+        return;
+      }
+    }
+    this.targetEyeHeight = 1.65;
+    this.targetCameraY = sy;
+  }
+
   setCloud(
     cloud: DecodedSplatCloud,
     spawnPose?: SplatSpawnPose,
     transform?: Partial<SplatTransform> | null,
+    options?: {
+      walkGrid?: DecodedWalkGrid | null;
+      atmosphere?: Partial<SplatAtmosphere> | null;
+      cropBox?: SplatCropBox | null;
+    },
   ): void {
     this.cloud = cloud;
     this.transform = normalizeSplatTransform(transform);
     this.updateModelMatrices();
+    if (options && 'atmosphere' in options) {
+      this.atmosphere = normalizeSplatAtmosphere(options.atmosphere);
+    }
+    if (options && 'cropBox' in options) {
+      this.cropBox = normalizeSplatCropBox(options.cropBox);
+    }
+    if (options && 'walkGrid' in options) {
+      this.walkGrid = options.walkGrid ?? null;
+    }
     this.spawnPose = spawnPose ?? {
       position: [0, 1.65, 3.2],
       yawDeg: 0,
@@ -530,6 +630,14 @@ export class BakedSplatRenderer {
 
   updateSpawnPose(spawnPose: SplatSpawnPose): void {
     this.spawnPose = spawnPose;
+    this.recomputeTargetEyeHeight();
+    if (this.walkGrid) {
+      this.distanceFromSpawn = Math.hypot(
+        this.camera.x - this.spawnPose.position[0],
+        this.camera.z - this.spawnPose.position[2],
+      );
+      return;
+    }
     const clamped = clampPositionToSpawnRadius(
       this.spawnPose,
       this.camera.x,
@@ -539,6 +647,7 @@ export class BakedSplatRenderer {
     this.camera.x = clamped.x;
     this.camera.y = clamped.y;
     this.camera.z = clamped.z;
+    this.targetCameraY = clamped.y;
     this.distanceFromSpawn = clamped.distanceFromSpawn;
     this.atClampBoundary = clamped.clamped;
   }
@@ -552,12 +661,13 @@ export class BakedSplatRenderer {
       yawRad: (this.spawnPose.yawDeg * Math.PI) / 180,
       pitchRad: 0,
     };
+    this.recomputeTargetEyeHeight();
     this.distanceFromSpawn = 0;
     this.atClampBoundary = false;
     this.lastSortKey = '';
   }
 
-  /** Step camera movement & look deltas with strict spawnPose.moveRadiusMeters clamping. */
+  /** Step camera movement & look deltas with WalkGrid sliding-capsule containment or spawnPose clamp fallback. */
   stepCamera(input: {
     forward: number; // -1..1
     strafe: number; // -1..1
@@ -575,6 +685,29 @@ export class BakedSplatRenderer {
     const stepX = (-sinY * input.forward + cosY * input.strafe) * speed * input.dtSec;
     const stepZ = (-cosY * input.forward - sinY * input.strafe) * speed * input.dtSec;
 
+    if (this.walkGrid) {
+      const slid = resolveWalkGridSlide(
+        this.walkGrid,
+        [this.camera.x, this.targetCameraY, this.camera.z],
+        [this.camera.x + stepX, this.targetCameraY, this.camera.z + stepZ],
+        0.22,
+        0.3,
+      );
+      this.camera.x = slid.x;
+      this.camera.z = slid.z;
+      if (slid.floorY !== null) {
+        this.targetCameraY = slid.floorY + this.targetEyeHeight;
+      }
+      const lerp = Math.min(1, Math.max(0.05, input.dtSec * 12));
+      this.camera.y += (this.targetCameraY - this.camera.y) * lerp;
+      this.distanceFromSpawn = Math.hypot(
+        this.camera.x - this.spawnPose.position[0],
+        this.camera.z - this.spawnPose.position[2],
+      );
+      this.atClampBoundary = slid.collided;
+      return;
+    }
+
     const clamped = clampPositionToSpawnRadius(
       this.spawnPose,
       this.camera.x + stepX,
@@ -584,6 +717,7 @@ export class BakedSplatRenderer {
     this.camera.x = clamped.x;
     this.camera.y = clamped.y;
     this.camera.z = clamped.z;
+    this.targetCameraY = clamped.y;
     this.distanceFromSpawn = clamped.distanceFromSpawn;
     this.atClampBoundary = clamped.clamped;
   }
@@ -681,7 +815,16 @@ export class BakedSplatRenderer {
     if (this.gl && this.program && this.vao) {
       const gl = this.gl;
       gl.viewport(0, 0, W, H);
-      gl.clearColor(0.045, 0.055, 0.082, 1.0);
+      if (this.atmosphere.fogDensity > 0) {
+        gl.clearColor(
+          this.atmosphere.fogColor[0],
+          this.atmosphere.fogColor[1],
+          this.atmosphere.fogColor[2],
+          1.0,
+        );
+      } else {
+        gl.clearColor(0.045, 0.055, 0.082, 1.0);
+      }
       gl.clear(gl.COLOR_BUFFER_BIT);
 
       if (this.visibleCount === 0 || !this.posTex || !this.scaleTex || !this.rotTex || !this.colorTex) {
@@ -690,10 +833,42 @@ export class BakedSplatRenderer {
       }
 
       gl.useProgram(this.program);
+      gl.uniformMatrix4fv(this.uModelLoc, false, this.modelMat);
       gl.uniformMatrix4fv(this.uModelViewLoc, false, this.modelViewMat);
       gl.uniformMatrix3fv(this.uModelRotViewLoc, false, this.modelRotViewMat);
       gl.uniform1f(this.uModelScaleLoc, this.transform.scale);
       gl.uniform1f(this.uAntialiasedLoc, this.cloud?.antialiased ? 1.0 : 0.0);
+      if (this.cropBox) {
+        gl.uniform1f(this.uCropEnabledLoc, 1.0);
+        gl.uniform3f(
+          this.uCropMinLoc,
+          this.cropBox.min[0],
+          this.cropBox.min[1],
+          this.cropBox.min[2],
+        );
+        gl.uniform3f(
+          this.uCropMaxLoc,
+          this.cropBox.max[0],
+          this.cropBox.max[1],
+          this.cropBox.max[2],
+        );
+      } else {
+        gl.uniform1f(this.uCropEnabledLoc, 0.0);
+      }
+      gl.uniform4f(
+        this.uColorTintExposureLoc,
+        this.atmosphere.tint[0],
+        this.atmosphere.tint[1],
+        this.atmosphere.tint[2],
+        this.atmosphere.exposure,
+      );
+      gl.uniform4f(
+        this.uFogColorDensityLoc,
+        this.atmosphere.fogColor[0],
+        this.atmosphere.fogColor[1],
+        this.atmosphere.fogColor[2],
+        this.atmosphere.fogDensity,
+      );
       gl.uniform2f(this.uViewportLoc, W, H);
       gl.uniform2f(this.uFocalLoc, focalX, focalY);
       gl.uniform2f(this.uTanFovLoc, tanHalfX, tanHalfY);
@@ -718,18 +893,40 @@ export class BakedSplatRenderer {
     // Safe software Canvas2D projection fallback when WebGL2 is unavailable
     if (this.ctx2d && this.cloud) {
       const ctx = this.ctx2d;
-      ctx.fillStyle = '#0b0e15';
+      const atm = this.atmosphere;
+      const crop = this.cropBox;
+      if (atm.fogDensity > 0) {
+        ctx.fillStyle = `rgb(${Math.round(atm.fogColor[0] * 255)},${Math.round(atm.fogColor[1] * 255)},${Math.round(atm.fogColor[2] * 255)})`;
+      } else {
+        ctx.fillStyle = '#0b0e15';
+      }
       ctx.fillRect(0, 0, W, H);
       const pos = this.cloud.positions;
       const scales = this.cloud.scales;
       const cols = this.cloud.colors;
       const m = this.modelViewMat;
+      const mm = this.modelMat;
       const modelScale = this.transform.scale;
       for (let k = 0; k < this.visibleCount; k++) {
         const i = this.sortedIndices[k]!;
         const px = pos[i * 3]!;
         const py = pos[i * 3 + 1]!;
         const pz = pos[i * 3 + 2]!;
+        if (crop) {
+          const wx = mm[0]! * px + mm[4]! * py + mm[8]! * pz + mm[12]!;
+          const wy = mm[1]! * px + mm[5]! * py + mm[9]! * pz + mm[13]!;
+          const wz = mm[2]! * px + mm[6]! * py + mm[10]! * pz + mm[14]!;
+          if (
+            wx < crop.min[0] ||
+            wx > crop.max[0] ||
+            wy < crop.min[1] ||
+            wy > crop.max[1] ||
+            wz < crop.min[2] ||
+            wz > crop.max[2]
+          ) {
+            continue;
+          }
+        }
         const vx = m[0]! * px + m[4]! * py + m[8]! * pz + m[12]!;
         const vy = m[1]! * px + m[5]! * py + m[9]! * pz + m[13]!;
         const vz = m[2]! * px + m[6]! * py + m[10]! * pz + m[14]!;
@@ -742,7 +939,14 @@ export class BakedSplatRenderer {
           Math.max(1.5, ((scales[i * 3]! + scales[i * 3 + 1]!) * 0.5 * modelScale * focalY) / depth),
         );
         if (sx + rad < 0 || sx - rad > W || sy + rad < 0 || sy - rad > H) continue;
-        ctx.fillStyle = `rgba(${cols[i * 4]},${cols[i * 4 + 1]},${cols[i * 4 + 2]},${((cols[i * 4 + 3]! / 255) * 0.72).toFixed(2)})`;
+        const gr = Math.min(1, (cols[i * 4]! / 255) * atm.tint[0] * atm.exposure);
+        const gg = Math.min(1, (cols[i * 4 + 1]! / 255) * atm.tint[1] * atm.exposure);
+        const gb = Math.min(1, (cols[i * 4 + 2]! / 255) * atm.tint[2] * atm.exposure);
+        const fog = atm.fogDensity > 0 ? Math.exp(-depth * atm.fogDensity) : 1;
+        const r = Math.round((atm.fogColor[0] * (1 - fog) + gr * fog) * 255);
+        const g = Math.round((atm.fogColor[1] * (1 - fog) + gg * fog) * 255);
+        const b = Math.round((atm.fogColor[2] * (1 - fog) + gb * fog) * 255);
+        ctx.fillStyle = `rgba(${r},${g},${b},${((cols[i * 4 + 3]! / 255) * 0.72).toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(sx, sy, rad, 0, Math.PI * 2);
         ctx.fill();
@@ -759,6 +963,7 @@ export class BakedSplatRenderer {
       distanceFromSpawn: Number(this.distanceFromSpawn.toFixed(2)),
       moveRadiusMeters: this.spawnPose.moveRadiusMeters,
       atClampBoundary: this.atClampBoundary,
+      hasWalkGrid: this.walkGrid !== null,
     };
   }
 
@@ -787,10 +992,16 @@ export class BakedSplatRenderer {
     this.indexVbo = null;
     this.vao = null;
     this.program = null;
+    this.uModelLoc = null;
     this.uModelViewLoc = null;
     this.uModelRotViewLoc = null;
     this.uModelScaleLoc = null;
     this.uAntialiasedLoc = null;
+    this.uCropEnabledLoc = null;
+    this.uCropMinLoc = null;
+    this.uCropMaxLoc = null;
+    this.uColorTintExposureLoc = null;
+    this.uFogColorDensityLoc = null;
     this.uViewportLoc = null;
     this.uFocalLoc = null;
     this.uTanFovLoc = null;

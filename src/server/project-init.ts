@@ -29,6 +29,7 @@ import {
   generateSyntheticChapelSplatPly,
 } from '../shared/splat-codec.js';
 import { auditTownReachability } from '../shared/town-audit.js';
+import { extractWalkGrid } from '../shared/walk-grid.js';
 import { resolveContainedPath } from './path-guard.js';
 
 export const DEMO_PROJECT_ID = 'cloister-chapel-demo';
@@ -113,6 +114,48 @@ export async function buildInteractiveDemoAssets(): Promise<{
   const courtyardDecoded = decodePlySplat(courtyardPly);
   const naveDecoded = decodePlySplat(navePly);
   const cryptAnchor = await generateSyntheticCryptAnchorJpeg(20_000);
+
+  const courtyardSpawnPose = { position: [0, 1.6, 3.2] as [number, number, number], yawDeg: 0, moveRadiusMeters: 4.5 };
+  const courtyardEntryPoses = {
+    'chapel-nave': { position: [0, 1.6, -2.5] as [number, number, number], yawDeg: 180, moveRadiusMeters: 4.5 },
+  };
+  const courtyardPortalAnchors = {
+    'courtyard--nave': {
+      position: [0, 1.55, -4.25] as [number, number, number],
+      label: 'Chapel Archway',
+      triggerRadiusMeters: 0.9,
+      walkThroughEnabled: true,
+    },
+  };
+  const courtyardWalkGrid = extractWalkGrid(courtyardDecoded, {
+    spawnPose: courtyardSpawnPose,
+    entryPoses: courtyardEntryPoses,
+    portalAnchors: courtyardPortalAnchors,
+  }).walkGrid;
+
+  const naveSpawnPose = { position: [0, 1.6, 3.2] as [number, number, number], yawDeg: 0, moveRadiusMeters: 4.2 };
+  const naveEntryPoses = {
+    'crypt-threshold': { position: [-2.0, 1.6, -2.1] as [number, number, number], yawDeg: -140, moveRadiusMeters: 4.2 },
+  };
+  const navePortalAnchors = {
+    'courtyard--nave': {
+      position: [0, 1.5, 4.15] as [number, number, number],
+      label: 'Return to Cloister Courtyard',
+      triggerRadiusMeters: 0.9,
+      walkThroughEnabled: true,
+    },
+    'nave--crypt': {
+      position: [-2.6, 1.35, -3.5] as [number, number, number],
+      label: 'Descend to Crypt Threshold',
+      triggerRadiusMeters: 0.9,
+      walkThroughEnabled: true,
+    },
+  };
+  const naveWalkGrid = extractWalkGrid(naveDecoded, {
+    spawnPose: naveSpawnPose,
+    entryPoses: naveEntryPoses,
+    portalAnchors: navePortalAnchors,
+  }).walkGrid;
 
   const rawProject: WalkWorldProject = {
     schemaVersion: '1.0.0',
@@ -201,22 +244,20 @@ export async function buildInteractiveDemoAssets(): Promise<{
             byteLength: courtyardPly.byteLength,
             sha256: sha256Hex(courtyardPly),
             gaussianCount: courtyardDecoded.originalCount,
-            spawnPose: { position: [0, 1.6, 3.2], yawDeg: 0, moveRadiusMeters: 4.5 },
-            entryPoses: {
-              'chapel-nave': { position: [0, 1.6, -2.5], yawDeg: 180, moveRadiusMeters: 4.5 },
-            },
-            portalAnchors: {
-              'courtyard--nave': {
-                position: [0, 1.55, -4.25],
-                label: 'Chapel Archway',
-                triggerRadiusMeters: 0.9,
-                walkThroughEnabled: true,
-              },
-            },
+            spawnPose: courtyardSpawnPose,
+            entryPoses: courtyardEntryPoses,
+            portalAnchors: courtyardPortalAnchors,
             hotspotAnchors: {
               'lantern-pedestal': {
                 position: [1.45, 1.45, -1.2],
               },
+            },
+            walkGrid: courtyardWalkGrid,
+            atmosphere: {
+              exposure: 1.04,
+              tint: [0.96, 0.99, 1.06],
+              fogColor: [0.05, 0.08, 0.14],
+              fogDensity: 0.045,
             },
             provenance: {
               generatorId: 'charter-synthetic-demo',
@@ -277,28 +318,20 @@ export async function buildInteractiveDemoAssets(): Promise<{
             byteLength: navePly.byteLength,
             sha256: sha256Hex(navePly),
             gaussianCount: naveDecoded.originalCount,
-            spawnPose: { position: [0, 1.6, 3.2], yawDeg: 0, moveRadiusMeters: 4.2 },
-            entryPoses: {
-              'crypt-threshold': { position: [-2.0, 1.6, -2.1], yawDeg: -140, moveRadiusMeters: 4.2 },
-            },
-            portalAnchors: {
-              'courtyard--nave': {
-                position: [0, 1.5, 4.15],
-                label: 'Return to Cloister Courtyard',
-                triggerRadiusMeters: 0.9,
-                walkThroughEnabled: true,
-              },
-              'nave--crypt': {
-                position: [-2.6, 1.35, -3.5],
-                label: 'Descend to Crypt Threshold',
-                triggerRadiusMeters: 0.9,
-                walkThroughEnabled: true,
-              },
-            },
+            spawnPose: naveSpawnPose,
+            entryPoses: naveEntryPoses,
+            portalAnchors: navePortalAnchors,
             hotspotAnchors: {
               'altar-ledger': {
                 position: [0.25, 1.35, -3.85],
               },
+            },
+            walkGrid: naveWalkGrid,
+            atmosphere: {
+              exposure: 1.05,
+              tint: [1.05, 1.0, 0.94],
+              fogColor: [0.08, 0.06, 0.07],
+              fogDensity: 0.035,
             },
             provenance: {
               generatorId: 'charter-synthetic-demo',

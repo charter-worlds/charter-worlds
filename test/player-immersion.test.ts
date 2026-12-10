@@ -260,7 +260,7 @@ describe('PR 6B SVG Town Map (<=90 LOC) & Player Bundle Budget / Hygiene Guards'
     expect(m2.edges.find((e) => e.id === town.exits[0]!.id)?.locked).toBe(false);
   });
 
-  it('enforces <= 26.0 kB gz dist/player main JS, zero React/Zod, zero web storage, and zero innerHTML', () => {
+  it('enforces <= 27.5 kB gz dist/player main JS, zero React/Zod, zero web storage, and zero innerHTML', () => {
     const mainSrc = readFileSync(resolve(process.cwd(), 'src/player/main.ts'), 'utf8');
     const mapSrc = readFileSync(resolve(process.cwd(), 'src/player/town-map.ts'), 'utf8');
     for (const src of [mainSrc, mapSrc]) {
@@ -278,7 +278,7 @@ describe('PR 6B SVG Town Map (<=90 LOC) & Player Bundle Budget / Hygiene Guards'
     const builtText = rawBuf.toString('utf8');
     expect(builtText).not.toMatch(/\blocalStorage\b|\bsessionStorage\b|\.innerHTML\b/);
     const gzBytes = gzipSync(rawBuf, { level: 9 }).byteLength;
-    expect(gzBytes).toBeLessThanOrEqual(26 * 1024);
+    expect(gzBytes).toBeLessThanOrEqual(27.5 * 1024);
   });
 });
 

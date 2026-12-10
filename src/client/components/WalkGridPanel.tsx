@@ -58,7 +58,7 @@ export const WalkGridPanel: React.FC<WalkGridPanelProps> = ({
   }, [walkGrid]);
 
   const currentTransformHash = useMemo(
-    () => (splat ? computeWalkGridTransformHash(splat.transform) : ''),
+    () => (splat ? computeWalkGridTransformHash(splat.transform, splat.cropBox) : ''),
     [splat],
   );
   const isStale = Boolean(walkGrid && walkGrid.sourceTransformHash !== currentTransformHash);
@@ -309,8 +309,8 @@ export const WalkGridPanel: React.FC<WalkGridPanelProps> = ({
 
       {isStale && (
         <div className="lint-item warning" style={{ marginBottom: 6 }}>
-          <strong>Transform Changed:</strong> Click “Compute Walkable Bounds” to refresh WalkGrid
-          collision for the updated <code>SplatTransform</code>.
+          <strong>Transform / Crop Changed:</strong> Click “Compute Walkable Bounds” to refresh
+          WalkGrid collision for the updated <code>SplatTransform</code> or AABB crop box.
         </div>
       )}
 
