@@ -129,6 +129,19 @@ export function isGzipBytes(bytes: Uint8Array): boolean {
   return bytes.byteLength >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
 }
 
+export function isZstdBytes(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x28 &&
+    bytes[1] === 0xb5 &&
+    bytes[2] === 0x2f &&
+    bytes[3] === 0xfd
+  );
+}
+
+const SPZ_V4_ZSTD_ERROR =
+  'SPZ v4 uses Zstandard compression, which Charter Worlds v0.6.0 does not decode inline; re-export as SPZ v3 or .ply.';
+
 export function isPlyBytes(bytes: Uint8Array): boolean {
   return (
     bytes.byteLength >= 4 &&
@@ -636,6 +649,9 @@ export function parseSpzHeaderFromUncompressed(bytes: Uint8Array): SplatHeaderIn
     throw new Error(`Invalid SPZ magic 0x${magic.toString(16)} (expected NGSP 0x5053474e)`);
   }
   const version = view.getUint32(4, true);
+  if (version === 4) {
+    throw new Error(SPZ_V4_ZSTD_ERROR);
+  }
   if (version < 1 || version > 3) {
     throw new Error(`Unsupported SPZ version ${version} (expected 1..3)`);
   }
@@ -979,6 +995,10 @@ export async function inspectSplatBytes(
     };
   }
 
+  if (isZstdBytes(bytes)) {
+    throw new Error(SPZ_V4_ZSTD_ERROR);
+  }
+
   if (isRawSpzBytes(bytes)) {
     const hdr = parseSpzHeaderFromUncompressed(bytes);
     return {
@@ -1006,6 +1026,9 @@ export async function decodeSplatBytes(
   if (isGzipBytes(bytes)) {
     const uncompressed = await decompressGzipBytes(bytes);
     return decodeSpzUncompressed(uncompressed, options);
+  }
+  if (isZstdBytes(bytes)) {
+    throw new Error(SPZ_V4_ZSTD_ERROR);
   }
   if (isRawSpzBytes(bytes)) {
     return decodeSpzUncompressed(bytes, options);

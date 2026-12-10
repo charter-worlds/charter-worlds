@@ -419,6 +419,37 @@ export async function downloadPlayerZip(
   return { blob, sha256, fileCount, omittedCount };
 }
 
+export type ClientEngineExportTarget = 'godot' | 'unity' | 'ue5' | 'gltf';
+
+export async function downloadEngineZip(
+  projectId: string,
+  target: ClientEngineExportTarget,
+  opts?: { commercialOnly?: boolean; stripNc?: boolean },
+): Promise<{ blob: Blob; sha256: string; fileCount: number; omittedCount: number }> {
+  const qs = new URLSearchParams({ target });
+  if (opts?.commercialOnly) qs.set('commercialOnly', '1');
+  if (opts?.stripNc) qs.set('stripNc', '1');
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(projectId)}/export/engine.zip?${qs.toString()}`,
+  );
+  if (!resp.ok) {
+    const errBody = (await resp.json().catch(() => ({}))) as {
+      error?: string;
+      message?: string;
+    };
+    throw new ApiError(
+      errBody.message ?? errBody.error ?? `Engine pack export failed (HTTP ${resp.status})`,
+      resp.status,
+      errBody.error,
+    );
+  }
+  const blob = await resp.blob();
+  const sha256 = resp.headers.get('x-engine-sha256') ?? '';
+  const fileCount = Number(resp.headers.get('x-engine-files') ?? '0');
+  const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
+  return { blob, sha256, fileCount, omittedCount };
+}
+
 export async function importProjectBundleBytes(
   bytes: Uint8Array,
   opts?: { projectId?: string },

@@ -20,6 +20,7 @@ import {
   createProject,
   deleteRoomAnchor,
   deleteRoomSplat,
+  downloadEngineZip,
   downloadPlayerZip,
   downloadProjectBundle,
   fetchBootstrap,
@@ -38,6 +39,7 @@ import {
   uploadRoomSplat,
   type BootstrapResponse,
   type ClientAnchorSlot,
+  type ClientEngineExportTarget,
   type ProjectSummary,
   type RoomCompiledDiagnostic,
 } from './api.js';
@@ -99,6 +101,7 @@ export const App: React.FC = () => {
   const [bundleCommercialOnly, setBundleCommercialOnly] = useState(false);
   const [bundleStripNc, setBundleStripNc] = useState(false);
   const [bundleBusy, setBundleBusy] = useState(false);
+  const [engineExportTarget, setEngineExportTarget] = useState<ClientEngineExportTarget>('godot');
   const [auditModalOpen, setAuditModalOpen] = useState(false);
 
   const showToast = useCallback((msg: string) => {
@@ -464,6 +467,37 @@ export const App: React.FC = () => {
       );
     } catch (err) {
       showToast(`Web Player export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBundleBusy(false);
+    }
+  };
+
+  const handleExportEngineZip = async () => {
+    if (!project || bundleBusy) return;
+    setBundleBusy(true);
+    try {
+      if (dirty) await handleSave();
+      const { blob, sha256, fileCount, omittedCount } = await downloadEngineZip(
+        project.id,
+        engineExportTarget,
+        {
+          commercialOnly: bundleCommercialOnly,
+          stripNc: bundleCommercialOnly && bundleStripNc,
+        },
+      );
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${project.id}-${engineExportTarget}.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBundleModalOpen(false);
+      const omitNote = omittedCount > 0 ? ` · stripped ${omittedCount} NC asset(s)` : '';
+      showToast(
+        `Exported ${project.id}-${engineExportTarget}.zip (${(blob.size / 1024).toFixed(1)} KB · ${fileCount} files · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
+      );
+    } catch (err) {
+      showToast(`Engine export failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBundleBusy(false);
     }
@@ -949,6 +983,41 @@ export const App: React.FC = () => {
                 Strip non-commercial assets instead of failing (record in <code>omittedAssets[]</code>)
               </label>
             )}
+            <div
+              style={{
+                marginTop: 10,
+                padding: 8,
+                borderRadius: 6,
+                border: '1px solid var(--border)',
+                background: 'rgba(255, 255, 255, 0.02)',
+                marginBottom: 10,
+              }}
+            >
+              <label className="field-label" htmlFor="engine-export-target">
+                Game Engine Pack (SH0-Normalized Splat + Co-Registered .collision.glb)
+              </label>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+                <select
+                  id="engine-export-target"
+                  value={engineExportTarget}
+                  onChange={(e) => setEngineExportTarget(e.target.value as ClientEngineExportTarget)}
+                  style={{ flex: 1 }}
+                >
+                  <option value="godot">Godot 4 (.ply RDF + .collision.glb + post-import)</option>
+                  <option value="unity">Unity 6 (.spz RUB + .collision.glb + Editor script)</option>
+                  <option value="ue5">Unreal Engine 5 (.ply RDF + .collision.glb + Python)</option>
+                  <option value="gltf">glTF 2.0 KHR_gaussian_splatting (.splat.glb + .collision.glb)</option>
+                </select>
+                <button
+                  type="button"
+                  className="sm"
+                  disabled={bundleBusy}
+                  onClick={() => void handleExportEngineZip()}
+                >
+                  {bundleBusy ? 'Exporting…' : 'Export Engine Pack (.zip)'}
+                </button>
+              </div>
+            </div>
             <div className="modal-actions">
               <button type="button" onClick={() => setBundleModalOpen(false)}>
                 Cancel

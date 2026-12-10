@@ -7,6 +7,11 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  exportEnginePack,
+  isEngineExportTarget,
+  type EngineExportTarget,
+} from './engine-exporter.js';
 import { exportStaticPlayer, startPlayerServer } from './player-exporter.js';
 import { ProjectInitError, initCharterWorkspace } from './project-init.js';
 import { ProjectStore } from './project-store.js';
@@ -105,6 +110,7 @@ Usage:
   charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
+  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
@@ -123,9 +129,10 @@ Init Options:
   --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
   --force                  Overwrite an existing project JSON inside <dir>
 
-Bundle & Player Export Options:
-  --out <path>             Output file for bundle export or static folder for export player
-  --zip <file.zip>         Output itch.io-ready PKZIP archive for export player (index.html at root)
+Bundle, Player & Engine Export Options:
+  --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
+  --out <path>             Output file for bundle export or folder for export player/engine
+  --zip <file.zip>         Output deterministic PKZIP archive for export player or export engine
   --commercial-only        Fail export if any non-commercial (CC-BY-NC-SA-4.0) asset is present
   --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
   --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
@@ -170,6 +177,19 @@ export interface ExportPlayerCliCommand {
   stripNc: boolean;
   dataDir: string;
 }
+
+export interface ExportEngineCliCommand {
+  kind: 'export-engine';
+  target: EngineExportTarget;
+  projectId: string;
+  outDir?: string;
+  zipPath?: string;
+  commercialOnly: boolean;
+  stripNc: boolean;
+  dataDir: string;
+}
+
+export type ExportCliCommand = ExportPlayerCliCommand | ExportEngineCliCommand;
 
 export interface PlayCliCommand {
   kind: 'play';
@@ -408,14 +428,14 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
   };
 }
 
-export function parseExportArgs(argv: readonly string[]): ExportPlayerCliCommand | null {
+export function parseExportArgs(argv: readonly string[]): ExportCliCommand | null {
   if (argv[0] !== 'export') return null;
   const sub = argv[1];
-  if (sub !== 'player') {
+  if (sub !== 'player' && sub !== 'engine') {
     throw new CliExitError({
       code: 'INPUT_UNKNOWN_SUBCOMMAND',
-      message: `Unknown export subcommand "${sub ?? ''}". Expected "player".`,
-      hint: 'Example: charter-worlds export player chapel-threshold --out ./dist-world --zip ./chapel-itch.zip',
+      message: `Unknown export subcommand "${sub ?? ''}". Expected "player" or "engine".`,
+      hint: 'Examples: charter-worlds export player <id> --out ./dist-world | charter-worlds export engine <id> --target godot --out ./godot-pack',
       retryable: false,
       exitCode: 1,
     });
@@ -424,6 +444,7 @@ export function parseExportArgs(argv: readonly string[]): ExportPlayerCliCommand
   let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
   let outDir: string | undefined;
   let zipPath: string | undefined;
+  let targetRaw: string | undefined;
   let commercialOnly = false;
   let stripNc = false;
   const positionals: string[] = [];
@@ -434,7 +455,7 @@ export function parseExportArgs(argv: readonly string[]): ExportPlayerCliCommand
       throw new CliExitError({
         code: 'INPUT_MISSING_VALUE',
         message: `Option "${flag}" requires a value.`,
-        hint: 'Run "charter-worlds --help" to see export player flags.',
+        hint: `Run "charter-worlds --help" to see export ${sub} flags.`,
         retryable: false,
         exitCode: 1,
       });
@@ -465,11 +486,16 @@ export function parseExportArgs(argv: readonly string[]): ExportPlayerCliCommand
       i++;
     } else if (arg.startsWith('--data-dir=')) {
       dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (sub === 'engine' && arg === '--target') {
+      targetRaw = takeVal(i, arg).trim().toLowerCase();
+      i++;
+    } else if (sub === 'engine' && arg.startsWith('--target=')) {
+      targetRaw = arg.slice('--target='.length).trim().toLowerCase();
     } else if (arg.startsWith('-')) {
       throw new CliExitError({
         code: 'INPUT_UNKNOWN_FLAG',
-        message: `Unknown export player flag: ${arg}`,
-        hint: 'Run "charter-worlds --help" to see valid export player flags.',
+        message: `Unknown export ${sub} flag: ${arg}`,
+        hint: `Run "charter-worlds --help" to see valid export ${sub} flags.`,
         retryable: false,
         exitCode: 1,
       });
@@ -482,8 +508,11 @@ export function parseExportArgs(argv: readonly string[]): ExportPlayerCliCommand
   if (!projectId) {
     throw new CliExitError({
       code: 'INPUT_MISSING_PROJECT_ID',
-      message: 'export player requires a <project-id> argument.',
-      hint: 'Example: charter-worlds export player chapel-threshold --out ./dist-world --zip ./chapel-itch.zip',
+      message: `export ${sub} requires a <project-id> argument.`,
+      hint:
+        sub === 'engine'
+          ? 'Example: charter-worlds export engine chapel-threshold --target godot --out ./godot-pack'
+          : 'Example: charter-worlds export player chapel-threshold --out ./dist-world --zip ./chapel-itch.zip',
       retryable: false,
       exitCode: 1,
     });
@@ -491,11 +520,33 @@ export function parseExportArgs(argv: readonly string[]): ExportPlayerCliCommand
   if (!outDir && !zipPath) {
     throw new CliExitError({
       code: 'INPUT_MISSING_OUT',
-      message: 'export player requires at least one of --out <dir> or --zip <file.zip>.',
-      hint: 'Pass --out ./dist-world and/or --zip ./world-itch.zip.',
+      message: `export ${sub} requires at least one of --out <dir> or --zip <file.zip>.`,
+      hint: 'Pass --out ./dist-pack and/or --zip ./pack.zip.',
       retryable: false,
       exitCode: 1,
     });
+  }
+
+  if (sub === 'engine') {
+    if (!targetRaw || !isEngineExportTarget(targetRaw)) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_ENGINE_TARGET',
+        message: `export engine requires --target <godot|unity|ue5|gltf> (received "${targetRaw ?? ''}").`,
+        hint: 'Pass one of: --target godot, --target unity, --target ue5, or --target gltf.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return {
+      kind: 'export-engine',
+      target: targetRaw,
+      projectId,
+      outDir,
+      zipPath,
+      commercialOnly,
+      stripNc,
+      dataDir,
+    };
   }
 
   return {
@@ -916,6 +967,33 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     const resolvedTarget = resolveExportPlayerTarget(exportCmd.projectId, exportCmd.dataDir);
     const store = new ProjectStore({ worldsDir: resolvedTarget.worldsDir });
     try {
+      if (exportCmd.kind === 'export-engine') {
+        const exported = exportEnginePack(store, resolvedTarget.projectId, {
+          target: exportCmd.target,
+          outDir: exportCmd.outDir,
+          zipPath: exportCmd.zipPath,
+          commercialOnly: exportCmd.commercialOnly,
+          stripNc: exportCmd.stripNc,
+        });
+        console.log(
+          JSON.stringify({
+            action: 'export-engine',
+            target: exported.target,
+            projectId: exported.projectId,
+            projectName: exported.projectName,
+            fileCount: exported.fileCount,
+            bakedRoomCount: exported.bakedRoomCount,
+            outDir: exported.outDir,
+            zipPath: exported.zipPath,
+            zipSha256: exported.zipSha256,
+            zipBytes: exported.zipBytes,
+            commercialOnly: exported.manifest.commercialOnly,
+            omittedAssets: exported.omittedAssets,
+          }),
+        );
+        return;
+      }
+
       const exported = exportStaticPlayer(store, resolvedTarget.projectId, {
         outDir: exportCmd.outDir,
         zipPath: exportCmd.zipPath,
