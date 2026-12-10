@@ -58,7 +58,10 @@ export const WalkGridPanel: React.FC<WalkGridPanelProps> = ({
   }, [walkGrid]);
 
   const currentTransformHash = useMemo(
-    () => (splat ? computeWalkGridTransformHash(splat.transform, splat.cropBox) : ''),
+    () =>
+      splat
+        ? computeWalkGridTransformHash(splat.transform, splat.cropBox, splat.captureEnvelope)
+        : '',
     [splat],
   );
   const isStale = Boolean(walkGrid && walkGrid.sourceTransformHash !== currentTransformHash);

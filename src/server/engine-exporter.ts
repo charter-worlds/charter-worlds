@@ -459,7 +459,11 @@ export function exportEnginePack(
         byPath.set(splatFile, splatBuf);
 
         // Reuse fresh WalkGrid or auto-extract on-the-fly so every 3DGS room always ships room.collision.glb
-        const expectedHash = computeWalkGridTransformHash(splat.transform, splat.cropBox);
+        const expectedHash = computeWalkGridTransformHash(
+          splat.transform,
+          splat.cropBox,
+          splat.captureEnvelope,
+        );
         const existingGrid = splat.walkGrid;
         let walkGridData = existingGrid;
         let decodedGrid =
@@ -481,6 +485,7 @@ export function exportEnginePack(
             entryPoses: splat.entryPoses,
             portalAnchors: splat.portalAnchors,
             walkOverrides: splat.walkOverrides,
+            captureEnvelope: splat.captureEnvelope,
           });
           walkGridData = extracted.walkGrid;
           decodedGrid = extracted.decoded;

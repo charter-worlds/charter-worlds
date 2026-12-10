@@ -712,6 +712,23 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   bakedCropBoxRef.current = bakedSplat?.cropBox;
   const decodedWalkGridRef = useRef(decodedWalkGrid);
   decodedWalkGridRef.current = decodedWalkGrid;
+  const yawLock = useMemo(() => {
+    const env = bakedSplat?.captureEnvelope;
+    if (env?.mode === 'front-hemisphere' && env.lockYawToEnvelope !== false) {
+      return {
+        centerYawDeg: env.camera0Pose.yawDeg,
+        maxDeviationDeg: env.maxYawDeviationDeg ?? 55,
+      };
+    }
+    return null;
+  }, [
+    bakedSplat?.captureEnvelope?.mode,
+    bakedSplat?.captureEnvelope?.lockYawToEnvelope,
+    bakedSplat?.captureEnvelope?.camera0Pose?.yawDeg,
+    bakedSplat?.captureEnvelope?.maxYawDeviationDeg,
+  ]);
+  const yawLockRef = useRef(yawLock);
+  yawLockRef.current = yawLock;
   const projectRoomsRef = useRef(project.rooms);
   projectRoomsRef.current = project.rooms;
   const connectedExitsRef = useRef(connectedExits);
@@ -823,6 +840,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           walkGrid: decodedWalkGridRef.current,
           atmosphere: bakedAtmosphereRef.current,
           cropBox: bakedCropBoxRef.current,
+          yawLock: yawLockRef.current,
         });
         portalOverlayRef.current?.resetOnRoomEntry(
           resolvedPoseRef.current.position,
@@ -967,6 +985,13 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     bakedSplat?.transform?.offset?.[2],
     isBakedSplatActive,
   ]);
+
+  // Live-update front-hemisphere yaw cone lock at 60 FPS with zero GPU re-upload
+  useEffect(() => {
+    if (isBakedSplatActive && splatRendererRef.current) {
+      splatRendererRef.current.setYawLock(yawLock);
+    }
+  }, [isBakedSplatActive, yawLock]);
 
   // Live-update clamp radius / spawnPose if edited in RoomInspector while walking a baked splat
   useEffect(() => {

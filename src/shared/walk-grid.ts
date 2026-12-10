@@ -11,10 +11,12 @@ import type {
 } from './schema.js';
 import type { DecodedSplatCloud } from './splat-codec.js';
 import {
+  DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
   DEFAULT_SPLAT_SPAWN_POSE,
   composeSplatModelMatrix,
   composeSplatRotationMatrix3,
   normalizeSplatTransform,
+  type CaptureEnvelope,
   type SplatSpawnPose,
   type SplatTransform,
 } from './splat-math.js';
@@ -36,6 +38,7 @@ export interface ExtractWalkGridOptions {
   readonly entryPoses?: Readonly<Record<string, SplatSpawnPose>>;
   readonly portalAnchors?: Readonly<Record<string, PortalAnchor3D>>;
   readonly walkOverrides?: readonly WalkGridOverride[];
+  readonly captureEnvelope?: CaptureEnvelope | null;
   readonly cellSizeMeters?: number;
   readonly heightStepMeters?: number;
   readonly floorBandMinY?: number;
@@ -64,6 +67,8 @@ const MAX_PANCAKE_FOOTPRINT = 0.45;
 const MAX_OBSTACLE_FOOTPRINT = 0.28;
 const MIN_COMPONENT_CELLS = 12;
 const SPAWN_SPIRAL_MAX_METERS = 1.5;
+const CAMERA0_CLEARANCE_RADIUS_METERS = 0.55;
+const FRONT_FAN_BACK_MARGIN_METERS = 0.35;
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
@@ -104,13 +109,14 @@ export function encodeWalkGridRle(cells: Uint16Array): string {
   return encodeBytesToBase64(out);
 }
 
-/** Deterministic zero-Node 64-bit FNV-1a hash of SplatTransform (+ optional cropBox) for stale detection. */
+/** Deterministic zero-Node 64-bit FNV-1a hash of SplatTransform (+ optional cropBox & captureEnvelope) for stale detection. */
 export function computeWalkGridTransformHash(
   transform?: Partial<SplatTransform> | null,
   cropBox?: WalkGridCropBox,
+  captureEnvelope?: CaptureEnvelope | null,
 ): string {
   const norm = normalizeSplatTransform(transform);
-  const payload = JSON.stringify({
+  const basePayload: Record<string, unknown> = {
     p: norm.preset,
     r: norm.rotationDeg.map((n) => Math.round(n * 1000) / 1000),
     s: Math.round(norm.scale * 10000) / 10000,
@@ -121,7 +127,16 @@ export function computeWalkGridTransformHash(
           max: cropBox.max.map((n) => Math.round(n * 1000) / 1000),
         }
       : null,
-  });
+  };
+  if (captureEnvelope) {
+    basePayload.e = {
+      m: captureEnvelope.mode,
+      p: captureEnvelope.camera0Pose.position.map((n) => Math.round(n * 1000) / 1000),
+      y: Math.round(captureEnvelope.camera0Pose.yawDeg * 10) / 10,
+      d: captureEnvelope.maxYawDeviationDeg ?? DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
+    };
+  }
+  const payload = JSON.stringify(basePayload);
 
   let h1 = 0x811c9dc5 >>> 0;
   let h2 = 0x01000193 >>> 0;
@@ -296,6 +311,14 @@ export function extractWalkGrid(
   };
 
   expandXZ(spawnPose.position[0], spawnPose.position[2], 0.6);
+  const captureEnv = opts.captureEnvelope ?? null;
+  if (captureEnv) {
+    expandXZ(captureEnv.camera0Pose.position[0], captureEnv.camera0Pose.position[2], 0.85);
+    if (captureEnv.arcBoundsRub) {
+      expandXZ(captureEnv.arcBoundsRub.min[0], captureEnv.arcBoundsRub.min[2], 0.65);
+      expandXZ(captureEnv.arcBoundsRub.max[0], captureEnv.arcBoundsRub.max[2], 0.65);
+    }
+  }
   for (const ep of Object.values(opts.entryPoses ?? {})) {
     expandXZ(ep.position[0], ep.position[2], 0.5);
   }
@@ -415,6 +438,120 @@ export function extractWalkGrid(
     hasFloor.set(nextHas);
   }
 
+  // Step 3B: Front-hemisphere oriented frustum-fan floor bridge (bridges uncaptured camera-0 gap BEFORE obstacle voxelization)
+  const isFrontHemisphere = captureEnv?.mode === 'front-hemisphere';
+  let fanCamX = 0;
+  let fanCamZ = 0;
+  let fanFwdX = 0;
+  let fanFwdZ = -1;
+  let fanRightX = 1;
+  let fanRightZ = 0;
+  let fanTanHalf = Math.tan((DEFAULT_FRONT_HEMISPHERE_YAW_DEG * Math.PI) / 180);
+  let fanPadFloorY = 0;
+
+  if (isFrontHemisphere && captureEnv) {
+    const cam0 = captureEnv.camera0Pose;
+    fanCamX = cam0.position[0];
+    const fanCamY = cam0.position[1];
+    fanCamZ = cam0.position[2];
+    const yawRad = (cam0.yawDeg * Math.PI) / 180;
+    fanFwdX = -Math.sin(yawRad);
+    fanFwdZ = -Math.cos(yawRad);
+    fanRightX = Math.cos(yawRad);
+    fanRightZ = -Math.sin(yawRad);
+    const halfDeg = clamp(
+      captureEnv.maxYawDeviationDeg ?? DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
+      10,
+      85,
+    );
+    fanTanHalf = Math.tan((halfDeg * Math.PI) / 180);
+
+    // 15th-percentile floorY inside forward cone [1.0 m, 6.5 m], clamped to [cam0Y - 2.3, cam0Y - 1.1]
+    const coneFloorSamples: number[] = [];
+    let firstDetectedFloorFwd = Infinity;
+    let maxDetectedFloorFwd = 0;
+
+    for (let gz = 0; gz < height; gz++) {
+      const cz = originZ + (gz + 0.5) * cellSize;
+      const dz = cz - fanCamZ;
+      const rowOff = gz * width;
+      for (let gx = 0; gx < width; gx++) {
+        const idx = rowOff + gx;
+        if (!hasFloor[idx] || !Number.isFinite(floorY[idx])) continue;
+        const cx = originX + (gx + 0.5) * cellSize;
+        const dx = cx - fanCamX;
+        const fwd = dx * fanFwdX + dz * fanFwdZ;
+        const lat = dx * fanRightX + dz * fanRightZ;
+        const latLimit = Math.max(0.6, Math.max(0, fwd) * fanTanHalf);
+        if (fwd >= 0.55 && Math.abs(lat) <= latLimit) {
+          if (fwd < firstDetectedFloorFwd) firstDetectedFloorFwd = fwd;
+          if (fwd > maxDetectedFloorFwd) maxDetectedFloorFwd = fwd;
+        }
+        if (fwd >= 1.0 && fwd <= 6.5 && Math.abs(lat) <= latLimit) {
+          coneFloorSamples.push(floorY[idx]!);
+        }
+      }
+    }
+
+    let rawPadY = fanCamY - 1.65;
+    if (coneFloorSamples.length > 0) {
+      coneFloorSamples.sort((a, b) => a - b);
+      const p15Idx = Math.min(
+        coneFloorSamples.length - 1,
+        Math.max(0, Math.floor(0.15 * (coneFloorSamples.length - 1))),
+      );
+      rawPadY = coneFloorSamples[p15Idx]!;
+    }
+    fanPadFloorY = clamp(rawPadY, fanCamY - 2.3, fanCamY - 1.1);
+
+    let arcMaxFwd = 0;
+    if (captureEnv.arcBoundsRub) {
+      const arc = captureEnv.arcBoundsRub;
+      for (const ax of [arc.min[0], arc.max[0]]) {
+        for (const az of [arc.min[2], arc.max[2]]) {
+          const f = (ax - fanCamX) * fanFwdX + (az - fanCamZ) * fanFwdZ;
+          if (f > arcMaxFwd) arcMaxFwd = f;
+        }
+      }
+    }
+
+    const bridgeMaxFwd = Number.isFinite(firstDetectedFloorFwd)
+      ? Math.min(
+          Math.max(maxDetectedFloorFwd, firstDetectedFloorFwd + 0.5),
+          Math.max(firstDetectedFloorFwd + 0.45, Math.min(8.0, arcMaxFwd + 0.5), 1.5),
+        )
+      : Math.max(2.5, Math.min(6.0, Math.max(cam0.moveRadiusMeters, arcMaxFwd + 0.5)));
+
+    for (let gz = 0; gz < height; gz++) {
+      const cz = originZ + (gz + 0.5) * cellSize;
+      const dz = cz - fanCamZ;
+      const rowOff = gz * width;
+      for (let gx = 0; gx < width; gx++) {
+        const cx = originX + (gx + 0.5) * cellSize;
+        const dx = cx - fanCamX;
+        const idx = rowOff + gx;
+        const dist = Math.hypot(dx, dz);
+        if (dist <= CAMERA0_CLEARANCE_RADIUS_METERS) {
+          hasFloor[idx] = 1;
+          floorY[idx] = fanPadFloorY;
+          continue;
+        }
+        const fwd = dx * fanFwdX + dz * fanFwdZ;
+        const lat = dx * fanRightX + dz * fanRightZ;
+        const latLimit = CAMERA0_CLEARANCE_RADIUS_METERS + Math.max(0, fwd) * fanTanHalf;
+        if (
+          !hasFloor[idx] &&
+          fwd >= -FRONT_FAN_BACK_MARGIN_METERS &&
+          fwd <= bridgeMaxFwd &&
+          Math.abs(lat) <= latLimit
+        ) {
+          hasFloor[idx] = 1;
+          floorY[idx] = fanPadFloorY;
+        }
+      }
+    }
+  }
+
   // Step 4: Ceiling-immune headroom obstacle mass strictly in [floorY + 0.30, floorY + 1.75]
   const obstacleMass = new Float32Array(totalCells);
   for (let i = 0; i < survCount; i++) {
@@ -446,6 +583,33 @@ export function extractWalkGrid(
   for (let c = 0; c < totalCells; c++) {
     if (hasFloor[c] && obstacleMass[c]! < obstacleThreshold) {
       walkable[c] = 1;
+    }
+  }
+
+  // Step 4B: Front-hemisphere 0.55 m lens-floater clearance disc & oriented frustum-fan containment mask
+  if (isFrontHemisphere) {
+    for (let gz = 0; gz < height; gz++) {
+      const cz = originZ + (gz + 0.5) * cellSize;
+      const dz = cz - fanCamZ;
+      const rowOff = gz * width;
+      for (let gx = 0; gx < width; gx++) {
+        const cx = originX + (gx + 0.5) * cellSize;
+        const dx = cx - fanCamX;
+        const idx = rowOff + gx;
+        if (Math.hypot(dx, dz) <= CAMERA0_CLEARANCE_RADIUS_METERS) {
+          // Clear near-lens floaters right at camera-0 while keeping detected obstacles outside 0.55 m blocked
+          walkable[idx] = 1;
+          hasFloor[idx] = 1;
+          floorY[idx] = fanPadFloorY;
+          continue;
+        }
+        const fwd = dx * fanFwdX + dz * fanFwdZ;
+        const lat = dx * fanRightX + dz * fanRightZ;
+        const latLimit = CAMERA0_CLEARANCE_RADIUS_METERS + Math.max(0, fwd) * fanTanHalf;
+        if (fwd < -FRONT_FAN_BACK_MARGIN_METERS || Math.abs(lat) > latLimit) {
+          walkable[idx] = 0;
+        }
+      }
     }
   }
 
@@ -657,7 +821,7 @@ export function extractWalkGrid(
     originZ: Number(originZ.toFixed(4)),
     heightStepMeters: heightStep,
     rleBase64,
-    sourceTransformHash: computeWalkGridTransformHash(normTransform, opts.cropBox),
+    sourceTransformHash: computeWalkGridTransformHash(normTransform, opts.cropBox, captureEnv),
     reachableCellCount: reachableCount,
     ...(spawnSnappedFrom ? { spawnSnappedFrom } : {}),
     ...(warnings.length > 0 ? { warnings } : {}),

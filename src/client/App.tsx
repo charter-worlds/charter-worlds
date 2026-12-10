@@ -26,6 +26,7 @@ import {
   fetchBootstrap,
   fetchPhase2SplitExport,
   importProjectBundleBytes,
+  importRoomPoses,
   importWorldForgeProject,
   listProjects,
   loadProject,
@@ -392,6 +393,31 @@ export const App: React.FC = () => {
     setCompiledRooms(res.compiledRooms);
     await refreshSummaries();
     showToast(`Removed baked 3DGS splat from ${roomId}.`);
+  };
+
+  const handleImportPoses = async (roomId: string, file: File) => {
+    if (!project) return;
+    try {
+      if (dirty) {
+        await saveProject(project);
+        setDirty(false);
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const res = await importRoomPoses({
+        projectId: project.id,
+        roomId,
+        bytes,
+        filename: file.name,
+      });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      showToast(
+        `Imported ${res.importedCameraCount} camera pose(s) (${res.captureEnvelope.mode}, Camera 0: ${res.camera0Name}, yaw ${res.captureEnvelope.camera0Pose.yawDeg.toFixed(0)}°).`,
+      );
+    } catch (err) {
+      showToast(`Pose import failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const handleCaptureEntryPose = useCallback(
@@ -951,6 +977,7 @@ export const App: React.FC = () => {
           onDeleteAnchor={handleDeleteAnchor}
           onUploadSplat={handleUploadSplat}
           onDeleteSplat={handleDeleteSplat}
+          onImportPoses={handleImportPoses}
           getCurrentSplatPose={readCurrentSplatPose}
         />
       </div>

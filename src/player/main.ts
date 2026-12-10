@@ -12,7 +12,10 @@ import {
   parseSafeRoomHash,
   resolveQualityPreset,
 } from '../shared/player-state.js';
-import { resolveDirectionalSplatPose } from '../shared/splat-math.js';
+import {
+  DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
+  resolveDirectionalSplatPose,
+} from '../shared/splat-math.js';
 import { decodeWalkGrid, type DecodedWalkGrid } from '../shared/walk-grid-runtime.js';
 import {
   countDiscoverableInteractables,
@@ -159,8 +162,11 @@ async function bootPlayer(): Promise<void> {
     });
   }
 
-  // Reveal touch walk pad on coarse-pointer (mobile/tablet) devices
-  if (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) {
+  // Reveal touch walk pad on coarse-pointer or touch-capable mobile/tablet devices
+  if (
+    (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+    navigator.maxTouchPoints > 0
+  ) {
     touchPadEl.hidden = false;
   }
 
@@ -534,12 +540,18 @@ async function bootPlayer(): Promise<void> {
     btn.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
       touchHeld[dir] = true;
+      try {
+        btn.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore if pointer capture is unavailable
+      }
     });
     const release = () => {
       touchHeld[dir] = false;
     };
     btn.addEventListener('pointerup', release);
     btn.addEventListener('pointercancel', release);
+    btn.addEventListener('lostpointercapture', release);
     btn.addEventListener('pointerleave', release);
   }
 
@@ -752,10 +764,19 @@ async function bootPlayer(): Promise<void> {
           decodedWalkGrid = null;
         }
       }
+      const env = splat.captureEnvelope;
+      const yawLock =
+        env?.mode === 'front-hemisphere' && env.lockYawToEnvelope !== false
+          ? {
+              centerYawDeg: env.camera0Pose.yawDeg,
+              maxDeviationDeg: env.maxYawDeviationDeg ?? DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
+            }
+          : null;
       activeRenderer.setCloud(cloud, resolvedPose.pose, splat.transform, {
         walkGrid: decodedWalkGrid,
         atmosphere: splat.atmosphere,
         cropBox: splat.cropBox,
+        yawLock,
       });
 
       portalController.resetOnRoomEntry(
