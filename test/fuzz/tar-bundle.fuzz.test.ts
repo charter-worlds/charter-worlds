@@ -155,11 +155,13 @@ describe('Fuzz: POSIX ustar .cwbundle.tgz Codec, Security Rejections & CLI Parse
         fc.oneof(
           fc.constant('export'),
           fc.constant('import'),
+          fc.constant('inspect'),
           fc.constant('--out'),
           fc.constant('--commercial-only'),
           fc.constant('--strip-nc'),
           fc.constant('--project-id'),
           fc.constant('--overwrite'),
+          fc.constant('--json'),
           fc.constant('--data-dir'),
           fc.constant('chapel-threshold'),
           fc.constant('out.cwbundle.tgz'),
@@ -173,7 +175,12 @@ describe('Fuzz: POSIX ustar .cwbundle.tgz Codec, Security Rejections & CLI Parse
       fc.property(argvArb, (argv) => {
         try {
           const parsed = parseBundleArgs(argv);
-          expect(parsed === null || parsed.kind === 'export' || parsed.kind === 'import').toBe(true);
+          expect(
+            parsed === null ||
+              parsed.kind === 'export' ||
+              parsed.kind === 'import' ||
+              parsed.kind === 'inspect',
+          ).toBe(true);
         } catch (err) {
           expect(err).toBeInstanceOf(CliExitError);
         }

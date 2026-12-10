@@ -520,7 +520,7 @@ describe('PR 4A-1 CSRF Timing-Safe Auth, Cross-Origin Blocking & Security Header
 });
 
 describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets', () => {
-  it('contains zero API keys, PATs, private keys, or local home paths in src/ and built dist/client/', () => {
+  it('contains zero API keys, PATs, private keys, or local home paths in src/, dist/client/, and dist/player/', () => {
     const secretPatterns: Array<{ name: string; re: RegExp }> = [
       { name: 'Google API key', re: new RegExp('AIza[0-9A-Za-z_-]{30,}') },
       { name: 'GitHub token', re: new RegExp('\\b(?:ghp_|gho_|github_pat_)[0-9A-Za-z_]{20,}') },
@@ -542,20 +542,23 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
       }
     }
 
-    const distClientDir = resolve(process.cwd(), 'dist/client');
-    if (existsSync(distClientDir)) {
-      const distFiles = collectFilesRecursive(distClientDir, new Set(['.js', '.css', '.html']));
-      expect(distFiles.length).toBeGreaterThan(0);
-      const clientForbidden = [
-        ...secretPatterns,
-        { name: 'GEMINI_API_KEY symbol', re: /\bGEMINI_API_KEY\b/ },
-        { name: 'GOOGLE_API_KEY symbol', re: /\bGOOGLE_API_KEY\b/ },
-        { name: 'node:child_process import', re: /node:child_process/ },
-      ];
-      for (const file of distFiles) {
-        const content = readFileSync(file, 'utf8');
-        for (const { name, re } of clientForbidden) {
-          expect(content, `${name} leaked into ${file}`).not.toMatch(re);
+    const clientForbidden = [
+      ...secretPatterns,
+      { name: 'GEMINI_API_KEY symbol', re: /\bGEMINI_API_KEY\b/ },
+      { name: 'GOOGLE_API_KEY symbol', re: /\bGOOGLE_API_KEY\b/ },
+      { name: 'node:child_process import', re: /node:child_process/ },
+    ];
+
+    for (const relDistDir of ['dist/client', 'dist/player']) {
+      const distDir = resolve(process.cwd(), relDistDir);
+      if (existsSync(distDir)) {
+        const distFiles = collectFilesRecursive(distDir, new Set(['.js', '.css', '.html']));
+        expect(distFiles.length).toBeGreaterThan(0);
+        for (const file of distFiles) {
+          const content = readFileSync(file, 'utf8');
+          for (const { name, re } of clientForbidden) {
+            expect(content, `${name} leaked into ${file}`).not.toMatch(re);
+          }
         }
       }
     }

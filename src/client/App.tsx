@@ -19,6 +19,7 @@ import {
   createProject,
   deleteRoomAnchor,
   deleteRoomSplat,
+  downloadPlayerZip,
   downloadProjectBundle,
   fetchBootstrap,
   fetchPhase2SplitExport,
@@ -97,6 +98,7 @@ export const App: React.FC = () => {
   const [bundleCommercialOnly, setBundleCommercialOnly] = useState(false);
   const [bundleStripNc, setBundleStripNc] = useState(false);
   const [bundleBusy, setBundleBusy] = useState(false);
+  const [auditModalOpen, setAuditModalOpen] = useState(false);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -209,6 +211,9 @@ export const App: React.FC = () => {
         if (bundleModalOpen) {
           e.preventDefault();
           setBundleModalOpen(false);
+        } else if (auditModalOpen) {
+          e.preventDefault();
+          setAuditModalOpen(false);
         } else if (workerModalOpen) {
           e.preventDefault();
           setWorkerModalOpen(false);
@@ -220,7 +225,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [bundleModalOpen, handleSave, newModalKind, workerModalOpen]);
+  }, [auditModalOpen, bundleModalOpen, handleSave, newModalKind, workerModalOpen]);
 
   const handleChangeProject = useCallback((next: WalkWorldProject) => {
     setProject(next);
@@ -431,6 +436,33 @@ export const App: React.FC = () => {
       );
     } catch (err) {
       showToast(`Bundle export failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setBundleBusy(false);
+    }
+  };
+
+  const handleExportPlayerZip = async () => {
+    if (!project || bundleBusy) return;
+    setBundleBusy(true);
+    try {
+      if (dirty) await handleSave();
+      const { blob, sha256, fileCount, omittedCount } = await downloadPlayerZip(project.id, {
+        commercialOnly: bundleCommercialOnly,
+        stripNc: bundleCommercialOnly && bundleStripNc,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${project.id}-player.zip`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setBundleModalOpen(false);
+      const omitNote = omittedCount > 0 ? ` · stripped ${omittedCount} NC asset(s)` : '';
+      showToast(
+        `Exported ${project.id}-player.zip (${(blob.size / 1024).toFixed(1)} KB · ${fileCount} files · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
+      );
+    } catch (err) {
+      showToast(`Web Player export failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setBundleBusy(false);
     }
@@ -748,8 +780,16 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="sm"
+            onClick={() => setAuditModalOpen(true)}
+            title="Inspect per-room 3DGS splat readiness, staleness, 3D portal coverage, and commercial license audit"
+          >
+            Town Audit
+          </button>
+          <button
+            type="button"
+            className="sm"
             onClick={() => setBundleModalOpen(true)}
-            title="Export portable SHA-256 verified .cwbundle.tgz archive with license provenance manifest"
+            title="Export portable SHA-256 verified .cwbundle.tgz archive or standalone itch.io Web Player .zip"
           >
             Export .cwbundle
           </button>
@@ -883,7 +923,8 @@ export const App: React.FC = () => {
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
               Packs <code>project.charter.json</code>, all room anchors, baked 3DGS splats, and a
               SHA-256 verified <code>bundle-manifest.json</code> into a standard{' '}
-              <code>tar -xzf</code> archive.
+              <code>tar -xzf</code> archive or a self-contained static Web Player{' '}
+              <code>.zip</code> (<code>index.html</code> at root for itch.io / GitHub Pages).
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
               <input
@@ -913,6 +954,14 @@ export const App: React.FC = () => {
               </button>
               <button
                 type="button"
+                className="emerald"
+                disabled={bundleBusy}
+                onClick={() => void handleExportPlayerZip()}
+              >
+                {bundleBusy ? 'Exporting…' : 'Export Web Player (.zip)'}
+              </button>
+              <button
+                type="button"
                 className="primary"
                 disabled={bundleBusy}
                 onClick={() => void handleExportBundle()}
@@ -923,6 +972,148 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Town Readiness & License Audit Modal */}
+      {auditModalOpen && (() => {
+        const rows = project.rooms.map((room) => {
+          const splat = room.neural.bakedSplat;
+          const anchor = room.neural.canonicalAnchor;
+          const staleSplat = Boolean(
+            splat &&
+              splat.provenance.sourceAnchorSha256 &&
+              anchor &&
+              splat.provenance.sourceAnchorSha256 !== anchor.sha256,
+          );
+          const connectedCount = project.exits.filter(
+            (e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id),
+          ).length;
+          const placedPortals = Object.keys(splat?.portalAnchors ?? {}).length;
+          const ncReasons: string[] = [];
+          if (splat && (!splat.provenance.commercialUseAllowed || splat.provenance.license === 'CC-BY-NC-SA-4.0')) {
+            ncReasons.push(`splat (${splat.provenance.license})`);
+          }
+          if (anchor && (!anchor.provenance.commercialUseAllowed || anchor.provenance.license === 'CC-BY-NC-SA-4.0')) {
+            ncReasons.push(`anchor (${anchor.provenance.license})`);
+          }
+          return {
+            room,
+            splat,
+            anchor,
+            staleSplat,
+            connectedCount,
+            placedPortals,
+            ncReasons,
+          };
+        });
+        const bakedCount = rows.filter((r) => Boolean(r.splat)).length;
+        const totalPortals = rows.reduce((sum, r) => sum + r.placedPortals, 0);
+        const ncRoomCount = rows.filter((r) => r.ncReasons.length > 0).length;
+
+        return (
+          <div className="modal-backdrop" onClick={() => setAuditModalOpen(false)}>
+            <div
+              className="modal-card wide"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="town-audit-modal-title"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 id="town-audit-modal-title" className="modal-title">
+                Town Readiness &amp; License Audit — {project.name}
+              </h2>
+              <div className="audit-summary-row">
+                <span className="pill emerald">
+                  {bakedCount}/{rows.length} Rooms Baked (3DGS)
+                </span>
+                <span className="pill sky">{totalPortals} 3D Doorway Portals</span>
+                <span className={`pill ${ncRoomCount > 0 ? 'warn' : 'emerald'}`}>
+                  {ncRoomCount > 0
+                    ? `${ncRoomCount} Room(s) with NC Assets`
+                    : 'Commercial-Safe (0 NC Assets)'}
+                </span>
+              </div>
+
+              <div
+                className="audit-scroll"
+                tabIndex={0}
+                role="region"
+                aria-label="Room readiness audit table"
+              >
+                <table className="audit-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Room</th>
+                      <th scope="col">3DGS Splat</th>
+                      <th scope="col">3D Portals</th>
+                      <th scope="col">License</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ room, splat, anchor, staleSplat, connectedCount, placedPortals, ncReasons }) => (
+                      <tr key={room.id}>
+                        <td>
+                          <button
+                            type="button"
+                            className="audit-room-link"
+                            onClick={() => {
+                              setSelectedRoomId(room.id);
+                              setFromRoomId(undefined);
+                              setAuditModalOpen(false);
+                            }}
+                          >
+                            {room.name}
+                          </button>
+                        </td>
+                        <td>
+                          {splat ? (
+                            <span className={`pill ${staleSplat ? 'warn' : 'emerald'}`}>
+                              {staleSplat
+                                ? `Stale .${splat.format} (Anchor changed)`
+                                : `Baked .${splat.format} (${(splat.byteLength / 1024).toFixed(0)} KB)`}
+                            </span>
+                          ) : anchor ? (
+                            <span className="pill">2D Anchor Only</span>
+                          ) : (
+                            <span className="pill">Text Prompt Only</span>
+                          )}
+                        </td>
+                        <td>
+                          <span className="audit-mono">
+                            {placedPortals} / {connectedCount}
+                          </span>
+                        </td>
+                        <td>
+                          {ncReasons.length > 0 ? (
+                            <span className="pill warn">NC — {ncReasons.join(', ')}</span>
+                          ) : (
+                            <span className="pill emerald">Commercial OK</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="modal-actions">
+                <button
+                  type="button"
+                  className="emerald"
+                  onClick={() => {
+                    setAuditModalOpen(false);
+                    setBundleModalOpen(true);
+                  }}
+                >
+                  Open Export Dialog…
+                </button>
+                <button type="button" autoFocus onClick={() => setAuditModalOpen(false)}>
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Local Open-Source GPU Worker Probe Modal */}
       {workerModalOpen && (

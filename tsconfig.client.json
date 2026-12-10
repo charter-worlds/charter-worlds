@@ -16,6 +16,7 @@
   "include": [
     "src/client/**/*.ts",
     "src/client/**/*.tsx",
+    "src/player/**/*.ts",
     "src/shared/schema.ts",
     "src/shared/art-presets.ts",
     "src/shared/stage-protocol.ts",

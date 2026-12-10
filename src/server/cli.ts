@@ -7,9 +7,15 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { exportStaticPlayer, startPlayerServer } from './player-exporter.js';
 import { ProjectStore } from './project-store.js';
 import { createStudioServer } from './studio-server.js';
-import { TarBundleError, exportProjectBundle, importProjectBundle } from './tar-bundle.js';
+import {
+  TarBundleError,
+  exportProjectBundle,
+  importProjectBundle,
+  inspectProjectBundle,
+} from './tar-bundle.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
@@ -95,11 +101,14 @@ export function printHelp(version: string): void {
 
 Usage:
   charter-worlds [options]
+  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds export player <project-id> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
+  charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
 
 Options:
-  --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
+  --port <n>               TCP port to listen on (default: 4310 Studio / 4315 play, or $CHARTER_STUDIO_PORT)
   --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
   --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
   --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
@@ -108,15 +117,17 @@ Options:
   -V, --version            Show version and exit
   -h, --help               Show this help message and exit
 
-Bundle Subcommand Options:
-  --out <file>             Output path for .cwbundle.tgz archive (required for bundle export)
+Bundle & Player Export Options:
+  --out <path>             Output file for bundle export or static folder for export player
+  --zip <file.zip>         Output itch.io-ready PKZIP archive for export player (index.html at root)
   --commercial-only        Fail export if any non-commercial (CC-BY-NC-SA-4.0) asset is present
   --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
   --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
   --overwrite              Allow bundle import to replace an existing project with --project-id
+  --json                   Emit machine-readable JSON for bundle inspect
 
 Environment:
-  CHARTER_STUDIO_PORT      Override default port (4310)
+  CHARTER_STUDIO_PORT      Override default Studio port (4310)
   CHARTER_STUDIO_HOST      Override default bind host (127.0.0.1)
   CHARTER_DATA_DIR         Override default local data directory (./data)
   GEMINI_API_KEY           Optional server-side key for opt-in genie-4 bursts`);
@@ -137,16 +148,42 @@ export type BundleCliCommand =
       projectId?: string;
       overwrite: boolean;
       dataDir: string;
+    }
+  | {
+      kind: 'inspect';
+      inPath: string;
+      json: boolean;
     };
+
+export interface ExportPlayerCliCommand {
+  kind: 'export-player';
+  projectId: string;
+  outDir?: string;
+  zipPath?: string;
+  commercialOnly: boolean;
+  stripNc: boolean;
+  dataDir: string;
+}
+
+export interface PlayCliCommand {
+  kind: 'play';
+  target: string;
+  host: string;
+  port: number;
+  allowNonLoopback: boolean;
+  dataDir: string;
+  logLevel: LogLevel;
+  debug: boolean;
+}
 
 export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | null {
   if (argv[0] !== 'bundle') return null;
   const sub = argv[1];
-  if (sub !== 'export' && sub !== 'import') {
+  if (sub !== 'export' && sub !== 'import' && sub !== 'inspect') {
     throw new CliExitError({
       code: 'INPUT_UNKNOWN_SUBCOMMAND',
-      message: `Unknown bundle subcommand "${sub ?? ''}". Expected "export" or "import".`,
-      hint: 'Use "charter-worlds bundle export <id> --out <file>" or "charter-worlds bundle import <file>".',
+      message: `Unknown bundle subcommand "${sub ?? ''}". Expected "export", "import", or "inspect".`,
+      hint: 'Use "charter-worlds bundle export|import|inspect ..."',
       retryable: false,
       exitCode: 1,
     });
@@ -158,6 +195,7 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
   let stripNc = false;
   let projectId: string | undefined;
   let overwrite = false;
+  let json = false;
   const positionals: string[] = [];
 
   const takeVal = (idx: number, flag: string): string => {
@@ -182,6 +220,8 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
       stripNc = true;
     } else if (arg === '--overwrite') {
       overwrite = true;
+    } else if (arg === '--json') {
+      json = true;
     } else if (arg === '--debug') {
       // handled at top-level error formatting
     } else if (arg === '--out') {
@@ -242,6 +282,24 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
     };
   }
 
+  if (sub === 'inspect') {
+    const inFile = positionals[0];
+    if (!inFile) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_FILE',
+        message: 'bundle inspect requires a <file.cwbundle.tgz> path.',
+        hint: 'Example: charter-worlds bundle inspect chapel.cwbundle.tgz --json',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return {
+      kind: 'inspect',
+      inPath: resolve(inFile),
+      json,
+    };
+  }
+
   const inFile = positionals[0];
   if (!inFile) {
     throw new CliExitError({
@@ -258,6 +316,224 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
     projectId,
     overwrite,
     dataDir,
+  };
+}
+
+export function parseExportArgs(argv: readonly string[]): ExportPlayerCliCommand | null {
+  if (argv[0] !== 'export') return null;
+  const sub = argv[1];
+  if (sub !== 'player') {
+    throw new CliExitError({
+      code: 'INPUT_UNKNOWN_SUBCOMMAND',
+      message: `Unknown export subcommand "${sub ?? ''}". Expected "player".`,
+      hint: 'Example: charter-worlds export player chapel-threshold --out ./dist-world --zip ./chapel-itch.zip',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let outDir: string | undefined;
+  let zipPath: string | undefined;
+  let commercialOnly = false;
+  let stripNc = false;
+  const positionals: string[] = [];
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds --help" to see export player flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--commercial-only') {
+      commercialOnly = true;
+    } else if (arg === '--strip-nc') {
+      stripNc = true;
+    } else if (arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (arg === '--out') {
+      outDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--out=')) {
+      outDir = resolve(arg.slice('--out='.length));
+    } else if (arg === '--zip') {
+      zipPath = resolve(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--zip=')) {
+      zipPath = resolve(arg.slice('--zip='.length));
+    } else if (arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown export player flag: ${arg}`,
+        hint: 'Run "charter-worlds --help" to see valid export player flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const projectId = positionals[0];
+  if (!projectId) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_PROJECT_ID',
+      message: 'export player requires a <project-id> argument.',
+      hint: 'Example: charter-worlds export player chapel-threshold --out ./dist-world --zip ./chapel-itch.zip',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  if (!outDir && !zipPath) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_OUT',
+      message: 'export player requires at least one of --out <dir> or --zip <file.zip>.',
+      hint: 'Pass --out ./dist-world and/or --zip ./world-itch.zip.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'export-player',
+    projectId,
+    outDir,
+    zipPath,
+    commercialOnly,
+    stripNc,
+    dataDir,
+  };
+}
+
+export function parsePlayArgs(argv: readonly string[]): PlayCliCommand | null {
+  if (argv[0] !== 'play') return null;
+
+  let host = process.env.CHARTER_STUDIO_HOST?.trim() || '127.0.0.1';
+  let port = 4315;
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let allowNonLoopback = false;
+  let logLevel: LogLevel = 'normal';
+  let debug = false;
+  const positionals: string[] = [];
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds --help" to see play flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--allow-non-loopback') {
+      allowNonLoopback = true;
+    } else if (arg === '--debug') {
+      debug = true;
+      logLevel = 'debug';
+    } else if (arg === '--port') {
+      port = Number(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--port=')) {
+      port = Number(arg.slice('--port='.length));
+    } else if (arg === '--host') {
+      host = takeVal(i, arg);
+      i++;
+    } else if (arg.startsWith('--host=')) {
+      host = arg.slice('--host='.length);
+    } else if (arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (arg === '--log-level') {
+      const val = takeVal(i, arg) as LogLevel;
+      i++;
+      if (!['silent', 'normal', 'verbose', 'debug'].includes(val)) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_LOG_LEVEL',
+          message: `Invalid log level "${val}".`,
+          hint: 'Use one of: silent, normal, verbose, debug.',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      logLevel = val;
+      if (val === 'debug') debug = true;
+    } else if (arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown play flag: ${arg}`,
+        hint: 'Run "charter-worlds --help" to see valid play flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const target = positionals[0];
+  if (!target) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_TARGET',
+      message: 'play requires a <bundle.cwbundle.tgz | project-id> argument.',
+      hint: 'Example: charter-worlds play chapel.cwbundle.tgz',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_PORT',
+      message: `Invalid port "${String(port)}".`,
+      hint: 'Specify an integer port between 0 and 65535 (default 4315).',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (!isLoopbackHost(host) && !allowNonLoopback) {
+    throw new CliExitError({
+      code: 'PERM_NON_LOOPBACK_HOST',
+      message: `Refusing to bind non-loopback host "${host}" without explicit opt-in.`,
+      hint: 'Use --host 127.0.0.1 (default) or pass --allow-non-loopback if intentional.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'play',
+    target,
+    host,
+    port,
+    allowNonLoopback,
+    dataDir,
+    logLevel,
+    debug,
   };
 }
 
@@ -385,17 +661,67 @@ export function formatStructuredError(err: unknown, debug: boolean): { exitCode:
   return { exitCode: structured.exitCode, payload: JSON.stringify(out) };
 }
 
+function mapTarBundleErrorToCli(err: TarBundleError): CliExitError {
+  return new CliExitError(
+    {
+      code: err.code,
+      message: err.message,
+      hint:
+        err.code === 'NON_COMMERCIAL_ASSET'
+          ? 'Pass --strip-nc alongside --commercial-only to omit non-commercial assets.'
+          : 'Verify the bundle file integrity and project ID.',
+      retryable: false,
+      exitCode: 1,
+    },
+    err,
+  );
+}
+
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const version = readPackageVersion();
-  if (argv[0] === 'bundle' && (argv[1] === '--help' || argv[1] === '-h')) {
+  if (
+    (argv[0] === 'bundle' || argv[0] === 'export' || argv[0] === 'play') &&
+    (argv[1] === '--help' || argv[1] === '-h')
+  ) {
     printHelp(version);
     return;
   }
 
   const bundleCmd = parseBundleArgs(argv);
   if (bundleCmd) {
-    const store = new ProjectStore({ worldsDir: resolve(bundleCmd.dataDir, 'worlds') });
     try {
+      if (bundleCmd.kind === 'inspect') {
+        if (!existsSync(bundleCmd.inPath)) {
+          throw new CliExitError({
+            code: 'INPUT_FILE_NOT_FOUND',
+            message: `Bundle file not found: ${bundleCmd.inPath}`,
+            hint: 'Check the path to your .cwbundle.tgz file and retry.',
+            retryable: false,
+            exitCode: 1,
+          });
+        }
+        const rawTgz = readFileSync(bundleCmd.inPath);
+        const info = inspectProjectBundle(rawTgz);
+        if (bundleCmd.json) {
+          console.log(JSON.stringify({ action: 'inspect', ...info }, null, 2));
+        } else {
+          const ncSummary = info.commercialSafe
+            ? 'Commercial-safe: yes (0 NC assets)'
+            : `Commercial-safe: NO (${info.nonCommercialAssets.length} NC asset(s): ${info.nonCommercialAssets.map((a) => `${a.path} [${a.license}]`).join(', ')})`;
+          console.log(
+            [
+              `Bundle: ${info.name} (${info.projectId}) · genre: ${info.genre}`,
+              `Rooms: ${info.roomCount} · Exits: ${info.exitCount} · Baked 3DGS Splats: ${info.bakedSplatCount} · Anchors: ${info.anchorCount} · 3D Portals: ${info.portalAnchorCount}`,
+              `Files: ${info.fileCount} · Size: ${info.compressedBytes} B compressed / ${info.totalDecompressedBytes} B unpacked`,
+              `SHA-256: ${info.sha256}`,
+              ncSummary,
+            ].join('\n'),
+          );
+        }
+        return;
+      }
+
+      const store = new ProjectStore({ worldsDir: resolve(bundleCmd.dataDir, 'worlds') });
       if (bundleCmd.kind === 'export') {
         const exported = exportProjectBundle(store, bundleCmd.projectId, {
           commercialOnly: bundleCmd.commercialOnly,
@@ -446,22 +772,79 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       return;
     } catch (err) {
       if (err instanceof TarBundleError) {
-        throw new CliExitError(
-          {
-            code: err.code,
-            message: err.message,
-            hint:
-              err.code === 'NON_COMMERCIAL_ASSET'
-                ? 'Pass --strip-nc alongside --commercial-only to omit non-commercial assets.'
-                : 'Verify the bundle file integrity and project ID.',
-            retryable: false,
-            exitCode: 1,
-          },
-          err,
-        );
+        throw mapTarBundleErrorToCli(err);
       }
       throw err;
     }
+  }
+
+  const exportCmd = parseExportArgs(argv);
+  if (exportCmd) {
+    const store = new ProjectStore({ worldsDir: resolve(exportCmd.dataDir, 'worlds') });
+    try {
+      const exported = exportStaticPlayer(store, exportCmd.projectId, {
+        outDir: exportCmd.outDir,
+        zipPath: exportCmd.zipPath,
+        commercialOnly: exportCmd.commercialOnly,
+        stripNc: exportCmd.stripNc,
+      });
+      console.log(
+        JSON.stringify({
+          action: 'export-player',
+          projectId: exported.projectId,
+          projectName: exported.projectName,
+          fileCount: exported.fileCount,
+          outDir: exported.outDir,
+          zipPath: exported.zipPath,
+          zipSha256: exported.zipSha256,
+          zipBytes: exported.zipBytes,
+          commercialOnly: exported.manifest.commercialOnly,
+          omittedAssets: exported.omittedAssets,
+        }),
+      );
+      return;
+    } catch (err) {
+      if (err instanceof TarBundleError) {
+        throw mapTarBundleErrorToCli(err);
+      }
+      throw err;
+    }
+  }
+
+  const playCmd = parsePlayArgs(argv);
+  if (playCmd) {
+    let instance;
+    try {
+      instance = await startPlayerServer({
+        target: playCmd.target,
+        host: playCmd.host,
+        port: playCmd.port,
+        dataDir: playCmd.dataDir,
+      });
+    } catch (err) {
+      if (err instanceof TarBundleError) {
+        throw mapTarBundleErrorToCli(err);
+      }
+      throw err;
+    }
+
+    if (playCmd.logLevel !== 'silent') {
+      console.log(
+        `[charter-worlds] v${version} Walkable Player serving "${instance.projectName}" (${instance.sourceKind}) at ${instance.url} (read-only · $0.00/s)`,
+      );
+    }
+
+    const shutdownPlay = async (signal: string) => {
+      if (playCmd.logLevel !== 'silent') {
+        console.log(`\n[charter-worlds] Received ${signal}, shutting down player cleanly...`);
+      }
+      await instance.close();
+      process.exit(0);
+    };
+
+    process.on('SIGINT', () => void shutdownPlay('SIGINT'));
+    process.on('SIGTERM', () => void shutdownPlay('SIGTERM'));
+    return;
   }
 
   const opts = parseCliArgs(argv);
@@ -487,6 +870,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     chapelFixturePath: resolve(PACKAGE_ROOT, 'spike/fixtures/chapel-threshold.json'),
     chapelPhase0AnchorPath: existsSync(archAnchorCandidate) ? archAnchorCandidate : undefined,
     staticClientDir: resolve(PACKAGE_ROOT, 'dist/client'),
+    staticPlayerDir: resolve(PACKAGE_ROOT, 'dist/player'),
   });
 
   if (opts.logLevel !== 'silent') {
