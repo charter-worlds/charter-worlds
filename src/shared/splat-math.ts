@@ -1,7 +1,30 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
 // src/shared/splat-math.ts
-// Pure camera pose & spawn-radius clamping math shared by WebGL2 3DGS renderer and Node tests.
+// Pure camera pose, spawn-radius clamping, non-destructive SplatTransform SO(3) matrices,
+// rigid delta co-transform, and floater-resistant auto-center/floor math shared by WebGL2 and Node tests.
+
+export type SplatBasisPreset = 'opengl-y-up' | 'opencv-y-down' | 'z-up';
+
+export interface SplatTransform {
+  preset: SplatBasisPreset;
+  /** Intrinsic Euler leveling angles in degrees: [pitch (X), yaw (Y), roll (Z)], each clamped to [-180, 180]. */
+  rotationDeg: [number, number, number];
+  /** Uniform positive world scale factor clamped to [0.001, 1000]. */
+  scale: number;
+  /** World-space translation offset [x, y, z] in meters applied after basis/Euler rotation and scale. */
+  offset: [number, number, number];
+}
+
+export const SPLAT_TRANSFORM_MIN_SCALE = 0.001;
+export const SPLAT_TRANSFORM_MAX_SCALE = 1000;
+
+export const DEFAULT_SPLAT_TRANSFORM: Readonly<SplatTransform> = Object.freeze({
+  preset: 'opengl-y-up',
+  rotationDeg: [0, 0, 0] as [number, number, number],
+  scale: 1,
+  offset: [0, 0, 0] as [number, number, number],
+});
 
 export interface SplatSpawnPose {
   position: [number, number, number];
@@ -161,4 +184,569 @@ export function computeViewMatrix(cam: SplatCameraState, out: Float32Array): Flo
   out[15] = 1;
 
   return out;
+}
+
+function clampFinite(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+function finiteOr(value: number, fallback: number): number {
+  return Number.isFinite(value) ? value : fallback;
+}
+
+function normalizeAngleDeg(deg: number): number {
+  const wrapped = ((deg % 360) + 540) % 360 - 180;
+  return Object.is(wrapped, -0) ? 0 : wrapped;
+}
+
+/** Normalizes any optional/partial SplatTransform into a validated, finite transform (defaults to identity opengl-y-up). */
+export function normalizeSplatTransform(
+  input?: Partial<SplatTransform> | null,
+): SplatTransform {
+  const preset: SplatBasisPreset =
+    input?.preset === 'opencv-y-down' || input?.preset === 'z-up'
+      ? input.preset
+      : 'opengl-y-up';
+  const r = input?.rotationDeg;
+  const o = input?.offset;
+  return {
+    preset,
+    rotationDeg: [
+      clampFinite(r?.[0] ?? 0, -180, 180, 0),
+      clampFinite(r?.[1] ?? 0, -180, 180, 0),
+      clampFinite(r?.[2] ?? 0, -180, 180, 0),
+    ],
+    scale: clampFinite(input?.scale ?? 1, SPLAT_TRANSFORM_MIN_SCALE, SPLAT_TRANSFORM_MAX_SCALE, 1),
+    offset: [
+      finiteOr(o?.[0] ?? 0, 0),
+      finiteOr(o?.[1] ?? 0, 0),
+      finiteOr(o?.[2] ?? 0, 0),
+    ],
+  };
+}
+
+/** Column-major 3x3 matrix multiplication: out = a * b. */
+export function mulMat3(
+  a: Float32Array,
+  b: Float32Array,
+  out: Float32Array = new Float32Array(9),
+): Float32Array {
+  const a00 = a[0]!, a10 = a[1]!, a20 = a[2]!;
+  const a01 = a[3]!, a11 = a[4]!, a21 = a[5]!;
+  const a02 = a[6]!, a12 = a[7]!, a22 = a[8]!;
+
+  const b00 = b[0]!, b10 = b[1]!, b20 = b[2]!;
+  const b01 = b[3]!, b11 = b[4]!, b21 = b[5]!;
+  const b02 = b[6]!, b12 = b[7]!, b22 = b[8]!;
+
+  out[0] = a00 * b00 + a01 * b10 + a02 * b20;
+  out[1] = a10 * b00 + a11 * b10 + a12 * b20;
+  out[2] = a20 * b00 + a21 * b10 + a22 * b20;
+
+  out[3] = a00 * b01 + a01 * b11 + a02 * b21;
+  out[4] = a10 * b01 + a11 * b11 + a12 * b21;
+  out[5] = a20 * b01 + a21 * b11 + a22 * b21;
+
+  out[6] = a00 * b02 + a01 * b12 + a02 * b22;
+  out[7] = a10 * b02 + a11 * b12 + a12 * b22;
+  out[8] = a20 * b02 + a21 * b12 + a22 * b22;
+  return out;
+}
+
+/** Column-major 4x4 matrix multiplication: out = a * b. */
+export function mulMat4(
+  a: Float32Array,
+  b: Float32Array,
+  out: Float32Array = new Float32Array(16),
+): Float32Array {
+  const res = out === a || out === b ? new Float32Array(16) : out;
+  for (let col = 0; col < 4; col++) {
+    const b0 = b[col * 4]!;
+    const b1 = b[col * 4 + 1]!;
+    const b2 = b[col * 4 + 2]!;
+    const b3 = b[col * 4 + 3]!;
+    res[col * 4] = a[0]! * b0 + a[4]! * b1 + a[8]! * b2 + a[12]! * b3;
+    res[col * 4 + 1] = a[1]! * b0 + a[5]! * b1 + a[9]! * b2 + a[13]! * b3;
+    res[col * 4 + 2] = a[2]! * b0 + a[6]! * b1 + a[10]! * b2 + a[14]! * b3;
+    res[col * 4 + 3] = a[3]! * b0 + a[7]! * b1 + a[11]! * b2 + a[15]! * b3;
+  }
+  if (res !== out) {
+    out.set(res);
+  }
+  return out;
+}
+
+/** Extracts the upper-left column-major 3x3 submatrix from a column-major 4x4 matrix. */
+export function extractMat3FromMat4(
+  m4: Float32Array,
+  out: Float32Array = new Float32Array(9),
+): Float32Array {
+  out[0] = m4[0]!;
+  out[1] = m4[1]!;
+  out[2] = m4[2]!;
+  out[3] = m4[4]!;
+  out[4] = m4[5]!;
+  out[5] = m4[6]!;
+  out[6] = m4[8]!;
+  out[7] = m4[9]!;
+  out[8] = m4[10]!;
+  return out;
+}
+
+/** Computes determinant of a column-major 3x3 matrix. */
+export function determinantMat3(m: Float32Array): number {
+  const a = m[0]!, d = m[1]!, g = m[2]!;
+  const b = m[3]!, e = m[4]!, h = m[5]!;
+  const c = m[6]!, f = m[7]!, i = m[8]!;
+  return a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+}
+
+/**
+ * Returns the column-major SO(3) basis rotation matrix (det === +1, zero reflection)
+ * mapping raw scan coordinates into Charter Worlds OpenGL right-handed Y-up space:
+ * - 'opengl-y-up': Identity I_3 (SPZ / Scaniverse / World Labs / Three.js)
+ * - 'opencv-y-down': R_x(180°) = diag(1, -1, -1) (COLMAP / PostShot / Brush / Polycam PLY)
+ * - 'z-up': R_x(-90°): (x, y, z) -> (x, z, -y) (Blender / Nerfstudio / CloudCompare)
+ */
+export function getBasisRotationMatrix3(
+  preset: SplatBasisPreset,
+  out: Float32Array = new Float32Array(9),
+): Float32Array {
+  out.fill(0);
+  if (preset === 'opencv-y-down') {
+    out[0] = 1;
+    out[4] = -1;
+    out[8] = -1;
+  } else if (preset === 'z-up') {
+    out[0] = 1;
+    out[5] = -1;
+    out[7] = 1;
+  } else {
+    out[0] = 1;
+    out[4] = 1;
+    out[8] = 1;
+  }
+  return out;
+}
+
+/**
+ * Composes the orthonormal SO(3) model rotation matrix R_model = R_y(yaw) * R_x(pitch) * R_z(roll) * R_basis.
+ * Guaranteed det(R_model) === +1 across all presets and arbitrary Euler angles.
+ */
+export function composeSplatRotationMatrix3(
+  transform?: Partial<SplatTransform> | null,
+  out: Float32Array = new Float32Array(9),
+): Float32Array {
+  const t = normalizeSplatTransform(transform);
+  const basis = getBasisRotationMatrix3(t.preset);
+
+  const rx = (t.rotationDeg[0] * Math.PI) / 180;
+  const ry = (t.rotationDeg[1] * Math.PI) / 180;
+  const rz = (t.rotationDeg[2] * Math.PI) / 180;
+
+  const cx = Math.cos(rx), sx = Math.sin(rx);
+  const cy = Math.cos(ry), sy = Math.sin(ry);
+  const cz = Math.cos(rz), sz = Math.sin(rz);
+
+  // Column-major elementary rotations
+  const mRx = new Float32Array([1, 0, 0, 0, cx, sx, 0, -sx, cx]);
+  const mRy = new Float32Array([cy, 0, -sy, 0, 1, 0, sy, 0, cy]);
+  const mRz = new Float32Array([cz, sz, 0, -sz, cz, 0, 0, 0, 1]);
+
+  const mRxRz = mulMat3(mRx, mRz);
+  const mEuler = mulMat3(mRy, mRxRz);
+  return mulMat3(mEuler, basis, out);
+}
+
+/**
+ * Composes column-major 4x4 similarity model matrix M_model = T(offset) * R_model * S(scale)
+ * mapping raw splat coordinates p -> s * (R_model * p) + offset.
+ */
+export function composeSplatModelMatrix(
+  transform?: Partial<SplatTransform> | null,
+  out: Float32Array = new Float32Array(16),
+): Float32Array {
+  const t = normalizeSplatTransform(transform);
+  const r = composeSplatRotationMatrix3(t);
+  const s = t.scale;
+
+  out[0] = r[0]! * s;
+  out[1] = r[1]! * s;
+  out[2] = r[2]! * s;
+  out[3] = 0;
+
+  out[4] = r[3]! * s;
+  out[5] = r[4]! * s;
+  out[6] = r[5]! * s;
+  out[7] = 0;
+
+  out[8] = r[6]! * s;
+  out[9] = r[7]! * s;
+  out[10] = r[8]! * s;
+  out[11] = 0;
+
+  out[12] = t.offset[0];
+  out[13] = t.offset[1];
+  out[14] = t.offset[2];
+  out[15] = 1;
+  return out;
+}
+
+/**
+ * Exact analytic inverse of M_model = T(offset) * R_model * S(scale):
+ * M_model^-1 = S(1/scale) * R_model^T * T(-offset).
+ */
+export function invertSplatModelMatrix(
+  transform?: Partial<SplatTransform> | null,
+  out: Float32Array = new Float32Array(16),
+): Float32Array {
+  const t = normalizeSplatTransform(transform);
+  const r = composeSplatRotationMatrix3(t);
+  const invS = 1 / t.scale;
+  const ox = t.offset[0];
+  const oy = t.offset[1];
+  const oz = t.offset[2];
+
+  // (1/s) * R^T in column-major
+  out[0] = r[0]! * invS;
+  out[1] = r[3]! * invS;
+  out[2] = r[6]! * invS;
+  out[3] = 0;
+
+  out[4] = r[1]! * invS;
+  out[5] = r[4]! * invS;
+  out[6] = r[7]! * invS;
+  out[7] = 0;
+
+  out[8] = r[2]! * invS;
+  out[9] = r[5]! * invS;
+  out[10] = r[8]! * invS;
+  out[11] = 0;
+
+  // -((1/s) * R^T * offset)
+  out[12] = -(r[0]! * ox + r[1]! * oy + r[2]! * oz) * invS;
+  out[13] = -(r[3]! * ox + r[4]! * oy + r[5]! * oz) * invS;
+  out[14] = -(r[6]! * ox + r[7]! * oy + r[8]! * oz) * invS;
+  out[15] = 1;
+  return out;
+}
+
+/** Transforms a 3D point by a column-major 4x4 affine matrix. */
+export function transformPointMat4(
+  m: Float32Array,
+  p: readonly [number, number, number],
+): [number, number, number] {
+  const x = p[0], y = p[1], z = p[2];
+  return [
+    m[0]! * x + m[4]! * y + m[8]! * z + m[12]!,
+    m[1]! * x + m[5]! * y + m[9]! * z + m[13]!,
+    m[2]! * x + m[6]! * y + m[10]! * z + m[14]!,
+  ];
+}
+
+function transformVec3Mat3(
+  m: Float32Array,
+  v: readonly [number, number, number],
+): [number, number, number] {
+  const x = v[0], y = v[1], z = v[2];
+  return [
+    m[0]! * x + m[3]! * y + m[6]! * z,
+    m[1]! * x + m[4]! * y + m[7]! * z,
+    m[2]! * x + m[5]! * y + m[8]! * z,
+  ];
+}
+
+function transposeMat3(m: Float32Array): Float32Array {
+  return new Float32Array([
+    m[0]!, m[3]!, m[6]!,
+    m[1]!, m[4]!, m[7]!,
+    m[2]!, m[5]!, m[8]!,
+  ]);
+}
+
+function roundTo(val: number, decimals: number): number {
+  const f = Math.pow(10, decimals);
+  const rounded = Math.round(val * f) / f;
+  return Object.is(rounded, -0) ? 0 : rounded;
+}
+
+/** Applies rigid similarity delta ΔM = M_new * M_old^-1 to a 3D world-space point. */
+export function coTransformPoint(
+  point: readonly [number, number, number],
+  oldTransform?: Partial<SplatTransform> | null,
+  newTransform?: Partial<SplatTransform> | null,
+): [number, number, number] {
+  const deltaM = mulMat4(
+    composeSplatModelMatrix(newTransform),
+    invertSplatModelMatrix(oldTransform),
+  );
+  const [nx, ny, nz] = transformPointMat4(deltaM, point);
+  return [roundTo(nx, 4), roundTo(ny, 4), roundTo(nz, 4)];
+}
+
+/**
+ * Applies rigid similarity delta ΔM = M_new * M_old^-1 to a SplatSpawnPose.
+ * Extracts updated yawDeg by transforming the horizontal forward vector (-sin(yaw), 0, -cos(yaw))
+ * through ΔR = R_new * R_old^T and taking atan2(-f'.x, -f'.z), preserving exact facing even across
+ * 180° X-flips (opengl-y-up <-> opencv-y-down), and rescales moveRadiusMeters cleanly inside [0.5, 15].
+ */
+export function coTransformPose(
+  pose: SplatSpawnPose,
+  oldTransform?: Partial<SplatTransform> | null,
+  newTransform?: Partial<SplatTransform> | null,
+): SplatSpawnPose {
+  const oldT = normalizeSplatTransform(oldTransform);
+  const newT = normalizeSplatTransform(newTransform);
+  const deltaM = mulMat4(composeSplatModelMatrix(newT), invertSplatModelMatrix(oldT));
+  const deltaR = mulMat3(
+    composeSplatRotationMatrix3(newT),
+    transposeMat3(composeSplatRotationMatrix3(oldT)),
+  );
+
+  const [nx, ny, nz] = transformPointMat4(deltaM, pose.position);
+
+  const yawRad = (pose.yawDeg * Math.PI) / 180;
+  const fwd: [number, number, number] = [-Math.sin(yawRad), 0, -Math.cos(yawRad)];
+  const rotatedFwd = transformVec3Mat3(deltaR, fwd);
+  let nextYawRad: number;
+  if (Math.hypot(rotatedFwd[0], rotatedFwd[2]) >= 1e-5) {
+    nextYawRad = Math.atan2(-rotatedFwd[0], -rotatedFwd[2]);
+  } else {
+    // Degenerate 90° pitch tilted forward straight onto +/-Y: recover yaw from rotated horizontal right vector
+    const right: [number, number, number] = [Math.cos(yawRad), 0, -Math.sin(yawRad)];
+    const rotatedRight = transformVec3Mat3(deltaR, right);
+    nextYawRad = Math.atan2(-rotatedRight[2], rotatedRight[0]);
+  }
+
+  const scaleRatio = newT.scale / oldT.scale;
+  const nextRadius = clampFinite(pose.moveRadiusMeters * scaleRatio, 0.5, 15, pose.moveRadiusMeters);
+
+  return {
+    position: [roundTo(nx, 3), roundTo(ny, 3), roundTo(nz, 3)],
+    yawDeg: roundTo(normalizeAngleDeg((nextYawRad * 180) / Math.PI), 1),
+    moveRadiusMeters: roundTo(nextRadius, 2),
+  };
+}
+
+export interface PortalLikeAnchor {
+  position: [number, number, number];
+  triggerRadiusMeters?: number;
+}
+
+/**
+ * Co-transforms optional spawnPose, entryPoses, and 3D portalAnchors together by ΔM = M_new * M_old^-1
+ * so re-leveling or rescaling a room keeps authored doorways and arrival poses locked to geometry.
+ */
+export function coTransformPoseAndPortals<TPortal extends PortalLikeAnchor>(
+  input: {
+    spawnPose?: SplatSpawnPose;
+    entryPoses?: Record<string, SplatSpawnPose>;
+    portalAnchors?: Record<string, TPortal>;
+  },
+  oldTransform?: Partial<SplatTransform> | null,
+  newTransform?: Partial<SplatTransform> | null,
+): {
+  spawnPose?: SplatSpawnPose;
+  entryPoses?: Record<string, SplatSpawnPose>;
+  portalAnchors?: Record<string, TPortal>;
+} {
+  const oldT = normalizeSplatTransform(oldTransform);
+  const newT = normalizeSplatTransform(newTransform);
+  const scaleRatio = newT.scale / oldT.scale;
+
+  const spawnPose = input.spawnPose
+    ? coTransformPose(input.spawnPose, oldT, newT)
+    : undefined;
+
+  let entryPoses: Record<string, SplatSpawnPose> | undefined;
+  if (input.entryPoses) {
+    entryPoses = {};
+    for (const [k, v] of Object.entries(input.entryPoses)) {
+      entryPoses[k] = coTransformPose(v, oldT, newT);
+    }
+  }
+
+  let portalAnchors: Record<string, TPortal> | undefined;
+  if (input.portalAnchors) {
+    portalAnchors = {};
+    for (const [k, v] of Object.entries(input.portalAnchors)) {
+      const nextPos = coTransformPoint(v.position, oldT, newT);
+      const nextTrig =
+        v.triggerRadiusMeters !== undefined
+          ? roundTo(clampFinite(v.triggerRadiusMeters * scaleRatio, 0.35, 3.0, v.triggerRadiusMeters), 2)
+          : undefined;
+      portalAnchors[k] = {
+        ...v,
+        position: nextPos,
+        ...(nextTrig !== undefined ? { triggerRadiusMeters: nextTrig } : {}),
+      };
+    }
+  }
+
+  return { spawnPose, entryPoses, portalAnchors };
+}
+
+function percentileSorted(sorted: Float32Array, p: number): number {
+  if (sorted.length === 0) return 0;
+  const idx = Math.max(0, Math.min(sorted.length - 1, Math.floor((sorted.length - 1) * p)));
+  return sorted[idx]!;
+}
+
+export interface AutoCenterFloorResult {
+  transform: SplatTransform;
+  spawnPose: SplatSpawnPose;
+  usedSplatCount: number;
+  totalSplatCount: number;
+  floorY: number;
+  horizHalfExtent: number;
+}
+
+/**
+ * Floater-resistant Auto-Center & Floor alignment:
+ * 1. Filters splats to alpha >= 0.20 (byte >= 51), falling back to all splats if < 64 survive.
+ * 2. Rotates positions into `preset` basis (and optional uniform `scale`).
+ * 3. Centers X/Z on the 10th-90th percentile span, and estimates floor Y as the 5th percentile
+ *    strictly inside the central 60% X/Z core (20th-80th percentile), preventing sky/stairwell
+ *    floaters from sinking the room below y = 0.
+ * 4. Sets eye-level spawnPose at [0, 1.65, 0] and suggests moveRadiusMeters = clamp(0.40 * horizHalfExtent, 0.75, 15.0).
+ */
+export function computeAutoCenterAndFloor(
+  positions: Float32Array,
+  colors: Uint8Array,
+  preset: SplatBasisPreset = 'opengl-y-up',
+  scale = 1,
+): AutoCenterFloorResult {
+  const totalCount = Math.floor(positions.length / 3);
+  const safeScale = clampFinite(scale, SPLAT_TRANSFORM_MIN_SCALE, SPLAT_TRANSFORM_MAX_SCALE, 1);
+  if (totalCount === 0) {
+    return {
+      transform: { preset, rotationDeg: [0, 0, 0], scale: safeScale, offset: [0, 0, 0] },
+      spawnPose: {
+        position: [...DEFAULT_SPLAT_SPAWN_POSE.position] as [number, number, number],
+        yawDeg: DEFAULT_SPLAT_SPAWN_POSE.yawDeg,
+        moveRadiusMeters: DEFAULT_SPLAT_SPAWN_POSE.moveRadiusMeters,
+      },
+      usedSplatCount: 0,
+      totalSplatCount: 0,
+      floorY: 0,
+      horizHalfExtent: 0,
+    };
+  }
+
+  const basis = getBasisRotationMatrix3(preset);
+  const b0 = basis[0]!, b1 = basis[1]!, b2 = basis[2]!;
+  const b3 = basis[3]!, b4 = basis[4]!, b5 = basis[5]!;
+  const b6 = basis[6]!, b7 = basis[7]!, b8 = basis[8]!;
+
+  const hasColors = colors.length >= totalCount * 4;
+  const alphaThresholdByte = 51; // ceil(0.20 * 255)
+
+  let alphaPassing = 0;
+  if (hasColors) {
+    for (let i = 0; i < totalCount; i++) {
+      const px = positions[i * 3]!;
+      const py = positions[i * 3 + 1]!;
+      const pz = positions[i * 3 + 2]!;
+      if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) continue;
+      if (colors[i * 4 + 3]! >= alphaThresholdByte) alphaPassing++;
+    }
+  }
+  const useAlphaFilter = hasColors && alphaPassing >= 64;
+
+  const xsTmp = new Float32Array(useAlphaFilter ? alphaPassing : totalCount);
+  const ysTmp = new Float32Array(useAlphaFilter ? alphaPassing : totalCount);
+  const zsTmp = new Float32Array(useAlphaFilter ? alphaPassing : totalCount);
+  let used = 0;
+
+  for (let i = 0; i < totalCount; i++) {
+    const px = positions[i * 3]!;
+    const py = positions[i * 3 + 1]!;
+    const pz = positions[i * 3 + 2]!;
+    if (!Number.isFinite(px) || !Number.isFinite(py) || !Number.isFinite(pz)) continue;
+    if (useAlphaFilter && colors[i * 4 + 3]! < alphaThresholdByte) continue;
+
+    xsTmp[used] = (b0 * px + b3 * py + b6 * pz) * safeScale;
+    ysTmp[used] = (b1 * px + b4 * py + b7 * pz) * safeScale;
+    zsTmp[used] = (b2 * px + b5 * py + b8 * pz) * safeScale;
+    used++;
+  }
+
+  if (used === 0) {
+    return {
+      transform: { preset, rotationDeg: [0, 0, 0], scale: safeScale, offset: [0, 0, 0] },
+      spawnPose: {
+        position: [...DEFAULT_SPLAT_SPAWN_POSE.position] as [number, number, number],
+        yawDeg: DEFAULT_SPLAT_SPAWN_POSE.yawDeg,
+        moveRadiusMeters: DEFAULT_SPLAT_SPAWN_POSE.moveRadiusMeters,
+      },
+      usedSplatCount: 0,
+      totalSplatCount: totalCount,
+      floorY: 0,
+      horizHalfExtent: 0,
+    };
+  }
+
+  const xs = xsTmp.subarray(0, used);
+  const ys = ysTmp.subarray(0, used);
+  const zs = zsTmp.subarray(0, used);
+
+  const sortedX = new Float32Array(xs);
+  const sortedZ = new Float32Array(zs);
+  sortedX.sort();
+  sortedZ.sort();
+
+  const p10X = percentileSorted(sortedX, 0.1);
+  const p90X = percentileSorted(sortedX, 0.9);
+  const p10Z = percentileSorted(sortedZ, 0.1);
+  const p90Z = percentileSorted(sortedZ, 0.9);
+
+  const p20X = percentileSorted(sortedX, 0.2);
+  const p80X = percentileSorted(sortedX, 0.8);
+  const p20Z = percentileSorted(sortedZ, 0.2);
+  const p80Z = percentileSorted(sortedZ, 0.8);
+
+  const centerX = 0.5 * (p10X + p90X);
+  const centerZ = 0.5 * (p10Z + p90Z);
+  const horizHalfExtent = Math.max(0.5 * (p90X - p10X), 0.5 * (p90Z - p10Z));
+
+  // Measure floor Y strictly inside central 60% X/Z core (20th..80th percentile)
+  const coreYsTmp = new Float32Array(used);
+  let coreCount = 0;
+  for (let i = 0; i < used; i++) {
+    const x = xs[i]!;
+    const z = zs[i]!;
+    if (x >= p20X && x <= p80X && z >= p20Z && z <= p80Z) {
+      coreYsTmp[coreCount++] = ys[i]!;
+    }
+  }
+
+  const floorSample = coreCount >= 16 ? coreYsTmp.subarray(0, coreCount) : new Float32Array(ys);
+  floorSample.sort();
+  const floorY = percentileSorted(floorSample, 0.05);
+
+  const moveRadiusMeters = roundTo(clampFinite(0.4 * horizHalfExtent, 0.75, 15.0, 3.5), 2);
+  const offset: [number, number, number] = [
+    roundTo(-centerX, 3),
+    roundTo(-floorY, 3),
+    roundTo(-centerZ, 3),
+  ];
+
+  return {
+    transform: {
+      preset,
+      rotationDeg: [0, 0, 0],
+      scale: safeScale,
+      offset,
+    },
+    spawnPose: {
+      position: [0, 1.65, 0],
+      yawDeg: 0,
+      moveRadiusMeters,
+    },
+    usedSplatCount: used,
+    totalSplatCount: totalCount,
+    floorY: roundTo(floorY, 3),
+    horizHalfExtent: roundTo(horizHalfExtent, 3),
+  };
 }

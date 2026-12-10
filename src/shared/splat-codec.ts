@@ -10,6 +10,7 @@ export type SplatFormat = 'ply' | 'spz';
 export const SPLAT_MAX_BYTES = 96 * 1024 * 1024; // 96 MiB binary upload limit (fits raw 4M-splat FlashWorld .spz)
 export const SPLAT_MAX_GAUSSIANS = 10_000_000; // Covers 24-view 704x480x2 FlashWorld clouds (4,055,040+)
 export const SPZ_MAGIC = 0x5053474e; // 'NGSP' little-endian
+export const SPZ_FLAG_ANTIALIASED = 0x01; // Niantic SPZ header bit 0: trained with Mip-Splatting 2D low-pass filter
 export const SH_C0 = 0.28209479177387814;
 
 export interface DecodeSplatOptions {
@@ -24,6 +25,7 @@ export interface SplatHeaderInfo {
   gaussianCount: number;
   version?: number;
   shDegree?: number;
+  antialiased?: boolean;
 }
 
 export interface DecodedSplatCloud {
@@ -31,6 +33,8 @@ export interface DecodedSplatCloud {
   count: number;
   /** Total Gaussians in source file prior to optional maxSplats/minAlpha decimation. */
   originalCount?: number;
+  /** True when SPZ header FLAG_ANTIALIASED (0x01) is set (enables Mip-Splatting alpha compensation). */
+  antialiased?: boolean;
   /** XYZ positions in meters, length = count * 3 (right-handed Y-up). */
   positions: Float32Array;
   /** Positive linear Gaussian radii (sx, sy, sz) in meters, length = count * 3. */
@@ -650,6 +654,7 @@ export function parseSpzHeaderFromUncompressed(bytes: Uint8Array): SplatHeaderIn
     shDegree,
     fractionalBits,
     flags,
+    antialiased: (flags & SPZ_FLAG_ANTIALIASED) !== 0,
   };
 }
 
@@ -805,6 +810,7 @@ export function decodeSpzUncompressed(
     format: 'spz',
     count: outIdx,
     originalCount: count,
+    antialiased: (hdr.flags & SPZ_FLAG_ANTIALIASED) !== 0,
     positions: outIdx === outCount ? positions : positions.subarray(0, outIdx * 3),
     scales: outIdx === outCount ? scales : scales.subarray(0, outIdx * 3),
     rotations: outIdx === outCount ? rotations : rotations.subarray(0, outIdx * 4),
@@ -825,7 +831,7 @@ export function encodeSpzV3Uncompressed(cloud: DecodedSplatCloud, fractionalBits
   view.setUint32(8, count, true);
   view.setUint8(12, 0); // shDegree = 0
   view.setUint8(13, fractionalBits);
-  view.setUint8(14, 0);
+  view.setUint8(14, cloud.antialiased ? SPZ_FLAG_ANTIALIASED : 0);
   view.setUint8(15, 0);
 
   let cursor = 16;

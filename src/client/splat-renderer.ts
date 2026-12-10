@@ -8,10 +8,17 @@
 import type { DecodedSplatCloud } from '../shared/splat-codec.js';
 import {
   clampPositionToSpawnRadius,
+  composeSplatModelMatrix,
+  composeSplatRotationMatrix3,
   computeViewMatrix,
+  extractMat3FromMat4,
+  mulMat3,
+  mulMat4,
+  normalizeSplatTransform,
   type SplatCameraState,
   type SplatClampResult,
   type SplatSpawnPose,
+  type SplatTransform,
 } from '../shared/splat-math.js';
 
 export {
@@ -20,6 +27,7 @@ export {
   type SplatCameraState,
   type SplatClampResult,
   type SplatSpawnPose,
+  type SplatTransform,
 };
 
 export interface SplatTelemetry {
@@ -44,7 +52,10 @@ uniform sampler2D uRotTex;
 uniform sampler2D uColorTex;
 uniform int uTexWidth;
 
-uniform mat4 uView;
+uniform mat4 uModelView;
+uniform mat3 uModelRotView;
+uniform float uModelScale;
+uniform float uAntialiased;
 uniform vec2 uViewport;
 uniform vec2 uFocal;
 uniform vec2 uTanFov;
@@ -84,8 +95,8 @@ void main() {
   vec3 pos = posAlpha.xyz;
   vec4 col = texelFetch(uColorTex, tc, 0);
 
-  vec4 cam = uView * vec4(pos, 1.0);
-  // Camera looks along -Z in view space; cull behind or right on near plane
+  vec4 cam = uModelView * vec4(pos, 1.0);
+  // Camera looks along -Z in view space; cull behind or right on near plane (in post-transform meters)
   if (cam.z > -0.05 || col.a < 0.01) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vLocal = vec2(0.0);
@@ -93,12 +104,14 @@ void main() {
     return;
   }
 
-  vec3 scale = texelFetch(uScaleTex, tc, 0).xyz;
+  vec3 rawScale = texelFetch(uScaleTex, tc, 0).xyz;
+  // Scale radii before squaring into V so 0.001x mm/cm scans retain float32 precision in det(cov2d)
+  vec3 worldScale = max(vec3(1e-5), rawScale * uModelScale);
   vec4 rot = texelFetch(uRotTex, tc, 0);
 
-  // 3D world covariance V = R * S * S^T * R^T
+  // 3D world covariance V = R * S_world * S_world^T * R^T
   mat3 R = quatToMat3(rot);
-  mat3 M = mat3(R[0] * scale.x, R[1] * scale.y, R[2] * scale.z);
+  mat3 M = mat3(R[0] * worldScale.x, R[1] * worldScale.y, R[2] * worldScale.z);
   mat3 V = M * transpose(M);
 
   // Perspective EWA Jacobian at clamped camera coordinates
@@ -115,18 +128,31 @@ void main() {
     -uFocal.x * tx * invZ * invZ, -uFocal.y * ty * invZ * invZ, 0.0
   );
 
-  mat3 W = mat3(uView);
-  mat3 T = J * W;
+  // uModelRotView = mat3(uView) * R_model (orthonormal SO(3), det === +1)
+  mat3 T = J * uModelRotView;
   mat3 cov = T * V * transpose(T);
 
-  // Low-pass filter (0.30 px^2) prevents sub-pixel aliasing on high-density FlashWorld splats
-  float a = cov[0][0] + 0.30;
+  // Niantic SPZ FLAG_ANTIALIASED (Mip-Splatting) alpha compensation before 0.30 px^2 low-pass dilation
+  float aRaw = cov[0][0];
   float b = cov[0][1];
-  float c = cov[1][1] + 0.30;
+  float cRaw = cov[1][1];
+  float detRaw = max(0.0, aRaw * cRaw - b * b);
+
+  // Low-pass filter (0.30 px^2) prevents sub-pixel aliasing on high-density splats
+  float a = aRaw + 0.30;
+  float c = cRaw + 0.30;
+  float detFilt = max(1e-6, a * c - b * b);
+  col.a *= mix(1.0, sqrt(clamp(detRaw / detFilt, 0.0, 1.0)), uAntialiased);
+  if (col.a < 0.008) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vLocal = vec2(0.0);
+    vColor = vec4(0.0);
+    return;
+  }
 
   float mid = 0.5 * (a + c);
   float det = max(0.0, a * c - b * b);
-  float rad = sqrt(max(0.05, mid * mid - det));
+  float rad = sqrt(max(0.0, mid * mid - det));
   float lambda1 = max(0.1, mid + rad);
   float lambda2 = max(0.1, mid - rad);
 
@@ -217,13 +243,17 @@ export class BakedSplatRenderer {
   private colorTex: WebGLTexture | null = null;
   private texWidth = 1;
 
-  private uViewLoc: WebGLUniformLocation | null = null;
+  private uModelViewLoc: WebGLUniformLocation | null = null;
+  private uModelRotViewLoc: WebGLUniformLocation | null = null;
+  private uModelScaleLoc: WebGLUniformLocation | null = null;
+  private uAntialiasedLoc: WebGLUniformLocation | null = null;
   private uViewportLoc: WebGLUniformLocation | null = null;
   private uFocalLoc: WebGLUniformLocation | null = null;
   private uTanFovLoc: WebGLUniformLocation | null = null;
   private uTexWidthLoc: WebGLUniformLocation | null = null;
 
   private cloud: DecodedSplatCloud | null = null;
+  private transform: SplatTransform = normalizeSplatTransform();
   private spawnPose: SplatSpawnPose = {
     position: [0, 1.65, 3.2],
     yawDeg: 0,
@@ -233,12 +263,17 @@ export class BakedSplatRenderer {
   private atClampBoundary = false;
   private distanceFromSpawn = 0;
 
-  // Reusable zero-GC depth sort buffers
+  // Reusable zero-GC depth sort & matrix buffers
   private depths: Float32Array = new Float32Array(0);
   private buckets: Uint32Array = new Uint32Array(SORT_BUCKETS);
   private sortedIndices: Uint32Array = new Uint32Array(0);
   private visibleCount = 0;
   private readonly viewMat = new Float32Array(16);
+  private readonly modelMat = new Float32Array(16);
+  private readonly modelRotMat = new Float32Array(9);
+  private readonly viewRotMat = new Float32Array(9);
+  private readonly modelViewMat = new Float32Array(16);
+  private readonly modelRotViewMat = new Float32Array(9);
   private lastSortKey = '';
   private contextLost = false;
   private readonly handleContextLost: (ev: Event) => void;
@@ -282,6 +317,7 @@ export class BakedSplatRenderer {
     this.canvas.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
+    this.updateModelMatrices();
     const gl = canvas.getContext('webgl2', {
       alpha: false,
       antialias: false,
@@ -322,7 +358,10 @@ export class BakedSplatRenderer {
     }
     this.program = prog;
 
-    this.uViewLoc = gl.getUniformLocation(prog, 'uView');
+    this.uModelViewLoc = gl.getUniformLocation(prog, 'uModelView');
+    this.uModelRotViewLoc = gl.getUniformLocation(prog, 'uModelRotView');
+    this.uModelScaleLoc = gl.getUniformLocation(prog, 'uModelScale');
+    this.uAntialiasedLoc = gl.getUniformLocation(prog, 'uAntialiased');
     this.uViewportLoc = gl.getUniformLocation(prog, 'uViewport');
     this.uFocalLoc = gl.getUniformLocation(prog, 'uFocal');
     this.uTanFovLoc = gl.getUniformLocation(prog, 'uTanFov');
@@ -361,8 +400,26 @@ export class BakedSplatRenderer {
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   }
 
-  setCloud(cloud: DecodedSplatCloud, spawnPose?: SplatSpawnPose): void {
+  private updateModelMatrices(): void {
+    composeSplatModelMatrix(this.transform, this.modelMat);
+    composeSplatRotationMatrix3(this.transform, this.modelRotMat);
+    this.lastSortKey = '';
+  }
+
+  /** Live-updates non-destructive SplatTransform at 60 FPS with zero GPU texture re-upload. */
+  setTransform(transform?: Partial<SplatTransform> | null): void {
+    this.transform = normalizeSplatTransform(transform);
+    this.updateModelMatrices();
+  }
+
+  setCloud(
+    cloud: DecodedSplatCloud,
+    spawnPose?: SplatSpawnPose,
+    transform?: Partial<SplatTransform> | null,
+  ): void {
     this.cloud = cloud;
+    this.transform = normalizeSplatTransform(transform);
+    this.updateModelMatrices();
     this.spawnPose = spawnPose ?? {
       position: [0, 1.65, 3.2],
       yawDeg: 0,
@@ -514,8 +571,8 @@ export class BakedSplatRenderer {
 
     const n = cloud.count;
     const pos = cloud.positions;
-    const m = this.viewMat;
-    // View-space Z row (column-major): m[2]*x + m[6]*y + m[10]*z + m[14]; positive depth = -vz
+    const m = this.modelViewMat;
+    // Camera-space Z via Row-2 dot product of uModelView: mv[2]*x + mv[6]*y + mv[10]*z + mv[14]
     const m2 = m[2]!;
     const m6 = m[6]!;
     const m10 = m[10]!;
@@ -578,6 +635,9 @@ export class BakedSplatRenderer {
   render(): void {
     if (this.contextLost) return;
     computeViewMatrix(this.camera, this.viewMat);
+    mulMat4(this.viewMat, this.modelMat, this.modelViewMat);
+    extractMat3FromMat4(this.viewMat, this.viewRotMat);
+    mulMat3(this.viewRotMat, this.modelRotMat, this.modelRotViewMat);
     this.sortBackToFront();
 
     const W = this.canvas.width;
@@ -599,7 +659,10 @@ export class BakedSplatRenderer {
       }
 
       gl.useProgram(this.program);
-      gl.uniformMatrix4fv(this.uViewLoc, false, this.viewMat);
+      gl.uniformMatrix4fv(this.uModelViewLoc, false, this.modelViewMat);
+      gl.uniformMatrix3fv(this.uModelRotViewLoc, false, this.modelRotViewMat);
+      gl.uniform1f(this.uModelScaleLoc, this.transform.scale);
+      gl.uniform1f(this.uAntialiasedLoc, this.cloud?.antialiased ? 1.0 : 0.0);
       gl.uniform2f(this.uViewportLoc, W, H);
       gl.uniform2f(this.uFocalLoc, focalX, focalY);
       gl.uniform2f(this.uTanFovLoc, tanHalfX, tanHalfY);
@@ -628,7 +691,8 @@ export class BakedSplatRenderer {
       const pos = this.cloud.positions;
       const scales = this.cloud.scales;
       const cols = this.cloud.colors;
-      const m = this.viewMat;
+      const m = this.modelViewMat;
+      const modelScale = this.transform.scale;
       for (let k = 0; k < this.visibleCount; k++) {
         const i = this.sortedIndices[k]!;
         const px = pos[i * 3]!;
@@ -641,7 +705,10 @@ export class BakedSplatRenderer {
         const depth = -vz;
         const sx = W * 0.5 + (vx * focalX) / depth;
         const sy = H * 0.5 - (vy * focalY) / depth;
-        const rad = Math.min(80, Math.max(1.5, ((scales[i * 3]! + scales[i * 3 + 1]!) * 0.5 * focalY) / depth));
+        const rad = Math.min(
+          80,
+          Math.max(1.5, ((scales[i * 3]! + scales[i * 3 + 1]!) * 0.5 * modelScale * focalY) / depth),
+        );
         if (sx + rad < 0 || sx - rad > W || sy + rad < 0 || sy - rad > H) continue;
         ctx.fillStyle = `rgba(${cols[i * 4]},${cols[i * 4 + 1]},${cols[i * 4 + 2]},${((cols[i * 4 + 3]! / 255) * 0.72).toFixed(2)})`;
         ctx.beginPath();
@@ -687,7 +754,10 @@ export class BakedSplatRenderer {
     this.indexVbo = null;
     this.vao = null;
     this.program = null;
-    this.uViewLoc = null;
+    this.uModelViewLoc = null;
+    this.uModelRotViewLoc = null;
+    this.uModelScaleLoc = null;
+    this.uAntialiasedLoc = null;
     this.uViewportLoc = null;
     this.uFocalLoc = null;
     this.uTanFovLoc = null;
