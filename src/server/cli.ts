@@ -4,10 +4,11 @@
 // src/server/cli.ts
 // CLI entrypoint for Charter Worlds Studio (127.0.0.1 loopback by default, $0 offline stub mode).
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exportStaticPlayer, startPlayerServer } from './player-exporter.js';
+import { ProjectInitError, initCharterWorkspace } from './project-init.js';
 import { ProjectStore } from './project-store.js';
 import { createStudioServer } from './studio-server.js';
 import {
@@ -101,8 +102,9 @@ export function printHelp(version: string): void {
 
 Usage:
   charter-worlds [options]
+  charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
-  charter-worlds export player <project-id> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
+  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
@@ -116,6 +118,10 @@ Options:
   --debug                  Include redacted stack traces on fatal errors
   -V, --version            Show version and exit
   -h, --help               Show this help message and exit
+
+Init Options:
+  --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
+  --force                  Overwrite an existing project JSON inside <dir>
 
 Bundle & Player Export Options:
   --out <path>             Output file for bundle export or static folder for export player
@@ -174,6 +180,89 @@ export interface PlayCliCommand {
   dataDir: string;
   logLevel: LogLevel;
   debug: boolean;
+}
+
+export interface InitCliCommand {
+  kind: 'init';
+  targetDir: string;
+  demo: boolean;
+  force: boolean;
+}
+
+export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
+  if (argv[0] !== 'init') return null;
+
+  let demo = false;
+  let force = false;
+  const positionals: string[] = [];
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--demo') {
+      demo = true;
+    } else if (arg === '--force') {
+      force = true;
+    } else if (arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown init flag: ${arg}`,
+        hint: 'Use "charter-worlds init <dir> [--demo] [--force]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const dirArg = positionals[0];
+  if (!dirArg) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_DIR',
+      message: 'init requires a target <dir> argument.',
+      hint: 'Example: charter-worlds init ./my-world --demo',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'init',
+    targetDir: resolve(dirArg),
+    demo,
+    force,
+  };
+}
+
+function resolveExportPlayerTarget(
+  projectIdOrPath: string,
+  dataDir: string,
+): { worldsDir: string; projectId: string } {
+  const candidateDir = resolve(projectIdOrPath);
+  if (existsSync(candidateDir)) {
+    try {
+      if (statSync(candidateDir).isDirectory()) {
+        const nestedWorlds = resolve(candidateDir, 'worlds');
+        if (existsSync(nestedWorlds) && statSync(nestedWorlds).isDirectory()) {
+          const worldIds = readdirSync(nestedWorlds, { withFileTypes: true })
+            .filter(
+              (d) =>
+                d.isDirectory() && existsSync(resolve(nestedWorlds, d.name, 'project.charter.json')),
+            )
+            .map((d) => d.name)
+            .sort();
+          if (worldIds.length === 1) {
+            return { worldsDir: nestedWorlds, projectId: worldIds[0]! };
+          }
+        }
+      }
+    } catch {
+      // fall through to standard dataDir lookup
+    }
+  }
+  return { worldsDir: resolve(dataDir, 'worlds'), projectId: projectIdOrPath };
 }
 
 export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | null {
@@ -680,11 +769,50 @@ function mapTarBundleErrorToCli(err: TarBundleError): CliExitError {
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const version = readPackageVersion();
   if (
-    (argv[0] === 'bundle' || argv[0] === 'export' || argv[0] === 'play') &&
+    (argv[0] === 'init' || argv[0] === 'bundle' || argv[0] === 'export' || argv[0] === 'play') &&
     (argv[1] === '--help' || argv[1] === '-h')
   ) {
     printHelp(version);
     return;
+  }
+
+  const initCmd = parseInitArgs(argv);
+  if (initCmd) {
+    try {
+      const result = await initCharterWorkspace({
+        targetDir: initCmd.targetDir,
+        demo: initCmd.demo,
+        force: initCmd.force,
+      });
+      console.log(
+        JSON.stringify({
+          ...result,
+          nextCommands: {
+            play: `charter-worlds play ${result.projectId} --data-dir "${result.targetDir}"`,
+            studio: `charter-worlds --data-dir "${result.targetDir}"`,
+            exportPlayer: `charter-worlds export player ${result.projectId} --data-dir "${result.targetDir}" --out ./dist-player`,
+          },
+        }),
+      );
+      return;
+    } catch (err) {
+      if (err instanceof ProjectInitError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint:
+              err.code === 'INIT_TARGET_EXISTS'
+                ? 'Pass --force to overwrite the existing Charter Worlds project.'
+                : 'Inspect the target directory permissions and retry.',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
   }
 
   const bundleCmd = parseBundleArgs(argv);
@@ -785,9 +913,10 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 
   const exportCmd = parseExportArgs(argv);
   if (exportCmd) {
-    const store = new ProjectStore({ worldsDir: resolve(exportCmd.dataDir, 'worlds') });
+    const resolvedTarget = resolveExportPlayerTarget(exportCmd.projectId, exportCmd.dataDir);
+    const store = new ProjectStore({ worldsDir: resolvedTarget.worldsDir });
     try {
-      const exported = exportStaticPlayer(store, exportCmd.projectId, {
+      const exported = exportStaticPlayer(store, resolvedTarget.projectId, {
         outDir: exportCmd.outDir,
         zipPath: exportCmd.zipPath,
         commercialOnly: exportCmd.commercialOnly,

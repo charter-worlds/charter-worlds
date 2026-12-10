@@ -17,9 +17,10 @@ export const config: SiteConfig = {
     headlineAccent: 'playable anywhere.',
     description:
       'Import any Polycam, Scaniverse, PostShot, Brush, Nerfstudio, or FlashWorld .spz/.ply scan, level it non-destructively at 60 FPS, connect rooms with walkable 3D doorway portals, and publish a 19 KB zero-React standalone Web Player for local play, GitHub Pages, or itch.io.',
-    primaryCta: { href: '#usage', label: 'Quick Start' },
+    primaryCta: { href: './demo/', label: 'Try Live Demo →' },
     secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
     previews: [
+      { label: 'Init Demo', code: 'charter-worlds init ./my-world --demo' },
       { label: 'Studio', code: 'npx charter-worlds --port 4310' },
       { label: 'Play', code: 'charter-worlds play chapel-threshold.cwbundle.tgz' },
       { label: 'Export itch.io', code: 'charter-worlds export player chapel-threshold --out ./dist-player --zip ./chapel-itch.zip' },
