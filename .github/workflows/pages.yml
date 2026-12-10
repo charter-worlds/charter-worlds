@@ -10,8 +10,10 @@ on:
       - 'src/client/**'
       - 'src/shared/**'
       - 'src/server/cli.ts'
+      - 'src/server/engine-exporter.ts'
       - 'src/server/player-exporter.ts'
       - 'src/server/project-init.ts'
+      - 'src/server/splat-baker.ts'
       - 'vite.player.config.ts'
       - 'package-lock.json'
   workflow_dispatch:

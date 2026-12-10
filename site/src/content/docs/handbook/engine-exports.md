@@ -1,0 +1,87 @@
+---
+title: Multi-Engine Export Guide (Godot 4 · Unity 6 · UE5 · glTF)
+description: 1-click co-registered 3DGS + binary glTF 2.0 collision export for Godot 4, Unity 6, Unreal Engine 5, and glTF 2.0 KHR_gaussian_splatting / Blender 5.3 in Charter Worlds v0.6.0.
+sidebar:
+  order: 3
+---
+
+Charter Worlds `v0.6.0` turns any aligned `.spz`/`.ply` room or multi-room town into a **co-registered game-engine asset pack** combining a destructively normalized SH0-honest splat file, a deterministic binary glTF 2.0 `room.collision.glb` mesh (with embedded spatial markers), `world.cw.json`, compile-safe glue scripts with **zero third-party plugin dependencies**, and a concise `IMPORT.md` guide.
+
+## 1-Click CLI & Studio Export
+
+Export directly from the CLI (supporting both `--out <dir>` and deterministic `--zip <pack.zip>`, with identical `--commercial-only` / `--strip-nc` SPDX license enforcement):
+
+```bash
+# Godot 4 (.ply RDF meters + .collision.glb + EditorScenePostImport)
+charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only
+
+# Unity 6 (.spz v3 RUB meters + .collision.glb + #if UNITY_EDITOR setup)
+charter-worlds export engine ./my-world --target unity --zip ./unity-pack.zip --commercial-only
+
+# Unreal Engine 5 (.ply COLMAP RDF meters + alpha<0.02 TSR prune + Python importer)
+charter-worlds export engine ./my-world --target ue5 --out ./ue5-pack --commercial-only
+
+# glTF 2.0 KHR_gaussian_splatting (.splat.glb + .collision.glb, zero-offset Identity)
+charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only
+```
+
+Inside Studio (`127.0.0.1:4310`), open **Export .cwbundle** → **Game Engine Pack**, select your target engine, and click **Export Engine Pack (.zip)** (powered by the read-only RAM-streamed `GET /api/projects/:id/export/engine.zip?target=<godot|unity|ue5|gltf>` endpoint).
+
+If a room has a baked 3DGS splat but no pre-computed `WalkGrid` yet (or its `SplatTransform`/`cropBox` changed), Charter Worlds automatically extracts a fresh 10 cm `WalkGrid` on the fly so **every baked room ships a co-registered `room.collision.glb`**.
+
+---
+
+## Co-Registered `room.collision.glb` & `world.cw.json`
+
+Every target ships binary glTF 2.0 `room.collision.glb` files authored in standard right-handed `+Y`-up meters:
+
+| Node Name | Geometry / Kind | Purpose |
+|---|---|---|
+| `CW_Floor_Nav` | 2D coplanar-merged `+Y` CCW quads + step risers | Walkable floor mesh and NavMesh bake source |
+| `CW_Wall_Collider` | 1D greedy-merged inward-facing CCW quads (`2.4 m`) | Invisible room-boundary & obstacle collision walls |
+| `CW_Spawn` | Empty node (`translation` + `rotation` + `extras`) | Default room spawn position and facing yaw |
+| `CW_Entry_<fromRoomId>` | Empty node (`translation` + `rotation` + `extras`) | Directional arrival poses when entering from neighbor rooms |
+| `CW_Portal_<exitId>` | Empty node (`translation` + `extras`) | 3D doorway trigger sphere (`triggerRadiusMeters`, `targetRoomId`, `requiresFlag`) |
+| `CW_Hotspot_<id>` | Empty node (`translation` + `extras`) | Inspectable 3D clue/key marker (`inspectText`, `setsFlag`, `iconKind`) |
+
+`world.cw.json` (`formatVersion: 1`) accompanies every pack with per-room `splatFile`, `collisionGlbFile`, exact `bakedCentroidRub`, SH0 provenance (`shDegreeIn`, `shDegreeOut: 0`, `higherOrderShStripped`), `atmosphere` (`exposure`, `tint`, `fogColor`, `fogDensity`), inferred `acoustics`, `spawns`, `portals`, `hotspots`, `exits`, and `auditSummary`.
+
+---
+
+## Target-by-Target Drop-In Workflows
+
+### Godot 4 (`--target godot`)
+
+- **Files:** `rooms/<id>.ply` (canonical COLMAP `RDF` meters via `C = diag(1, -1, -1)`), `rooms/<id>.collision.glb`, `world.cw.json`, `charter_collision_post_import.gd`, `IMPORT.md`.
+- **Collision setup:** Copy the pack into `res://worlds/<id>/`, select each `rooms/<id>.collision.glb` in the FileSystem dock → **Import** → set **Import Script** to `charter_collision_post_import.gd` → click **Reimport**. The built-in `EditorScenePostImport` script creates static trimesh colliders on `CW_Floor_Nav` and `CW_Wall_Collider`, hides their render meshes, and attaches `Area3D` trigger spheres to `CW_Portal_*` and `CW_Hotspot_*`.
+- **`GDGS v3.3.0` (`godot-gaussian-splatting`) alignment:**
+  1. Remove `.glb` from GDGS's enabled import extensions in Project Settings so Godot's native glTF importer handles `.collision.glb`.
+  2. GDGS v3.3.0 auto-centers imported `.ply` clouds around their geometric centroid; set each GDGS splat node's `position` to the exact `bakedCentroidRub` `[x, y, z]` vector from `world.cw.json` so visual splats register 1:1 with `rooms/<id>.collision.glb` at `(0, 0, 0)`.
+- **`shiena/godot-gsplat` alternative:** Export with `--target gltf` to import `rooms/<id>.splat.glb` + `rooms/<id>.collision.glb` with zero centroid offset.
+
+### Unity 6 (`--target unity`)
+
+- **Files:** `StreamingAssets/CharterWorlds/<id>.spz` (Niantic SPZ v3 in `RUB` meters, deterministic gzip), `Collisions/<id>.collision.glb`, `world.cw.json`, `Editor/CharterWorldSetup.cs`, `IMPORT.md`.
+- **Collision setup:** Copy into `Assets/`, import `Collisions/<id>.collision.glb` with Unity **glTFast** (`com.unity.cloud.gltfast`), drag it into your scene at `(0, 0, 0)`, select it, and run **Tools → Charter Worlds → Configure Selected Room Collision**. Because `CharterWorldSetup.cs` uses strictly `UnityEngine` + `UnityEditor` inside `#if UNITY_EDITOR`, it compiles cleanly regardless of which splat package you install.
+- **Splat plugin alignment:**
+  - **`arloopa/UnitySplats` + `glTFast`:** Both load right-handed `+Y`-up glTF/SPZ; if your `glTFast` import rotates the root by `180°` around `+Y`, apply a matching `180°` Y-yaw offset to the splat container.
+  - **`aras-p/UnityGaussianSplatting`:** Expects COLMAP Y-down orientation; set the splat object rotation to `Euler(0, 0, 180)` (or export canonical COLMAP `.ply` via `--target godot`).
+
+### Unreal Engine 5 (`--target ue5`)
+
+- **Files:** `rooms/<id>.ply` (canonical COLMAP `RDF` **meters** with `alpha < 0.02` pruned to suppress UE5 TSR ghosting), `rooms/<id>.collision.glb`, `world.cw.json`, `import_charter_world.py`, `IMPORT.md`.
+- **Why meters (never pre-scaled ×100 or `+Z`-up):** UE5 3DGS plugins (**OpenSplat4D**, **NanoGS**, **StarLightGS**, XVERSE, Luma) convert COLMAP meters → centimeters (`×100`) and `Y → Z` natively on import. Shipping canonical COLMAP `RDF` meters guarantees exact 1:1 registration without double-scaling.
+- **Collision setup:** Enable UE5's built-in **Python Editor Script Plugin** and **glTF Importer**, run `import_charter_world.py` in the Output Log (Python mode), place the imported `collision.glb` and splat actor at `(0, 0, 0)`, and set **Collision Complexity → Use Complex Collision As Simple** on `CW_Floor_Nav` and `CW_Wall_Collider`.
+
+### glTF 2.0 & Blender 5.3 (`--target gltf`)
+
+- **Files:** `rooms/<id>.splat.glb` (ratified Khronos `KHR_gaussian_splatting`), `rooms/<id>.collision.glb`, `world.cw.json`, `IMPORT.md`.
+- **Zero-offset `Identity` registration:** Both `.splat.glb` and `.collision.glb` share the exact same glTF 2.0 RH `+Y`-up meter coordinate space. Import both into **Blender 5.3+**, **PlayCanvas**, **`shiena/godot-gsplat`**, or **`arloopa/UnitySplats`** at `(0, 0, 0)` with zero rotation, scale, or centroid offsets.
+- **Standard compliance:** Declares `"extensionsUsed": ["KHR_gaussian_splatting"]` (never `extensionsRequired`, so `COLOR_0` fallback renders cleanly in standard viewers), `mode: 0` (`POINTS`), exact `POSITION` `min`/`max`, `(x, y, z, w)` `KHR_gaussian_splatting:ROTATION`, linear `SCALE`, post-sigmoid `[0, 1]` `OPACITY`, and `SH_DEGREE_0_COEF_0`.
+
+---
+
+## SH0-Honest Baking & SPZ v4 Note
+
+- **SH0-honest parity:** `bakeNormalizedSplat()` bakes `SplatTransform` (`M * Σ * Mᵀ === R' * diag(s'²) * R'ᵀ`), `cropBox`, `pruneAlphaBelow`, and `atmosphere` (`exposure` + RGB `tint`) at SH degree `0` so exported rooms match the Studio WebGL2 viewport WYSIWYG. If the source scan contained higher-order spherical harmonics (`f_rest_*` or SPZ `shDegree > 0`), `world.cw.json` explicitly flags `shDegreeIn`, `shDegreeOut: 0`, and `higherOrderShStripped: true`.
+- **SPZ v4 (Zstandard):** Charter Worlds `v0.6.0` decodes SPZ v1/v2/v3 (gzip) and `.ply` natively. If an SPZ v4 Zstandard file is supplied, Charter Worlds returns a clear actionable prompt to re-export as SPZ v3 or `.ply`.
