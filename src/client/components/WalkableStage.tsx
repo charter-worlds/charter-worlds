@@ -15,7 +15,11 @@ import type {
   RpgSessionState,
   RpgVisualBeat,
 } from '../../shared/rpg-types.js';
-import { ImpulseCooldownGate } from '../../shared/rpg-visual-translator.js';
+import {
+  ImpulseCooldownGate,
+  reconcileImpulseAckSubtitle,
+  type StageSubtitleState,
+} from '../../shared/rpg-visual-translator.js';
 import type { AnchorImageRef, ExitEdge, RoomNode, WalkWorldProject } from '../../shared/schema.js';
 import type {
   BackendDescriptor,
@@ -28,13 +32,7 @@ import { StageClient } from '../stage-client.js';
 
 type StageMode = 'STILL_FREEZE' | 'WARMING_UP' | 'LIVE_BURST';
 
-interface ActiveSubtitle {
-  speaker: string;
-  text: string;
-  burstProgress: number;
-  burstTotal: number;
-  expiresAt: number;
-}
+type ActiveSubtitle = StageSubtitleState;
 
 interface LiveStreamInfo {
   sessionId: string;
@@ -275,13 +273,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               ? `${msg.burstTotal}× @ 150ms ${msg.kind === 'npc_speech' ? 'Speech' : 'Action'} Burst`
               : `1× ${msg.kind === 'npc_speech' ? 'Speech' : 'Action'} Impulse`,
           );
-          setSubtitle({
-            speaker: msg.speaker ?? 'World Event',
-            text: msg.text,
-            burstProgress: msg.burstTotal,
-            burstTotal: msg.burstTotal,
-            expiresAt: Date.now() + 5200,
-          });
+          setSubtitle((prev) => reconcileImpulseAckSubtitle(prev, msg));
           window.setTimeout(() => setImpulseBurstActive(null), 1600);
         } else if (msg.type === 'stage.frozen') {
           clearWarmupTimer();
@@ -492,6 +484,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           burstProgress: 1,
           burstTotal: 1,
           expiresAt: Date.now() + 5500,
+          source: 'rpg_speech',
         });
       }
       if (beat.locationChanged) {

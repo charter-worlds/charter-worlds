@@ -61,6 +61,10 @@ function extractEventText(ev: SidecarWireEventLike): string | null {
   return null;
 }
 
+function normalizeDialogueKey(text: string): string {
+  return text.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
 export function translateRpgEventsToVisualBeat(params: {
   verb?: string;
   tick: number;
@@ -73,19 +77,25 @@ export function translateRpgEventsToVisualBeat(params: {
 }): VisualBeatTranslation {
   const { verb, tick, events, felt, entityNamesById, roomName, nativeAudioOutput, locationChanged } = params;
   const narrationEntries: RpgNarrationEntry[] = [];
+  const seenDialogueKeys = new Set<string>();
   let subtitle: { speaker: string; text: string } | null = null;
   let impulseText: string | null = null;
   let impulseKind: 'environment' | 'interaction' | 'npc_speech' = 'environment';
+  let hadRejected = false;
+  let hadSucceededOutcome = false;
 
-  if (felt?.speaker?.text) {
+  if (felt?.speaker?.text && felt.speaker.text.trim().length > 0) {
     const speakerName = entityNamesById[felt.speaker.entityId] ?? felt.speaker.entityId;
-    subtitle = { speaker: speakerName, text: felt.speaker.text };
+    const spoken = felt.speaker.text.trim();
+    seenDialogueKeys.add(normalizeDialogueKey(spoken));
+    subtitle = { speaker: speakerName, text: spoken };
+    hadSucceededOutcome = true;
     narrationEntries.push({
       id: `felt-${tick}-${felt.speaker.entityId}`,
       tick,
       kind: 'dialogue',
       speaker: speakerName,
-      text: felt.speaker.text,
+      text: spoken,
     });
   }
 
@@ -97,30 +107,49 @@ export function translateRpgEventsToVisualBeat(params: {
 
   for (const ev of events) {
     const evType = ev.type.toLowerCase();
+    const explicitText = extractEventText(ev);
+
+    // Isolate rejected actions (e.g. action.rejected) into system narration only — never emit impulses or subtitles
+    if (evType.includes('rejected')) {
+      hadRejected = true;
+      narrationEntries.push({
+        id: ev.id,
+        tick: ev.tick,
+        kind: 'system',
+        text: explicitText ?? 'Action could not be completed.',
+      });
+      continue;
+    }
+
     const firstTarget = ev.targetIds?.[0];
     if (firstTarget && !targetDisplay) {
       targetDisplay = entityNamesById[firstTarget] ?? firstTarget;
     }
 
-    const explicitText = extractEventText(ev);
     if (evType.includes('dialogue') || evType.includes('speak')) {
       const speakerId = String(ev.payload?.speakerId ?? ev.actorId ?? firstTarget ?? 'Speaker');
       const speakerName = entityNamesById[speakerId] ?? speakerId;
-      const line = explicitText ?? String(ev.payload?.text ?? '');
+      const line = (explicitText ?? String(ev.payload?.text ?? '')).trim();
       if (line) {
+        hadSucceededOutcome = true;
         if (!subtitle) subtitle = { speaker: speakerName, text: line };
-        narrationEntries.push({
-          id: ev.id,
-          tick: ev.tick,
-          kind: 'dialogue',
-          speaker: speakerName,
-          text: line,
-        });
+        const key = normalizeDialogueKey(line);
+        if (!seenDialogueKeys.has(key)) {
+          seenDialogueKeys.add(key);
+          narrationEntries.push({
+            id: ev.id,
+            tick: ev.tick,
+            kind: 'dialogue',
+            speaker: speakerName,
+            text: line,
+          });
+        }
       }
       continue;
     }
 
     if (evType.includes('combat') || evType.includes('attack') || evType.includes('damage') || evType.includes('defeat')) {
+      hadSucceededOutcome = true;
       if (evType.includes('defeat') || evType.includes('died')) combatDefeat = true;
       else if (evType.includes('miss') || evType.includes('dodge')) combatMiss = true;
       else combatHit = true;
@@ -137,6 +166,7 @@ export function translateRpgEventsToVisualBeat(params: {
     }
 
     if (evType.includes('zone.entered') || evType.includes('moved')) {
+      hadSucceededOutcome = true;
       narrationEntries.push({
         id: ev.id,
         tick: ev.tick,
@@ -147,6 +177,7 @@ export function translateRpgEventsToVisualBeat(params: {
     }
 
     if (explicitText) {
+      hadSucceededOutcome = true;
       if (verb && ['use', 'interact', 'open', 'unlock', 'light', 'ignite'].includes(verb)) {
         physicalInteractionDesc = explicitText;
       }
@@ -162,6 +193,11 @@ export function translateRpgEventsToVisualBeat(params: {
   // Room transitions swap anchors / re-seed directly — do not send redundant impulse
   if (locationChanged) {
     return { narrationEntries, impulseText: null, impulseKind: 'environment', subtitle };
+  }
+
+  // Turns containing only rejected event(s) stay in HUD system narration with zero visual impulse or subtitle
+  if (hadRejected && !hadSucceededOutcome) {
+    return { narrationEntries, impulseText: null, impulseKind: 'environment', subtitle: null };
   }
 
   // Info-only verbs with no physical world change stay in HUD Narration Log only (zero rollout disturbance)
@@ -213,6 +249,52 @@ export function translateRpgEventsToVisualBeat(params: {
   }
 
   return { narrationEntries, impulseText, impulseKind, subtitle };
+}
+
+export interface StageSubtitleState {
+  speaker: string;
+  text: string;
+  burstProgress: number;
+  burstTotal: number;
+  expiresAt: number;
+  source?: 'rpg_speech' | 'impulse';
+}
+
+/**
+ * Reconciles an incoming `stage.impulse_ack` against the active lower-third HUD subtitle.
+ * Preserves an active spoken RPG NPC subtitle (`source: 'rpg_speech'`) when an `npc_speech`
+ * DiT gesture prompt ack arrives so video-only gesture prompts never clobber spoken dialogue.
+ */
+export function reconcileImpulseAckSubtitle(
+  prev: StageSubtitleState | null,
+  ack: {
+    kind: 'environment' | 'interaction' | 'npc_speech';
+    text: string;
+    speaker?: string;
+    burstTotal: number;
+  },
+  nowMs: number = Date.now(),
+): StageSubtitleState {
+  if (
+    prev &&
+    prev.source === 'rpg_speech' &&
+    prev.expiresAt > nowMs &&
+    ack.kind === 'npc_speech'
+  ) {
+    return {
+      ...prev,
+      burstProgress: ack.burstTotal,
+      burstTotal: ack.burstTotal,
+    };
+  }
+  return {
+    speaker: ack.speaker ?? 'World Event',
+    text: ack.text,
+    burstProgress: ack.burstTotal,
+    burstTotal: ack.burstTotal,
+    expiresAt: nowMs + 5200,
+    source: 'impulse',
+  };
 }
 
 /**

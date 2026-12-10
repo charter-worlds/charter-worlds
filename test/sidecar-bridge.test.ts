@@ -27,6 +27,7 @@ import type {
 } from '../src/shared/rpg-types.js';
 import {
   ImpulseCooldownGate,
+  reconcileImpulseAckSubtitle,
   sanitizeImpulseForDiT,
   translateRpgEventsToVisualBeat,
 } from '../src/shared/rpg-visual-translator.js';
@@ -261,6 +262,111 @@ describe('DiT Visual Beat Translator & Cooldown Gate', () => {
       { kind: 'npc_speech', text: 'final winning beat' },
     ]);
     gate.clear();
+  });
+
+  it('isolates action.rejected on use, attack, and speak to system narration only (null impulse & null subtitle)', () => {
+    for (const verb of ['use', 'attack', 'speak'] as const) {
+      const beat = translateRpgEventsToVisualBeat({
+        verb,
+        tick: 7,
+        events: [
+          {
+            id: `rej-${verb}`,
+            tick: 7,
+            type: 'action.rejected',
+            payload: { reason: verb === 'use' ? 'no item specified' : 'cannot perform action' },
+          },
+        ],
+        entityNamesById: { 'brother-aldric': 'Brother Aldric' },
+        roomName: 'Chapel Nave',
+        nativeAudioOutput: false,
+        locationChanged: false,
+      });
+
+      expect(beat.impulseText).toBeNull();
+      expect(beat.subtitle).toBeNull();
+      expect(beat.narrationEntries).toHaveLength(1);
+      expect(beat.narrationEntries[0]?.kind).toBe('system');
+    }
+  });
+
+  it('deduplicates identical dialogue emitted by both felt.speaker and a dialogue wire event on the same tick', () => {
+    const spoken = 'The nave is quiet, save for what scratches below.';
+    const beat = translateRpgEventsToVisualBeat({
+      verb: 'speak',
+      tick: 3,
+      felt: {
+        speaker: { entityId: 'brother-aldric', text: spoken },
+      },
+      events: [
+        {
+          id: 'ev-dlg-1',
+          tick: 3,
+          type: 'dialogue.started',
+          actorId: 'player-wanderer',
+          payload: { text: spoken },
+        },
+      ],
+      entityNamesById: {
+        'brother-aldric': 'Brother Aldric',
+        'player-wanderer': 'Wanderer',
+      },
+      roomName: 'Chapel Nave',
+      nativeAudioOutput: false,
+      locationChanged: false,
+    });
+
+    expect(beat.narrationEntries).toHaveLength(1);
+    expect(beat.narrationEntries[0]).toMatchObject({
+      kind: 'dialogue',
+      speaker: 'Brother Aldric',
+      text: spoken,
+    });
+    expect(beat.subtitle).toEqual({
+      speaker: 'Brother Aldric',
+      text: spoken,
+    });
+  });
+
+  it('preserves active spoken RPG NPC subtitle across npc_speech stage.impulse_ack', () => {
+    const now = 10_000;
+    const spokenSubtitle = {
+      speaker: 'Brother Aldric',
+      text: 'The nave is quiet, save for what scratches below.',
+      burstProgress: 1,
+      burstTotal: 1,
+      expiresAt: now + 5500,
+      source: 'rpg_speech' as const,
+    };
+
+    const reconciled = reconcileImpulseAckSubtitle(
+      spokenSubtitle,
+      {
+        kind: 'npc_speech',
+        speaker: 'RPG Engine',
+        text: 'Brother Aldric gestures warmly with lantern light while speaking',
+        burstTotal: 1,
+      },
+      now + 120,
+    );
+    expect(reconciled.speaker).toBe('Brother Aldric');
+    expect(reconciled.text).toBe('The nave is quiet, save for what scratches below.');
+    expect(reconciled.source).toBe('rpg_speech');
+
+    // Non-RPG author impulse still populates caption normally when no active rpg_speech subtitle exists
+    const authorCaption = reconcileImpulseAckSubtitle(
+      null,
+      {
+        kind: 'interaction',
+        speaker: 'Iron Brazier',
+        text: 'Warm embers flare across the hearth.',
+        burstTotal: 1,
+      },
+      now + 200,
+    );
+    expect(authorCaption.speaker).toBe('Iron Brazier');
+    expect(authorCaption.text).toBe('Warm embers flare across the hearth.');
+    expect(authorCaption.source).toBe('impulse');
   });
 });
 
@@ -530,6 +636,42 @@ describe.skipIf(!hasRealSidecarCli)(
           visualBeat: RpgVisualBeat;
         };
         expect(inspected.visualBeat.impulseText).toBeNull();
+
+        // 3b. Real-boundary regression: Speak to Brother Aldric emits 1 deduplicated dialogue entry
+        const speakChip = moved.state.availableActions.find(
+          (a) => a.verb === 'speak' && a.targetIds?.includes('brother-aldric'),
+        );
+        if (speakChip) {
+          const speakRes = await fetch(`${srv.url}/api/projects/chapel-threshold/rpg/action`, {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ verb: 'speak', targetIds: speakChip.targetIds }),
+          });
+          expect(speakRes.status).toBe(200);
+          const spoken = (await speakRes.json()) as {
+            state: RpgSessionState;
+            visualBeat: RpgVisualBeat;
+          };
+          const dlgEntries = spoken.visualBeat.narrationEntries.filter((e) => e.kind === 'dialogue');
+          expect(dlgEntries).toHaveLength(1);
+          expect(spoken.visualBeat.subtitle?.speaker).toBe('Brother Aldric');
+          expect(spoken.visualBeat.impulseKind).toBe('npc_speech');
+        }
+
+        // 3c. Real-boundary regression: bare `use` (action.rejected) stays system-only with null impulse & subtitle
+        const rejectedUseRes = await fetch(`${srv.url}/api/projects/chapel-threshold/rpg/action`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ verb: 'use' }),
+        });
+        expect(rejectedUseRes.status).toBe(200);
+        const rejectedUse = (await rejectedUseRes.json()) as {
+          state: RpgSessionState;
+          visualBeat: RpgVisualBeat;
+        };
+        expect(rejectedUse.visualBeat.impulseText).toBeNull();
+        expect(rejectedUse.visualBeat.subtitle).toBeNull();
+        expect(rejectedUse.visualBeat.narrationEntries.every((e) => e.kind === 'system')).toBe(true);
 
         // 4. Advance + Save deterministic checkpoint
         const advRes = await fetch(`${srv.url}/api/projects/chapel-threshold/rpg/advance`, {
