@@ -6,6 +6,14 @@ on:
     paths:
       - 'site/**'
       - '.github/workflows/pages.yml'
+      - 'src/player/**'
+      - 'src/client/**'
+      - 'src/shared/**'
+      - 'src/server/cli.ts'
+      - 'src/server/player-exporter.ts'
+      - 'src/server/project-init.ts'
+      - 'vite.player.config.ts'
+      - 'package-lock.json'
   workflow_dispatch:
 
 permissions: {}
@@ -30,6 +38,13 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
+          cache: npm
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Build player and CLI
+        run: npm run build
 
       - name: Install site dependencies
         working-directory: site
@@ -38,6 +53,18 @@ jobs:
       - name: Build site
         working-directory: site
         run: npm run build
+
+      - name: Generate and export live interactive demo into site/dist/demo
+        run: |
+          node dist/server/cli.js init /tmp/cw-demo --demo --force
+          node dist/server/cli.js export player cloister-chapel-demo --data-dir /tmp/cw-demo --out site/dist/demo --commercial-only
+          rm -rf /tmp/cw-demo
+          test -f site/dist/demo/index.html
+          grep -q "Content-Security-Policy" site/dist/demo/index.html
+          test -f site/dist/demo/project.charter.json
+          test -f site/dist/demo/splats/cloister-courtyard.ply
+          test -f site/dist/demo/splats/chapel-nave.ply
+          test -f site/dist/demo/anchors/crypt-threshold.jpg
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

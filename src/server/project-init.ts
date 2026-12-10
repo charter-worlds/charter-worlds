@@ -1,0 +1,505 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// src/server/project-init.ts
+// Strictly CLI-only project scaffolding for `charter-worlds init <dir> [--demo] [--force]`.
+// Never imported or exposed by `studio-server.ts` HTTP routes.
+
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import {
+  generateSyntheticCourtyardSplatPly,
+  generateSyntheticCryptAnchorJpeg,
+} from '../shared/demo-splats.js';
+import {
+  ANCHOR_HEIGHT,
+  ANCHOR_WIDTH,
+  WalkWorldProjectSchema,
+  createBlankRoomProject,
+  type WalkWorldProject,
+} from '../shared/schema.js';
+import {
+  decodePlySplat,
+  generateSyntheticChapelSplatPly,
+} from '../shared/splat-codec.js';
+import { auditTownReachability } from '../shared/town-audit.js';
+import { resolveContainedPath } from './path-guard.js';
+
+export const DEMO_PROJECT_ID = 'cloister-chapel-demo';
+export const STARTER_PROJECT_ID = 'starter-room';
+const DEMO_FIXED_TIMESTAMP = '2026-12-10T00:00:00.000Z';
+
+const DEMO_PROJECT_JSON_REL = 'worlds/cloister-chapel-demo/project.charter.json';
+const DEMO_COURTYARD_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/cloister-courtyard.ply';
+const DEMO_NAVE_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/chapel-nave.ply';
+const DEMO_CRYPT_ANCHOR_REL = 'worlds/cloister-chapel-demo/anchors/crypt-threshold.jpg';
+const STARTER_PROJECT_JSON_REL = 'worlds/starter-room/project.charter.json';
+
+export class ProjectInitError extends Error {
+  readonly code: 'INIT_TARGET_EXISTS' | 'INIT_INVALID_PROJECT';
+  constructor(code: 'INIT_TARGET_EXISTS' | 'INIT_INVALID_PROJECT', message: string) {
+    super(message);
+    this.name = 'ProjectInitError';
+    this.code = code;
+  }
+}
+
+export interface InitCharterWorkspaceOptions {
+  targetDir: string;
+  demo?: boolean;
+  force?: boolean;
+}
+
+export interface InitCharterWorkspaceResult {
+  action: 'init';
+  mode: 'demo' | 'starter';
+  targetDir: string;
+  projectId: string;
+  projectName: string;
+  projectJsonPath: string;
+  roomCount: number;
+  splatCount: number;
+  anchorCount: number;
+  discoverableCount: number;
+  solvable: boolean;
+  filesWritten: string[];
+}
+
+function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+function hasExistingProjectFiles(targetReal: string, projectRelPath: string): string | null {
+  const candidates = [
+    resolveContainedPath(targetReal, projectRelPath),
+    resolveContainedPath(targetReal, 'project.charter.json'),
+    resolveContainedPath(targetReal, 'world.walkworld.json'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  const topEntries = readdirSync(targetReal, { withFileTypes: true });
+  for (const entry of topEntries) {
+    if (
+      entry.isFile() &&
+      (entry.name.endsWith('.walkworld.json') || entry.name.endsWith('.charter.json'))
+    ) {
+      return resolveContainedPath(targetReal, entry.name);
+    }
+  }
+  return null;
+}
+
+/**
+ * Builds the 3-room MIT interactive demo (`cloister-chapel-demo`) along with its deterministic
+ * procedural 3DGS `.ply` splats and pure raw-RGB 2D anchor JPEG (zero non-commercial assets).
+ */
+export async function buildInteractiveDemoAssets(): Promise<{
+  project: WalkWorldProject;
+  courtyardPly: Uint8Array;
+  navePly: Uint8Array;
+  cryptAnchorJpeg: Buffer;
+}> {
+  const courtyardPly = generateSyntheticCourtyardSplatPly(2026);
+  const navePly = generateSyntheticChapelSplatPly(42);
+  const courtyardDecoded = decodePlySplat(courtyardPly);
+  const naveDecoded = decodePlySplat(navePly);
+  const cryptAnchor = await generateSyntheticCryptAnchorJpeg(20_000);
+
+  const rawProject: WalkWorldProject = {
+    schemaVersion: '1.0.0',
+    id: DEMO_PROJECT_ID,
+    name: 'Cloister Chapel Demo',
+    genre: 'dark gothic mystery',
+    artPresetId: 'storybook-gouache',
+    artDirectionPrompt:
+      'Hand-painted nocturnal storybook gouache architecture, moonlit damp limestone, warm amber lantern light, zero modern text',
+    tones: ['atmospheric', 'mysterious', 'reverent'],
+    startingRoomId: 'cloister-courtyard',
+    districts: [
+      {
+        id: 'cloister-grounds',
+        name: 'Cloister Grounds',
+        moodPrompt: 'quiet moonlit monastic courtyard overlooking a weathered stone chapel',
+        architecturePrompt: 'weathered pale limestone arches, flagstones, wrought iron lanterns',
+        safety: 'tense',
+        tags: ['cloister', 'moonlit'],
+      },
+    ],
+    buildings: [
+      {
+        id: 'old-chapel',
+        name: 'Old Cloister Chapel',
+        exteriorRoomId: 'cloister-courtyard',
+        interiorRoomId: 'chapel-nave',
+        entryExitId: 'courtyard--nave',
+        facadeVisualPrompt: 'pointed stone archway with bolted oak doors and warm amber rose oculus',
+      },
+    ],
+    hubs: [],
+    rooms: [
+      {
+        id: 'cloister-courtyard',
+        name: 'Cloister Courtyard',
+        scaleKind: 'courtyard',
+        districtId: 'cloister-grounds',
+        graphRect: { gridX: 0, gridY: 0, gridWidth: 12, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing on moonlit cobblestones inside a quiet stone cloister courtyard',
+        architectureAndMaterials:
+          'Central pale flagstone walk framed by arcaded limestone walls, mossy stone well on the left, dark cypress spires, and a bolted chapel archway ahead with a warm glowing lantern pedestal beside it',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt: 'cool silver moonlight over wet stone with warm amber lantern glow to the right',
+          weatherPrompt: 'calm mist drifting low across flagstones',
+          foleyAudioCues: [
+            'gentle night breeze through cypress needles',
+            'soft footsteps across damp courtyard flagstones',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'cloister-well',
+            name: 'Mossy Cloister Well',
+            visualPrompt: 'circular weathered limestone well with peaked timber canopy to the left',
+            distanceHint: 'midground',
+          },
+          {
+            id: 'chapel-arch-landmark',
+            name: 'Chapel Archway',
+            visualPrompt: 'tall pointed stone archway with iron-banded oak doors straight ahead',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [],
+        interactables: [
+          {
+            id: 'lantern-pedestal',
+            name: 'Lantern Pedestal',
+            visualPrompt: 'carved stone pedestal bearing a warm glowing wrought-iron lantern',
+            distanceHint: 'midground',
+            actionKey: 'KeyE',
+            actionLabel: 'Lantern Pedestal',
+            inspectText:
+              'Warm amber glass shields a heavy iron key tied to the lantern bail. You slip the Nave Key free — the bolted chapel archway will yield now.',
+            setsFlag: 'nave_key',
+            iconKind: 'key',
+          },
+        ],
+        neural: {
+          bakedSplat: {
+            relativePath: 'splats/cloister-courtyard.ply',
+            format: 'ply',
+            byteLength: courtyardPly.byteLength,
+            sha256: sha256Hex(courtyardPly),
+            gaussianCount: courtyardDecoded.originalCount,
+            spawnPose: { position: [0, 1.6, 3.2], yawDeg: 0, moveRadiusMeters: 4.5 },
+            entryPoses: {
+              'chapel-nave': { position: [0, 1.6, -2.5], yawDeg: 180, moveRadiusMeters: 4.5 },
+            },
+            portalAnchors: {
+              'courtyard--nave': {
+                position: [0, 1.55, -4.25],
+                label: 'Chapel Archway',
+                triggerRadiusMeters: 0.9,
+                walkThroughEnabled: true,
+              },
+            },
+            hotspotAnchors: {
+              'lantern-pedestal': {
+                position: [1.45, 1.45, -1.2],
+              },
+            },
+            provenance: {
+              generatorId: 'charter-synthetic-demo',
+              bakedAt: DEMO_FIXED_TIMESTAMP,
+              license: 'MIT',
+              commercialUseAllowed: true,
+              attribution: 'Procedural MIT 3DGS Cloister Courtyard generated by Charter Worlds',
+            },
+          },
+          causalRules: [],
+        },
+      },
+      {
+        id: 'chapel-nave',
+        name: 'Chapel Nave',
+        scaleKind: 'interior-room',
+        districtId: 'cloister-grounds',
+        graphRect: { gridX: 16, gridY: 0, gridWidth: 12, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV stepping into the vaulted limestone Chapel Nave illuminated by twin candle braziers',
+        architectureAndMaterials:
+          'Weathered dark-oak pews flanking a damp flagstone aisle, moonlight lancet windows along both walls, stained-glass rose window above a crimson-draped stone altar, and narrow steps descending left toward the crypt',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt: 'warm golden candle braziers contrasting cool silver moonlight through tall lancets',
+          foleyAudioCues: [
+            'quiet reverberant stone hall air',
+            'soft footsteps along chapel flagstones',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'rose-window',
+            name: 'Pointed Rose Window',
+            visualPrompt: 'amber and cobalt stained-glass rose window glowing high behind the stone altar',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [],
+        interactables: [
+          {
+            id: 'altar-ledger',
+            name: 'Altar Ledger',
+            visualPrompt: 'open leather-bound sexton ledger resting beside brass candelabras on the altar',
+            distanceHint: 'midground',
+            actionKey: 'KeyE',
+            actionLabel: 'Altar Ledger',
+            inspectText:
+              'The sexton’s ink is still sharp: "Three lanterns keep the cloister watch — one beside the arch, one upon the altar, and one sealed beneath the north crypt steps."',
+            setsFlag: 'ledger_read',
+            iconKind: 'lore',
+          },
+        ],
+        neural: {
+          bakedSplat: {
+            relativePath: 'splats/chapel-nave.ply',
+            format: 'ply',
+            byteLength: navePly.byteLength,
+            sha256: sha256Hex(navePly),
+            gaussianCount: naveDecoded.originalCount,
+            spawnPose: { position: [0, 1.6, 3.2], yawDeg: 0, moveRadiusMeters: 4.2 },
+            entryPoses: {
+              'crypt-threshold': { position: [-2.0, 1.6, -2.1], yawDeg: -140, moveRadiusMeters: 4.2 },
+            },
+            portalAnchors: {
+              'courtyard--nave': {
+                position: [0, 1.5, 4.15],
+                label: 'Return to Cloister Courtyard',
+                triggerRadiusMeters: 0.9,
+                walkThroughEnabled: true,
+              },
+              'nave--crypt': {
+                position: [-2.6, 1.35, -3.5],
+                label: 'Descend to Crypt Threshold',
+                triggerRadiusMeters: 0.9,
+                walkThroughEnabled: true,
+              },
+            },
+            hotspotAnchors: {
+              'altar-ledger': {
+                position: [0.25, 1.35, -3.85],
+              },
+            },
+            provenance: {
+              generatorId: 'charter-synthetic-demo',
+              bakedAt: DEMO_FIXED_TIMESTAMP,
+              license: 'MIT',
+              commercialUseAllowed: true,
+              attribution: 'Procedural MIT 3DGS Chapel Nave generated by Charter Worlds',
+            },
+          },
+          causalRules: [],
+        },
+      },
+      {
+        id: 'crypt-threshold',
+        name: 'Crypt Threshold',
+        scaleKind: 'interior-room',
+        districtId: 'cloister-grounds',
+        graphRect: { gridX: 32, gridY: 0, gridWidth: 12, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV descending damp limestone steps into the quiet vaulted Crypt Threshold',
+        architectureAndMaterials:
+          'Cold blue-slate ashlar archway framing a warm amber hanging lantern and a dark iron-bound reliquary resting on a weathered stone plinth',
+        ambient: {
+          timeOfDay: 'underground',
+          lightingPrompt: 'single warm hanging lantern reflecting off damp slate stonework',
+          foleyAudioCues: [
+            'slow water drip echoing in stone crypt',
+            'cool subterranean draft along damp steps',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'crypt-arch',
+            name: 'Slate Vault Archway',
+            visualPrompt: 'beveled blue-slate stone arch framing the recessed reliquary niche',
+            distanceHint: 'midground',
+          },
+        ],
+        occupants: [],
+        interactables: [
+          {
+            id: 'sealed-reliquary',
+            name: 'Sealed Reliquary',
+            visualPrompt: 'iron-bound reliquary chest stamped with an intact lantern wax crest',
+            distanceHint: 'midground',
+            actionKey: 'KeyE',
+            actionLabel: 'Sealed Reliquary',
+            inspectText:
+              'An iron-bound reliquary rests behind the wet stonework, its three-lantern wax crest unbroken. All three cloister clues now align.',
+            setsFlag: 'reliquary_noted',
+            iconKind: 'clue',
+          },
+        ],
+        neural: {
+          canonicalAnchor: {
+            relativePath: 'anchors/crypt-threshold.jpg',
+            mimeType: 'image/jpeg',
+            width: ANCHOR_WIDTH,
+            height: ANCHOR_HEIGHT,
+            byteLength: cryptAnchor.buffer.byteLength,
+            sha256: cryptAnchor.sha256,
+            architecturalOnly: true,
+            provenance: {
+              kind: 'still-pregen',
+              providerId: 'charter-synthetic-demo',
+              capturedAt: DEMO_FIXED_TIMESTAMP,
+              synthIdWatermarked: false,
+              license: 'MIT',
+              commercialUseAllowed: true,
+              attribution: 'Procedural MIT raw-RGB Crypt Threshold anchor generated by Charter Worlds',
+            },
+          },
+          causalRules: [],
+        },
+      },
+    ],
+    exits: [
+      {
+        id: 'courtyard--nave',
+        fromRoomId: 'cloister-courtyard',
+        toRoomId: 'chapel-nave',
+        bidirectional: true,
+        kind: 'archway',
+        visualPortalPrompt: 'pointed limestone archway with bolted iron-banded oak chapel doors',
+        transitionLabel: 'Chapel Archway',
+        transitionNarration:
+          'The Nave Key turns with a heavy iron click. You step through the stone archway into the candlelit Chapel Nave.',
+        requiresFlag: 'nave_key',
+        lockedMessage:
+          'The iron chapel latch is cold and bolted. Inspect the Lantern Pedestal beside the arch.',
+      },
+      {
+        id: 'nave--crypt',
+        fromRoomId: 'chapel-nave',
+        toRoomId: 'crypt-threshold',
+        bidirectional: true,
+        kind: 'stairs',
+        visualPortalPrompt: 'narrow damp limestone stairs descending beneath the north transept',
+        transitionLabel: 'Descend to Crypt Threshold',
+        transitionNarration:
+          'Cold stone steps wind beneath the north transept into the quiet Crypt Threshold.',
+      },
+    ],
+  };
+
+  const project = WalkWorldProjectSchema.parse(rawProject);
+  const audit = auditTownReachability(project);
+  if (!audit.solvable || audit.findings.some((f) => f.severity === 'error')) {
+    throw new ProjectInitError(
+      'INIT_INVALID_PROJECT',
+      `Generated demo project failed town reachability audit (${audit.findings.map((f) => f.code).join(', ')})`,
+    );
+  }
+
+  return {
+    project,
+    courtyardPly,
+    navePly,
+    cryptAnchorJpeg: cryptAnchor.buffer,
+  };
+}
+
+/**
+ * Initializes a Charter Worlds data directory on disk (CLI-only).
+ * Refuses to overwrite existing project JSON unless `force: true`.
+ * Every write is strictly routed through `resolveContainedPath(targetReal, CONSTANT_REL_PATH)`.
+ */
+export async function initCharterWorkspace(
+  options: InitCharterWorkspaceOptions,
+): Promise<InitCharterWorkspaceResult> {
+  const demo = Boolean(options.demo);
+  const force = Boolean(options.force);
+  const targetAbs = resolve(options.targetDir);
+  mkdirSync(targetAbs, { recursive: true });
+  const targetReal = realpathSync(targetAbs);
+
+  const projectRel = demo ? DEMO_PROJECT_JSON_REL : STARTER_PROJECT_JSON_REL;
+  const existing = hasExistingProjectFiles(targetReal, projectRel);
+  if (existing && !force) {
+    throw new ProjectInitError(
+      'INIT_TARGET_EXISTS',
+      `Refusing to overwrite existing Charter Worlds project file: ${existing}`,
+    );
+  }
+
+  const filesWritten: string[] = [];
+  const writeContained = (relPath: string, data: Buffer | Uint8Array | string): string => {
+    const dest = resolveContainedPath(targetReal, relPath);
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, data);
+    filesWritten.push(relPath);
+    return dest;
+  };
+
+  if (demo) {
+    const built = await buildInteractiveDemoAssets();
+    writeContained(DEMO_COURTYARD_SPLAT_REL, built.courtyardPly);
+    writeContained(DEMO_NAVE_SPLAT_REL, built.navePly);
+    writeContained(DEMO_CRYPT_ANCHOR_REL, built.cryptAnchorJpeg);
+    const projectJsonPath = writeContained(
+      DEMO_PROJECT_JSON_REL,
+      JSON.stringify(built.project, null, 2) + '\n',
+    );
+    const audit = auditTownReachability(built.project);
+    return {
+      action: 'init',
+      mode: 'demo',
+      targetDir: targetReal,
+      projectId: built.project.id,
+      projectName: built.project.name,
+      projectJsonPath,
+      roomCount: built.project.rooms.length,
+      splatCount: 2,
+      anchorCount: 1,
+      discoverableCount: audit.discoverableCount,
+      solvable: audit.solvable,
+      filesWritten,
+    };
+  }
+
+  const starter = WalkWorldProjectSchema.parse({
+    ...createBlankRoomProject('Starter Room', 'dark gothic'),
+    id: STARTER_PROJECT_ID,
+  });
+  const projectJsonPath = writeContained(
+    STARTER_PROJECT_JSON_REL,
+    JSON.stringify(starter, null, 2) + '\n',
+  );
+  const audit = auditTownReachability(starter);
+  return {
+    action: 'init',
+    mode: 'starter',
+    targetDir: targetReal,
+    projectId: starter.id,
+    projectName: starter.name,
+    projectJsonPath,
+    roomCount: starter.rooms.length,
+    splatCount: 0,
+    anchorCount: 0,
+    discoverableCount: audit.discoverableCount,
+    solvable: audit.solvable,
+    filesWritten,
+  };
+}

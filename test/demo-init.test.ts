@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// test/demo-init.test.ts
+// PR 6C tests: isolated procedural MIT courtyard 3DGS + pure raw-RGB crypt anchor,
+// CLI-only `charter-worlds init <dir> [--demo] [--force]`, and static player export.
+
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it } from 'vitest';
+import { parseInitArgs, runCli } from '../src/server/cli.js';
+import {
+  DEMO_PROJECT_ID,
+  ProjectInitError,
+  STARTER_PROJECT_ID,
+  buildInteractiveDemoAssets,
+  initCharterWorkspace,
+} from '../src/server/project-init.js';
+import {
+  generateSyntheticCourtyardSplatPly,
+  generateSyntheticCryptAnchorJpeg,
+  generateSyntheticCryptAnchorRgb,
+} from '../src/shared/demo-splats.js';
+import { inferRoomAcousticProfile } from '../src/shared/player-state.js';
+import {
+  decodePlySplat,
+  generateSyntheticChapelSplatPly,
+} from '../src/shared/splat-codec.js';
+import { auditTownReachability } from '../src/shared/town-audit.js';
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function sha256(buf: Uint8Array): string {
+  return createHash('sha256').update(buf).digest('hex');
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+describe('PR 6C Isolated Procedural MIT Demo Generators', () => {
+  it('generates a deterministic ~2.4k-2.8k Gaussian courtyard .ply distinct from chapel nave', () => {
+    const plyA = generateSyntheticCourtyardSplatPly(2026);
+    const plyB = generateSyntheticCourtyardSplatPly(2026);
+    expect(sha256(plyA)).toBe(sha256(plyB));
+
+    const decoded = decodePlySplat(plyA);
+    expect(decoded.format).toBe('ply');
+    expect(decoded.originalCount).toBeGreaterThanOrEqual(2400);
+    expect(decoded.originalCount).toBeLessThanOrEqual(2800);
+    expect(decoded.count).toBe(decoded.originalCount);
+    expect(decoded.boundsMax[0]).toBeGreaterThan(decoded.boundsMin[0]);
+    expect(decoded.boundsMax[1]).toBeGreaterThan(decoded.boundsMin[1]);
+    expect(decoded.boundsMax[2]).toBeGreaterThan(decoded.boundsMin[2]);
+
+    const chapelPly = generateSyntheticChapelSplatPly(42);
+    expect(sha256(plyA)).not.toBe(sha256(chapelPly));
+  });
+
+  it('generates deterministic pure raw-RGB Crypt Threshold JPEG <= 20 KB without SVG', async () => {
+    const rgbA = generateSyntheticCryptAnchorRgb(1280, 720);
+    const rgbB = generateSyntheticCryptAnchorRgb(1280, 720);
+    expect(rgbA.byteLength).toBe(1280 * 720 * 3);
+    expect(sha256(rgbA)).toBe(sha256(rgbB));
+
+    const jpgA = await generateSyntheticCryptAnchorJpeg(20_000);
+    const jpgB = await generateSyntheticCryptAnchorJpeg(20_000);
+    expect(jpgA.sha256).toBe(jpgB.sha256);
+    expect(jpgA.buffer.byteLength).toBeGreaterThan(1000);
+    expect(jpgA.buffer.byteLength).toBeLessThanOrEqual(20_000);
+    expect(jpgA.payload.width).toBe(1280);
+    expect(jpgA.payload.height).toBe(720);
+    expect(jpgA.payload.mimeType).toBe('image/jpeg');
+  });
+
+  it('keeps demo-splats.ts strictly excluded from dist/player/ and project-init strictly CLI-only', () => {
+    const playerMainSrc = readFileSync(resolve(process.cwd(), 'src/player/main.ts'), 'utf8');
+    const studioServerSrc = readFileSync(resolve(process.cwd(), 'src/server/studio-server.ts'), 'utf8');
+    expect(playerMainSrc).not.toContain('demo-splats');
+    expect(studioServerSrc).not.toContain('project-init');
+    expect(studioServerSrc).not.toContain('initCharterWorkspace');
+
+    const assetsDir = resolve(process.cwd(), 'dist/player/assets');
+    const mainJs = readdirSync(assetsDir).find((f) => f.startsWith('index-') && f.endsWith('.js'));
+    expect(mainJs).toBeDefined();
+    const rawBuf = readFileSync(join(assetsDir, mainJs!));
+    const builtText = rawBuf.toString('utf8');
+    expect(builtText).not.toContain('generateSyntheticCourtyardSplatPly');
+    expect(builtText).not.toContain('Cloister Courtyard');
+    const gzBytes = gzipSync(rawBuf, { level: 9 }).byteLength;
+    expect(gzBytes).toBeLessThanOrEqual(24 * 1024);
+  });
+});
+
+describe('PR 6C CLI-Only initCharterWorkspace & 3-Room MIT Demo Reachability', () => {
+  it('builds a solvable 3-room MIT demo with open-air, stone-hall, and crypt acoustics', async () => {
+    const { project } = await buildInteractiveDemoAssets();
+    expect(project.id).toBe(DEMO_PROJECT_ID);
+    expect(project.rooms).toHaveLength(3);
+    expect(project.startingRoomId).toBe('cloister-courtyard');
+
+    const courtyard = project.rooms.find((r) => r.id === 'cloister-courtyard')!;
+    const nave = project.rooms.find((r) => r.id === 'chapel-nave')!;
+    const crypt = project.rooms.find((r) => r.id === 'crypt-threshold')!;
+
+    expect(inferRoomAcousticProfile(courtyard)).toBe('open-air');
+    expect(inferRoomAcousticProfile(nave)).toBe('stone-hall');
+    expect(inferRoomAcousticProfile(crypt)).toBe('crypt');
+
+    expect(courtyard.neural.bakedSplat?.provenance.license).toBe('MIT');
+    expect(nave.neural.bakedSplat?.provenance.license).toBe('MIT');
+    expect(crypt.neural.bakedSplat).toBeUndefined();
+    expect(crypt.neural.canonicalAnchor?.provenance.license).toBe('MIT');
+    expect(crypt.neural.canonicalAnchor?.byteLength).toBeLessThanOrEqual(20_000);
+
+    const audit = auditTownReachability(project);
+    expect(audit.solvable).toBe(true);
+    expect(audit.discoverableCount).toBe(3);
+    expect(audit.reachableRoomIds).toEqual(['chapel-nave', 'cloister-courtyard', 'crypt-threshold']);
+    expect(audit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+    expect(audit.findings.filter((f) => f.code === 'ORPHAN_HOTSPOT_ANCHOR')).toHaveLength(0);
+  });
+
+  it('refuses to overwrite existing project JSON or .walkworld.json unless --force is passed', async () => {
+    const dir = makeTempDir('cw-init-unit-');
+    const first = await initCharterWorkspace({ targetDir: dir, demo: true });
+    expect(first.mode).toBe('demo');
+    expect(first.projectId).toBe(DEMO_PROJECT_ID);
+    expect(first.solvable).toBe(true);
+    expect(first.filesWritten).toHaveLength(4);
+
+    await expect(initCharterWorkspace({ targetDir: dir, demo: true })).rejects.toThrow(
+      ProjectInitError,
+    );
+
+    const overwritten = await initCharterWorkspace({ targetDir: dir, demo: true, force: true });
+    expect(overwritten.projectId).toBe(DEMO_PROJECT_ID);
+
+    // Also guard against overwriting an existing loose .walkworld.json
+    const walkworldDir = makeTempDir('cw-init-ww-');
+    writeFileSync(join(walkworldDir, 'custom.walkworld.json'), '{"id":"legacy"}\n', 'utf8');
+    await expect(initCharterWorkspace({ targetDir: walkworldDir, demo: false })).rejects.toThrow(
+      /Refusing to overwrite/,
+    );
+    const starter = await initCharterWorkspace({
+      targetDir: walkworldDir,
+      demo: false,
+      force: true,
+    });
+    expect(starter.mode).toBe('starter');
+    expect(starter.projectId).toBe(STARTER_PROJECT_ID);
+    expect(starter.roomCount).toBe(1);
+    expect(starter.solvable).toBe(true);
+  });
+});
+
+describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Boundary', () => {
+  it('validates parseInitArgs errors and runs in-process init + export player cleanly', async () => {
+    expect(parseInitArgs(['play', 'foo'])).toBeNull();
+    expect(() => parseInitArgs(['init'])).toThrow(/requires a target <dir>/);
+    expect(() => parseInitArgs(['init', './foo', '--bogus'])).toThrow(/Unknown init flag/);
+
+    const parsed = parseInitArgs(['init', './my-demo', '--demo', '--force', '--debug']);
+    expect(parsed?.demo).toBe(true);
+    expect(parsed?.force).toBe(true);
+
+    const dir = makeTempDir('cw-init-inproc-');
+    const outDir = makeTempDir('cw-init-export-inproc-');
+    await runCli(['init', '--help']);
+    await runCli(['init', dir, '--demo']);
+    await expect(runCli(['init', dir, '--demo'])).rejects.toThrow(/Refusing to overwrite/);
+    await runCli(['init', dir, '--demo', '--force']);
+    // Ergonomic export passing initialized directory directly (no internal ID required)
+    await runCli(['export', 'player', dir, '--out', outDir, '--commercial-only']);
+    expect(existsSync(join(outDir, 'index.html'))).toBe(true);
+    expect(existsSync(join(outDir, 'project.charter.json'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/cloister-courtyard.ply'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/chapel-nave.ply'))).toBe(true);
+    expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
+  });
+
+  it('executes built dist/server/cli.js init --demo, enforces overwrite guard, and exports commercial-only static demo', () => {
+    const cliPath = resolve(process.cwd(), 'dist/server/cli.js');
+    const demoDir = makeTempDir('cw-init-cli-');
+    const outDir = makeTempDir('cw-export-cli-');
+
+    const initStdout = execFileSync(process.execPath, [cliPath, 'init', demoDir, '--demo'], {
+      encoding: 'utf8',
+    });
+    const initJson = JSON.parse(initStdout.trim()) as {
+      action: string;
+      projectId: string;
+      roomCount: number;
+      solvable: boolean;
+      nextCommands: { play: string; exportPlayer: string };
+    };
+    expect(initJson.action).toBe('init');
+    expect(initJson.projectId).toBe(DEMO_PROJECT_ID);
+    expect(initJson.roomCount).toBe(3);
+    expect(initJson.solvable).toBe(true);
+    expect(initJson.nextCommands.exportPlayer).toContain(DEMO_PROJECT_ID);
+
+    // Refuses overwrite without --force (exit 1)
+    let exitCode = 0;
+    let errText = '';
+    try {
+      execFileSync(process.execPath, [cliPath, 'init', demoDir, '--demo'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      const e = err as { status?: number; stderr?: string };
+      exitCode = e.status ?? 0;
+      errText = String(e.stderr ?? '');
+    }
+    expect(exitCode).toBe(1);
+    expect(errText).toContain('INIT_TARGET_EXISTS');
+
+    // Succeeds with --force
+    execFileSync(process.execPath, [cliPath, 'init', demoDir, '--demo', '--force'], {
+      encoding: 'utf8',
+    });
+
+    // Exact GitHub Pages workflow export command
+    const exportStdout = execFileSync(
+      process.execPath,
+      [
+        cliPath,
+        'export',
+        'player',
+        DEMO_PROJECT_ID,
+        '--data-dir',
+        demoDir,
+        '--out',
+        outDir,
+        '--commercial-only',
+      ],
+      { encoding: 'utf8' },
+    );
+    const exportJson = JSON.parse(exportStdout.trim()) as {
+      action: string;
+      projectId: string;
+      commercialOnly: boolean;
+      omittedAssets: unknown[];
+    };
+    expect(exportJson.action).toBe('export-player');
+    expect(exportJson.projectId).toBe(DEMO_PROJECT_ID);
+    expect(exportJson.commercialOnly).toBe(true);
+    expect(exportJson.omittedAssets).toEqual([]);
+
+    const html = readFileSync(join(outDir, 'index.html'), 'utf8');
+    expect(html).toContain('Content-Security-Policy');
+    expect(existsSync(join(outDir, 'project.charter.json'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/cloister-courtyard.ply'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/chapel-nave.ply'))).toBe(true);
+    expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
+  });
+});
