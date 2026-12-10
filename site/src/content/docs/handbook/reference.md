@@ -1,6 +1,6 @@
 ---
 title: CLI, Server & Protocol Reference
-description: Complete CLI subcommands (Studio, play, export player, bundle export/import/inspect), HTTP endpoints, WebSocket frames, and TypeScript exports in Charter Worlds v0.4.0.
+description: Complete CLI subcommands (Studio, init, play, export player, bundle export/import/inspect), HTTP endpoints, WebSocket frames, and TypeScript exports in Charter Worlds v0.5.0.
 sidebar:
   order: 3
 ---
@@ -10,8 +10,9 @@ sidebar:
 ```text
 Usage:
   charter-worlds [options]
+  charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
-  charter-worlds export player <project-id> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
+  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
@@ -25,6 +26,10 @@ Options:
   --debug                  Include redacted stack traces on fatal errors
   -V, --version            Show version and exit
   -h, --help               Show this help message and exit
+
+Init Options:
+  --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
+  --force                  Overwrite an existing project JSON inside <dir>
 
 Bundle & Player Export Options:
   --out <path>             Output file for bundle export or static folder for export player
@@ -41,7 +46,7 @@ Bundle & Player Export Options:
 | Exit Code | Meaning | Example `code` |
 |---|---|---|
 | `0` | Clean exit / `--help` / `--version` / export, import, or inspect ok | — |
-| `1` | Invalid CLI input, non-commercial asset rejection, or blocked non-loopback bind | `INPUT_UNKNOWN_FLAG`, `NON_COMMERCIAL_ASSET`, `PERM_NON_LOOPBACK_HOST` |
+| `1` | Invalid CLI input, overwrite refusal, non-commercial rejection, or blocked non-loopback bind | `INPUT_UNKNOWN_FLAG`, `INIT_TARGET_EXISTS`, `NON_COMMERCIAL_ASSET`, `PERM_NON_LOOPBACK_HOST` |
 | `2` | Server startup or runtime error | `RUNTIME_START_FAILED` |
 
 Fatal CLI errors write single-line JSON (`{ code, message, hint, retryable }`) to `stderr` with secrets redacted and stack traces omitted unless `--debug` is active.
@@ -70,6 +75,7 @@ import {
   WalkWorldProjectSchema,
   SplatTransformSchema,
   PortalAnchor3DSchema,
+  HotspotAnchor3DSchema,
   BundleManifestSchema,
   SpdxAssetLicenseSchema,
 } from 'charter-worlds';

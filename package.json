@@ -1,6 +1,6 @@
 {
   "name": "charter-worlds",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "license": "MIT",
   "author": "mcp-tool-shop <64996768+mcp-tool-shop@users.noreply.github.com>",
   "description": "Walkable neural room & town authoring studio — open-source world models (Zing-0.5 / Iris-5B), 60-120 FPS WebGL2 baked 3DGS (.spz / .ply) rooms, Genie 4 cloud option, and @ai-rpg-engine/sidecar Play Mode",

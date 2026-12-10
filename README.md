@@ -7,10 +7,11 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural &amp; 3DGS room studio — import any <code>.spz</code>/<code>.ply</code> scan, align and connect rooms with walkable 3D doorway portals, publish a <code>19 KB</code> standalone Web Player for GitHub Pages or itch.io, and run open-source world models or <code>@ai-rpg-engine/sidecar</code> Play Mode.</strong>
+  <strong>Walkable neural &amp; 3DGS room studio — import any <code>.spz</code>/<code>.ply</code> scan, place walkable 3D doorways &amp; inspectable hotspots with soft-lock auditing, publish a <code>23.8 kB</code> standalone Web Player (<a href="https://charter-worlds.github.io/charter-worlds/demo/">Try Live Demo →</a>), and run open-source world models or <code>@ai-rpg-engine/sidecar</code> Play Mode.</strong>
 </p>
 
 <p align="center">
+  <a href="https://charter-worlds.github.io/charter-worlds/demo/"><img src="https://img.shields.io/badge/demo-Try%20Live%203DGS%20Demo-f59e0b.svg" alt="Try Live Demo"></a>
   <a href="https://github.com/charter-worlds/charter-worlds/actions/workflows/ci.yml"><img src="https://github.com/charter-worlds/charter-worlds/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/charter-worlds/charter-worlds/actions/workflows/codeql.yml"><img src="https://github.com/charter-worlds/charter-worlds/actions/workflows/codeql.yml/badge.svg" alt="CodeQL"></a>
   <a href="https://api.scorecard.dev/projects/github.com/charter-worlds/charter-worlds"><img src="https://api.scorecard.dev/projects/github.com/charter-worlds/charter-worlds/badge" alt="OpenSSF Scorecard"></a>
@@ -20,15 +21,15 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Import any real-world 3D Gaussian Splatting scan (`.spz` / `.ply`), level and scale it non-destructively at 60 FPS in a `$0.00` local-first WCAG 2.1 AA studio (`127.0.0.1:4310`), place walkable 3D doorway portals between rooms, publish a zero-React `19 KB` standalone Web Player (locally via `charter-worlds play`, static GitHub Pages subpaths, or a 1-click itch.io `.zip`), package SHA-256 verified `.cwbundle.tgz` town archives, or drive live open-weight world models and `@ai-rpg-engine/sidecar` Play Mode.
+Import any real-world 3D Gaussian Splatting scan (`.spz` / `.ply`), level and scale it non-destructively at 60 FPS in a `$0.00` local-first WCAG 2.1 AA studio (`127.0.0.1:4310`), connect rooms with walkable 3D doorway portals and inspectable 3D hotspots/flags checked by a monotone fixpoint **Town Audit**, publish a zero-React `23.8 kB` gzipped standalone Web Player (with SVG Town Map, opt-in FPS Pointer-Lock, quality presets, `#room=` deep-links, and acoustic room Foley), or try the **[Live 3-Room Interactive Demo](https://charter-worlds.github.io/charter-worlds/demo/)** straight in your browser.
 
 ---
 
 ## Key Capabilities
 
 - **Universal 3DGS Scan Normalization (`SplatTransform` + `FLAG_ANTIALIASED`):** Non-destructive `opengl-y-up` (`.SPZ` / Scaniverse / World Labs), `opencv-y-down` (`.PLY` / COLMAP / PostShot / Brush / Polycam), and `z-up` (Blender / Nerfstudio) coordinate presets with live 60 FPS pitch/yaw/roll/scale/offset sliders, Niantic SPZ `FLAG_ANTIALIASED` Mip-Splatting alpha compensation, rigid `ΔM` co-transform keeping placed doorways locked to geometry, and floater-resistant `[Auto-Center & Floor]`.
-- **In-World 3D Doorway Portals & Multi-Room 60–120 FPS WebGL2:** Off-main-thread module Web Worker (`splat-decode.worker.ts`) with unified `O(N)` `256`-bin opacity decimation (`4.05M` Gaussians → `262,144` splats), 3-room / `<= 36 MiB` CPU LRU cache, 1-neighbor prefetch, directional `entryPoses[fromRoomId]`, and per-room `portalAnchors[exitId]` projected via zero-React `PortalOverlayController` with `PortalTriggerGuard` spatial hysteresis and smooth threshold transitions.
-- **Zero-React Standalone Web Player (`play`, `export player`, itch.io `.zip`):** Export any town into a `19 KB` gzipped static web folder (`base: './'`) or root-`index.html` itch.io `.zip` (write-only zero-dependency PKZIP) with an iframe-focusing `[ Enter ]` boot plaque, touch drag-look/walk, WebAudio Foley, and a 2D Anchor Vignette fallback for unbaked rooms — or play any `.cwbundle.tgz` / local town immediately via `charter-worlds play`.
+- **3D Doorway Portals, Interactive Hotspots & Fixpoint Town Audit:** Place per-room `portalAnchors[exitId]` and `hotspotAnchors[interactableId]` over 60–120 FPS WebGL2 splats (`PortalOverlayController` + `PortalTriggerGuard` hysteresis with locked-door `1.20 m` deadband and reticle tie-breaking), wire lightweight boolean discovery flags (`setsFlag` / `requiresFlag` / `lockedMessage`), and catch unreachable rooms, missing flag producers, or circular soft-locks statically via joint monotone fixpoint auditing (`src/shared/town-audit.ts`, Studio **Town Audit**, and `bundle inspect`).
+- **Immersive `23.8 kB` Zero-React Standalone Web Player (`init --demo`, `play`, `export player`):** Export any town into a `23.8 kB` gzipped static folder (`base: './'`) or root-`index.html` itch.io `.zip` (write-only PKZIP) with XSS-safe `textContent`-only Lore Cards, `Clues X/Y` discovery counter, fog-of-war SVG Town Map (`M`), opt-in `[FPS Look (L)]` pointer-lock + center reticle `[E]`, `64k`/`262k`/`524k` Quality presets, allowlisted `#room=<id>` deep-links, room acoustic Foley profiles, in-memory `[Reset]` (zero web storage), and 2D anchor fallback — or scaffold the 3-room MIT demo immediately with `charter-worlds init ./my-world --demo`.
 - **Portable `.cwbundle.tgz` Town Bundles & SPDX License Provenance:** Deterministic POSIX `ustar` archives inspectable with `tar -tzf` or `charter-worlds bundle inspect`, per-file SHA-256 verification, Studio **Town Audit** drawer, honest `NC — Non-Commercial` / `Commercial OK` badges, and `--commercial-only` / `--strip-nc` enforcement across both bundles and Web Player exports.
 - **Open-Source World Models, 4-Tier Hybrid Anchors & `@ai-rpg-engine/sidecar` Play Mode:** Stream Apache-2.0 `Zing-0.5` or `Iris-5B` over loopback `ws://127.0.0.1:8090` (or rehearse with `$0/s` Offline Stub and opt-in `SpendGuard`-capped `genie-4`), pin `<= 44 KB` 16:9 JPEG anchors, import `.wfproject.json` non-destructively, and play deterministic `@ai-rpg-engine/sidecar` RPG sessions with canonical `sha256:` content packs.
 
@@ -39,17 +40,19 @@ Import any real-world 3D Gaussian Splatting scan (`.spz` / `.ply`), level and sc
 Requires **Node.js `>= 22.0.0`** (tested on Linux, macOS, and Windows).
 
 ```bash
-# Start the local authoring Studio (http://127.0.0.1:4310)
-npx charter-worlds --data-dir ./my-worlds
+# Scaffold the 3-room MIT interactive demo locally ($0, zero external downloads)
+npx charter-worlds init ./my-world --demo
 
-# Play a town or .cwbundle.tgz in zero-chrome read-only Player Mode
-charter-worlds play chapel-threshold --data-dir ./my-worlds
-charter-worlds play ./chapel-threshold.cwbundle.tgz
+# Play the demo immediately in zero-chrome read-only Player Mode
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
+
+# Start the local authoring Studio (http://127.0.0.1:4310)
+npx charter-worlds --data-dir ./my-world
 
 # Export a static Web Player folder + itch.io-ready .zip (commercial-safe)
-charter-worlds export player chapel-threshold --out ./dist-player --zip ./chapel-itch.zip --commercial-only --strip-nc
+charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only --strip-nc
 
-# Inspect a .cwbundle.tgz manifest, SHA-256 digests, and asset licenses
+# Inspect a .cwbundle.tgz manifest, reachability audit, and asset licenses
 charter-worlds bundle inspect ./chapel-threshold.cwbundle.tgz
 ```
 
@@ -58,8 +61,9 @@ charter-worlds bundle inspect ./chapel-threshold.cwbundle.tgz
 ```text
 Usage:
   charter-worlds [options]
+  charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
-  charter-worlds export player <project-id> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
+  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
@@ -110,22 +114,23 @@ Use the topbar **Worker Probe** (`GET /api/worker/probe`) inside Studio to inspe
 - **Runtime-sandbox containment:** Binds strictly to `127.0.0.1` unless `--allow-non-loopback` is supplied (`PERM_NON_LOOPBACK_HOST`, exit `1`). Studio uses `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), allowlisted `buildSafeSubprocessEnv()` + `__proto__` blocking + `8 KiB`/`16 MiB` LSP caps, and timing-safe SHA-256 CSRF + strict CSP (`z.config({ jitless: true })`). The `play` server serves `dist/player/` from a startup-preloaded allowlist `Map` and declared project anchors only (`0` CodeQL alerts, `405` on mutations).
 - **Network egress & spend caps:** Outbound calls are disabled by default; opt-in `genie-4` cloud bursts require `GEMINI_API_KEY` and persistent `SpendGuard` limits.
 
-| Trust & Verification Control | `v0.4.0` Status | Verification |
+| Trust & Verification Control | `v0.5.0` Status | Verification |
 |---|---|---|
-| **OpenSSF Scorecard & Best Practices** | **`8.1 / 10`** · **`189%`** | Grade B Scorecard (`Fuzzing`/`Pinned-Deps`/`Vulns`/`SAST`/`CI-Tests`/`Packaging`: `10/10`); `#17933` `100%` Passing / `89%` Silver / `74%` Gold |
-| **Runtime-sandbox & leak tests** | Passing (`118/118`) | `test/security-and-leaks.test.ts`, `test/tar-bundle.test.ts`, `test/player-export-and-zip.test.ts` (real `tar` + Python `zipfile`) |
-| **Property-based fuzzing** | Passing (`6` suites) | Direct `fast-check` suites (`test/fuzz/*.fuzz.test.ts` + weekly `fuzz.yml`) |
-| **V8 code coverage gate** | `>= 90% / 80%` | Hard CI gate (`93.5%` stmts / `82.3%` branches) over `src/{shared,server,adapters}/**/*.ts` |
-| **Real browser CSP & WCAG 2.1 AA** | `0` violations (`14` audits) | Headless Chromium + `@axe-core/playwright` across Studio, 3D portals, AND non-root subpath `/demo-town/index.html` static Player |
+| **OpenSSF Scorecard & Best Practices** | **`8.2 / 10`** · **`191%`** | Grade B Scorecard (`Signed-Releases: 9`, `Fuzzing`/`Pinned-Deps`/`Vulns`/`SAST`/`CI-Tests`/`Packaging`: `10/10`); `#17933` `100%` Passing / **`91%` Silver** |
+| **Static analysis (CodeQL)** | **`0` open alerts** | `js/polynomial-redos` (`slugifyId`) & `js/stack-trace-exposure` (`studio-server.ts`) remediated; `init` strictly CLI-only |
+| **Runtime-sandbox & reachability tests** | Passing (`143/143`) | `test/security-and-leaks.test.ts`, `test/town-audit.test.ts`, `test/player-immersion.test.ts`, `test/demo-init.test.ts` |
+| **Property-based fuzzing** | Passing (`7` suites) | Direct `fast-check` suites (`test/fuzz/*.fuzz.test.ts`, `parseSafeRoomHash` fuzzing + weekly `fuzz.yml`) |
+| **V8 code coverage gate** | `>= 90% / 80%` | Hard CI gate (`94.3%` stmts / `83.7%` branches) over `src/{shared,server,adapters}/**/*.ts` |
+| **Real browser CSP & WCAG 2.1 AA** | `0` violations (`18` audits) | Headless Chromium + `@axe-core/playwright` across Studio, 3D portals, subpath Player, AND full 3-room `/charter-worlds/demo/` walkthrough |
 | **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs` across `dist/client`, `dist/player`, `dist/server`, and `npm pack` |
-| **Dependencies, SAST & Attestations** | `0` CVEs + Sigstore | `npm audit` (root + `site/`), ESLint + SPDX, CodeQL, Node 24 OIDC + CycloneDX SBOM + `actions/attest-build-provenance` + atomic Immutable Release flow |
+| **Dependencies, SAST & Attestations** | `0` CVEs + Immutable | `npm audit` (root + `site/`), ESLint + SPDX, Node 24 OIDC + CycloneDX SBOM + Sigstore + GitHub Immutable Releases |
 | **Multi-org OpenSSF Gold items** | Open milestone | Single maintainer org (`bus factor = 1`); multi-maintainer path disclosed openly in [GOVERNANCE.md](GOVERNANCE.md) |
 
 Verify any release independently:
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-0.4.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-0.5.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 
@@ -135,7 +140,7 @@ Report vulnerabilities privately via [GitHub Security Advisories](https://github
 
 ## Documentation
 
-- **[Landing Page](https://charter-worlds.github.io/charter-worlds/)**
+- **[Live Interactive 3DGS Demo](https://charter-worlds.github.io/charter-worlds/demo/)** · **[Landing Page](https://charter-worlds.github.io/charter-worlds/)**
 - **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — Getting Started, Studio & Play Mode, CLI/Protocol Reference, Architecture, and Security & Trust Matrix
 - **[Governance](GOVERNANCE.md)** · **[Roadmap](ROADMAP.md)** · **[Contributing Guide](CONTRIBUTING.md)** · **[Code of Conduct](CODE_OF_CONDUCT.md)** · **[Changelog](CHANGELOG.md)**
 

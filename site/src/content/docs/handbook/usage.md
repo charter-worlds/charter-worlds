@@ -7,7 +7,7 @@ sidebar:
 
 ## Authoring Towns, Rooms & Exits
 
-The left **Town & Room Graph** pane manages towns, rooms, and directed/bidirectional exits. All controls, tabs, SVG graph nodes (`Enter`/`Space`), and dialogs (`Escape` dismissal) meet **WCAG 2.1 AA** standards (`14` automated `@axe-core/playwright` checks in CI).
+The left **Town & Room Graph** pane manages towns, rooms, and directed/bidirectional exits. All controls, tabs, SVG graph nodes (`Enter`/`Space`), and dialogs (`Escape` dismissal) meet **WCAG 2.1 AA** standards (`18` automated `@axe-core/playwright` checks in CI).
 
 ## Normalizing Real-World 3DGS Scans (`SplatTransform` & `FLAG_ANTIALIASED`)
 
@@ -23,19 +23,22 @@ Real `.spz` and `.ply` files from different capture tools disagree on up-axis, s
 - **Geometry Lock (`[x] Keep entry poses & portals locked to geometry`):** Adjusting `SplatTransform` after placing `entryPoses` or `portalAnchors` applies the rigid similarity delta `ΔM = M_new * M_old⁻¹` (deriving updated `yawDeg` from the rotated horizontal forward vector) so doorways stay pinned to their frames even across `180°` axis flips.
 - **SPZ `FLAG_ANTIALIASED`:** Niantic `.spz` files flagged antialiased automatically apply Mip-Splatting 2D covariance alpha compensation in the WebGL2 vertex shader to eliminate fuzzy distant halos.
 
-## In-World 3D Doorway Portals
+## In-World 3D Doorway Portals & 3D Interactive Hotspots
 
-Under **RoomInspector → Anchors → 3D Doorway Portals**:
+Under **RoomInspector → Anchors** (split into modular `SplatTransformPanel`, `PortalAuthoringPanel`, and `HotspotAuthoringPanel`):
 
-- Click **`[Place Portal Ahead]`** to drop a doorway anchor in front of your current camera position (`[X, Y, Z]` fine-tune nudges, trigger radius `0.25–3.0 m`, and `Walk-through` toggle).
-- Each room stores its own `portalAnchors[exitId]` independently, so bidirectional exits have distinct 3D coordinates in both rooms.
-- Walking toward an armed portal (`PortalTriggerGuard`: `0.75 m` trigger, `1.20 m` re-arm deadband, `movedSinceEntry >= 0.15 m`, forward movement dot-product check) or clicking the projected `<button>` plaque triggers a smooth `140 ms` fade-out + `62°→58°` step-in FOV nudge (disabled under `prefers-reduced-motion`), swaps cached WebGL2 textures in `< 15 ms`, and fades back in (`180 ms`) with a soft `foley-synth` threshold step.
-- Off-frustum or distant (`> 12 m`) plaques hide cleanly; the Always-Active HUD Exit Bar (`1–9` hotkeys) keeps every exit accessible at any camera angle.
+- **3D Doorway Portals:** Click **`[Place Portal Ahead]`** to drop a doorway anchor in front of your camera (`[X, Y, Z]` fine-tune nudges, trigger radius `0.25–3.0 m`, `Walk-through` toggle, and optional `requiresFlag` / `lockedMessage` progression gating). Locked doorways enforce a `1.20 m` deadband and play a subtle latch sound + `aria-live="polite"` narration when approached.
+- **3D Interactive Hotspots & Discovery Flags:** Pin any room interactable into 3D space (`hotspotAnchors[interactableId]`, rigidly co-transformed by `SplatTransform` `ΔM`), choose an `iconKind` (`inspect` / `clue` / `key` / `lore`), write plain-text `inspectText`, and optionally grant `setsFlag` or gate visibility with `requiresFlag`. Unpinned or 2D-room clues render cleanly as `[Inspect]` chips in the Player footer.
+- Walking toward an armed unlocked portal (`PortalTriggerGuard`: `0.75 m` trigger, `1.20 m` re-arm deadband, `movedSinceEntry >= 0.15 m`, forward dot-product check) or clicking the projected `<button>` plaque triggers a smooth `140 ms` fade-out + `62°→58°` step-in FOV nudge (disabled under `prefers-reduced-motion`), swaps cached WebGL2 textures in `< 15 ms`, and fades back in (`180 ms`) with a soft `foley-synth` threshold step.
 
-## Town Audit, `.cwbundle.tgz` & Standalone Web Player Export
+## Fixpoint Town Audit, `.cwbundle.tgz` & Standalone Web Player Immersion
 
-- **Town Audit:** Click **`Town Audit`** in the top bar to see baked 3DGS coverage, anchor staleness warnings, placed 3D doorway counts, and `NC — Non-Commercial` (`CC-BY-NC-SA-4.0`) vs. `Commercial OK` (`Apache-2.0`/`MIT`) asset licenses across every room.
-- **Standalone Web Player (`dist/player/`):** Click **`Export .cwbundle`** → **`Export Web Player (.zip)`** (or run `charter-worlds export player <id> --out ./dist-player --zip ./itch.zip`) to produce a `19 KB` gzipped zero-React player with `index.html` at ZIP root (itch.io ready) and relative `./` paths (GitHub Pages subpath ready). Players enter via an iframe-focusing **`[ Enter <World Title> ]`** plaque (unlocking keyboard & WebAudio), walk with WASD/pointer/touch, and seamlessly view a **2D Anchor Vignette fallback** in unbaked rooms.
+- **Joint Monotone Fixpoint Town Audit:** Click **`Town Audit`** in Studio (or run `charter-worlds bundle inspect <file>`) to statically verify reachability (`DISCONNECTED_ROOM`, `MISSING_FLAG_PRODUCER`, `CIRCULAR_FLAG_SOFTLOCK`, `ORPHAN_HOTSPOT_ANCHOR`) alongside baked 3DGS coverage, anchor staleness, and `NC — Non-Commercial` (`CC-BY-NC-SA-4.0`) vs. `Commercial OK` (`Apache-2.0`/`MIT`) asset licenses.
+- **Immersive `23.8 kB` Standalone Web Player (`dist/player/`):** Export via **`Export Web Player (.zip)`** or `charter-worlds export player <project-id | init-dir> --out ./dist-player --zip ./itch.zip` for a zero-React, zero-storage player featuring:
+  - **XSS-Safe Lore Cards & `Clues X/Y` Counter:** Non-blocking `textContent`-only inspection cards, in-memory discovery flags, and 1-click **`[Reset]`**.
+  - **Fog-of-War SVG Town Map (`M`):** Lightweight pure SVG drawer (`<= 90` LOC) showing visited rooms, current-room ring, dashed `?` direct neighbors, and dashed locked doorways.
+  - **Opt-In FPS Pointer-Lock (`L`) + Center Reticle (`E`):** Toggle mouse-look with graceful sandboxed-iframe fallback, aim at nearby 3D plaques/hotspots (reticle tie-breaking), and press `E` to interact or dismiss Lore Cards without triggering Chromium's `Esc` re-lock cooldown.
+  - **Quality Presets, `#room=` Deep-Links & Acoustic Foley:** Switch `Low (64k)` / `Standard (262k)` / `High (524k)` live (`cache.clear()`), jump straight to allowlisted `#room=<id>` hashes, and hear smooth `0.35 s` `BiquadFilterNode` room transitions (`open-air`, `stone-hall`, `hearth`, `crypt`).
 - **Commercial License Guard:** Both `.cwbundle.tgz` and static Web Player exports enforce identical `--commercial-only` (fail on NC assets / HTTP `409`) and `--strip-nc` (omit NC assets cleanly into `omittedAssets[]`) gates.
 
 ## 4-Tier Hybrid Anchors, Open-Source Workers & Play Mode

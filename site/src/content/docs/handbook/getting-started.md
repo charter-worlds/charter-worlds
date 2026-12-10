@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-description: Install Charter Worlds v0.4.0, normalize a 3DGS room, place a walkable 3D doorway portal, and export a standalone Web Player for local play, GitHub Pages, or itch.io.
+description: Scaffold the 3-room MIT demo with charter-worlds init --demo, walk and author 3D hotspots and portals in Studio, and export a 23.8 KB standalone Web Player in Charter Worlds v0.5.0.
 sidebar:
   order: 1
 ---
@@ -10,36 +10,32 @@ sidebar:
 - **Node.js `>= 22.0.0`** (tested on Node 22 Maintenance LTS and Node 24 Active LTS).
 - **Optional Python `>= 3.11`** with CUDA/PyTorch when running the local RTX 5090 / Colab loopback GPU worker (`bench/colab/ws_worker.py`).
 
-## Install & Launch Studio
+## Instant 3-Room MIT Demo (`$0`, Zero Downloads)
+
+Scaffold the procedural 3-room interactive demo (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor) and play it locally in seconds:
 
 ```bash
-npx charter-worlds --data-dir ./my-worlds
+npx charter-worlds init ./my-world --demo
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 ```
 
-Or install globally:
+Or open it directly in the authoring Studio (`http://127.0.0.1:4310`):
 
 ```bash
-npm install -g charter-worlds
-charter-worlds --port 4310 --data-dir ./my-worlds
+npx charter-worlds --data-dir ./my-world
 ```
 
-Open `http://127.0.0.1:4310` in your browser. On first boot, Charter Worlds seeds `chapel-threshold` (`chiaroscuro-oil-impasto`) and `harbor-crossing` (`storybook-gouache`).
-
-## 60-Second End-to-End Walkthrough (`$0`)
-
-1. Select **`Chapel Nave`** in `chapel-threshold`, open **RoomInspector → Anchors**, and click **`Load Sample 3DGS (.ply)`**.
-2. Switch the stage to **`Baked 3DGS (60fps)`**, try **`[Auto-Center & Floor]`** or adjust the basis preset in **Transform & Alignment**, and walk with **`WASD` + mouse look** (`R` resets pose).
-3. Under **3D Doorway Portals**, click **`[Place Portal Ahead]`** for an outgoing exit and click the projected doorway plaque on the canvas to step smoothly into the next room.
-4. Click **`Town Audit`** to inspect room staleness and commercial licenses, then click **`Export .cwbundle`** → **`Export Web Player (.zip)`** (or run from CLI):
+You can also export a static Web Player folder (GitHub Pages) and root-`index.html` `.zip` (itch.io) straight from the initialized folder:
 
 ```bash
-# Play any town or .cwbundle.tgz locally in zero-chrome read-only Player Mode
-charter-worlds play chapel-threshold --data-dir ./my-worlds
-charter-worlds play ./chapel-threshold.cwbundle.tgz
-
-# Export a static web folder (GitHub Pages) + root-index.html .zip (itch.io)
-charter-worlds export player chapel-threshold --out ./dist-player --zip ./chapel-itch.zip --commercial-only --strip-nc
+npx charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
 ```
+
+## 60-Second Studio Walkthrough (`$0`)
+
+1. Open `http://127.0.0.1:4310`, select **`Cloister Courtyard`** (or `Chapel Nave` in `chapel-threshold`), and walk with **`WASD` + mouse look** (`R` resets pose).
+2. Under **RoomInspector → Anchors**, adjust **Transform & Alignment** (`[Auto-Center & Floor]`), place doorways under **3D Doorway Portals**, and place inspectable clues/keys under **3D Hotspots & Discovery Flags** (`setsFlag` / `requiresFlag` / `lockedMessage`).
+3. Click **`Town Audit`** to run the joint monotone fixpoint soft-lock & license check across every room, then click **`Export .cwbundle`** → **`Export Web Player (.zip)`**.
 
 ## Build & Verify from Source
 
@@ -52,7 +48,7 @@ npm run test:coverage
 node scripts/verify-reproducible-build.mjs
 ```
 
-To run the full `14`-audit headless Chromium + `@axe-core/playwright` E2E suite (Studio + non-root subpath static Player):
+To run the full `18`-audit headless Chromium + `@axe-core/playwright` E2E suite (Studio + subpath Player + 3-room `/charter-worlds/demo/` walkthrough):
 
 ```bash
 ./node_modules/.bin/playwright install chromium

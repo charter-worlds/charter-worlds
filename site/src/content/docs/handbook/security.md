@@ -1,6 +1,6 @@
 ---
 title: Security & Trust Matrix
-description: Runtime-sandbox controls, startup-preloaded Player allowlist, OpenSSF Scorecard 8.1 / Best Practices 189% matrix, and attestation verification in Charter Worlds v0.4.0.
+description: Runtime-sandbox controls, 0 open CodeQL alerts, OpenSSF Scorecard 8.2 / Best Practices 191% matrix, and attestation verification in Charter Worlds v0.5.0.
 sidebar:
   order: 5
 ---
@@ -16,30 +16,32 @@ Charter Worlds runs as a **single-user local authoring studio and static web pla
 ## Runtime-Sandbox & Supply-Chain Controls
 
 1. **Loopback Default & Explicit Opt-In (`--allow-non-loopback`):** Both Studio (`4310`) and `charter-worlds play` (`4315`) bind strictly to `127.0.0.1` unless `--allow-non-loopback` is passed (`PERM_NON_LOOPBACK_HOST`, exit `1`).
-2. **Realpath Containment & Startup Allowlist Serving:** Studio routes filesystem access through `resolveContainedPath()` (`src/server/path-guard.ts`, `path.relative` + `fs.realpathSync`). `startPlayerServer()` (`src/server/player-exporter.ts`) preloads `dist/player/` into a startup `Map`, serves `.cwbundle.tgz` strictly from verified RAM buffers, and resolves local anchors exclusively against declared `project.charter.json` paths (zero request-time `fs` path sinks, `405` on mutations, `0` CodeQL alerts).
-3. **Timing-Safe CSRF, Loopback Origin & Strict CSP:** Equal-length SHA-256 digest + `crypto.timingSafeEqual` on `X-Charter-Token`, strict `Content-Security-Policy` (`default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; object-src 'none'`, zero `'unsafe-inline'`, `z.config({ jitless: true })` in Studio and zero runtime Zod in `dist/player`), verified at **`0` CSP violations** across Studio AND non-root subpath static Player in headless Chromium.
-4. **Isolated Sidecar Boundary:** `buildSafeSubprocessEnv()` passes an explicit minimal OS allowlist to `@ai-rpg-engine/sidecar`, `applyStatePatches()` blocks `__proto__`/`constructor`/`prototype`, and `LspFrameReader` caps headers at `8 KiB` and frames at `16 MiB`.
-5. **Bounded Parsers & Write-Only PKZIP:** Splat uploads enforce `96 MiB` / `10M` Gaussians / `3x` gzip caps. `.cwbundle.tgz` imports enforce `128 MiB` compressed / `256 MiB` decompressed bomb ceilings, regular-file-only tar typeflags, SHA-256 verification, and atomic commits. Static Player `.zip` export (`src/server/zip-writer.ts`) is strictly write-only (zero untrusted ZIP extraction code).
+2. **Realpath Containment, CLI-Only `init` & Startup Allowlist Serving:** Studio and CLI-only `charter-worlds init` (`src/server/project-init.ts`, never exposed over HTTP) route filesystem access through `resolveContainedPath()` (`src/server/path-guard.ts`, `path.relative` + `fs.realpathSync`). `startPlayerServer()` (`src/server/player-exporter.ts`) preloads `dist/player/` into a startup `Map`, serves `.cwbundle.tgz` strictly from verified RAM buffers, and resolves local anchors exclusively against declared `project.charter.json` paths (zero request-time `fs` path sinks, `405` on mutations).
+3. **Zero Open CodeQL Alerts & Sanitized Errors:** `src/shared/schema.ts:slugifyId()` uses a strictly linear `O(n)` char-code loop (remediating `js/polynomial-redos`), `src/server/studio-server.ts` maps all 5 error catch paths to static public messages (remediating `js/stack-trace-exposure`), and `dist/player/` uses strict `textContent`-only DOM writes, allowlisted `#room=<id>` parsing (`fast-check` fuzzed), and zero `localStorage`/`sessionStorage` writes (`0` open CodeQL alerts on `main`).
+4. **Timing-Safe CSRF, Loopback Origin & Strict CSP:** Equal-length SHA-256 digest + `crypto.timingSafeEqual` on `X-Charter-Token`, strict `Content-Security-Policy` (`default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; object-src 'none'`, zero `'unsafe-inline'`, `z.config({ jitless: true })` in Studio and zero runtime Zod in `dist/player`), verified at **`0` CSP violations** across Studio, subpath Player, and the 3-room `/demo/` walkthrough in headless Chromium.
+5. **Isolated Sidecar Boundary:** `buildSafeSubprocessEnv()` passes an explicit minimal OS allowlist to `@ai-rpg-engine/sidecar`, `applyStatePatches()` blocks `__proto__`/`constructor`/`prototype`, and `LspFrameReader` caps headers at `8 KiB` and frames at `16 MiB`.
+6. **Bounded Parsers & Write-Only PKZIP:** Splat uploads enforce `96 MiB` / `10M` Gaussians / `3x` gzip caps. `.cwbundle.tgz` imports enforce `128 MiB` compressed / `256 MiB` decompressed bomb ceilings, regular-file-only tar typeflags, SHA-256 verification, and atomic commits. Static Player `.zip` export (`src/server/zip-writer.ts`) is strictly write-only (zero untrusted ZIP extraction code).
 
-## Honest Trust & Verification Matrix (`v0.4.0`)
+## Honest Trust & Verification Matrix (`v0.5.0`)
 
 | Control / Gate | Live Status | How It Is Verified |
 |---|---|---|
-| **OpenSSF Scorecard** | **`8.1 / 10` (Grade B)** | `Fuzzing`, `Pinned-Deps`, `Vulnerabilities`, `SAST`, `CI-Tests`, `Packaging`, `Token-Permissions`, `License`, `Security-Policy`, `Binary-Artifacts`, `Dangerous-Workflow`, `Dependency-Update-Tool`: all `10/10`; `Signed-Releases: 8 → 9 → 10` via atomic draft-publish Immutable Releases |
-| **OpenSSF Best Practices `#17933`** | **`189%`** | `100%` Passing · **`89%` Silver** (`49/55`) · **`74%` Gold** (`17/23`) |
-| **Runtime-sandbox & archive tests** | `118/118` Pass | `test/security-and-leaks.test.ts`, `test/tar-bundle.test.ts`, `test/player-export-and-zip.test.ts` (real `tar` + Python `zipfile`) |
-| **Property-based fuzzing** | `6` Suites Pass | Direct `fast-check` suites (`test/fuzz/*.fuzz.test.ts`, `250` runs/PR + `5,000` weekly in `fuzz.yml`) |
-| **V8 code coverage** | `>= 90% / 80%` | Hard CI thresholds (`93.5%` stmts / `82.3%` branches) over `src/{shared,server,adapters}/**/*.ts` |
-| **Real browser CSP & WCAG 2.1 AA** | `0` violations (`14` audits) | Headless Chromium (`SwiftShader` WebGL2) + `@axe-core/playwright` across Studio, `SplatTransform`, 3D portals, AND non-root subpath `/demo-town/index.html` static Player |
+| **OpenSSF Scorecard** | **`8.2 / 10` (Grade B)** | `Signed-Releases: 9`, `Fuzzing`, `Pinned-Deps`, `Vulnerabilities`, `SAST`, `CI-Tests`, `Packaging`, `Token-Permissions`, `License`, `Security-Policy`, `Binary-Artifacts`, `Dangerous-Workflow`, `Dependency-Update-Tool`: `10/10` |
+| **OpenSSF Best Practices `#17933`** | **`191%`** | `100%` Passing · **`91%` Silver** · **`74%` Gold** |
+| **Static analysis (CodeQL)** | **`0` open alerts** | `js/polynomial-redos` (`slugifyId`) & `js/stack-trace-exposure` (`studio-server.ts`) remediated; `init` strictly CLI-only |
+| **Runtime-sandbox & reachability tests** | `143/143` Pass | `test/security-and-leaks.test.ts`, `test/town-audit.test.ts`, `test/player-immersion.test.ts`, `test/demo-init.test.ts` |
+| **Property-based fuzzing** | `7` Suites Pass | Direct `fast-check` suites (`test/fuzz/*.fuzz.test.ts` + `parseSafeRoomHash`, `250` runs/PR + `5,000` weekly in `fuzz.yml`) |
+| **V8 code coverage** | `>= 90% / 80%` | Hard CI thresholds (`94.3%` stmts / `83.7%` branches) over `src/{shared,server,adapters}/**/*.ts` |
+| **Real browser CSP & WCAG 2.1 AA** | `0` violations (`18` audits) | Headless Chromium (`SwiftShader` WebGL2) + `@axe-core/playwright` across Studio, `SplatTransform`, 3D portals, subpath Player, AND full 3-room `/charter-worlds/demo/` walkthrough |
 | **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | Cross-platform `scripts/verify-reproducible-build.mjs` across `dist/client`, `dist/player`, `dist/server`, and `npm pack` |
-| **Attested releases & SBOM** | Active (`v0.3.0+`) | Node 24 OIDC `npm publish --provenance`, CycloneDX SBOM, `SHA256SUMS`, SHA-pinned `actions/attest-build-provenance`, and atomic draft-publish Immutable Releases |
+| **Attested releases & SBOM** | Active (`v0.3.0+`) | Node 24 OIDC `npm publish --provenance`, CycloneDX SBOM, `SHA256SUMS`, SHA-pinned `actions/attest-build-provenance`, and GitHub Immutable Releases (`isImmutable: true`) |
 | **Multi-org Gold governance** | Open milestone | Bus factor is currently `1` (single maintainer org); `bus factor >= 2`, `2+` unassociated contributors, and independent audit are tracked openly in `GOVERNANCE.md` |
 
 ## Verify a Release Yourself
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-0.4.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-0.5.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 node scripts/verify-reproducible-build.mjs
 ```

@@ -1,7 +1,7 @@
 # Ship Gate
 
 > No repo is "done" until every applicable line is checked.
-> Checked for **charter-worlds v0.4.0**.
+> Checked for **charter-worlds v0.5.0**.
 
 **Tags:** `[all]` every repo · `[npm]` published artifact · `[cli]` CLI tools
 
@@ -9,7 +9,7 @@
 
 ## A. Security Baseline
 
-- [x] `[all]` SECURITY.md exists (report email, supported versions `0.4.x`, response timeline, attestation verification commands) — executed by `shipcheck security-docs` (2026-12-10)
+- [x] `[all]` SECURITY.md exists (report email, supported versions `0.5.x`, response timeline, attestation verification commands) — executed by `shipcheck security-docs` (2026-12-10)
 - [x] `[all]` README includes threat model paragraph and Trust & Verification Matrix (data touched, data NOT touched, permissions required) — executed by `shipcheck security-docs` (2026-12-10)
 - [x] `[all]` No secrets, tokens, or credentials in source or diagnostics output — executed by `shipcheck secrets` & `identity-scan.py` (2026-12-10)
 - [x] `[all]` No telemetry by default — explicitly stated in `README.md` and `SECURITY.md` (2026-12-10)
@@ -17,7 +17,7 @@
 ### Default safety posture
 
 - [x] `[cli|mcp|desktop]` Non-loopback host binding (`--host` != `127.0.0.1`/`localhost`/`::1`) refused without explicit `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, exit `1`) across Studio and `play` servers (2026-12-10)
-- [x] `[cli|mcp|desktop]` File operations constrained via `resolveContainedPath()` (`realpathSync`), startup-preloaded Player asset allowlist (`0` CodeQL alerts), allowlisted sidecar env, timing-safe SHA-256 CSRF + loopback Origin + strict CSP (`0` Chromium violations), bounded `.cwbundle.tgz`/3DGS parsers, and write-only PKZIP (2026-12-10)
+- [x] `[cli|mcp|desktop]` File operations constrained via `resolveContainedPath()` (`realpathSync`), CLI-only `init`, startup-preloaded Player asset allowlist, linear `O(n)` `slugifyId` (`js/polynomial-redos` fixed) & sanitized Studio error responses (`js/stack-trace-exposure` fixed; `0` open CodeQL alerts on `main`), allowlisted sidecar env, timing-safe SHA-256 CSRF + loopback Origin + strict CSP (`0` Chromium violations), bounded `.cwbundle.tgz`/3DGS parsers, and write-only PKZIP (2026-12-10)
 - [ ] `[mcp]` SKIP: charter-worlds is a local HTTP/WebSocket studio, static exporter, and CLI, not an MCP server
 - [ ] `[mcp]` SKIP: not an MCP server (CLI emits structured JSON errors without raw stacks unless `--debug`)
 
@@ -33,18 +33,18 @@
 
 ## C. Operator Docs
 
-- [x] `[all]` README is current: `SplatTransform`, 3D doorway portals, `play` / `export player` / `bundle inspect`, Trust & Verification Matrix, supported platforms + runtime versions (2026-12-10)
-- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `0.4.0`) (2026-12-10)
+- [x] `[all]` README is current: `v0.5.0` live `/demo/`, `init --demo`, 3D hotspots/flags, fixpoint Town Audit, `23.8 kB` Player, Scorecard `8.2` (`Signed-Releases: 9`), `#17933` `191%` (`91%` Silver), `0` CodeQL alerts, supported platforms + runtime versions (2026-12-10)
+- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `0.5.0`) (2026-12-10)
 - [x] `[all]` LICENSE (MIT), GOVERNANCE.md, CODE_OF_CONDUCT.md, ROADMAP.md, CONTRIBUTING.md (DCO + starter specs), and SECURITY.md present (2026-12-10)
-- [x] `[cli]` `--help` output accurate for Studio, `play`, `export player`, and `bundle export|import|inspect` subcommands, options, and environment variables (2026-12-10)
+- [x] `[cli]` `--help` output accurate for Studio, `init`, `play`, `export player`, and `bundle export|import|inspect` subcommands, options, and environment variables (2026-12-10)
 - [x] `[cli|mcp|desktop]` Logging levels defined: `silent` / `normal` / `verbose` / `debug` — secrets redacted via `redactSecrets()` (2026-12-10)
 - [ ] `[mcp]` SKIP: not an MCP server
 - [ ] `[complex]` SKIP: no background service daemon required (`docs` provided in Starlight handbook `site/src/content/docs/handbook/`)
 
 ## D. Shipping Hygiene
 
-- [x] `[all]` `verify` script exists (`npm run verify`: ESLint + server/client/player typecheck + Vite client/player + tsc build + Vitest + `fast-check` fuzzing + CLI `--help`), plus `test:coverage` (`90/80` gate), `test:e2e` (`14` Chromium + `@axe-core/playwright` WCAG 2.1 AA audits incl. non-root subpath static Player), and `verify-reproducible-build.mjs` (2026-12-10)
-- [x] `[all]` Version in manifest (`0.4.0`) matches release target `v0.4.0` — executed by `shipcheck manifest` (2026-12-10)
+- [x] `[all]` `verify` script exists (`npm run verify`: ESLint + server/client/player typecheck + Vite client/player + tsc build + Vitest + `fast-check` fuzzing + CLI `--help`), plus `test:coverage` (`90/80` gate), `test:e2e` (`18` Chromium + `@axe-core/playwright` WCAG 2.1 AA audits incl. full 3-room `/charter-worlds/demo/` subpath walkthrough), and `verify-reproducible-build.mjs` (2026-12-10)
+- [x] `[all]` Version in manifest (`0.5.0`) matches release target `v0.5.0` — executed by `shipcheck manifest` (2026-12-10)
 - [x] `[all]` Dependency scanning runs in CI (`npm audit --audit-level=high` + CodeQL + OpenSSF Scorecard + Dependabot) — executed by `shipcheck ci` (2026-12-10)
 - [x] `[all]` No known high/critical vulnerabilities in root or `site/` dependency trees (`0` total audit alerts) — executed by `shipcheck deps` (2026-12-10)
 - [x] `[all]` Automated dependency update mechanism exists (`.github/dependabot.yml`) (2026-12-10)

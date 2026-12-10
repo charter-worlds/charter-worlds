@@ -25,11 +25,16 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 - **In-World 3D Doorway Portals:** Per-room `portalAnchors[exitId]` projected via shared zero-React `PortalOverlayController` with `PortalTriggerGuard` spatial hysteresis, smooth `140 ms / 180 ms` threshold transitions, and `[Place Portal Ahead]` Studio authoring.
 - **Zero-React Standalone Web Player & itch.io Export:** `19.10 kB` gz standalone player (`dist/player/`, `base: './'`, itch.io iframe boot plaque, 2D anchor fallback), `charter-worlds play <bundle|project>`, `charter-worlds export player --out <dir> --zip <itch.zip>` (write-only zero-dep PKZIP), `charter-worlds bundle inspect`, Studio **Town Audit**, non-root subpath Chromium E2E (`14` WCAG 2.1 AA audits), and atomic draft-publish Immutable Releases.
 
+### `v0.5.0` — Playable Interactive Worlds & Instant Live Demo
+- **3D Interactive Hotspots, Flags & Fixpoint Town Audit:** Per-room `hotspotAnchors[interactableId]`, `setsFlag`/`requiresFlag`/`lockedMessage` gating, joint monotone fixpoint soft-lock auditing (`src/shared/town-audit.ts`, Studio **Town Audit**, and `bundle inspect`), and modular `RoomInspector` panels.
+- **Immersive `23.8 kB` Standalone Web Player:** XSS-safe Lore Cards, `Clues X/Y` counter, fog-of-war SVG Town Map (`M`), opt-in `[FPS Look (L)]` pointer-lock + center reticle `[E]`, `64k`/`262k`/`524k` Quality presets, allowlisted `#room=<id>` deep-links, room acoustic Foley profiles, and zero-storage `[Reset]`.
+- **`charter-worlds init --demo` & Live GitHub Pages `/demo/`:** Isolated MIT procedural **Cloister Courtyard** 3DGS + pure raw-RGB **Crypt Threshold** anchor (`0` bytes in `dist/player/`), CLI-only `charter-worlds init <dir> [--demo] [--force]`, live 3-room playable demo at `https://charter-worlds.github.io/charter-worlds/demo/`, `0` open CodeQL alerts (`js/polynomial-redos` + `js/stack-trace-exposure` closed), OpenSSF Scorecard `8.2 / 10` (`Signed-Releases: 9`), Best Practices `#17933` `191%` (`91%` Silver), and `18`-audit Chromium WCAG 2.1 AA E2E.
+
 ---
 
 ## Upcoming & Intentionally Deferred
 
-### Phase 6 — Optional Tooling & Commercial 3DGS Bake Lanes
+### Future — Optional Tooling & Commercial 3DGS Bake Lanes
 - **Optional MCP Server (`charter-worlds mcp`):** Deferred until an external agent consumer requires direct MCP control over Charter Worlds projects, keeping the `npx charter-worlds` dependency tree minimal in the meantime.
 - **Commercial-licensed single-image 3DGS bake workers:** Fast single-image 3DGS models such as FlashWorld currently carry non-commercial (`CC-BY-NC-SA-4.0`) weight terms. Charter Worlds remains format-agnostic on `.spz`/`.ply` import (now normalized across Polycam, Scaniverse, PostShot, Brush, Nerfstudio, and Blender via `SplatTransform`) and tracks Apache-2.0 / MIT 3DGS generators as they mature.
 - **Multi-maintainer OpenSSF Gold governance:** Welcoming external co-maintainers to reach `bus factor >= 2` and two-person PR review (see [GOVERNANCE.md](GOVERNANCE.md)).
