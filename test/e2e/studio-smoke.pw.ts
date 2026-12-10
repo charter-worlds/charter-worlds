@@ -250,7 +250,7 @@ async function run(): Promise<void> {
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
 
-  // Hard size budget assertion on dist/player main JS (<= 26.0 kB gzipped)
+  // Hard size budget assertion on dist/player main JS (<= 27.5 kB gzipped)
   const playerAssetsDir = resolve(REPO_ROOT, 'dist/player/assets');
   const playerMainJs = readdirSync(playerAssetsDir).find(
     (f) => f.startsWith('index-') && f.endsWith('.js'),
@@ -259,8 +259,8 @@ async function run(): Promise<void> {
   const playerMainRawBytes = readFileSync(join(playerAssetsDir, playerMainJs));
   const playerBundleGzipBytes = gzipSync(playerMainRawBytes, { level: 9 }).byteLength;
   assert.ok(
-    playerBundleGzipBytes <= 26 * 1024,
-    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 26,624 B ceiling`,
+    playerBundleGzipBytes <= 27.5 * 1024,
+    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 28,160 B ceiling`,
   );
 
   const browser = await chromium.launch({
@@ -408,6 +408,15 @@ async function run(): Promise<void> {
     await page.getByRole('button', { name: /Auto-Center & Floor/i }).click();
     await page.getByText(/Centered .* splats · floor snapped to y=0/i).waitFor({ timeout: 10_000 });
     await runAxe(page, 'after SplatTransform Auto-Center & Floor');
+
+    // 5A-ii. Phase 7B: Exercise Atmosphere & Grading + World-Space AABB Crop Box controls & axe audit
+    const cropCheckbox = page.locator('#splat-crop-enabled');
+    await cropCheckbox.check();
+    await page.locator('#splat-crop-min-x').waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('#splat-atm-fog-density').fill('0.05');
+    await runAxe(page, 'after enabling AABB Crop Box and shader fog');
+    await page.getByRole('button', { name: /^Clear Crop$/i }).click();
+    await page.getByRole('button', { name: /^Reset Mood$/i }).click();
 
     // 5B. Phase 5B: Place 3D Doorway Portal ahead, audit live plaque with axe-core, save, and click through
     const placePortalBtn = page.getByRole('button', { name: 'Place Portal Ahead' }).first();

@@ -24,6 +24,7 @@ import {
 } from '../../shared/rpg-visual-translator.js';
 import type { AnchorImageRef, ExitEdge, RoomNode, SpdxAssetLicense, WalkWorldProject } from '../../shared/schema.js';
 import { resolveDirectionalSplatPose, type SplatSpawnPose } from '../../shared/splat-math.js';
+import { decodeWalkGrid, type DecodedWalkGrid } from '../../shared/walk-grid-runtime.js';
 import type {
   BackendDescriptor,
   ServerStageMessage,
@@ -644,6 +645,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     () => resolveDirectionalSplatPose(bakedSplat, fromRoomId),
     [bakedSplat, fromRoomId],
   );
+  const decodedWalkGrid = useMemo<DecodedWalkGrid | null>(() => {
+    if (!bakedSplat?.walkGrid) return null;
+    try {
+      return decodeWalkGrid(bakedSplat.walkGrid);
+    } catch {
+      return null;
+    }
+  }, [bakedSplat?.walkGrid]);
   const portalOverlayItems = useMemo<PortalOverlayItem[]>(() => {
     if (!isBakedSplatActive || !bakedSplat?.portalAnchors) return [];
     const items: PortalOverlayItem[] = [];
@@ -697,6 +706,12 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   resolvedPoseRef.current = resolvedSplatPose.pose;
   const bakedTransformRef = useRef(bakedSplat?.transform);
   bakedTransformRef.current = bakedSplat?.transform;
+  const bakedAtmosphereRef = useRef(bakedSplat?.atmosphere);
+  bakedAtmosphereRef.current = bakedSplat?.atmosphere;
+  const bakedCropBoxRef = useRef(bakedSplat?.cropBox);
+  bakedCropBoxRef.current = bakedSplat?.cropBox;
+  const decodedWalkGridRef = useRef(decodedWalkGrid);
+  decodedWalkGridRef.current = decodedWalkGrid;
   const projectRoomsRef = useRef(project.rooms);
   projectRoomsRef.current = project.rooms;
   const connectedExitsRef = useRef(connectedExits);
@@ -804,7 +819,11 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     void loadCloudPromise
       .then((cloud) => {
         if (cancelled) return;
-        renderer.setCloud(cloud, resolvedPoseRef.current, bakedTransformRef.current);
+        renderer.setCloud(cloud, resolvedPoseRef.current, bakedTransformRef.current, {
+          walkGrid: decodedWalkGridRef.current,
+          atmosphere: bakedAtmosphereRef.current,
+          cropBox: bakedCropBoxRef.current,
+        });
         portalOverlayRef.current?.resetOnRoomEntry(
           resolvedPoseRef.current.position,
           portalItemsRef.current,
@@ -962,6 +981,45 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     bakedSplat?.spawnPose?.yawDeg,
     isBakedSplatActive,
   ]);
+
+  // Live-update shader exposure/tint/fog at 60 FPS with zero GPU texture re-upload
+  useEffect(() => {
+    if (isBakedSplatActive && splatRendererRef.current) {
+      splatRendererRef.current.setAtmosphere(bakedSplat?.atmosphere);
+    }
+  }, [
+    bakedSplat?.atmosphere?.exposure,
+    bakedSplat?.atmosphere?.fogDensity,
+    bakedSplat?.atmosphere?.tint?.[0],
+    bakedSplat?.atmosphere?.tint?.[1],
+    bakedSplat?.atmosphere?.tint?.[2],
+    bakedSplat?.atmosphere?.fogColor?.[0],
+    bakedSplat?.atmosphere?.fogColor?.[1],
+    bakedSplat?.atmosphere?.fogColor?.[2],
+    isBakedSplatActive,
+  ]);
+
+  // Live-update world-space AABB crop box at 60 FPS with zero GPU texture re-upload
+  useEffect(() => {
+    if (isBakedSplatActive && splatRendererRef.current) {
+      splatRendererRef.current.setCropBox(bakedSplat?.cropBox);
+    }
+  }, [
+    bakedSplat?.cropBox?.min?.[0],
+    bakedSplat?.cropBox?.min?.[1],
+    bakedSplat?.cropBox?.min?.[2],
+    bakedSplat?.cropBox?.max?.[0],
+    bakedSplat?.cropBox?.max?.[1],
+    bakedSplat?.cropBox?.max?.[2],
+    isBakedSplatActive,
+  ]);
+
+  // Live-update decoded WalkGrid sliding-capsule containment whenever extracted/updated in Studio
+  useEffect(() => {
+    if (isBakedSplatActive && splatRendererRef.current) {
+      splatRendererRef.current.setWalkGrid(decodedWalkGrid);
+    }
+  }, [decodedWalkGrid, isBakedSplatActive]);
 
   // Burst countdown + idle auto-freeze while LIVE_BURST
   useEffect(() => {

@@ -13,6 +13,7 @@ import {
   resolveQualityPreset,
 } from '../shared/player-state.js';
 import { resolveDirectionalSplatPose } from '../shared/splat-math.js';
+import { decodeWalkGrid, type DecodedWalkGrid } from '../shared/walk-grid-runtime.js';
 import {
   countDiscoverableInteractables,
   isDiscoverableInteractable,
@@ -743,7 +744,19 @@ async function bootPlayer(): Promise<void> {
       renderer = activeRenderer;
 
       const resolvedPose = resolveDirectionalSplatPose(splat, fromRoomId);
-      activeRenderer.setCloud(cloud, resolvedPose.pose, splat.transform);
+      let decodedWalkGrid: DecodedWalkGrid | null = null;
+      if (splat.walkGrid) {
+        try {
+          decodedWalkGrid = decodeWalkGrid(splat.walkGrid);
+        } catch {
+          decodedWalkGrid = null;
+        }
+      }
+      activeRenderer.setCloud(cloud, resolvedPose.pose, splat.transform, {
+        walkGrid: decodedWalkGrid,
+        atmosphere: splat.atmosphere,
+        cropBox: splat.cropBox,
+      });
 
       portalController.resetOnRoomEntry(
         resolvedPose.pose.position,

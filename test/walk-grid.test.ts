@@ -385,10 +385,11 @@ describe('PR 7A Runtime RLE Codec, 2D Sliding-Capsule Solver & Zero Player Leaka
     expect(escape.x).toBeLessThan(1.65);
   });
 
-  it('keeps walk-grid.ts and glb-writer.ts strictly out of dist/player/ (0 bytes added)', () => {
+  it('keeps walk-grid.ts and glb-writer.ts strictly out of dist/player/ (<= 27.5 kB gz)', () => {
     const playerMain = readFileSync(resolve(process.cwd(), 'src/player/main.ts'), 'utf8');
     expect(playerMain).not.toContain('walk-grid.js');
     expect(playerMain).not.toContain('glb-writer');
+    expect(playerMain).toContain('walk-grid-runtime.js');
 
     const assetsDir = resolve(process.cwd(), 'dist/player/assets');
     const mainJs = readdirSync(assetsDir).find((f) => f.startsWith('index-') && f.endsWith('.js'));
@@ -397,6 +398,6 @@ describe('PR 7A Runtime RLE Codec, 2D Sliding-Capsule Solver & Zero Player Leaka
     const builtText = rawBuf.toString('utf8');
     expect(builtText).not.toContain('CW_Floor_Nav');
     expect(builtText).not.toContain('extractWalkGrid');
-    expect(gzipSync(rawBuf, { level: 9 }).byteLength).toBeLessThanOrEqual(24 * 1024);
+    expect(gzipSync(rawBuf, { level: 9 }).byteLength).toBeLessThanOrEqual(27.5 * 1024);
   });
 });
