@@ -5,6 +5,19 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-10
+
+### Added
+- **Multi-Room 3DGS Continuity & Off-Main-Thread Decoding:** Added module Web Worker (`src/client/splat-decode.worker.ts`) transferring `.spz`/`.ply` typed arrays off the main thread, bounded 3-room / `<= 36 MiB` CPU LRU cache (`src/shared/splat-lru-cache.ts`), `requestIdleCallback` 1-neighbor background prefetch, explicit WebGL2 `disposeGpuResources()` + `webglcontextlost`/`webglcontextrestored` recovery, and directional `entryPoses[fromRoomId]` with `[Capture Entry Pose]` in `WalkableStage` / `RoomInspector`.
+- **SPDX Asset License Provenance & Portable `.cwbundle.tgz` Bundles:** Added backward-compatible `license`, `commercialUseAllowed`, and `attribution` provenance fields (`CC-BY-NC-SA-4.0` for FlashWorld/LingBot vs. `Apache-2.0` for Zing-0.5/Iris-5B) with honest UI badges (`NC — Non-Commercial` / `Commercial OK`), zero-dependency deterministic POSIX `ustar` + `node:zlib` `.cwbundle.tgz` exporter/importer (`src/server/tar-bundle.ts`), `--commercial-only` / `--strip-nc` enforcement, HTTP `GET /api/projects/:id/bundle` + `POST /api/projects/import-bundle`, and CLI `charter-worlds bundle export|import`.
+- **Property-Based Fuzzing, 90/80 Coverage & Reproducible Build Gate:** Added direct `fast-check` fuzz suites (`test/fuzz/*.fuzz.test.ts` + weekly `.github/workflows/fuzz.yml`), hard V8 coverage thresholds (`90%` stmts/lines/funcs, `80%` branches) over `src/{shared,server,adapters}/**/*.ts`, ESLint flat config + enforced `SPDX-License-Identifier: MIT` headers, cross-platform `scripts/verify-reproducible-build.mjs`, and Node 24 OIDC releases generating CycloneDX SBOM (`*.sbom.cdx.json`), `SHA256SUMS`, and SHA-pinned Sigstore provenance (`actions/attest-build-provenance` → `*.sigstore.json`).
+- **WCAG 2.1 AA Client Polish & Headless Chromium CI Smoke:** Added high-contrast `:focus-visible` outlines, semantic landmarks (`<header>`, `<nav>`, `<main>`, `<aside>`), `aria-live="polite"` HUD/narration regions, keyboard `Enter`/`Space` graph nodes and `Escape` modal dismissal, and real headless Chromium + `@axe-core/playwright` E2E verification (`test/e2e/studio-smoke.pw.ts`, `ci.yml` `e2e-browser-smoke` job).
+- **Governance & Trust Documentation:** Added `GOVERNANCE.md`, `CODE_OF_CONDUCT.md` (Contributor Covenant 2.1), `ROADMAP.md`, DCO + starter specs in `CONTRIBUTING.md`, end-user attestation verification commands in `SECURITY.md`, and an honest Trust & Verification Matrix across `README*.md` and the Starlight Handbook.
+
+### Fixed
+- **Runtime-Sandbox Hardening (6 live audit catches):** Replaced `startsWith` containment with `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), allowlisted `@ai-rpg-engine/sidecar` child env (`buildSafeSubprocessEnv()`), blocked `__proto__`/`constructor`/`prototype` state patches, enforced `8 KiB` header / `16 MiB` frame caps in `LspFrameReader`, upgraded `X-Charter-Token` validation to SHA-256 + `crypto.timingSafeEqual` with strict HTTP security headers/CSP, wired `O(N)` `256`-bin opacity decimation into `decodePlySplat()`, and cleared all `site/` transitive `css-what` advisories (`0` root + `0` site CVEs).
+- **Fuzz & Real-Browser Catches:** Fixed unhandled gzip rejection in `src/shared/splat-codec.ts`, whitespace-only ID/title normalization in `src/shared/wf-importer.ts`, Zod v4 `new Function("")` JIT CSP violation via `z.config({ jitless: true })` (`0` CSP violations in Chromium), and keyboard scroll focusability on `.mono-box` / `.narration-entries`.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

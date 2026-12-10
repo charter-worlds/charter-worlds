@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable neural room &amp; town authoring studio — open-source world models first, 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>) rooms, a swappable cloud option, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
+  <strong>Walkable neural room &amp; town authoring studio — multi-room 60–120 FPS WebGL2 baked 3DGS (<code>.spz</code> / <code>.ply</code>), portable license-verified <code>.cwbundle.tgz</code> town bundles, open-source world models first, and an <code>@ai-rpg-engine/sidecar</code> Play Mode bridge.</strong>
 </p>
 
 <p align="center">
@@ -20,19 +20,18 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Design connected rooms, streets, districts, cast members, and causal rules in a `$0.00` local-first studio (`127.0.0.1:4310`), pin `<= 44 KB` 16:9 JPEG visual anchors for revisit permanence, walk baked `.spz`/`.ply` 3D Gaussian Splat rooms locally at `60–120 FPS` or stream live world models over a unified binary WebSocket stage, and export canonical `sha256:` content packs for `@ai-rpg-engine/sidecar`.
+Design connected rooms, streets, districts, cast members, and causal rules in a `$0.00` local-first WCAG 2.1 AA studio (`127.0.0.1:4310`), pin `<= 44 KB` 16:9 JPEG visual anchors for revisit permanence, walk multi-room baked `.spz`/`.ply` 3D Gaussian Splat spaces at `60–120 FPS` off-main-thread, package license-verified `.cwbundle.tgz` town archives, stream open-weight world models over a unified binary WebSocket stage, and export canonical `sha256:` content packs for `@ai-rpg-engine/sidecar`.
 
 ---
 
 ## Key Capabilities
 
-- **Baked 3DGS Room Viewer (`.spz` / `.ply`, `60–120 FPS` WebGL2, `$0/s`):** Zero-dependency browser and Node codec (`charter-worlds/splat-codec`) decoding standard 3DGS `.ply` (`binary_little_endian` / `ascii`) and gzip-compressed Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`, including v3 smallest-three quaternion unpacking). Uses `O(N)` `256`-bin opacity histogram decimation to load `4.05M`-Gaussian FlashWorld `.spz` clouds (`63–64 MiB`) into `262,144` sorted splats in `~1.3 s` for `#version 300 es` instanced EWA walkthroughs (`WASD`, pointer-lock/drag look, `KeyR` spawn reset, editable `moveRadiusMeters` clamp, `1`-click synthetic gothic chapel `.ply` fixture, WebGL2 `Pin Frame (<= 44 KB)`, `sourceAnchorSha256` staleness detection, and `/api/projects/:id/rooms/:roomId/splat` `GET`/`POST`/`DELETE`).
+- **Multi-Room Baked 3DGS Viewer (`.spz` / `.ply`, `60–120 FPS` WebGL2, `$0/s`):** Zero-dependency browser and Node codec (`charter-worlds/splat-codec`) decoding `.ply` (`binary_little_endian` / `ascii`) and Niantic/Scaniverse `NGSP` `.spz` (`v1`/`v2`/`v3`) with unified `O(N)` `256`-bin opacity histogram decimation (`4.05M` Gaussians → `262,144` splats). Runs decoding inside a module Web Worker (`splat-decode.worker.ts`) with Transferable typed arrays, a 3-room / `<= 36 MiB` CPU LRU cache, `requestIdleCallback` 1-neighbor prefetch, explicit WebGL2 `disposeGpuResources()` + context-loss recovery, and directional `entryPoses[fromRoomId]` + `[Capture Entry Pose]` doorway continuity.
+- **Portable `.cwbundle.tgz` Town Bundles & SPDX License Provenance:** Deterministic POSIX `ustar` + `node:zlib` archives (`src/server/tar-bundle.ts`) inspectable with standard `tar -tzf`, carrying per-file SHA-256 digests and SPDX asset provenance (`CC-BY-NC-SA-4.0` vs. `Apache-2.0`/`MIT`) with honest UI badges (`NC — Non-Commercial` / `Commercial OK`) and `--commercial-only` / `--strip-nc` enforcement.
 - **Open-Source World Models First (`$0/s`):** Stream Apache-2.0 open-weight models (`seedleap/zing-0.5` at `832×480` with mid-stream text steering, or `acvlab/ABot-World-0-5-5B-Iris` at `1280×704`) over loopback WebSocket (`ws://127.0.0.1:8090`), or rehearse offline with the built-in **Offline Stub** (`$0.00/s`).
 - **4-Tier Hybrid Visual Anchors (`<= 44 KB`):** Resolve room entry images deterministically (`variant-directional` > `variant-state` > `entry-directional` > `$0` zero-ghost `architectural` > `canonical`) using server-side `sharp` compression beneath the `44,000`-byte envelope.
-- **Unified Binary WS Stage (`/api/stage`):** One wire protocol (`0x01` JPEG frames, `0x02` optional 48 kHz Int16 PCM audio, JSON control plane) shared across **Offline Stub**, **Open-Source Worker**, and **Genie 4 Cloud** (`opt-in`, `SpendGuard` protected).
-- **Phase 2 `@ai-rpg-engine/sidecar` Live Play Mode:** Exports `@ai-rpg-engine/content-schema` `4.5.0` packs with canonical `sha256:` manifests, runs byte-exact LSP `Content-Length` stdio JSON-RPC (`submitAction` strict 5-key schema), filters internal `*-tick` verbs, and translates RPG turns into cooldown-gated (`2.0 s`) stage impulses alongside baked 3DGS or live stream stages.
-- **Track B RTX 5090 / Colab Evaluation (`bench/colab/`):** 5-Gate CV evaluator (`metrics_cv.py`), SM120 FP8 FFN quantization + tiled/chunked `Wan2.2` VAE decode (`zing_optim.py`, peak VRAM `21.2–23.3 GiB`), low-RAM `Iris-5B` staged loader, local FlashWorld 24-view 3DGS `.spz` baking (`gpu_flashworld.py`, `21.6–29.4 s` per room on RTX 5090 at `25.6 GiB` peak VRAM), and a 2-second `vitals_monitor.py` soft-abort guard.
-- **Non-Destructive `world-forge` Import:** Idempotent `.wfproject.json` import preserving pinned anchors and custom room prompts via `sourceHash` + `lockOverride`.
+- **Unified Binary WS Stage (`/api/stage`) & `@ai-rpg-engine/sidecar` Play Mode:** One wire protocol (`0x01` JPEG frames, `0x02` optional 48 kHz Int16 PCM audio, JSON control plane) shared across **Offline Stub**, **Open-Source Worker**, and **Genie 4 Cloud** (`opt-in`, `SpendGuard` protected), paired with canonical `sha256:` `@ai-rpg-engine/content-schema` `4.5.0` packs and byte-exact LSP stdio JSON-RPC turns.
+- **Track B RTX 5090 / Colab Evaluation (`bench/colab/`) & `world-forge` Import:** 5-Gate CV evaluator (`metrics_cv.py`), SM120 FP8 FFN quantization + tiled/chunked `Wan2.2` VAE decode (`zing_optim.py`), low-RAM `Iris-5B` staged loader, local FlashWorld `.spz` benchmarking (`gpu_flashworld.py`), 2-second `vitals_monitor.py` soft-abort guard, and non-destructive `.wfproject.json` import.
 
 ---
 
@@ -53,13 +52,17 @@ npm install -g charter-worlds
 charter-worlds --port 4310 --data-dir ./my-worlds
 ```
 
-Open **`http://127.0.0.1:4310`** to author `Chapel Threshold` (`chiaroscuro-oil-impasto`) and `Harbor Crossing` (`storybook-gouache`), inspect rooms, and enter Play Mode.
+Open **`http://127.0.0.1:4310`** to author `Chapel Threshold` (`chiaroscuro-oil-impasto`) and `Harbor Crossing` (`storybook-gouache`), walk multi-room baked 3DGS spaces, export `.cwbundle.tgz` archives, and enter Play Mode.
 
-### CLI Options
+### CLI & Bundle Commands
 
 ```text
-charter-worlds [options]
+Usage:
+  charter-worlds [options]
+  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
+  charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
 
+Options:
   --port <n>               TCP port to listen on (default: 4310 or $CHARTER_STUDIO_PORT)
   --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
   --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
@@ -70,14 +73,15 @@ charter-worlds [options]
   -h, --help               Show this help message and exit
 ```
 
-### Build & Verify from Source
+### Build, Verify & Audit from Source
 
 ```bash
 git clone https://github.com/charter-worlds/charter-worlds.git
 cd charter-worlds
 npm ci
 npm run verify
-npm start
+npm run test:coverage
+node scripts/verify-reproducible-build.mjs
 ```
 
 ---
@@ -98,21 +102,39 @@ Use the topbar **Worker Probe** (`GET /api/worker/probe`) inside Studio to inspe
 
 ---
 
-## Security & Threat Model
+## Security, Threat Model & Trust Matrix
 
-- **Data touched vs. not touched:** Stores user-authored world JSON, JPEG anchors, uploaded `.spz`/`.ply` room splats (`96 MiB` / `10M` Gaussian cap with magic-header validation and `3x` gzip decompression bound), and local spend/session ledgers strictly inside `--data-dir` (`./data` by default). Does not collect analytics, usage metrics, or telemetry (`zero telemetry`).
-- **Loopback isolation by default:** The server binds to `127.0.0.1:4310` and refuses non-loopback `--host` values unless `--allow-non-loopback` is explicitly supplied (`PERM_NON_LOOPBACK_HOST`, exit `1`).
-- **CSRF, Origin, and bundle isolation:** All state-changing HTTP routes require the per-boot CSPRNG `X-Charter-Token` header; `/api/stage` WebSocket upgrades check both token and loopback `Origin`. `tsconfig.client.json` enforces build-time separation (`types: []`, `src/server/**` excluded), verified in CI against `dist/client`.
-- **Network egress & spend caps:** Outbound network calls are off by default (`Stub` and loopback `:8090` workers). Opt-in `genie-4` cloud bursts activate only when `GEMINI_API_KEY` is configured and are constrained by persistent `SpendGuard` caps (`src/server/spend-guard.ts`).
-- **Private vulnerability reporting:** Report issues via [GitHub Security Advisories](https://github.com/charter-worlds/charter-worlds/security/advisories/new) or see [SECURITY.md](SECURITY.md).
+- **Data touched vs. not touched:** Stores user-authored world JSON, JPEG anchors, uploaded `.spz`/`.ply` room splats (`96 MiB` / `10M` Gaussian cap), `.cwbundle.tgz` bundles (`256 MiB` gzip-bomb cap, regular-file-only tar typeflag guard, SHA-256 verification), and local spend/session ledgers strictly inside `--data-dir`. Collects **zero telemetry**.
+- **Runtime-sandbox containment:** Binds strictly to `127.0.0.1:4310` unless `--allow-non-loopback` is passed (`PERM_NON_LOOPBACK_HOST`, exit `1`), routes disk access through `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), isolates `@ai-rpg-engine/sidecar` via `buildSafeSubprocessEnv()` allowlist + `__proto__` patch blocking + `8 KiB`/`16 MiB` LSP caps, and enforces timing-safe SHA-256 `X-Charter-Token` CSRF, loopback `Origin`, and strict CSP (`z.config({ jitless: true })`, `0` Chromium CSP violations).
+- **Network egress & spend caps:** Outbound calls are disabled by default; opt-in `genie-4` cloud bursts require `GEMINI_API_KEY` and persistent `SpendGuard` limits.
+
+| Trust & Verification Control | `v0.3.0` Status | Verification |
+|---|---|---|
+| **Runtime-sandbox & leak tests** | Passing | `test/security-and-leaks.test.ts` + `test/tar-bundle.test.ts` |
+| **Property-based fuzzing** | Passing | Direct `fast-check` suites (`test/fuzz/*.fuzz.test.ts` + weekly `fuzz.yml`) |
+| **V8 code coverage gate** | `>= 90% / 80%` | `vitest.config.ts` hard gate on `src/{shared,server,adapters}/**/*.ts` |
+| **Real browser CSP & WCAG 2.1 AA** | `0` violations | Headless Chromium + `@axe-core/playwright` (`e2e-browser-smoke` in `ci.yml`) |
+| **Reproducible build parity** | `REPRODUCIBLE_BUILD_OK` | `node scripts/verify-reproducible-build.mjs` (2 temp dirs from `git archive HEAD`) |
+| **Dependencies, SAST & SBOM** | `0` CVEs + Sigstore | `npm audit` (root + `site/`), ESLint + SPDX, CodeQL, Node 24 OIDC + CycloneDX SBOM + `actions/attest-build-provenance` |
+| **Multi-org OpenSSF Gold items** | Open milestone | Single maintainer org (`bus factor = 1`); multi-maintainer path disclosed openly in [GOVERNANCE.md](GOVERNANCE.md) |
+
+Verify any release independently:
+
+```bash
+npm audit signatures
+gh attestation verify charter-worlds-0.3.0.tgz --repo charter-worlds/charter-worlds
+sha256sum -c SHA256SUMS
+```
+
+Report vulnerabilities privately via [GitHub Security Advisories](https://github.com/charter-worlds/charter-worlds/security/advisories/new) or see [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Documentation
 
 - **[Landing Page](https://charter-worlds.github.io/charter-worlds/)**
-- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — Getting Started, Studio & Play Mode, CLI/Protocol Reference, Architecture, and Security
-- **[Contributing Guide](CONTRIBUTING.md)** · **[Changelog](CHANGELOG.md)**
+- **[Starlight Handbook](https://charter-worlds.github.io/charter-worlds/handbook/)** — Getting Started, Studio & Play Mode, CLI/Protocol Reference, Architecture, and Security & Trust Matrix
+- **[Governance](GOVERNANCE.md)** · **[Roadmap](ROADMAP.md)** · **[Contributing Guide](CONTRIBUTING.md)** · **[Code of Conduct](CODE_OF_CONDUCT.md)** · **[Changelog](CHANGELOG.md)**
 
 ---
 

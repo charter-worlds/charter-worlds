@@ -3,7 +3,7 @@ import type { SiteConfig } from '@mcptoolshop/site-theme';
 export const config: SiteConfig = {
   title: 'Charter Worlds',
   description:
-    'Walkable neural room & town authoring studio — open-source world models (Zing-0.5 / Iris-5B), 60–120 FPS WebGL2 baked 3DGS (.spz / .ply) rooms, Genie 4 cloud option, and @ai-rpg-engine/sidecar Play Mode.',
+    'Walkable neural room & town authoring studio — multi-room 60–120 FPS WebGL2 baked 3DGS (.spz / .ply), portable .cwbundle.tgz bundles with SPDX license provenance, open-source world models, and @ai-rpg-engine/sidecar Play Mode.',
   logoBadge: 'CW',
   brandName: 'charter-worlds',
   repoUrl: 'https://github.com/charter-worlds/charter-worlds',
@@ -12,18 +12,18 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v0.2.0 · MIT',
+    badge: 'v0.3.0 · MIT',
     headline: 'Walkable neural worlds,',
     headlineAccent: 'authored locally first.',
     description:
-      'Design connected rooms, streets, districts, cast members, and <= 44 KB 16:9 visual anchors in a $0 offline studio — walk baked 3DGS (.spz / .ply) rooms at 60–120 FPS or stream Zing-0.5, Iris-5B, or opt-in Genie 4 over one binary WebSocket stage, and play directly through @ai-rpg-engine/sidecar.',
+      'Design connected rooms, streets, districts, cast members, and <= 44 KB 16:9 visual anchors in a $0 WCAG 2.1 AA offline studio — walk multi-room baked 3DGS (.spz / .ply) spaces via Web Worker + LRU cache, package license-verified .cwbundle.tgz towns, stream Zing-0.5, Iris-5B, or opt-in Genie 4, and play through @ai-rpg-engine/sidecar.',
     primaryCta: { href: '#usage', label: 'Quick Start' },
     secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
     previews: [
       { label: 'Run CLI', code: 'npx charter-worlds --port 4310' },
-      { label: 'Worker', code: 'python bench/colab/ws_worker.py --backend zing-0.5' },
+      { label: 'Bundle', code: 'charter-worlds bundle export chapel-threshold --out chapel.cwbundle.tgz --commercial-only' },
       { label: '3DGS Codec', code: "import { decodeSplatBytes } from 'charter-worlds/splat-codec'" },
-      { label: 'Schemas', code: "import { WalkWorldProjectSchema } from 'charter-worlds'" },
+      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.3.0.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -32,38 +32,38 @@ export const config: SiteConfig = {
       kind: 'features',
       id: 'features',
       title: 'Why Charter Worlds',
-      subtitle: 'Built for deterministic room continuity, $0 offline 3DGS walkthroughs, and clean RPG runtime integration.',
+      subtitle: 'Built for multi-room 3DGS continuity, portable license-verified town bundles, and verifiable supply-chain trust.',
       features: [
         {
-          title: '60–120 FPS Baked 3DGS Rooms (.spz / .ply)',
-          desc: 'Walk standard .ply and Niantic NGSP .spz v2/v3 rooms at $0/s with zero-dependency WebGL2 instanced EWA splatting, O(N) 262k decimation of 4M-splat clouds, spawn clamping, and WebGL2 Pin Frame.',
+          title: 'Multi-Room 60–120 FPS Baked 3DGS (.spz / .ply)',
+          desc: 'Off-main-thread module Web Worker decoding, 3-room / <= 36 MiB CPU LRU cache, 1-neighbor idle prefetch, explicit WebGL2 disposal + context-loss recovery, and directional entryPoses with [Capture Entry Pose].',
         },
         {
-          title: 'Open-Source World Models First',
-          desc: 'Stream Apache-2.0 Zing-0.5 (832x480 w/ mid-stream text steering & SM120 FP8 FFN) or Iris-5B (1280x704 low-RAM) over loopback ws://127.0.0.1:8090, or rehearse at $0/s with the built-in Offline Stub.',
+          title: 'Portable .cwbundle.tgz & Asset License Provenance',
+          desc: 'Zero-dependency deterministic POSIX ustar bundles inspectable with standard tar -tzf, per-file SHA-256 verification, 256 MiB gzip-bomb caps, and --commercial-only / --strip-nc guards for CC-BY-NC-SA-4.0 assets.',
         },
         {
-          title: '4-Tier Hybrid Visual Anchors',
-          desc: 'Resolve room states deterministically from <= 44 KB 16:9 JPEG anchors: variant-directional -> variant-state -> entry-directional -> $0 zero-ghost architectural -> canonical.',
+          title: 'Open-Source World Models & Sidecar Play Mode',
+          desc: 'Stream Apache-2.0 Zing-0.5 or Iris-5B over loopback ws://127.0.0.1:8090, rehearse offline at $0/s, and run @ai-rpg-engine/sidecar Play Mode with canonical sha256: packs and allowlisted subprocess env.',
         },
         {
-          title: 'Phase 2 @ai-rpg-engine/sidecar Play Mode',
-          desc: 'Export canonical sha256: packs, drive byte-exact LSP stdio JSON-RPC turns with 0 dropped intake keys, and translate physical beats into cooldown-gated stage impulses.',
+          title: 'Audited Security, Fuzzing & Attested Releases',
+          desc: 'realpathSync containment, timing-safe CSRF, strict CSP (0 Chromium violations), 0 WCAG 2.1 AA axe violations, fast-check fuzzing, 90/80 coverage, reproducible builds, CycloneDX SBOM, and Sigstore provenance.',
         },
       ],
     },
     {
       kind: 'code-cards',
       id: 'usage',
-      title: 'Launch & Author',
+      title: 'Launch, Bundle & Verify',
       cards: [
         {
           title: 'Start the Studio Server ($0 Offline Default)',
           code: 'npm install -g charter-worlds\ncharter-worlds --port 4310 --data-dir ./my-worlds\n# Open http://127.0.0.1:4310',
         },
         {
-          title: 'Attach Open-Source GPU Worker (Optional)',
-          code: 'python bench/colab/ws_worker.py --backend zing-0.5 --precision auto\n# Inspect via topbar Worker Probe (GET /api/worker/probe)',
+          title: 'Export a Commercial-Safe Town Bundle (.cwbundle.tgz)',
+          code: 'charter-worlds bundle export chapel-threshold --out chapel.cwbundle.tgz --commercial-only --strip-nc\ntar -tzf chapel.cwbundle.tgz',
         },
       ],
     },
