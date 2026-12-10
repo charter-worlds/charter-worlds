@@ -25,6 +25,10 @@ import {
   type WalkWorldProject,
 } from '../../shared/schema.js';
 import {
+  generateSyntheticChapelSplatPly,
+  type SplatFormat,
+} from '../../shared/splat-codec.js';
+import {
   anchorImageUrl,
   type ClientAnchorSlot,
   type RoomCompiledDiagnostic,
@@ -47,6 +51,13 @@ interface RoomInspectorProps {
     architecturalOnly: boolean,
   ): Promise<void>;
   onDeleteAnchor(roomId: string, slot: ClientAnchorSlot): Promise<void>;
+  onUploadSplat(
+    roomId: string,
+    bytes: Uint8Array,
+    format?: SplatFormat,
+    generatorId?: string,
+  ): Promise<void>;
+  onDeleteSplat(roomId: string): Promise<void>;
 }
 
 export const RoomInspector: React.FC<RoomInspectorProps> = ({
@@ -59,10 +70,13 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   onChangeProject,
   onUploadAnchor,
   onDeleteAnchor,
+  onUploadSplat,
+  onDeleteSplat,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('space');
   const [previewArchOnly, setPreviewArchOnly] = useState(false);
   const [uploadingSlot, setUploadingSlot] = useState<ClientAnchorSlot | null>(null);
+  const [uploadingSplat, setUploadingSplat] = useState(false);
   const [newFoleyCue, setNewFoleyCue] = useState('');
   const [selectedEntryFromId, setSelectedEntryFromId] = useState<string>('');
   const [customVariantKey, setCustomVariantKey] = useState<string>('');
@@ -70,6 +84,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   const archInputRef = useRef<HTMLInputElement | null>(null);
   const entryInputRef = useRef<HTMLInputElement | null>(null);
   const variantInputRef = useRef<HTMLInputElement | null>(null);
+  const splatInputRef = useRef<HTMLInputElement | null>(null);
 
   const updateRoom = (updater: (r: RoomNode) => RoomNode) => {
     onChangeProject({
@@ -109,6 +124,33 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
       await onUploadAnchor(room.id, slot, dataUrl, slot === 'architectural');
     } finally {
       setUploadingSlot(null);
+    }
+  };
+
+  const handleSplatFileSelected = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingSplat(true);
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      const lower = file.name.toLowerCase();
+      const fmt: SplatFormat | undefined = lower.endsWith('.spz')
+        ? 'spz'
+        : lower.endsWith('.ply')
+          ? 'ply'
+          : undefined;
+      await onUploadSplat(room.id, buf, fmt, 'manual-upload');
+    } finally {
+      setUploadingSplat(false);
+    }
+  };
+
+  const handleLoadSampleSplat = async () => {
+    setUploadingSplat(true);
+    try {
+      const bytes = generateSyntheticChapelSplatPly(42);
+      await onUploadSplat(room.id, bytes, 'ply', 'synthetic-chapel-sample');
+    } finally {
+      setUploadingSplat(false);
     }
   };
 
@@ -1048,46 +1090,117 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 
             <div className="subcard">
               <div className="subcard-header">
-                <span>Baked 3D Splat (.spz / .ply · FlashWorld)</span>
-                {room.neural.bakedSplat ? (
-                  <span className="pill emerald">.{room.neural.bakedSplat.format} Ready</span>
-                ) : (
-                  <span className="pill">Not Baked Yet</span>
-                )}
+                <span>Baked 3D Splat (.spz / .ply · WebGL2 3DGS)</span>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {room.neural.bakedSplat ? (
+                    <>
+                      <span className="pill emerald">.{room.neural.bakedSplat.format} Ready</span>
+                      <button
+                        className="danger sm"
+                        disabled={uploadingSplat}
+                        onClick={() => void onDeleteSplat(room.id)}
+                      >
+                        Remove
+                      </button>
+                    </>
+                  ) : (
+                    <span className="pill">Not Baked Yet</span>
+                  )}
+                </div>
               </div>
               {room.neural.bakedSplat ? (
                 <>
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
                     <span className="pill sky">
-                      {(room.neural.bakedSplat.byteLength / (1024 * 1024)).toFixed(2)} MB
+                      {room.neural.bakedSplat.byteLength >= 1024 * 1024
+                        ? `${(room.neural.bakedSplat.byteLength / (1024 * 1024)).toFixed(2)} MB`
+                        : `${(room.neural.bakedSplat.byteLength / 1024).toFixed(1)} KB`}
                     </span>
                     {room.neural.bakedSplat.gaussianCount && (
                       <span className="pill">
-                        {(room.neural.bakedSplat.gaussianCount / 1000).toFixed(0)}k gaussians
+                        {room.neural.bakedSplat.gaussianCount >= 1000
+                          ? `${(room.neural.bakedSplat.gaussianCount / 1000).toFixed(1)}k gaussians`
+                          : `${room.neural.bakedSplat.gaussianCount} gaussians`}
                       </span>
                     )}
-                    {room.neural.bakedSplat.spawnPose && (
-                      <span className="pill">
-                        Clamp {room.neural.bakedSplat.spawnPose.moveRadiusMeters}m
-                      </span>
-                    )}
+                    <span className="pill">{room.neural.bakedSplat.provenance.generatorId}</span>
+                  </div>
+                  <div className="field-group" style={{ marginBottom: 8 }}>
+                    <div className="field-label">
+                      <span>Spawn Clamp Radius</span>
+                      <span>{(room.neural.bakedSplat.spawnPose?.moveRadiusMeters ?? 3.5).toFixed(1)} m</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0.5}
+                      max={15}
+                      step={0.5}
+                      value={room.neural.bakedSplat.spawnPose?.moveRadiusMeters ?? 3.5}
+                      onChange={(e) => {
+                        const rad = Number(e.target.value);
+                        updateRoom((r) => {
+                          if (!r.neural.bakedSplat) return r;
+                          const prevPose = r.neural.bakedSplat.spawnPose ?? {
+                            position: [0, 1.65, 3.2] as [number, number, number],
+                            yawDeg: 0,
+                            moveRadiusMeters: 3.5,
+                          };
+                          return {
+                            ...r,
+                            neural: {
+                              ...r.neural,
+                              bakedSplat: {
+                                ...r.neural.bakedSplat,
+                                spawnPose: { ...prevPose, moveRadiusMeters: rad },
+                              },
+                            },
+                          };
+                        });
+                      }}
+                    />
                   </div>
                   {room.neural.canonicalAnchor &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 !==
                       room.neural.canonicalAnchor.sha256 && (
                       <div className="lint-item warning">
-                        <strong>Anchor Updated:</strong> Re-bake FlashWorld splat to match the new
+                        <strong>Anchor Updated:</strong> Re-bake 3DGS splat to match the new
                         canonical anchor.
                       </div>
                     )}
                 </>
               ) : (
-                <div style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>
-                  Bake once (~7s on Colab via <code>bench/colab/</code> FlashWorld lane) → walk at
-                  60–120 FPS in browser at $0/s with 100% 360° geometric permanence.
+                <div style={{ color: 'var(--text-secondary)', fontSize: 11.5, marginBottom: 8 }}>
+                  Upload a baked <code>.spz</code> or <code>.ply</code> Gaussian Splat (or load the built-in synthetic chapel sample) to walk this room at 60–120 FPS in WebGL2 at $0/s with 360° permanence.
                 </div>
               )}
+              <input
+                ref={splatInputRef}
+                type="file"
+                accept=".ply,.spz"
+                style={{ display: 'none' }}
+                onChange={(e) => {
+                  void handleSplatFileSelected(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="sm"
+                  disabled={uploadingSplat}
+                  onClick={() => splatInputRef.current?.click()}
+                >
+                  {uploadingSplat ? 'Uploading…' : '⬆ Upload .spz / .ply'}
+                </button>
+                <button
+                  className="emerald sm"
+                  disabled={uploadingSplat}
+                  onClick={() => void handleLoadSampleSplat()}
+                  title="Generate deterministic 3DGS chapel room (.ply) and upload through /api/projects/:id/rooms/:roomId/splat"
+                >
+                  {uploadingSplat ? 'Loading…' : '✨ Load Sample 3DGS (.ply)'}
+                </button>
+              </div>
             </div>
           </>
         )}

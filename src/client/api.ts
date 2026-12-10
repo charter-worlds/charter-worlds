@@ -9,7 +9,8 @@ import type {
   RpgVisualBeat,
   WorkerProbeResult,
 } from '../shared/rpg-types.js';
-import type { AnchorImageRef, WalkWorldProject } from '../shared/schema.js';
+import type { AnchorImageRef, BakedSplatRef, WalkWorldProject } from '../shared/schema.js';
+import type { SplatFormat } from '../shared/splat-codec.js';
 import type { FidelityReport } from '../shared/wf-importer.js';
 
 export type ClientAnchorSlot =
@@ -42,6 +43,7 @@ export interface BootstrapResponse {
   limits: {
     anchorMaxBytes: number;
     webrtcSctpMaxBytes: number;
+    splatMaxBytes?: number;
   };
   backend: WorldModelCapabilities & { liveEnabled: boolean };
   spendSummary: {
@@ -287,4 +289,69 @@ export function anchorImageUrl(projectId: string, ref?: AnchorImageRef | null): 
   if (!ref) return null;
   const filename = ref.relativePath.replace(/^anchors\//, '');
   return `/api/projects/${encodeURIComponent(projectId)}/anchors/${encodeURIComponent(filename)}?h=${ref.sha256.slice(0, 8)}`;
+}
+
+export function roomSplatUrl(projectId: string, roomId: string, ref?: BakedSplatRef | null): string | null {
+  if (!ref) return null;
+  return `/api/projects/${encodeURIComponent(projectId)}/rooms/${encodeURIComponent(roomId)}/splat?h=${ref.sha256.slice(0, 8)}`;
+}
+
+export async function uploadRoomSplat(params: {
+  projectId: string;
+  roomId: string;
+  bytes: Uint8Array;
+  format?: SplatFormat;
+  generatorId?: string;
+  moveRadiusMeters?: number;
+  sourceAnchorSha256?: string;
+}): Promise<ProjectBundleResponse & { splatRef: BakedSplatRef }> {
+  const qs = new URLSearchParams();
+  if (params.format) qs.set('format', params.format);
+  if (params.generatorId) qs.set('generatorId', params.generatorId);
+  if (params.moveRadiusMeters !== undefined) qs.set('moveRadiusMeters', String(params.moveRadiusMeters));
+  if (params.sourceAnchorSha256 !== undefined) qs.set('sourceAnchorSha256', params.sourceAnchorSha256);
+
+  const headers = new Headers({ 'Content-Type': 'application/octet-stream' });
+  if (cachedCsrfToken) {
+    headers.set('X-Charter-Token', cachedCsrfToken);
+  }
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const body = new Uint8Array(params.bytes.byteLength);
+  body.set(params.bytes);
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/splat${query}`,
+    { method: 'POST', headers, body },
+  );
+  const data = (await resp.json()) as (ProjectBundleResponse & { splatRef: BakedSplatRef }) & {
+    error?: string;
+    message?: string;
+  };
+  if (!resp.ok) {
+    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
+  }
+  return data;
+}
+
+export async function deleteRoomSplat(params: {
+  projectId: string;
+  roomId: string;
+}): Promise<ProjectBundleResponse> {
+  return requestJson<ProjectBundleResponse>(
+    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/splat`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function fetchRoomSplatBytes(
+  projectId: string,
+  roomId: string,
+  ref: BakedSplatRef,
+): Promise<Uint8Array> {
+  const url = roomSplatUrl(projectId, roomId, ref);
+  if (!url) throw new Error('Missing baked splat reference');
+  const resp = await fetch(url);
+  if (!resp.ok) {
+    throw new ApiError(`Failed to load splat (HTTP ${resp.status})`, resp.status);
+  }
+  return new Uint8Array(await resp.arrayBuffer());
 }

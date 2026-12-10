@@ -14,12 +14,12 @@ import type { AnchorImageRef, WalkWorldProject } from './schema.js';
 export const STAGE_BIN_JPEG = 0x01; // [0x01, ...raw JPEG bytes] -> createImageBitmap
 export const STAGE_BIN_PCM16 = 0x02; // [0x02, ...raw 48kHz Int16 stereo PCM bytes] -> AudioWorklet
 
-export type StageBackendId = 'stub' | 'open-source-ws' | 'genie-4-cloud';
+export type StageBackendId = 'stub' | 'open-source-ws' | 'baked-splat-3d' | 'genie-4-cloud';
 
 export interface BackendDescriptor {
   id: StageBackendId;
   label: string;
-  tier: 'offline-stub' | 'open-source' | 'premium-cloud';
+  tier: 'offline-stub' | 'open-source' | 'baked-3dgs' | 'premium-cloud';
   available: boolean;
   reasonUnavailable?: string;
   estimatedCostPerSecUsd: number;

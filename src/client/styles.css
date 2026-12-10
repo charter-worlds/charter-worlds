@@ -397,6 +397,15 @@ textarea {
   display: block;
 }
 
+.splat-canvas {
+  cursor: grab;
+  user-select: none;
+}
+
+.splat-canvas:active {
+  cursor: grabbing;
+}
+
 .stage-hud-top {
   position: absolute;
   top: 10px;

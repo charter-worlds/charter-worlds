@@ -22,8 +22,14 @@ import {
   createStarterTownProject,
   slugifyId,
   type AnchorImageRef,
+  type BakedSplatRef,
   type WalkWorldProject,
 } from '../shared/schema.js';
+import {
+  SPLAT_MAX_BYTES,
+  inspectSplatBytes,
+  type SplatFormat,
+} from '../shared/splat-codec.js';
 import {
   importFromWorldForge,
   mergeWorldForgeReimport,
@@ -32,6 +38,7 @@ import {
 
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SAFE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.jpg$/;
+const SAFE_SPLAT_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.(ply|spz)$/;
 
 export type AnchorSlot =
   | 'canonical'
@@ -92,6 +99,10 @@ export class ProjectStore {
 
   private anchorsDir(id: string): string {
     return join(this.projectDir(id), 'anchors');
+  }
+
+  private splatsDir(id: string): string {
+    return join(this.projectDir(id), 'splats');
   }
 
   private uniqueId(base: string): string {
@@ -386,5 +397,126 @@ export class ProjectStore {
     const diskPath = join(this.anchorsDir(projectId), filename);
     if (!existsSync(diskPath)) return null;
     return readFileSync(diskPath);
+  }
+
+  async saveRoomSplat(params: {
+    projectId: string;
+    roomId: string;
+    buffer: Buffer;
+    formatHint?: SplatFormat;
+    generatorId?: string;
+    sourceAnchorSha256?: string;
+    spawnPose?: {
+      position: [number, number, number];
+      yawDeg: number;
+      moveRadiusMeters: number;
+    };
+  }): Promise<{
+    project: WalkWorldProject;
+    splatRef: BakedSplatRef;
+  }> {
+    const project = this.getProject(params.projectId);
+    if (!project) throw new Error(`Project "${params.projectId}" not found`);
+    const room = project.rooms.find((r) => r.id === params.roomId);
+    if (!room) throw new Error(`Room "${params.roomId}" not found in project "${params.projectId}"`);
+
+    if (params.buffer.byteLength > SPLAT_MAX_BYTES) {
+      throw new Error('PAYLOAD_TOO_LARGE');
+    }
+
+    const inspected = await inspectSplatBytes(params.buffer, params.formatHint);
+    const safeRoom = slugifyId(params.roomId, 'room');
+    const filename = `${safeRoom}.${inspected.format}`;
+    const sDir = this.splatsDir(project.id);
+    mkdirSync(sDir, { recursive: true });
+
+    // Remove previous splat file if format changed (e.g. .ply -> .spz)
+    const prevRel = room.neural.bakedSplat?.relativePath;
+    if (prevRel) {
+      const prevName = prevRel.replace(/^splats\//, '');
+      if (prevName !== filename && SAFE_SPLAT_FILENAME_RE.test(prevName)) {
+        const prevDisk = join(sDir, prevName);
+        if (existsSync(prevDisk)) rmSync(prevDisk, { force: true });
+      }
+    }
+
+    writeFileSync(join(sDir, filename), params.buffer);
+    const sha256 = createHash('sha256').update(params.buffer).digest('hex');
+
+    const existingPose = room.neural.bakedSplat?.spawnPose;
+    const resolvedPose = params.spawnPose ?? existingPose ?? {
+      position: [0, 1.65, 3.2] as [number, number, number],
+      yawDeg: 0,
+      moveRadiusMeters: 3.5,
+    };
+
+    const sourceAnchorSha256 =
+      params.sourceAnchorSha256 !== undefined
+        ? params.sourceAnchorSha256 || undefined
+        : room.neural.canonicalAnchor?.sha256;
+
+    const splatRef: BakedSplatRef = {
+      relativePath: `splats/${filename}`,
+      format: inspected.format,
+      byteLength: params.buffer.byteLength,
+      sha256,
+      gaussianCount: inspected.gaussianCount,
+      spawnPose: {
+        position: resolvedPose.position,
+        yawDeg: resolvedPose.yawDeg,
+        moveRadiusMeters: Math.max(0.25, Math.min(25, resolvedPose.moveRadiusMeters)),
+      },
+      provenance: {
+        generatorId: (params.generatorId ?? 'manual-upload').trim() || 'manual-upload',
+        sourceAnchorSha256,
+        bakedAt: new Date().toISOString(),
+      },
+    };
+
+    room.neural.bakedSplat = splatRef;
+    const saved = this.saveProject(project);
+    return { project: saved, splatRef };
+  }
+
+  deleteRoomSplat(params: { projectId: string; roomId: string }): WalkWorldProject {
+    const project = this.getProject(params.projectId);
+    if (!project) throw new Error(`Project "${params.projectId}" not found`);
+    const room = project.rooms.find((r) => r.id === params.roomId);
+    if (!room) throw new Error(`Room "${params.roomId}" not found`);
+
+    const removedPath = room.neural.bakedSplat?.relativePath;
+    delete room.neural.bakedSplat;
+    const saved = this.saveProject(project);
+
+    if (removedPath) {
+      const filename = removedPath.replace(/^splats\//, '');
+      if (SAFE_SPLAT_FILENAME_RE.test(filename)) {
+        const diskPath = join(this.splatsDir(project.id), filename);
+        if (existsSync(diskPath)) {
+          rmSync(diskPath, { force: true });
+        }
+      }
+    }
+    return saved;
+  }
+
+  readRoomSplatBuffer(
+    projectId: string,
+    roomId: string,
+  ): { buffer: Buffer; format: SplatFormat; sha256: string } | null {
+    const project = this.getProject(projectId);
+    if (!project) return null;
+    const room = project.rooms.find((r) => r.id === roomId);
+    const splat = room?.neural.bakedSplat;
+    if (!splat) return null;
+    const filename = splat.relativePath.replace(/^splats\//, '');
+    if (!SAFE_SPLAT_FILENAME_RE.test(filename)) return null;
+    const diskPath = join(this.splatsDir(projectId), filename);
+    if (!existsSync(diskPath)) return null;
+    return {
+      buffer: readFileSync(diskPath),
+      format: splat.format,
+      sha256: splat.sha256,
+    };
   }
 }

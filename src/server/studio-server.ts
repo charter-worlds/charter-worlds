@@ -18,6 +18,7 @@ import {
   type StrictSidecarSubmitActionParams,
   type WalkWorldProject,
 } from '../shared/schema.js';
+import { SPLAT_MAX_BYTES, type SplatFormat } from '../shared/splat-codec.js';
 import { buildSignedPhase2Bundle } from './phase2-manifest.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
 import { SidecarManager, SidecarNotFoundError } from './sidecar-bridge.js';
@@ -52,6 +53,7 @@ export interface StudioServerOptions {
   chapelFixturePath?: string;
   chapelPhase0AnchorPath?: string;
   staticClientDir?: string;
+  splatMaxBytes?: number;
 }
 
 export interface StudioServerInstance {
@@ -90,18 +92,28 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+  const declaredLen = Number(req.headers['content-length']);
+  if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+    req.resume();
+    throw new Error('PAYLOAD_TOO_LARGE');
+  }
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
     total += buf.byteLength;
-    if (total > MAX_JSON_BODY_BYTES) {
+    if (total > maxBytes) {
       throw new Error('PAYLOAD_TOO_LARGE');
     }
     chunks.push(buf);
   }
-  const text = Buffer.concat(chunks).toString('utf8').trim();
+  return Buffer.concat(chunks);
+}
+
+async function readJsonBody(req: IncomingMessage, maxBytes: number = MAX_JSON_BODY_BYTES): Promise<unknown> {
+  const raw = await readRawBody(req, maxBytes);
+  const text = raw.toString('utf8').trim();
   if (!text) return {};
   return JSON.parse(text);
 }
@@ -185,6 +197,7 @@ export async function createStudioServer(
 
   const maxCumulativeSpendUsd = options.maxCumulativeSpendUsd ?? 18.0;
   const dailyRpdLimit = options.dailyRpdLimit ?? 50;
+  const splatMaxBytes = Math.min(SPLAT_MAX_BYTES, Math.max(1024, options.splatMaxBytes ?? SPLAT_MAX_BYTES));
 
   const readSpendSummary = () => {
     const guard = new SpendGuard({
@@ -247,6 +260,7 @@ export async function createStudioServer(
           limits: {
             anchorMaxBytes: ANCHOR_MAX_BYTES,
             webrtcSctpMaxBytes: WEBRTC_SCTP_MAX_BYTES,
+            splatMaxBytes,
           },
           backend: {
             ...stubAdapter.capabilities,
@@ -551,6 +565,137 @@ export async function createStudioServer(
         return;
       }
 
+      // 8b. Baked 3DGS Splat CRUD: POST / GET / DELETE /api/projects/:id/rooms/:roomId/splat
+      const splatRouteMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rooms\/([^/]+)\/splat$/);
+      if (splatRouteMatch) {
+        const [, projectId, roomId] = splatRouteMatch;
+        if (method === 'GET') {
+          const found = store.readRoomSplatBuffer(projectId!, roomId!);
+          if (!found) {
+            sendJson(res, 404, {
+              error: 'SPLAT_NOT_FOUND',
+              message: `No baked 3DGS splat found for room "${roomId}"`,
+            });
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': found.buffer.byteLength,
+            'Cache-Control': 'no-cache',
+            'ETag': `"${found.sha256}"`,
+            'X-Splat-Format': found.format,
+            'X-Content-Type-Options': 'nosniff',
+          });
+          res.end(found.buffer);
+          return;
+        }
+
+        if (method === 'DELETE') {
+          const project = store.deleteRoomSplat({ projectId: projectId!, roomId: roomId! });
+          sendJson(res, 200, {
+            project,
+            compiledRooms: compileProjectDiagnostics(project, store),
+          });
+          return;
+        }
+
+        if (method === 'POST') {
+          const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+          let splatBuffer: Buffer;
+          let formatHint: SplatFormat | undefined;
+          let generatorId: string | undefined;
+          let sourceAnchorSha256: string | undefined;
+          let spawnPose:
+            | { position: [number, number, number]; yawDeg: number; moveRadiusMeters: number }
+            | undefined;
+
+          if (contentType.includes('application/json')) {
+            // Base64 expands by ~33%; cap JSON upload to match splatMaxBytes binary limit
+            const body = (await readJsonBody(req, Math.ceil(splatMaxBytes * 1.38))) as {
+              base64Data?: string;
+              format?: SplatFormat;
+              generatorId?: string;
+              sourceAnchorSha256?: string;
+              spawnPose?: {
+                position: [number, number, number];
+                yawDeg: number;
+                moveRadiusMeters: number;
+              };
+            };
+            if (!body.base64Data || typeof body.base64Data !== 'string') {
+              sendJson(res, 400, {
+                error: 'INVALID_SPLAT',
+                message: 'base64Data is required for JSON splat upload',
+              });
+              return;
+            }
+            splatBuffer = Buffer.from(body.base64Data, 'base64');
+            if (splatBuffer.byteLength > splatMaxBytes) {
+              throw new Error('PAYLOAD_TOO_LARGE');
+            }
+            formatHint = body.format === 'spz' || body.format === 'ply' ? body.format : undefined;
+            generatorId = body.generatorId;
+            sourceAnchorSha256 = body.sourceAnchorSha256;
+            spawnPose = body.spawnPose;
+          } else {
+            splatBuffer = await readRawBody(req, splatMaxBytes);
+            const qFmt = urlObj.searchParams.get('format');
+            formatHint = qFmt === 'spz' || qFmt === 'ply' ? qFmt : undefined;
+            generatorId = urlObj.searchParams.get('generatorId') ?? undefined;
+            const qAnchor = urlObj.searchParams.get('sourceAnchorSha256');
+            if (qAnchor !== null) sourceAnchorSha256 = qAnchor;
+            const qRadius = urlObj.searchParams.get('moveRadiusMeters');
+            const qYaw = urlObj.searchParams.get('yawDeg');
+            const qX = urlObj.searchParams.get('spawnX');
+            const qY = urlObj.searchParams.get('spawnY');
+            const qZ = urlObj.searchParams.get('spawnZ');
+            if (qRadius !== null || qYaw !== null || qX !== null || qY !== null || qZ !== null) {
+              const rad = Number(qRadius ?? 3.5);
+              const yaw = Number(qYaw ?? 0);
+              const sx = Number(qX ?? 0);
+              const sy = Number(qY ?? 1.65);
+              const sz = Number(qZ ?? 3.2);
+              if ([rad, yaw, sx, sy, sz].every(Number.isFinite) && rad > 0) {
+                spawnPose = { position: [sx, sy, sz], yawDeg: yaw, moveRadiusMeters: rad };
+              }
+            }
+          }
+
+          if (splatBuffer.byteLength < 16) {
+            sendJson(res, 400, {
+              error: 'INVALID_SPLAT',
+              message: 'Splat binary payload too small',
+            });
+            return;
+          }
+
+          try {
+            const saved = await store.saveRoomSplat({
+              projectId: projectId!,
+              roomId: roomId!,
+              buffer: splatBuffer,
+              formatHint,
+              generatorId,
+              sourceAnchorSha256,
+              spawnPose,
+            });
+            sendJson(res, 200, {
+              ...saved,
+              compiledRooms: compileProjectDiagnostics(saved.project, store),
+            });
+          } catch (err) {
+            if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+              throw err;
+            }
+            sendJson(res, 400, {
+              error: 'INVALID_SPLAT',
+              message: err instanceof Error ? err.message : String(err),
+            });
+          }
+          return;
+        }
+      }
+
       if (pathname.startsWith('/api/')) {
         sendJson(res, 404, { error: 'UNKNOWN_ROUTE', message: `No route for ${method} ${pathname}` });
         return;
@@ -584,7 +729,7 @@ export async function createStudioServer(
       res.end('Charter Worlds API server running. Run `npm run dev` or `npm run build` for the Studio UI.');
     } catch (err) {
       if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-        sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds 14 MB limit' });
+        sendJson(res, 413, { error: 'PAYLOAD_TOO_LARGE', message: 'Request body exceeds upload size limit' });
         return;
       }
       const message = err instanceof Error ? err.message : String(err);
