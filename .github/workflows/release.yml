@@ -1,9 +1,14 @@
 name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v0.1.0)'
+        required: false
+        type: string
 
 permissions: {}
 
@@ -13,16 +18,20 @@ concurrency:
 
 jobs:
   publish:
-    name: Publish to npm (OIDC trusted publisher)
+    name: Publish to npm + GitHub Release (OIDC trusted publisher)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up Node.js
@@ -32,11 +41,11 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
 
       - name: Verify release tag matches package.json version
-        if: github.event_name == 'release'
+        if: startsWith(env.RELEASE_TAG, 'v')
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version")
-          TAG_VERSION="${GITHUB_REF_NAME#v}"
-          echo "Tag: ${GITHUB_REF_NAME} -> ${TAG_VERSION} | Package: ${PKG_VERSION}"
+          TAG_VERSION="${RELEASE_TAG#v}"
+          echo "Tag: ${RELEASE_TAG} -> ${TAG_VERSION} | Package: ${PKG_VERSION}"
           if [ "${PKG_VERSION}" != "${TAG_VERSION}" ]; then
             echo "::error::Release tag ${TAG_VERSION} does not match package.json version ${PKG_VERSION}"
             exit 1
@@ -66,4 +75,25 @@ jobs:
           "$SANDBOX/node_modules/.bin/npm" --version
 
       - name: Publish to npm with provenance (OIDC trusted publisher)
-        run: npm publish --provenance --access public
+        run: |
+          PKG_NAME=$(node -p "require('./package.json').name")
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
+          else
+            npm publish --provenance --access public
+          fi
+
+      - name: Create GitHub Release
+        if: startsWith(env.RELEASE_TAG, 'v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "GitHub Release ${RELEASE_TAG} already exists."
+          else
+            gh release create "${RELEASE_TAG}" \
+              --title "charter-worlds ${RELEASE_TAG}" \
+              --generate-notes \
+              --verify-tag
+          fi
