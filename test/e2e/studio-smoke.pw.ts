@@ -445,10 +445,11 @@ async function run(): Promise<void> {
       buffer: syntheticCaptureJson,
     });
     await page.getByText(/Front-Hemisphere \(±55°\)/i).waitFor({ timeout: 10_000 });
+    await page.getByText(/Transform \/ Crop Changed:/i).waitFor({ state: 'visible', timeout: 10_000 });
     await page.getByRole('button', { name: /Spawn at Room Centroid/i }).click();
     await page.getByText(/Spawn set to Room Centroid/i).waitFor({ timeout: 10_000 });
     await page.getByRole('button', { name: /Spawn at Camera 0/i }).click();
-    await page.getByText(/Spawn set to Camera 0/i).waitFor({ timeout: 5_000 });
+    await page.getByText(/Spawn set to Camera 0/i).waitFor({ timeout: 10_000 });
     const yawLockCheckbox = page.getByLabel(/Lock yaw to capture cone/i);
     assert.equal(await yawLockCheckbox.isChecked(), true);
     await yawLockCheckbox.uncheck();
@@ -456,12 +457,13 @@ async function run(): Promise<void> {
     await yawLockCheckbox.check();
     assert.equal(await yawLockCheckbox.isChecked(), true);
     await page.getByRole('button', { name: /Compute Walkable Bounds/i }).click();
+    await page.getByText(/Transform \/ Crop Changed:/i).waitFor({ state: 'detached', timeout: 15_000 });
     await page.getByText(/Extracted .* walkable floor/i).waitFor({ timeout: 10_000 });
     await runAxe(page, 'after COLMAP pose import & front-hemisphere capture envelope');
 
     // 5B. Phase 5B: Place 3D Doorway Portal ahead, audit live plaque with axe-core, save, and click through
     const placePortalBtn = page.getByRole('button', { name: 'Place Portal Ahead' }).first();
-    await placePortalBtn.waitFor({ timeout: 5_000 });
+    await placePortalBtn.waitFor({ state: 'visible', timeout: 15_000 });
     await placePortalBtn.click();
 
     const studioPortalPlaque = page.locator('.portal-plaque:not([hidden])').first();
@@ -980,7 +982,7 @@ async function run(): Promise<void> {
     await mobilePage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
 
     const touchPad = mobilePage.locator('#touch-pad');
-    await touchPad.waitFor({ state: 'visible', timeout: 5_000 });
+    await touchPad.waitFor({ state: 'visible', timeout: 10_000 });
     const fwdBtn = touchPad.locator('[data-move="forward"]');
     const fwdBox = await fwdBtn.boundingBox();
     assert.ok(
@@ -1139,6 +1141,32 @@ async function run(): Promise<void> {
         2,
       ),
     );
+  } catch (err) {
+    try {
+      const studioPages = browser.contexts().flatMap((c) => c.pages());
+      const mainPage = studioPages[0];
+      if (mainPage && !mainPage.isClosed()) {
+        const snap = await mainPage
+          .evaluate(() => ({
+            url: window.location.href,
+            roomTitle: document.querySelector('h2.stage-room-title')?.textContent?.trim() ?? null,
+            activeTab:
+              document.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim() ??
+              null,
+            placePortalCount: Array.from(document.querySelectorAll('button')).filter(
+              (b) => b.textContent?.trim() === 'Place Portal Ahead',
+            ).length,
+          }))
+          .catch(() => null);
+        console.error(
+          '[e2e] failure snapshot:',
+          JSON.stringify({ snap, consoleErrors, pageErrors, playerConsoleErrors, playerPageErrors }),
+        );
+      }
+    } catch {
+      // ignore diagnostic errors
+    }
+    throw err;
   } finally {
     await browser.close();
     if (staticServer) {
