@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/rpg-types.ts
 // Shared browser+server wire contracts for Phase 2 @ai-rpg-engine/sidecar Play Mode
 // and non-disruptive Local Open-Source Worker probing.

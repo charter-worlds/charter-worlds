@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/wf-importer.ts
 // Pure one-way importer from world-forge@5.2.0 WorldProject JSON -> WalkWorldProject v1.
 
@@ -187,9 +189,6 @@ interface WfRawProject {
   lootTables?: unknown[];
   presentation?: unknown;
 }
-
-const DEFAULT_ART_DIRECTION =
-  'Stylized dark-fantasy oil painting with tactile visible brushwork and dramatic chiaroscuro lighting';
 
 // 1. Zone Layout Mapping (world-forge v5.2.0 spatial.ts)
 // Reads gridX, gridY, gridWidth, gridHeight (NEVER x, y, width, height).
@@ -580,21 +579,22 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       });
     }
 
+    const resolvedRoomName = z.name?.trim() || humanizeSlug(z.id) || 'Room';
     const povPrefix =
       scaleKind === 'courtyard' || scaleKind === 'street'
-        ? `First-person POV standing outside ${(z.name ?? humanizeSlug(z.id)).toLowerCase()}`
+        ? `First-person POV standing outside ${resolvedRoomName.toLowerCase()}`
         : timeOfDay === 'underground'
-          ? `First-person POV at the foot of worn stone stairs inside ${(z.name ?? humanizeSlug(z.id)).toLowerCase()}`
-          : `First-person POV standing just inside ${(z.name ?? humanizeSlug(z.id)).toLowerCase()}`;
+          ? `First-person POV at the foot of worn stone stairs inside ${resolvedRoomName.toLowerCase()}`
+          : `First-person POV standing just inside ${resolvedRoomName.toLowerCase()}`;
 
     return {
       id: z.id,
-      name: z.name ?? humanizeSlug(z.id),
+      name: resolvedRoomName,
       scaleKind,
       districtId: z.parentDistrictId,
       graphRect: mapWfZoneRect(z),
       povOpeningClause: povPrefix,
-      architectureAndMaterials: z.description?.trim() || `Weathered stone architecture of ${z.name ?? z.id}.`,
+      architectureAndMaterials: z.description?.trim() || `Weathered stone architecture of ${resolvedRoomName}.`,
       ambient: {
         timeOfDay,
         lightingPrompt: inferLightingPrompt(z, timeOfDay),
@@ -679,17 +679,20 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   const sourceHash = computeDeterministicSourceHash(JSON.stringify(wf));
   const report: FidelityReport = { kept, simplified, dropped };
 
-  const resolvedGenre = wf.genre ?? 'fantasy';
-  const resolvedTones = wf.tones ?? ['atmospheric'];
+  const resolvedId = wf.id?.trim() || 'imported-world';
+  const resolvedName = wf.name?.trim() || 'Imported World';
+  const resolvedGenre = wf.genre?.trim() || 'fantasy';
+  const cleanedTones = (wf.tones ?? []).map((t) => t.trim()).filter(Boolean);
+  const resolvedTones = cleanedTones.length > 0 ? cleanedTones : ['atmospheric'];
   const defaultPreset = selectDefaultArtPreset(
-    `${resolvedGenre} ${wf.name ?? ''} ${wf.id ?? ''}`,
+    `${resolvedGenre} ${resolvedName} ${resolvedId}`,
     resolvedTones,
   );
 
   const project: WalkWorldProject = WalkWorldProjectSchema.parse({
     schemaVersion: '1.0.0',
-    id: wf.id ?? 'imported-world',
-    name: wf.name ?? 'Imported World',
+    id: resolvedId,
+    name: resolvedName,
     genre: resolvedGenre,
     tones: resolvedTones,
     artPresetId: defaultPreset.id,
@@ -702,9 +705,9 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     hubs,
     importedFrom: {
       format: 'world-forge',
-      sourceProjectId: wf.id ?? 'unknown',
+      sourceProjectId: wf.id?.trim() || 'unknown',
       sourceHash,
-      worldForgeVersion: wf.schemaVersion ?? '5.2.0',
+      worldForgeVersion: wf.schemaVersion?.trim() || '5.2.0',
       importedAt: new Date().toISOString(),
       fidelity: report,
     },

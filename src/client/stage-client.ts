@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/stage-client.ts
 // Browser client for ws://127.0.0.1:4310/api/stage binary relay (0x01 JPEG -> ImageBitmap,
 // 0x02 48kHz Int16 PCM -> 250ms jitter-buffered WebAudio playback, JSON controls).

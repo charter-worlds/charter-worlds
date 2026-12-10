@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/sidecar-bridge.ts
 // Live Phase 2 @ai-rpg-engine/sidecar (v3.12.0) stdio JSON-RPC bridge.
 // Speaks byte-exact LSP Content-Length framing over Buffer chunks, enforces the strict

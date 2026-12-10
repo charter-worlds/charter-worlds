@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/components/RoomInspector.tsx
 // Right Pane: Space / Cast & Rules / <=44 KB Anchors / Live Prompt Compiler & Linter / World Settings.
 

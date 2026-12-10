@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/App.tsx
 // Root Charter Worlds — Walkable Neural Room & Town Studio + Phase 2 Sidecar Play Mode.
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/rpg-visual-translator.ts
 // Deterministic Visual Beat Translator: converts @ai-rpg-engine/sidecar events & verbs
 // into crisp HUD narration lines and concrete dark-fantasy DiT stage.impulse cues

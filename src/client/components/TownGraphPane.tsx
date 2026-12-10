@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/components/TownGraphPane.tsx
 // Left Pane: Interactive 2D schematic Room / Building / Exit graph + quick add drawers.
 

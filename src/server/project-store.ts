@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/project-store.ts
 // Persistent local workspace storage for Charter Worlds (.charter.json + <=44 KB 16:9 JPEG anchors).
 

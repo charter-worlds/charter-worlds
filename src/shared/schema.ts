@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/schema.ts
 import { z } from 'zod';
 import { selectDefaultArtPreset } from './art-presets.js';

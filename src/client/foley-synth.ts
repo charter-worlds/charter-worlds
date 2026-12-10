@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/client/foley-synth.ts
 // Lightweight $0 local WebAudio broadband physical Foley fallback (wind draft + footsteps + door latch).
 // Automatically used whenever adapter.capabilities.nativeAudioOutput === false (Stub & future local video models).

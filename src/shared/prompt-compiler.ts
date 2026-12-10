@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/shared/prompt-compiler.ts
 // Pure deterministic compiler + linter: RoomNode -> Genie 4 WorldSeedPayload + wire events.
 
@@ -12,7 +14,6 @@ import {
   ANCHOR_WIDTH,
   DEFAULT_NEGATIVE_PROMPT_HINTS,
   WEBRTC_SCTP_MAX_BYTES,
-  type RoomNode,
   type RoomOccupant,
   type WalkWorldProject,
 } from './schema.js';

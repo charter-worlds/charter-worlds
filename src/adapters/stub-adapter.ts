@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/adapters/stub-adapter.ts
 // $0.00 deterministic offline WorldModelAdapter for dev, Vitest, and dry-run spikes.
 
@@ -120,7 +122,9 @@ export class StubWorldModelAdapter implements WorldModelAdapter {
     this.traces.push(trace);
     this.activeSessions.add(sessionId);
 
-    const self = this;
+    const impulseCooldownMs = this.impulseCooldownMs;
+    const activeSessions = this.activeSessions;
+    const fps = this.fps;
 
     return {
       sessionId,
@@ -132,7 +136,7 @@ export class StubWorldModelAdapter implements WorldModelAdapter {
       async steerWorld(impulse) {
         if (terminated) return { accepted: false, reason: 'session_terminated' };
         const now = Date.now();
-        if (now - lastImpulseAtMs < self.impulseCooldownMs) {
+        if (now - lastImpulseAtMs < impulseCooldownMs) {
           trace.impulses.push({ impulse, accepted: false, atMs: now - startedAtMs });
           return { accepted: false, reason: 'cooldown_active' };
         }
@@ -156,10 +160,10 @@ export class StubWorldModelAdapter implements WorldModelAdapter {
         terminated = true;
         trace.terminated = true;
         trace.terminationReason = reason;
-        self.activeSessions.delete(sessionId);
+        activeSessions.delete(sessionId);
 
         const durationMs = Math.max(42, Date.now() - startedAtMs);
-        const framesEmitted = Math.max(1, Math.round((durationMs / 1000) * self.fps));
+        const framesEmitted = Math.max(1, Math.round((durationMs / 1000) * fps));
         return {
           sessionId,
           providerInteractionId,

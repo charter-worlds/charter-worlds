@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/ws-audit.ts
 // Non-media WebSocket event logger & terminal usage extractor for live genie-4 sessions
 // (since GET /v1beta/interactions/{id} returns 500 on ephemeral genie-4 interactions).

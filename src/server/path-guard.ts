@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 // src/server/path-guard.ts
 // Strict canonical filesystem containment, constant-time CSRF verification, and HTTP security headers.
 
@@ -83,7 +85,7 @@ export function resolveContainedPath(
   }
 
   // Check if candidate itself is a symlink (including dangling symlinks/junctions)
-  let lstatOk = false;
+  let lstatOk: boolean;
   try {
     const lst = lstatSync(candidate);
     lstatOk = true;
@@ -114,7 +116,7 @@ export function resolveContainedPath(
   // Target does not exist yet: verify every existing ancestor (including dangling symlinks) up to canonicalBase stays contained
   let cursor = dirname(candidate);
   while (cursor && cursor !== dirname(cursor)) {
-    let ancLstat: ReturnType<typeof lstatSync> | null = null;
+    let ancLstat: ReturnType<typeof lstatSync> | null;
     try {
       ancLstat = lstatSync(cursor);
     } catch {

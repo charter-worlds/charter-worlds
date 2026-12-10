@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
@@ -651,5 +653,28 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
     } finally {
       net.Socket.prototype.connect = origConnect;
     }
+  });
+
+  it('verifies every tracked source, script, and test file carries the MIT SPDX license header', () => {
+    const dirsToCheck = [
+      resolve(process.cwd(), 'src'),
+      resolve(process.cwd(), 'test'),
+      resolve(process.cwd(), 'scripts'),
+    ];
+    const exts = new Set(['.ts', '.tsx', '.mjs']);
+    let checked = 0;
+    for (const dir of dirsToCheck) {
+      for (const file of collectFilesRecursive(dir, exts)) {
+        checked += 1;
+        const head = readFileSync(file, 'utf8').split(/\r?\n/).slice(0, 4).join('\n');
+        expect(head, `Missing SPDX-License-Identifier in ${file}`).toContain(
+          '// SPDX-License-Identifier: MIT',
+        );
+        expect(head, `Missing Copyright header in ${file}`).toContain(
+          '// Copyright (c) 2026 MCP Tool Shop',
+        );
+      }
+    }
+    expect(checked).toBeGreaterThan(30);
   });
 });

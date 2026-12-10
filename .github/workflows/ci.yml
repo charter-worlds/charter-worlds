@@ -42,12 +42,16 @@ jobs:
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
 
-      - name: Verify types, builds, tests, and CLI
+      - name: Verify lint, types, builds, tests, and CLI
         run: npm run verify
 
       - name: Run Vitest coverage report
         if: matrix.node-version == 22
         run: npm run test:coverage
+
+      - name: Verify cross-platform reproducible build
+        if: matrix.node-version == 24
+        run: node scripts/verify-reproducible-build.mjs
 
       - name: Client bundle secret & server-import check
         run: |
