@@ -120,6 +120,25 @@ export const AnchorImageRefSchema = z.object({
 });
 export type AnchorImageRef = z.infer<typeof AnchorImageRefSchema>;
 
+export const SplatBasisPresetSchema = z.enum(['opengl-y-up', 'opencv-y-down', 'z-up']);
+export type SplatBasisPreset = z.infer<typeof SplatBasisPresetSchema>;
+
+export const SplatTransformSchema = z.object({
+  preset: SplatBasisPresetSchema.default('opengl-y-up'),
+  rotationDeg: z
+    .tuple([
+      z.number().finite().min(-180).max(180),
+      z.number().finite().min(-180).max(180),
+      z.number().finite().min(-180).max(180),
+    ])
+    .default([0, 0, 0]),
+  scale: z.number().finite().min(0.001).max(1000).default(1),
+  offset: z
+    .tuple([z.number().finite(), z.number().finite(), z.number().finite()])
+    .default([0, 0, 0]),
+});
+export type SplatTransform = z.infer<typeof SplatTransformSchema>;
+
 export const SplatSpawnPoseSchema = z.object({
   position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
   yawDeg: z.number().finite(),
@@ -157,6 +176,8 @@ export const BakedSplatRefSchema = z.object({
   spawnPose: SplatSpawnPoseSchema.optional(),
   /** Optional directional arrival poses keyed by the source room ID the player walked from. */
   entryPoses: z.record(z.string().min(1), SplatSpawnPoseSchema).optional(),
+  /** Optional non-destructive coordinate-system, leveling, scale, and floor offset transform. */
+  transform: SplatTransformSchema.optional(),
   provenance: SplatProvenanceSchema,
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;

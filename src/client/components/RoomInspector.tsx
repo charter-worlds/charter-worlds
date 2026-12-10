@@ -3,7 +3,7 @@
 // src/client/components/RoomInspector.tsx
 // Right Pane: Space / Cast & Rules / <=44 KB Anchors / Live Prompt Compiler & Linter / World Settings.
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   getAuthoredDefaultVisualKey,
   resolveRoomAnchor,
@@ -48,10 +48,19 @@ import {
   type SplatFormat,
 } from '../../shared/splat-codec.js';
 import {
+  coTransformPoseAndPortals,
+  computeAutoCenterAndFloor,
+  normalizeSplatTransform,
+  type SplatBasisPreset,
+  type SplatTransform,
+} from '../../shared/splat-math.js';
+import {
   anchorImageUrl,
+  fetchRoomSplatBytes,
   type ClientAnchorSlot,
   type RoomCompiledDiagnostic,
 } from '../api.js';
+import { decodeSplatOffThread, sharedSplatLruCache } from '../splat-lru-cache.js';
 
 type InspectorTab = 'space' | 'cast' | 'anchors' | 'prompt' | 'world';
 
@@ -96,6 +105,12 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   const [previewArchOnly, setPreviewArchOnly] = useState(false);
   const [uploadingSlot, setUploadingSlot] = useState<ClientAnchorSlot | null>(null);
   const [uploadingSplat, setUploadingSplat] = useState(false);
+  const [aligningSplat, setAligningSplat] = useState(false);
+  const [alignNotice, setAlignNotice] = useState<string | null>(null);
+  const [lockPosesToGeometry, setLockPosesToGeometry] = useState(true);
+  useEffect(() => {
+    setAlignNotice(null);
+  }, [room.id]);
   const [newFoleyCue, setNewFoleyCue] = useState('');
   const [selectedEntryFromId, setSelectedEntryFromId] = useState<string>('');
   const [customVariantKey, setCustomVariantKey] = useState<string>('');
@@ -170,6 +185,95 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
       await onUploadSplat(room.id, bytes, 'ply', 'synthetic-chapel-sample');
     } finally {
       setUploadingSplat(false);
+    }
+  };
+
+  const applySplatTransformUpdate = (
+    updater: (current: SplatTransform) => SplatTransform | undefined,
+  ) => {
+    updateRoom((r) => {
+      const splat = r.neural.bakedSplat;
+      if (!splat) return r;
+      const oldTransform = normalizeSplatTransform(splat.transform);
+      const rawNext = updater(oldTransform);
+      const nextNormalized = normalizeSplatTransform(rawNext);
+      const coTransformed = lockPosesToGeometry
+        ? coTransformPoseAndPortals(
+            {
+              spawnPose: splat.spawnPose,
+              entryPoses: splat.entryPoses,
+            },
+            oldTransform,
+            nextNormalized,
+          )
+        : { spawnPose: splat.spawnPose, entryPoses: splat.entryPoses };
+
+      return {
+        ...r,
+        neural: {
+          ...r.neural,
+          bakedSplat: {
+            ...splat,
+            transform: rawNext ? nextNormalized : undefined,
+            spawnPose: coTransformed.spawnPose,
+            entryPoses: coTransformed.entryPoses,
+          },
+        },
+      };
+    });
+  };
+
+  const handleAutoCenterAndFloor = async () => {
+    const splat = room.neural.bakedSplat;
+    if (!splat || aligningSplat) return;
+    setAligningSplat(true);
+    setAlignNotice(null);
+    try {
+      const cacheKey = `${project.id}:${room.id}:${splat.sha256}`;
+      let cloud = sharedSplatLruCache.get(cacheKey);
+      if (!cloud) {
+        const bytes = await fetchRoomSplatBytes(project.id, room.id, splat);
+        cloud = await decodeSplatOffThread(bytes, splat.format, {
+          maxSplats: 262_144,
+          minAlpha: 10,
+        });
+        sharedSplatLruCache.set(cacheKey, cloud);
+      }
+      const curTransform = normalizeSplatTransform(splat.transform);
+      const res = computeAutoCenterAndFloor(
+        cloud.positions,
+        cloud.colors,
+        curTransform.preset,
+        curTransform.scale,
+      );
+      updateRoom((r) => {
+        const cur = r.neural.bakedSplat;
+        if (!cur) return r;
+        const nextEntryPoses =
+          lockPosesToGeometry && cur.entryPoses
+            ? coTransformPoseAndPortals({ entryPoses: cur.entryPoses }, curTransform, res.transform)
+                .entryPoses
+            : cur.entryPoses;
+        return {
+          ...r,
+          neural: {
+            ...r.neural,
+            bakedSplat: {
+              ...cur,
+              transform: res.transform,
+              spawnPose: res.spawnPose,
+              entryPoses: nextEntryPoses,
+            },
+          },
+        };
+      });
+      setAlignNotice(
+        `Centered ${res.usedSplatCount.toLocaleString()} splats · floor snapped to y=0 · radius ${res.spawnPose.moveRadiusMeters.toFixed(1)} m.`,
+      );
+    } catch (err) {
+      setAlignNotice(`Auto-center failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setAligningSplat(false);
     }
   };
 
@@ -1371,6 +1475,271 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
                       }}
                     />
                   </div>
+
+                  {/* PR 5A: Non-Destructive SplatTransform & Auto-Center/Floor Controls */}
+                  {(() => {
+                    const activeTransform = normalizeSplatTransform(room.neural.bakedSplat.transform);
+                    const showPlyHint =
+                      room.neural.bakedSplat.format === 'ply' &&
+                      room.neural.bakedSplat.provenance.generatorId === 'manual-upload' &&
+                      !room.neural.bakedSplat.transform;
+                    return (
+                      <div
+                        style={{
+                          padding: 8,
+                          marginBottom: 8,
+                          borderRadius: 6,
+                          border: '1px solid var(--border)',
+                          background: 'rgba(255, 255, 255, 0.02)',
+                        }}
+                      >
+                        <div className="subcard-header" style={{ marginBottom: 6 }}>
+                          <span>Transform &amp; Alignment (Non-Destructive)</span>
+                        </div>
+                        <div className="field-group" style={{ marginBottom: 8 }}>
+                          <label className="field-label" htmlFor="splat-basis-preset">
+                            Coordinate System Preset
+                          </label>
+                          <select
+                            id="splat-basis-preset"
+                            value={activeTransform.preset}
+                            onChange={(e) => {
+                              const preset = e.target.value as SplatBasisPreset;
+                              applySplatTransformUpdate((cur) => ({ ...cur, preset }));
+                            }}
+                          >
+                            <option value="opengl-y-up">
+                              Y-Up (.SPZ / Scaniverse / World Labs / Three.js)
+                            </option>
+                            <option value="opencv-y-down">
+                              Y-Down (.PLY / COLMAP / PostShot / Brush / Polycam)
+                            </option>
+                            <option value="z-up">
+                              Z-Up (Blender / Nerfstudio / CloudCompare)
+                            </option>
+                          </select>
+                        </div>
+
+                        {showPlyHint && (
+                          <div className="lint-item warning" style={{ marginBottom: 8 }}>
+                            <strong>Fresh .PLY Hint:</strong> Exports from PostShot, Brush, Polycam,
+                            or COLMAP often use <code>Y-Down</code> — switch the preset above if the
+                            room looks inverted.
+                          </div>
+                        )}
+
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                            gap: 6,
+                            marginBottom: 8,
+                          }}
+                        >
+                          <div>
+                            <label className="field-label" htmlFor="splat-rot-pitch">
+                              Pitch (°)
+                            </label>
+                            <input
+                              id="splat-rot-pitch"
+                              type="number"
+                              min={-180}
+                              max={180}
+                              step={1}
+                              value={activeTransform.rotationDeg[0]}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (!Number.isFinite(val)) return;
+                                applySplatTransformUpdate((cur) => ({
+                                  ...cur,
+                                  rotationDeg: [val, cur.rotationDeg[1], cur.rotationDeg[2]],
+                                }));
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="splat-rot-yaw">
+                              Yaw (°)
+                            </label>
+                            <input
+                              id="splat-rot-yaw"
+                              type="number"
+                              min={-180}
+                              max={180}
+                              step={1}
+                              value={activeTransform.rotationDeg[1]}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (!Number.isFinite(val)) return;
+                                applySplatTransformUpdate((cur) => ({
+                                  ...cur,
+                                  rotationDeg: [cur.rotationDeg[0], val, cur.rotationDeg[2]],
+                                }));
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="splat-rot-roll">
+                              Roll (°)
+                            </label>
+                            <input
+                              id="splat-rot-roll"
+                              type="number"
+                              min={-180}
+                              max={180}
+                              step={1}
+                              value={activeTransform.rotationDeg[2]}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (!Number.isFinite(val)) return;
+                                applySplatTransformUpdate((cur) => ({
+                                  ...cur,
+                                  rotationDeg: [cur.rotationDeg[0], cur.rotationDeg[1], val],
+                                }));
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        <div className="field-group" style={{ marginBottom: 8 }}>
+                          <label className="field-label" htmlFor="splat-scale-input">
+                            <span>Uniform Scale (0.001–1000×)</span>
+                            <span>{activeTransform.scale}×</span>
+                          </label>
+                          <input
+                            id="splat-scale-input"
+                            type="number"
+                            min={0.001}
+                            max={1000}
+                            step={0.1}
+                            value={activeTransform.scale}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              if (!Number.isFinite(val) || val <= 0) return;
+                              applySplatTransformUpdate((cur) => ({ ...cur, scale: val }));
+                            }}
+                          />
+                        </div>
+
+                        <div
+                          style={{
+                            display: 'grid',
+                            gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                            gap: 6,
+                            marginBottom: 8,
+                          }}
+                        >
+                          <div>
+                            <label className="field-label" htmlFor="splat-offset-x">
+                              Offset X (m)
+                            </label>
+                            <input
+                              id="splat-offset-x"
+                              type="number"
+                              step={0.1}
+                              value={activeTransform.offset[0]}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (!Number.isFinite(val)) return;
+                                applySplatTransformUpdate((cur) => ({
+                                  ...cur,
+                                  offset: [val, cur.offset[1], cur.offset[2]],
+                                }));
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="splat-offset-y">
+                              Offset Y (m)
+                            </label>
+                            <input
+                              id="splat-offset-y"
+                              type="number"
+                              step={0.1}
+                              value={activeTransform.offset[1]}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (!Number.isFinite(val)) return;
+                                applySplatTransformUpdate((cur) => ({
+                                  ...cur,
+                                  offset: [cur.offset[0], val, cur.offset[2]],
+                                }));
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <label className="field-label" htmlFor="splat-offset-z">
+                              Offset Z (m)
+                            </label>
+                            <input
+                              id="splat-offset-z"
+                              type="number"
+                              step={0.1}
+                              value={activeTransform.offset[2]}
+                              onChange={(e) => {
+                                const val = Number(e.target.value);
+                                if (!Number.isFinite(val)) return;
+                                applySplatTransformUpdate((cur) => ({
+                                  ...cur,
+                                  offset: [cur.offset[0], cur.offset[1], val],
+                                }));
+                              }}
+                            />
+                          </div>
+                        </div>
+
+                        <label
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            fontSize: 11.5,
+                            marginBottom: 8,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={lockPosesToGeometry}
+                            onChange={(e) => setLockPosesToGeometry(e.target.checked)}
+                          />
+                          Keep entry poses &amp; portals locked to geometry
+                        </label>
+
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            className="emerald sm"
+                            disabled={aligningSplat || uploadingSplat}
+                            onClick={() => void handleAutoCenterAndFloor()}
+                            title="Center X/Z on 10th-90th percentile, snap central-60% 5th-percentile floor to y=0, and suggest walkable clamp radius"
+                          >
+                            {aligningSplat ? 'Aligning…' : '📐 Auto-Center & Floor'}
+                          </button>
+                          <button
+                            type="button"
+                            className="sm"
+                            disabled={aligningSplat || !room.neural.bakedSplat.transform}
+                            onClick={() => {
+                              applySplatTransformUpdate(() => undefined);
+                              setAlignNotice('Reset splat transform to default Y-Up identity.');
+                            }}
+                          >
+                            Reset Transform
+                          </button>
+                        </div>
+
+                        {alignNotice && (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 6 }}
+                          >
+                            {alignNotice}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                   {room.neural.canonicalAnchor &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 &&
                     room.neural.bakedSplat.provenance.sourceAnchorSha256 !==

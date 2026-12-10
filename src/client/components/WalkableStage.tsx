@@ -32,7 +32,7 @@ import type {
 import { anchorImageUrl, fetchRoomSplatBytes, type ClientAnchorSlot } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
 import {
-  SplatLruCache,
+  sharedSplatLruCache,
   decodeSplatOffThread,
   scheduleNeighborPrefetch,
 } from '../splat-lru-cache.js';
@@ -180,7 +180,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splatCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const splatRendererRef = useRef<BakedSplatRenderer | null>(null);
-  const splatCacheRef = useRef<SplatLruCache>(new SplatLruCache());
+  const splatCacheRef = useRef(sharedSplatLruCache);
   const splatDragRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
     dragging: false,
     lastX: 0,
@@ -635,6 +635,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     () => resolveDirectionalSplatPose(bakedSplat, fromRoomId),
     [bakedSplat, fromRoomId],
   );
+  const resolvedPoseRef = useRef(resolvedSplatPose.pose);
+  resolvedPoseRef.current = resolvedSplatPose.pose;
+  const bakedTransformRef = useRef(bakedSplat?.transform);
+  bakedTransformRef.current = bakedSplat?.transform;
+  const projectRoomsRef = useRef(project.rooms);
+  projectRoomsRef.current = project.rooms;
+  const connectedExitsRef = useRef(connectedExits);
+  connectedExitsRef.current = connectedExits;
 
   useEffect(() => {
     if (!isBakedSplatActive || !bakedSplat) {
@@ -679,12 +687,13 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     void loadCloudPromise
       .then((cloud) => {
         if (cancelled) return;
-        renderer.setCloud(cloud, resolvedSplatPose.pose);
+        renderer.setCloud(cloud, resolvedPoseRef.current, bakedTransformRef.current);
         setSplatLoading(false);
 
         // Background 1-neighbor prefetch on idle (CPU decoded cache only; strictly 1-active-room GPU!)
-        const nextBakedNeighbor = connectedExits
-          .map((ex) => project.rooms.find((r) => r.id === ex.targetId))
+        const currentRooms = projectRoomsRef.current;
+        const nextBakedNeighbor = connectedExitsRef.current
+          .map((ex) => currentRooms.find((r) => r.id === ex.targetId))
           .find(
             (nr) =>
               nr?.neural.bakedSplat &&
@@ -787,21 +796,38 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   }, [
     bakedSplat?.sha256,
     bakedSplat?.format,
-    connectedExits,
     fromRoomId,
     isBakedSplatActive,
     project.id,
-    project.rooms,
-    resolvedSplatPose.pose,
     room.id,
   ]);
 
-  // Live-update clamp radius if edited in RoomInspector while walking a baked splat
+  // Live-update SplatTransform at 60 FPS with ZERO GPU texture re-upload!
+  useEffect(() => {
+    if (isBakedSplatActive && splatRendererRef.current) {
+      splatRendererRef.current.setTransform(bakedSplat?.transform);
+    }
+  }, [
+    bakedSplat?.transform?.preset,
+    bakedSplat?.transform?.rotationDeg?.[0],
+    bakedSplat?.transform?.rotationDeg?.[1],
+    bakedSplat?.transform?.rotationDeg?.[2],
+    bakedSplat?.transform?.scale,
+    bakedSplat?.transform?.offset?.[0],
+    bakedSplat?.transform?.offset?.[1],
+    bakedSplat?.transform?.offset?.[2],
+    isBakedSplatActive,
+  ]);
+
+  // Live-update clamp radius / spawnPose if edited in RoomInspector while walking a baked splat
   useEffect(() => {
     if (isBakedSplatActive && bakedSplat?.spawnPose && splatRendererRef.current) {
       splatRendererRef.current.updateSpawnPose(bakedSplat.spawnPose);
     }
   }, [
+    bakedSplat?.spawnPose?.position?.[0],
+    bakedSplat?.spawnPose?.position?.[1],
+    bakedSplat?.spawnPose?.position?.[2],
     bakedSplat?.spawnPose?.moveRadiusMeters,
     bakedSplat?.spawnPose?.yawDeg,
     isBakedSplatActive,

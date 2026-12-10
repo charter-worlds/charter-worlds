@@ -99,6 +99,9 @@ class SplatWorkerDecoderPool {
 
 const sharedDecoderPool = new SplatWorkerDecoderPool();
 
+/** Shared bounded browser LRU cache (<= 3 rooms, <= 36 MiB) reused by WalkableStage and RoomInspector. */
+export const sharedSplatLruCache = new SplatLruCache();
+
 /** Decodes `.spz` or `.ply` bytes in a module Web Worker using Transferables, falling back cleanly if unavailable. */
 export function decodeSplatOffThread(
   bytes: Uint8Array,
