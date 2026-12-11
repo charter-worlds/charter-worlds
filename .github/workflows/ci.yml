@@ -132,11 +132,17 @@ jobs:
       - name: Build client, player, and server bundles
         run: npm run build
 
-      - name: Install Playwright Firefox and OS libraries
-        run: ./node_modules/.bin/playwright install --with-deps firefox
+      - name: Install Playwright Firefox, Xvfb, and Mesa software WebGL2 libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+          ./node_modules/.bin/playwright install --with-deps firefox
 
       - name: Run headless Firefox WebGL2 + axe-core WCAG 2.1 AA E2E smoke
-        run: npx tsx test/e2e/studio-smoke.pw.ts --browser firefox
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx tsx test/e2e/studio-smoke.pw.ts --browser firefox
 
   e2e-webkit-smoke:
     name: e2e-webkit-smoke

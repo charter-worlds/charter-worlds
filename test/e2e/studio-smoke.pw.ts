@@ -41,11 +41,17 @@ function parseBrowserArg(argv: readonly string[]): BrowserEngine {
 
 async function launchBrowserEngine(engine: BrowserEngine): Promise<Browser> {
   if (engine === 'firefox') {
+    // On Linux CI, native Firefox headless disables GLX/WebGL2; running under Xvfb (DISPLAY set)
+    // with headless: false + Mesa llvmpipe exercises real Firefox WebGL2 #version 300 es shaders.
+    const useLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
     return firefox.launch({
-      headless: true,
+      headless: !useLinuxXvfb,
       firefoxUserPrefs: {
         'webgl.force-enabled': true,
         'webgl.disabled': false,
+        'webgl.enable-webgl2': true,
+        'gfx.webrender.software': true,
+        'gfx.webrender.software.webgl': true,
       },
     });
   }
@@ -1213,6 +1219,18 @@ async function run(): Promise<void> {
             placePortalCount: Array.from(document.querySelectorAll('button')).filter(
               (b) => b.textContent?.trim() === 'Place Portal Ahead',
             ).length,
+            hudBadges: Array.from(document.querySelectorAll('.hud-badge-dark')).map((el) =>
+              el.textContent?.trim(),
+            ),
+            webgl2Test: (() => {
+              try {
+                const c = document.createElement('canvas');
+                const g = c.getContext('webgl2');
+                return g ? String(g.getParameter(g.RENDERER)) : 'null';
+              } catch (e) {
+                return `err:${String(e)}`;
+              }
+            })(),
           }))
           .catch(() => null);
         console.error(
