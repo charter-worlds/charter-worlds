@@ -6,16 +6,18 @@
 // Mounted identically inside WalkableStage.tsx (Studio) and src/player/main.ts (Standalone Player).
 // Uses CSSOM property updates exclusively (zero inline HTML style="..." attributes) for strict style-src 'self' CSP.
 
-import type { HotspotIconKind } from '../shared/schema.js';
 import {
   DEFAULT_RETICLE_CONE_NDC,
+  pickReticleTarget,
+  type ReticleCandidate,
+} from '../shared/player-state.js';
+import type { HotspotIconKind } from '../shared/schema.js';
+import {
   DEFAULT_SPLAT_FOV_Y_DEG,
   PortalTriggerGuard,
   computePinZIndex,
-  pickReticleTarget,
   projectWorldToScreen,
   type PortalTriggerCandidate,
-  type ReticleCandidate,
 } from '../shared/splat-math.js';
 
 export interface PortalOverlayItem {

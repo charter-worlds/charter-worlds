@@ -15,8 +15,54 @@ import { tmpdir } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import AxeBuilder from '@axe-core/playwright';
-import { chromium, type Page } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import { decodeSafeUstar } from '../../src/server/tar-bundle.js';
+
+type BrowserEngine = 'chromium' | 'firefox' | 'webkit';
+
+function parseBrowserArg(argv: readonly string[]): BrowserEngine {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? '';
+    let raw: string | undefined;
+    if (arg === '--browser') {
+      raw = argv[i + 1];
+    } else if (arg.startsWith('--browser=')) {
+      raw = arg.slice('--browser='.length);
+    }
+    if (raw !== undefined) {
+      if (raw === 'chromium' || raw === 'firefox' || raw === 'webkit') {
+        return raw;
+      }
+      throw new Error(`Unsupported --browser "${raw}" (expected chromium, firefox, or webkit)`);
+    }
+  }
+  return 'chromium';
+}
+
+async function launchBrowserEngine(engine: BrowserEngine): Promise<Browser> {
+  if (engine === 'firefox') {
+    // On Linux CI, native Firefox headless disables GLX/WebGL2; running under Xvfb (DISPLAY set)
+    // with headless: false + Mesa llvmpipe exercises real Firefox WebGL2 #version 300 es shaders.
+    const useLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
+    return firefox.launch({
+      headless: !useLinuxXvfb,
+      firefoxUserPrefs: {
+        'webgl.force-enabled': true,
+        'webgl.disabled': false,
+        'webgl.enable-webgl2': true,
+        'gfx.webrender.software': true,
+        'gfx.webrender.software.webgl': true,
+      },
+    });
+  }
+  if (engine === 'webkit') {
+    return webkit.launch({ headless: true });
+  }
+  return chromium.launch({
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
+}
 
 const REPO_ROOT = process.cwd();
 const CLI_PATH = resolve(REPO_ROOT, 'dist/server/cli.js');
@@ -244,6 +290,7 @@ async function assertZeroAxeViolations(page: Page, contextLabel: string): Promis
 }
 
 async function run(): Promise<void> {
+  const browserEngine = parseBrowserArg(process.argv.slice(2));
   const dataDir = mkdtempSync(join(tmpdir(), 'charter-e2e-'));
   const subpathRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-subpath-'));
   const demoInitDir = mkdtempSync(join(tmpdir(), 'charter-e2e-demo-init-'));
@@ -264,14 +311,7 @@ async function run(): Promise<void> {
     `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 28,160 B ceiling`,
   );
 
-  const browser = await chromium.launch({
-    headless: true,
-    args: [
-      '--use-gl=angle',
-      '--use-angle=swiftshader',
-      '--enable-unsafe-swiftshader',
-    ],
-  });
+  const browser = await launchBrowserEngine(browserEngine);
 
   const consoleErrors: string[] = [];
   const pageErrors: string[] = [];
@@ -379,17 +419,27 @@ async function run(): Promise<void> {
     await walkSplatBtn.waitFor({ timeout: 15_000 });
     await walkSplatBtn.click();
 
-    // Verify WebGL2 renderer badge reports LIVE 3DGS + WebGL2 (not fallback 2D or error)
+    // Verify WebGL2 renderer badge reports LIVE 3DGS + WebGL2 (never Canvas2D fallback on any engine!)
     const webglBadge = page.getByText(/LIVE 3DGS · WebGL2 · .*k splats/i);
-    await webglBadge.waitFor({ timeout: 15_000 });
+    await webglBadge.waitFor({ timeout: 20_000 });
     const webglStatusText = (await webglBadge.textContent()) ?? '';
+    const hasActiveWebgl2 = await page.evaluate(() => {
+      const c = document.querySelector('canvas.splat-canvas') as HTMLCanvasElement | null;
+      return (
+        typeof WebGL2RenderingContext !== 'undefined' &&
+        Boolean(c && c.getContext('webgl2') instanceof WebGL2RenderingContext)
+      );
+    });
+    assert.equal(hasActiveWebgl2, true, `Expected active WebGL2RenderingContext in ${browserEngine}`);
 
-    // Verify module Web Worker booted under strict CSP worker-src 'self'
-    const splatWorkerUrl = workerUrls.find((u) => u.includes('splat-decode.worker'));
-    assert.ok(
-      splatWorkerUrl,
-      `Expected real splat-decode.worker to instantiate; observed workers: ${JSON.stringify(workerUrls)}`,
-    );
+    // Verify module Web Worker booted under strict CSP worker-src 'self' (Playwright worker event is Chromium-reliable)
+    const splatWorkerUrl = workerUrls.find((u) => u.includes('splat-decode.worker')) ?? null;
+    if (browserEngine === 'chromium') {
+      assert.ok(
+        splatWorkerUrl,
+        `Expected real splat-decode.worker to instantiate; observed workers: ${JSON.stringify(workerUrls)}`,
+      );
+    }
 
     // Verify WebGL2 canvas dimensions and zero axe violations while 3DGS stage is active
     const splatCanvasBox = await page.locator('canvas.splat-canvas').boundingBox();
@@ -678,8 +728,9 @@ async function run(): Promise<void> {
       );
     }
 
-    // 7A-ii. Phase 7C Real Built-CLI Multi-Engine Pack Smoke across all 4 targets (godot, unity, ue5, gltf)
-    const phase7EngineTargets = ['godot', 'unity', 'ue5', 'gltf'] as const;
+    // 7A-ii. Phase 7C Real Built-CLI Multi-Engine Pack Smoke across all 4 targets (Chromium run only to keep Firefox/WebKit CI fast)
+    const phase7EngineTargets: Array<'godot' | 'unity' | 'ue5' | 'gltf'> =
+      browserEngine === 'chromium' ? ['godot', 'unity', 'ue5', 'gltf'] : [];
     for (const target of phase7EngineTargets) {
       const targetDir = join(enginePacksRoot, target);
       const rawReceipt = execFileSync(
@@ -789,13 +840,16 @@ async function run(): Promise<void> {
     await playerPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
     const playerWebglStatus = (await playerPage.locator('#stage-status').textContent())?.trim() ?? '';
 
-    const subpathWorkerUrl = playerWorkerUrls.find(
-      (u) => u.includes('/demo-town/assets/') && u.includes('splat-decode.worker'),
-    );
-    assert.ok(
-      subpathWorkerUrl,
-      `Expected relative non-root subpath worker /demo-town/assets/splat-decode.worker-*.js; observed: ${JSON.stringify(playerWorkerUrls)}`,
-    );
+    const subpathWorkerUrl =
+      playerWorkerUrls.find(
+        (u) => u.includes('/demo-town/assets/') && u.includes('splat-decode.worker'),
+      ) ?? null;
+    if (browserEngine === 'chromium') {
+      assert.ok(
+        subpathWorkerUrl,
+        `Expected relative non-root subpath worker /demo-town/assets/splat-decode.worker-*.js; observed: ${JSON.stringify(playerWorkerUrls)}`,
+      );
+    }
 
     // Projected 3D portal plaque visible over WebGL2 canvas in standalone player + WCAG audit
     const playerPortalPlaque = playerPage.locator('.portal-plaque:not([hidden])').first();
@@ -954,13 +1008,13 @@ async function run(): Promise<void> {
     }));
     assert.deepEqual(storageCheck, { ls: 0, ss: 0 }, 'Standalone Web Player must never write web storage');
 
-    // 7C. Phase 8B: Mobile Touch Viewport (390x844, hasTouch: true) — #touch-pad visibility, 44x44 targets, touch-action: none & touch walk
+    // 7C. Phase 8B: Mobile Touch Viewport (390x844, hasTouch: true; omit unsupported isMobile on Firefox)
     const mobileConsoleErrors: string[] = [];
     const mobilePageErrors: string[] = [];
     const mobileContext = await browser.newContext({
       viewport: { width: 390, height: 844 },
       hasTouch: true,
-      isMobile: true,
+      ...(browserEngine === 'firefox' ? {} : { isMobile: true }),
     });
     await mobileContext.addInitScript(() => {
       const win = window as unknown as Record<string, unknown>;
@@ -1093,18 +1147,23 @@ async function run(): Promise<void> {
       `Expected 0 Phase 6 Demo uncaught pageerror exceptions, got: ${JSON.stringify(demoPageErrors, null, 2)}`,
     );
 
-    const phase6DemoWorkerUrl = demoWorkerUrls.find(
-      (u) => u.includes('/charter-worlds/demo/assets/') && u.includes('splat-decode.worker'),
-    );
-    assert.ok(
-      phase6DemoWorkerUrl,
-      `Expected subpath demo worker /charter-worlds/demo/assets/splat-decode.worker-*.js; observed: ${JSON.stringify(demoWorkerUrls)}`,
-    );
+    const phase6DemoWorkerUrl =
+      demoWorkerUrls.find(
+        (u) => u.includes('/charter-worlds/demo/assets/') && u.includes('splat-decode.worker'),
+      ) ?? null;
+    if (browserEngine === 'chromium') {
+      assert.ok(
+        phase6DemoWorkerUrl,
+        `Expected subpath demo worker /charter-worlds/demo/assets/splat-decode.worker-*.js; observed: ${JSON.stringify(demoWorkerUrls)}`,
+      );
+    }
 
     console.log(
       JSON.stringify(
         {
           status: 'E2E_BROWSER_SMOKE_OK',
+          browserEngine,
+          webgl2Verified: true,
           serverUrl: server.url,
           subpathPlayerUrl: subpathUrl,
           phase6DemoSubpathUrl,
@@ -1160,6 +1219,18 @@ async function run(): Promise<void> {
             placePortalCount: Array.from(document.querySelectorAll('button')).filter(
               (b) => b.textContent?.trim() === 'Place Portal Ahead',
             ).length,
+            hudBadges: Array.from(document.querySelectorAll('.hud-badge-dark')).map((el) =>
+              el.textContent?.trim(),
+            ),
+            webgl2Test: (() => {
+              try {
+                const c = document.createElement('canvas');
+                const g = c.getContext('webgl2');
+                return g ? String(g.getParameter(g.RENDERER)) : 'null';
+              } catch (e) {
+                return `err:${String(e)}`;
+              }
+            })(),
           }))
           .catch(() => null);
         console.error(
