@@ -5,6 +5,12 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-11
+
+### Added
+- **Google Colab Compute Units Room & Town Baking (`charter-worlds bake --colab`, [#37](https://github.com/charter-worlds/charter-worlds/pull/37)):** Added strictly CLI-only `src/server/colab-bake.ts` (`0 B` in `dist/player/`, never imported by `studio-server.ts`) powered by `@mcptoolshop/colab-compute@^0.1.0`.
+- **T4 `fp16` auto-detection & `2× T4` multi-room town sharding:** Updated `MAPANYTHING_APACHE_DRIVER_PY` to select `amp_dtype="fp16"` automatically on Turing `sm_75` (`T4`) and `"bf16"` on `sm_80+` (`L4`/`A100`/`G4`/`5090`); added non-billing `charter-worlds doctor --bake --colab`, single-room `charter-worlds bake <framesDir> --room <id> --colab [--colab-gpu T4|auto|L4,T4] [--colab-cap <cu>]`, and `charter-worlds bake --colab --batch <room=dir>` `2× T4` horizontal sharding with `HTTP 412`/`503` auto-degrade and guaranteed VM teardown in `finally`.
+
 ## [0.8.0] - 2026-12-11
 
 ### Added
