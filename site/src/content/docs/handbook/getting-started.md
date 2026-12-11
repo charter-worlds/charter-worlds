@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-description: Scaffold the 3-room MIT demo with charter-worlds init --demo, bake local Apache-2.0 rooms, walk with capture-aware WalkGrid collision and room depth fog, author in Studio, and export playable packs to Web, Godot 4, Unity 6, UE5, or glTF in Charter Worlds v0.7.0.
+description: Scaffold the 3-room MIT demo with charter-worlds init --demo, bake local Apache-2.0 rooms with --max-splats, walk with HiDPI WebGL2 and capture-aware WalkGrid collision, author in Studio, and export playable packs to Web, Godot 4, Unity 6, UE5, or glTF / Blender 5.3 in Charter Worlds v0.8.0.
 sidebar:
   order: 1
 ---
@@ -8,11 +8,11 @@ sidebar:
 ## Prerequisites
 
 - **Node.js `>= 22.0.0`** (tested on Node 22 Maintenance LTS and Node 24 Active LTS).
-- **Optional Local Apache-2.0 Baking Toolchain:** Python `>= 3.10` with PyTorch + `facebook/map-anything-apache`, `ArthurBrussee/brush v0.3.0`, and optional `ffmpeg` (verify anytime with `charter-worlds doctor --bake`; see [Local Apache-2.0 Room Baking](../local-baking/)).
+- **Optional Local Apache-2.0 Baking Toolchain:** Python `>= 3.10` with PyTorch + `facebook/map-anything-apache` (plus optional BSD-3 `pycolmap` for automatic 360° global bundle adjustment), `ArthurBrussee/brush v0.3.0`, and optional `ffmpeg` (verify anytime with `charter-worlds doctor --bake`; see [Local Apache-2.0 Room Baking](../local-baking/)).
 
 ## Instant 3-Room MIT Demo (`$0`, Zero Downloads)
 
-Scaffold the procedural 3-room interactive demo (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor) and play it locally in seconds:
+Scaffold the upgraded `20.4k–21.8k` thin-surfel `.spz` v3 interactive demo (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor) and play it locally in seconds (or walk our live dual-360° `113k–128k` cropped baked showcase at [`/demo/`](../../demo/)):
 
 ```bash
 npx charter-worlds init ./my-world --demo

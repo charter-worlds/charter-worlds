@@ -1,6 +1,6 @@
 ---
 title: CLI, Server & Protocol Reference
-description: Complete CLI subcommands (Studio, init, play, inspect colmap, doctor --bake, bake, export player, export engine, bundle export/import/inspect), HTTP endpoints, WebSocket frames, and TypeScript exports in Charter Worlds v0.7.0.
+description: Complete CLI subcommands (Studio, init, play, inspect colmap, doctor --bake, bake --max-splats, export player, export engine, bundle export/import/inspect), HTTP endpoints, WebSocket frames, and TypeScript exports in Charter Worlds v0.8.0.
 sidebar:
   order: 5
 ---
@@ -14,7 +14,7 @@ Usage:
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
   charter-worlds doctor --bake [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--dry-run] [--force-collapse] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -39,6 +39,7 @@ Local Apache-2.0 Bake & COLMAP Inspection Options:
   --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
   --project <id>           Target project ID inside --data-dir (auto-detected if unique)
   --preset <name>          Local Brush preset: fast-5k (default, ~50s) | balanced-10k (~90s)
+  --max-splats <n>         Cap output Gaussians (1000..1000000): 0.60x COLMAP seed cap + native Brush --max-splats + post-Brush clamp
   --dry-run                Validate inputs & print planned Apache-2.0 MapAnything + Brush argv without running
   --force-collapse         Proceed with Brush even if inspect colmap flags OPPOSITE_VIEW_COLLAPSE
   --bake                   Run local Apache-2.0 bake toolchain checks (python, mapanything, brush, ffmpeg)
