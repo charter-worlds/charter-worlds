@@ -256,10 +256,48 @@ describe('SpendGuard ($18 hard cap, Tier 1 RPD, persistence) & Exp 1 assertions'
     expect(extracted.outputTokens).toBe(17_280);
     expect(extracted.inputTokens).toBe(450);
 
-    // PCM16 RMS dBFS helper
+    // PCM16 RMS dBFS helper (empty buffer + silence + loud tone)
+    expect(computePcm16RmsDb(Buffer.alloc(0))).toBe(-100);
     expect(computePcm16RmsDb(Buffer.alloc(160))).toBe(-100);
     const loud = Buffer.alloc(160);
     for (let i = 0; i < 80; i++) loud.writeInt16LE(16384, i * 2);
     expect(computePcm16RmsDb(loud)).toBeCloseTo(-6.02, 1);
+
+    // Modality-breakdown usage extraction
+    const modalityUsage = extractUsageFromTerminalEvent([
+      sanitizeWsEvent(
+        {
+          event_type: 'interaction.completed',
+          interaction: {
+            usage: {
+              output_tokens_by_modality: [{ modality: 'VIDEO', tokens: 2400 }],
+              input_tokens_by_modality: [{ modality: 'TEXT', tokens: 100 }],
+              total_input_tokens: 100,
+            },
+          },
+        },
+        100,
+      ),
+    ]);
+    expect(modalityUsage.outputTokens).toBe(2400);
+    expect(modalityUsage.inputTokens).toBe(100);
+
+    // Per-session cost cap enforcement
+    const capped = new SpendGuard({
+      ledgerPath: createTempLedgerPath(),
+      maxCumulativeSpendUsd: 50,
+      maxSessionCostUsd: 0.5,
+      maxBurstSeconds: 30,
+      dailyRpdLimit: 10,
+    });
+    expect(() =>
+      capped.reserveSession({
+        sessionId: 'too-expensive',
+        providerId: 'genie-4',
+        roomId: 'r1',
+        plannedBurstSec: 20,
+        costPerSecUsd: GENIE4_ESTIMATED_USD_PER_SEC,
+      }),
+    ).toThrow(/maxSessionCostUsd/);
   });
 });

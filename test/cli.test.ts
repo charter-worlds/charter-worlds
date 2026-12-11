@@ -18,6 +18,7 @@ import {
   printHelp,
   readPackageVersion,
   redactSecrets,
+  runCli as runCliInProcess,
 } from '../src/server/cli.js';
 
 const execFileAsync = promisify(execFile);
@@ -191,6 +192,17 @@ describe('CLI argument parser, .env loader, and structured error redaction', () 
       else process.env.CHARTER_TEST_DOTENV_KEY = prevKey;
       if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = prevGemini;
+    }
+  });
+
+  it('executes in-process runCli(["--version"]) and runCli(["--help"]) cleanly', async () => {
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      await runCliInProcess(['--version']);
+      await runCliInProcess(['--help']);
+      expect(logSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      logSpy.mockRestore();
     }
   });
 });
