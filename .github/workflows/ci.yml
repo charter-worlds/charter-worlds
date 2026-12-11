@@ -142,7 +142,7 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx tsx test/e2e/studio-smoke.pw.ts --browser firefox
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser firefox
 
   e2e-webkit-smoke:
     name: e2e-webkit-smoke
@@ -173,4 +173,4 @@ jobs:
         run: ./node_modules/.bin/playwright install webkit
 
       - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
-        run: npx tsx test/e2e/studio-smoke.pw.ts --browser webkit
+        run: ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
