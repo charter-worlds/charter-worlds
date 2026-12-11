@@ -12,7 +12,7 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v0.8.0 · MIT',
+    badge: 'v0.9.0 · MIT',
     headline: 'Walkable 3DGS worlds,',
     headlineAccent: 'baked & shipped anywhere.',
     description:
@@ -24,7 +24,8 @@ export const config: SiteConfig = {
       { label: 'Bake Capped', code: 'charter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --max-splats 150000' },
       { label: 'Pose Gate', code: 'charter-worlds inspect colmap ./scan/sparse/0 --json' },
       { label: 'Export glTF', code: 'charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only' },
-      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.8.0.tgz --repo charter-worlds/charter-worlds' },
+      { label: 'Colab Bake', code: 'charter-worlds bake ./frames --room chapel-nave --colab --colab-gpu T4 --colab-cap 5.0' },
+      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.9.0.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -32,7 +33,7 @@ export const config: SiteConfig = {
     {
       kind: 'features',
       id: 'features',
-      title: 'Why Charter Worlds v0.8.0',
+      title: 'Why Charter Worlds v0.9.0',
       subtitle: 'One cohesive capture-to-engine loop: bake commercial-safe 3DGS rooms locally with strict splat budgets, walk HiDPI WebGL2 worlds at 60 FPS, and ship playable packs to Web, Godot 4, Unity 6, UE5, and Blender 5.3.',
       features: [
         {
