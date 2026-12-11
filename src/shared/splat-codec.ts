@@ -338,14 +338,14 @@ export function parsePlyHeader(bytes: Uint8Array): ParsedPlyHeader {
   };
 }
 
-interface OpacityDecimationPlan {
+export interface OpacityDecimationPlan {
   cutoffAlpha: number;
   cutoffTotal: number;
   cutoffKeep: number;
   outCount: number;
 }
 
-function buildOpacityDecimationPlan(
+export function buildOpacityDecimationPlan(
   count: number,
   options: DecodeSplatOptions | undefined,
   readAlphaByte: (index: number) => number,

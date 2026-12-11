@@ -14,7 +14,8 @@ import {
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import {
-  generateSyntheticCourtyardSplatPly,
+  generateDemoCourtyardSpz,
+  generateDemoNaveSpz,
   generateSyntheticCryptAnchorJpeg,
 } from './demo-splats.js';
 import {
@@ -24,10 +25,6 @@ import {
   createBlankRoomProject,
   type WalkWorldProject,
 } from '../shared/schema.js';
-import {
-  decodePlySplat,
-  generateSyntheticChapelSplatPly,
-} from '../shared/splat-codec.js';
 import { auditTownReachability } from '../shared/town-audit.js';
 import { extractWalkGrid } from '../shared/walk-grid.js';
 import { resolveContainedPath } from './path-guard.js';
@@ -37,8 +34,8 @@ export const STARTER_PROJECT_ID = 'starter-room';
 const DEMO_FIXED_TIMESTAMP = '2026-12-10T00:00:00.000Z';
 
 const DEMO_PROJECT_JSON_REL = 'worlds/cloister-chapel-demo/project.charter.json';
-const DEMO_COURTYARD_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/cloister-courtyard.ply';
-const DEMO_NAVE_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/chapel-nave.ply';
+const DEMO_COURTYARD_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/cloister-courtyard.spz';
+const DEMO_NAVE_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/chapel-nave.spz';
 const DEMO_CRYPT_ANCHOR_REL = 'worlds/cloister-chapel-demo/anchors/crypt-threshold.jpg';
 const STARTER_PROJECT_JSON_REL = 'worlds/starter-room/project.charter.json';
 
@@ -101,18 +98,16 @@ function hasExistingProjectFiles(targetReal: string, projectRelPath: string): st
 
 /**
  * Builds the 3-room MIT interactive demo (`cloister-chapel-demo`) along with its deterministic
- * procedural 3DGS `.ply` splats and pure raw-RGB 2D anchor JPEG (zero non-commercial assets).
+ * crisp thin-surfel 3DGS `.spz` v3 splats and pure raw-RGB 2D anchor JPEG (zero non-commercial assets).
  */
 export async function buildInteractiveDemoAssets(): Promise<{
   project: WalkWorldProject;
-  courtyardPly: Uint8Array;
-  navePly: Uint8Array;
+  courtyardSpz: Buffer;
+  naveSpz: Buffer;
   cryptAnchorJpeg: Buffer;
 }> {
-  const courtyardPly = generateSyntheticCourtyardSplatPly(2026);
-  const navePly = generateSyntheticChapelSplatPly(42);
-  const courtyardDecoded = decodePlySplat(courtyardPly);
-  const naveDecoded = decodePlySplat(navePly);
+  const { spz: courtyardSpz, cloud: courtyardDecoded } = generateDemoCourtyardSpz(2026);
+  const { spz: naveSpz, cloud: naveDecoded } = generateDemoNaveSpz(42);
   const cryptAnchor = await generateSyntheticCryptAnchorJpeg(20_000);
 
   const courtyardSpawnPose = { position: [0, 1.6, 3.2] as [number, number, number], yawDeg: 0, moveRadiusMeters: 4.5 };
@@ -239,10 +234,10 @@ export async function buildInteractiveDemoAssets(): Promise<{
         ],
         neural: {
           bakedSplat: {
-            relativePath: 'splats/cloister-courtyard.ply',
-            format: 'ply',
-            byteLength: courtyardPly.byteLength,
-            sha256: sha256Hex(courtyardPly),
+            relativePath: 'splats/cloister-courtyard.spz',
+            format: 'spz',
+            byteLength: courtyardSpz.byteLength,
+            sha256: sha256Hex(courtyardSpz),
             gaussianCount: courtyardDecoded.originalCount,
             spawnPose: courtyardSpawnPose,
             entryPoses: courtyardEntryPoses,
@@ -254,10 +249,10 @@ export async function buildInteractiveDemoAssets(): Promise<{
             },
             walkGrid: courtyardWalkGrid,
             atmosphere: {
-              exposure: 1.04,
-              tint: [0.96, 0.99, 1.06],
+              exposure: 1.05,
+              tint: [0.97, 0.99, 1.05],
               fogColor: [0.05, 0.08, 0.14],
-              fogDensity: 0.045,
+              fogDensity: 0.032,
             },
             provenance: {
               generatorId: 'charter-synthetic-demo',
@@ -313,10 +308,10 @@ export async function buildInteractiveDemoAssets(): Promise<{
         ],
         neural: {
           bakedSplat: {
-            relativePath: 'splats/chapel-nave.ply',
-            format: 'ply',
-            byteLength: navePly.byteLength,
-            sha256: sha256Hex(navePly),
+            relativePath: 'splats/chapel-nave.spz',
+            format: 'spz',
+            byteLength: naveSpz.byteLength,
+            sha256: sha256Hex(naveSpz),
             gaussianCount: naveDecoded.originalCount,
             spawnPose: naveSpawnPose,
             entryPoses: naveEntryPoses,
@@ -328,10 +323,10 @@ export async function buildInteractiveDemoAssets(): Promise<{
             },
             walkGrid: naveWalkGrid,
             atmosphere: {
-              exposure: 1.05,
-              tint: [1.05, 1.0, 0.94],
+              exposure: 1.06,
+              tint: [1.04, 1.0, 0.95],
               fogColor: [0.08, 0.06, 0.07],
-              fogDensity: 0.035,
+              fogDensity: 0.024,
             },
             provenance: {
               generatorId: 'charter-synthetic-demo',
@@ -448,8 +443,8 @@ export async function buildInteractiveDemoAssets(): Promise<{
 
   return {
     project,
-    courtyardPly,
-    navePly,
+    courtyardSpz,
+    naveSpz,
     cryptAnchorJpeg: cryptAnchor.buffer,
   };
 }
@@ -488,8 +483,8 @@ export async function initCharterWorkspace(
 
   if (demo) {
     const built = await buildInteractiveDemoAssets();
-    writeContained(DEMO_COURTYARD_SPLAT_REL, built.courtyardPly);
-    writeContained(DEMO_NAVE_SPLAT_REL, built.navePly);
+    writeContained(DEMO_COURTYARD_SPLAT_REL, built.courtyardSpz);
+    writeContained(DEMO_NAVE_SPLAT_REL, built.naveSpz);
     writeContained(DEMO_CRYPT_ANCHOR_REL, built.cryptAnchorJpeg);
     const projectJsonPath = writeContained(
       DEMO_PROJECT_JSON_REL,

@@ -11,6 +11,7 @@ import {
   SH_C0,
   SPLAT_MAX_BYTES,
   SPLAT_MAX_GAUSSIANS,
+  buildOpacityDecimationPlan,
   decodePlySplat,
   isGzipBytes,
   isPlyBytes,
@@ -433,6 +434,96 @@ export function applyRdfToRubInPlace(cloud: DecodedSplatCloud): DecodedSplatClou
   };
 }
 
+/**
+ * Deterministically clamps a decoded cloud to `<= maxSplats` using the shared O(N) opacity-histogram
+ * + Bresenham boundary-striding decimation plan. Returns `cloud` unchanged when already within cap.
+ */
+export function decimateCloudToMaxSplats(
+  cloud: DecodedSplatCloud,
+  maxSplats: number,
+): DecodedSplatCloud {
+  if (!Number.isInteger(maxSplats) || maxSplats < 1 || cloud.count <= maxSplats) {
+    return cloud;
+  }
+  const n = cloud.count;
+  const plan = buildOpacityDecimationPlan(n, { maxSplats }, (i) => cloud.colors[i * 4 + 3]!);
+  const outCount = plan.outCount;
+  const positions = new Float32Array(outCount * 3);
+  const scales = new Float32Array(outCount * 3);
+  const rotations = new Float32Array(outCount * 4);
+  const colors = new Uint8Array(outCount * 4);
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let minZ = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let maxZ = -Infinity;
+
+  let outIdx = 0;
+  let bresenhamAcc = 0;
+  let cutoffTaken = 0;
+  for (let i = 0; i < n && outIdx < outCount; i++) {
+    const alphaByte = cloud.colors[i * 4 + 3]!;
+    if (alphaByte < plan.cutoffAlpha) continue;
+    if (plan.cutoffTotal > 0 && alphaByte === plan.cutoffAlpha) {
+      if (cutoffTaken >= plan.cutoffKeep) continue;
+      bresenhamAcc += plan.cutoffKeep;
+      if (bresenhamAcc < plan.cutoffTotal) continue;
+      bresenhamAcc -= plan.cutoffTotal;
+      cutoffTaken++;
+    }
+
+    const x = cloud.positions[i * 3]!;
+    const y = cloud.positions[i * 3 + 1]!;
+    const z = cloud.positions[i * 3 + 2]!;
+    positions[outIdx * 3] = x;
+    positions[outIdx * 3 + 1] = y;
+    positions[outIdx * 3 + 2] = z;
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+
+    scales[outIdx * 3] = cloud.scales[i * 3]!;
+    scales[outIdx * 3 + 1] = cloud.scales[i * 3 + 1]!;
+    scales[outIdx * 3 + 2] = cloud.scales[i * 3 + 2]!;
+
+    rotations[outIdx * 4] = cloud.rotations[i * 4]!;
+    rotations[outIdx * 4 + 1] = cloud.rotations[i * 4 + 1]!;
+    rotations[outIdx * 4 + 2] = cloud.rotations[i * 4 + 2]!;
+    rotations[outIdx * 4 + 3] = cloud.rotations[i * 4 + 3]!;
+
+    colors[outIdx * 4] = cloud.colors[i * 4]!;
+    colors[outIdx * 4 + 1] = cloud.colors[i * 4 + 1]!;
+    colors[outIdx * 4 + 2] = cloud.colors[i * 4 + 2]!;
+    colors[outIdx * 4 + 3] = alphaByte;
+    outIdx++;
+  }
+
+  return {
+    ...cloud,
+    count: outIdx,
+    originalCount: cloud.originalCount ?? n,
+    positions: outIdx === outCount ? positions : positions.subarray(0, outIdx * 3),
+    scales: outIdx === outCount ? scales : scales.subarray(0, outIdx * 3),
+    rotations: outIdx === outCount ? rotations : rotations.subarray(0, outIdx * 4),
+    colors: outIdx === outCount ? colors : colors.subarray(0, outIdx * 4),
+    boundsMin: [
+      Number.isFinite(minX) ? minX : 0,
+      Number.isFinite(minY) ? minY : 0,
+      Number.isFinite(minZ) ? minZ : 0,
+    ],
+    boundsMax: [
+      Number.isFinite(maxX) ? maxX : 0,
+      Number.isFinite(maxY) ? maxY : 0,
+      Number.isFinite(maxZ) ? maxZ : 0,
+    ],
+  };
+}
+
 export interface PlyStreamIngestorOptions {
   readonly declaredContentLength?: number;
   readonly maxPlyBytes?: number;
@@ -785,6 +876,7 @@ export function createPlyStreamIngestor(options: PlyStreamIngestorOptions = {}):
 
 export interface IngestSplatStreamOptions {
   readonly compactMode?: SplatCompactMode;
+  readonly maxSplats?: number;
   readonly declaredContentLength?: number;
   readonly splatMaxBytes?: number;
   readonly plyStreamMaxBytes?: number;
@@ -799,6 +891,8 @@ export interface IngestSplatStreamOutput {
   readonly format: SplatFormat;
   readonly recommendedTransform?: SplatTransform;
   readonly ingestReport: SplatIngestReport;
+  readonly rawGaussianCount?: number;
+  readonly finalGaussianCount?: number;
 }
 
 function makeReport(params: {
@@ -1151,8 +1245,13 @@ export async function ingestSplatStream(
       const shouldCompact =
         compactMode === 'spz' || (compactMode === 'auto' && hdr.shDegreeIn > 0);
       if (shouldCompact) {
+        const rawCount = cloud.count;
         const rubCloud = applyRdfToRubInPlace(cloud);
-        const spzBuf = encodeBakedSpzV3(rubCloud);
+        const clampedCloud =
+          options.maxSplats && rubCloud.count > options.maxSplats
+            ? decimateCloudToMaxSplats(rubCloud, options.maxSplats)
+            : rubCloud;
+        const spzBuf = encodeBakedSpzV3(clampedCloud);
         if (spzBuf.byteLength > splatMaxBytes) {
           throw new SplatIngestError('PAYLOAD_TOO_LARGE', 'Compacted .spz v3 exceeds stored splat size limit');
         }
@@ -1160,6 +1259,8 @@ export async function ingestSplatStream(
           buffer: spzBuf,
           format: 'spz',
           recommendedTransform: IDENTITY_RUB_TRANSFORM,
+          rawGaussianCount: rawCount,
+          finalGaussianCount: clampedCloud.count,
           ingestReport: makeReport({
             originalFormat: 'ply',
             originalBytes: totalBytes,
@@ -1193,8 +1294,13 @@ export async function ingestSplatStream(
     const finished = plyIngestor!.finish();
     if (plyStreamCompactToSpz) {
       plyKeepChunks = null;
+      const rawCount = finished.cloud.count;
       const rubCloud = applyRdfToRubInPlace(finished.cloud);
-      const spzBuf = encodeBakedSpzV3(rubCloud);
+      const clampedCloud =
+        options.maxSplats && rubCloud.count > options.maxSplats
+          ? decimateCloudToMaxSplats(rubCloud, options.maxSplats)
+          : rubCloud;
+      const spzBuf = encodeBakedSpzV3(clampedCloud);
       if (spzBuf.byteLength > splatMaxBytes) {
         throw new SplatIngestError('PAYLOAD_TOO_LARGE', 'Compacted .spz v3 exceeds stored splat size limit');
       }
@@ -1202,6 +1308,8 @@ export async function ingestSplatStream(
         buffer: spzBuf,
         format: 'spz',
         recommendedTransform: IDENTITY_RUB_TRANSFORM,
+        rawGaussianCount: rawCount,
+        finalGaussianCount: clampedCloud.count,
         ingestReport: makeReport({
           originalFormat: 'ply',
           originalBytes: finished.totalBytesRead,

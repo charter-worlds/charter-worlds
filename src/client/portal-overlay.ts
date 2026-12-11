@@ -47,6 +47,8 @@ export interface PortalFrameSnapshot {
   cameraPos: readonly [number, number, number];
   aspect: number;
   fovYDeg?: number;
+  /** CSS pixel dimensions of the overlay host (keeps Retina dpr=2 and portrait mobile pins pixel-locked). */
+  viewportCss?: { readonly width: number; readonly height: number };
 }
 
 export type ActiveReticleTarget =
@@ -285,13 +287,18 @@ export class PortalOverlayController {
   updateFrame(frame: PortalFrameSnapshot): void {
     if (this.disposed) return;
     const fov = frame.fovYDeg ?? DEFAULT_SPLAT_FOV_Y_DEG;
+    const cssBox =
+      frame.viewportCss && frame.viewportCss.width >= 2 && frame.viewportCss.height >= 2
+        ? frame.viewportCss
+        : null;
+    const aspect = cssBox ? cssBox.width / cssBox.height : frame.aspect;
     const reticleList: ReticleCandidate[] = [];
 
     for (const portal of this.portals) {
       const rec = this.portalPool.get(portal.exitId);
       if (!rec) continue;
 
-      const proj = projectWorldToScreen(portal.position, frame.viewMatrix, frame.aspect, fov);
+      const proj = projectWorldToScreen(portal.position, frame.viewMatrix, aspect, fov);
       reticleList.push({
         kind: 'portal',
         id: portal.exitId,
@@ -312,8 +319,12 @@ export class PortalOverlayController {
       if (rec.button.hidden) {
         rec.button.hidden = false;
       }
-      rec.button.style.left = `${proj.uPct}%`;
-      rec.button.style.top = `${proj.vPct}%`;
+      rec.button.style.left = cssBox
+        ? `${((proj.uPct / 100) * cssBox.width).toFixed(2)}px`
+        : `${proj.uPct}%`;
+      rec.button.style.top = cssBox
+        ? `${((proj.vPct / 100) * cssBox.height).toFixed(2)}px`
+        : `${proj.vPct}%`;
       rec.button.style.transform = `translate(-50%, -50%) scale(${proj.scale})`;
       rec.button.style.zIndex = String(computePinZIndex(proj.distanceMeters));
       rec.button.style.setProperty('--portal-opacity', String(proj.opacity));
@@ -329,7 +340,7 @@ export class PortalOverlayController {
       const rec = this.hotspotPool.get(hotspot.interactableId);
       if (!rec) continue;
 
-      const proj = projectWorldToScreen(hotspot.position, frame.viewMatrix, frame.aspect, fov);
+      const proj = projectWorldToScreen(hotspot.position, frame.viewMatrix, aspect, fov);
       reticleList.push({
         kind: 'hotspot',
         id: hotspot.interactableId,
@@ -351,8 +362,12 @@ export class PortalOverlayController {
       if (rec.button.hidden) {
         rec.button.hidden = false;
       }
-      rec.button.style.left = `${proj.uPct}%`;
-      rec.button.style.top = `${proj.vPct}%`;
+      rec.button.style.left = cssBox
+        ? `${((proj.uPct / 100) * cssBox.width).toFixed(2)}px`
+        : `${proj.uPct}%`;
+      rec.button.style.top = cssBox
+        ? `${((proj.vPct / 100) * cssBox.height).toFixed(2)}px`
+        : `${proj.vPct}%`;
       rec.button.style.transform = `translate(-50%, -50%) scale(${proj.scale})`;
       rec.button.style.zIndex = String(computePinZIndex(proj.distanceMeters));
       rec.button.style.setProperty('--portal-opacity', String(proj.opacity));

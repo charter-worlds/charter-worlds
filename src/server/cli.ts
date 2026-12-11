@@ -8,6 +8,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSyn
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  BAKE_MAX_MAX_SPLATS,
+  BAKE_MIN_MAX_SPLATS,
   BakeRunnerError,
   bakeRoomLocal,
   isBakePreset,
@@ -120,7 +122,7 @@ Usage:
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
   charter-worlds doctor --bake [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--dry-run] [--force-collapse] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -145,6 +147,7 @@ Local Apache-2.0 Bake & COLMAP Inspection Options:
   --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
   --project <id>           Target project ID inside --data-dir (auto-detected if unique)
   --preset <name>          Local Brush preset: fast-5k (default, ~50s) | balanced-10k (~90s)
+  --max-splats <n>         Cap baked Gaussians (1000..1000000): 60% COLMAP seed cap + Brush flag + SPZ clamp
   --dry-run                Validate inputs & print planned Apache-2.0 MapAnything + Brush argv without running
   --force-collapse         Proceed with Brush even if inspect colmap flags OPPOSITE_VIEW_COLLAPSE
   --bake                   Run local Apache-2.0 bake toolchain checks (python, mapanything, brush, ffmpeg)
@@ -247,6 +250,7 @@ export interface BakeCliCommand {
   projectId?: string;
   dataDir: string;
   preset: BakePresetName;
+  maxSplats?: number;
   dryRun: boolean;
   forceCollapse: boolean;
   json: boolean;
@@ -338,6 +342,7 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
   let roomId = '';
   let projectId: string | undefined;
   let presetRaw = 'fast-5k';
+  let maxSplatsRaw: string | undefined;
   let dryRun = false;
   let forceCollapse = false;
   let json = false;
@@ -392,11 +397,16 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
       i++;
     } else if (!endOfOpts && arg.startsWith('--preset=')) {
       presetRaw = arg.slice('--preset='.length).trim().toLowerCase();
+    } else if (!endOfOpts && arg === '--max-splats') {
+      maxSplatsRaw = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--max-splats=')) {
+      maxSplatsRaw = arg.slice('--max-splats='.length).trim();
     } else if (!endOfOpts && arg.startsWith('-')) {
       throw new CliExitError({
         code: 'INPUT_UNKNOWN_FLAG',
         message: `Unknown bake flag: ${arg}`,
-        hint: 'Use "charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--preset fast-5k|balanced-10k] [--dry-run] [--json]".',
+        hint: 'Use "charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--dry-run] [--json]".',
         retryable: false,
         exitCode: 1,
       });
@@ -434,6 +444,30 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
     });
   }
 
+  let maxSplats: number | undefined;
+  if (maxSplatsRaw !== undefined) {
+    if (!/^\d+$/.test(maxSplatsRaw)) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_MAX_SPLATS',
+        message: `Invalid --max-splats value "${maxSplatsRaw}". Expected an integer between ${BAKE_MIN_MAX_SPLATS} and ${BAKE_MAX_MAX_SPLATS}.`,
+        hint: 'Example: --max-splats 150000',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    const parsedMax = Number.parseInt(maxSplatsRaw, 10);
+    if (!Number.isInteger(parsedMax) || parsedMax < BAKE_MIN_MAX_SPLATS || parsedMax > BAKE_MAX_MAX_SPLATS) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_MAX_SPLATS',
+        message: `Invalid --max-splats value ${parsedMax}. Expected an integer between ${BAKE_MIN_MAX_SPLATS} and ${BAKE_MAX_MAX_SPLATS}.`,
+        hint: 'Example: --max-splats 150000',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    maxSplats = parsedMax;
+  }
+
   return {
     kind: 'bake',
     inputPath,
@@ -441,6 +475,7 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
     projectId,
     dataDir,
     preset: presetRaw,
+    ...(maxSplats !== undefined ? { maxSplats } : {}),
     dryRun,
     forceCollapse,
     json,
@@ -1147,6 +1182,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         roomId: bakeCmd.roomId,
         projectId: bakeCmd.projectId,
         preset: bakeCmd.preset,
+        maxSplats: bakeCmd.maxSplats,
         dryRun: bakeCmd.dryRun,
         forceCollapse: bakeCmd.forceCollapse,
         onProgress: bakeCmd.json ? undefined : (msg) => console.error(`[bake] ${msg}`),
