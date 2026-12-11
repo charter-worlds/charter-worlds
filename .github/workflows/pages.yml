@@ -67,8 +67,8 @@ jobs:
           test -f site/dist/demo/index.html
           grep -q "Content-Security-Policy" site/dist/demo/index.html
           test -f site/dist/demo/project.charter.json
-          test -f site/dist/demo/splats/cloister-courtyard.ply
-          test -f site/dist/demo/splats/chapel-nave.ply
+          test -f site/dist/demo/splats/cloister-courtyard.spz
+          test -f site/dist/demo/splats/chapel-nave.spz
           test -f site/dist/demo/anchors/crypt-threshold.jpg
 
       - name: Upload Pages artifact

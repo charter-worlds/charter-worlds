@@ -58,6 +58,11 @@ export interface SplatTelemetry {
   hasWalkGrid: boolean;
 }
 
+export interface BakedSplatRendererOptions {
+  /** Opt-in WebGL2 preserveDrawingBuffer for canvas readback (e.g. Studio Pin Frame). Defaults to false for mobile Safari bandwidth safety. */
+  readonly preserveDrawingBuffer?: boolean;
+}
+
 export const SPLAT_VERTEX_SHADER_SRC = `#version 300 es
 precision highp float;
 precision highp int;
@@ -200,8 +205,9 @@ void main() {
   vec2 e2 = vec2(-e1.y, e1.x);
 
   float sigmaLimit = 2.8;
-  vec2 axis1 = e1 * min(180.0, sigmaLimit * sqrt(lambda1));
-  vec2 axis2 = e2 * min(180.0, sigmaLimit * sqrt(lambda2));
+  float maxRadiusPx = clamp(0.15 * max(uViewport.x, uViewport.y), 160.0, 384.0);
+  vec2 axis1 = e1 * min(maxRadiusPx, sigmaLimit * sqrt(lambda1));
+  vec2 axis2 = e2 * min(maxRadiusPx, sigmaLimit * sqrt(lambda2));
 
   // Standard OpenGL perspective NDC from view-space point (cam.z < 0)
   vec2 ndcCenter = vec2(
@@ -275,6 +281,7 @@ const SORT_BUCKETS = 4096;
 
 export class BakedSplatRenderer {
   private readonly canvas: HTMLCanvasElement;
+  private readonly preserveDrawingBuffer: boolean;
   private gl: WebGL2RenderingContext | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
   private rendererKind: 'webgl2' | 'canvas2d-fallback' = 'webgl2';
@@ -339,8 +346,9 @@ export class BakedSplatRenderer {
   private readonly handleContextLost: (ev: Event) => void;
   private readonly handleContextRestored: () => void;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, options?: BakedSplatRendererOptions) {
     this.canvas = canvas;
+    this.preserveDrawingBuffer = Boolean(options?.preserveDrawingBuffer);
 
     this.handleContextLost = (ev: Event) => {
       ev.preventDefault();
@@ -355,7 +363,7 @@ export class BakedSplatRenderer {
         antialias: false,
         depth: false,
         powerPreference: 'high-performance',
-        preserveDrawingBuffer: true,
+        preserveDrawingBuffer: this.preserveDrawingBuffer,
       });
       if (!restoredGl) return;
       try {
@@ -383,7 +391,7 @@ export class BakedSplatRenderer {
       antialias: false,
       depth: false,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true, // Enables Pin Frame (<=44 KB JPEG) directly from WebGL2 canvas!
+      preserveDrawingBuffer: this.preserveDrawingBuffer,
     });
 
     if (gl) {

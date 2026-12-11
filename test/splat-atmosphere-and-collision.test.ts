@@ -266,6 +266,9 @@ describe('PR 7B WebGL2 Premultiplied-Alpha Shader & BakedSplatRenderer Runtime I
     expect(SPLAT_VERTEX_SHADER_SRC).toContain('uniform vec3 uCropMax;');
     expect(SPLAT_VERTEX_SHADER_SRC).toContain('out float vDepth;');
     expect(SPLAT_VERTEX_SHADER_SRC).toContain('vDepth = -cam.z;');
+    expect(SPLAT_VERTEX_SHADER_SRC).toContain(
+      'float maxRadiusPx = clamp(0.15 * max(uViewport.x, uViewport.y), 160.0, 384.0);',
+    );
 
     expect(SPLAT_FRAGMENT_SHADER_SRC).toContain('uniform vec4 uColorTintExposure;');
     expect(SPLAT_FRAGMENT_SHADER_SRC).toContain('uniform vec4 uFogColorDensity;');

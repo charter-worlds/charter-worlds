@@ -510,6 +510,147 @@ export function parseColmapPoints3DBin(buf: Uint8Array): ColmapPoint3D[] {
   return points;
 }
 
+export interface SubsampleColmapPointsResult {
+  readonly buffer: Buffer;
+  readonly originalCount: number;
+  readonly keptCount: number;
+  readonly subsampled: boolean;
+}
+
+/**
+ * Deterministically subsamples a binary COLMAP `points3D.bin` payload to `<= maxPoints`
+ * using uniform Bresenham striding while copying each kept point record verbatim (preserving
+ * point3D_id, xyz, rgb, error, and full track arrays).
+ */
+export function subsampleColmapPoints3DBin(
+  buf: Uint8Array,
+  maxPoints: number,
+): SubsampleColmapPointsResult {
+  if (!Number.isInteger(maxPoints) || maxPoints < 1) {
+    throw new ColmapParseError('INVALID_COLMAP_BINARY', 'maxPoints must be a positive integer.');
+  }
+  if (buf.byteLength < 8) {
+    throw new ColmapParseError('INVALID_COLMAP_BINARY', 'Truncated points3D.bin header.');
+  }
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const numPointsBig = view.getBigUint64(0, true);
+  if (numPointsBig > MAX_COLMAP_POINTS3D) {
+    throw new ColmapParseError('INVALID_COLMAP_BINARY', 'Unreasonable point count in points3D.bin.');
+  }
+  const numPoints = Number(numPointsBig);
+
+  // Validate full binary layout and record byte spans
+  const starts = new Uint32Array(numPoints);
+  const ends = new Uint32Array(numPoints);
+  let offset = 8;
+  for (let i = 0; i < numPoints; i++) {
+    const recStart = offset;
+    if (offset + 51 > buf.byteLength) {
+      throw new ColmapParseError('INVALID_COLMAP_BINARY', 'Truncated point record in points3D.bin.');
+    }
+    const x = view.getFloat64(offset + 8, true);
+    const y = view.getFloat64(offset + 16, true);
+    const z = view.getFloat64(offset + 24, true);
+    const error = view.getFloat64(offset + 35, true);
+    const trackLenBig = view.getBigUint64(offset + 43, true);
+    offset += 51;
+    if (trackLenBig > MAX_COLMAP_TRACK_LEN) {
+      throw new ColmapParseError('INVALID_COLMAP_BINARY', 'Unreasonable track_length in points3D.bin.');
+    }
+    const skipBytes = Number(trackLenBig) * 8;
+    if (offset + skipBytes > buf.byteLength) {
+      throw new ColmapParseError('INVALID_COLMAP_BINARY', 'Truncated track array in points3D.bin.');
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z) || !Number.isFinite(error)) {
+      throw new ColmapParseError('INVALID_COLMAP_BINARY', 'Non-finite point coordinate in points3D.bin.');
+    }
+    offset += skipBytes;
+    starts[i] = recStart;
+    ends[i] = offset;
+  }
+
+  if (numPoints <= maxPoints) {
+    return {
+      buffer: Buffer.from(buf.buffer, buf.byteOffset, buf.byteLength),
+      originalCount: numPoints,
+      keptCount: numPoints,
+      subsampled: false,
+    };
+  }
+
+  // Deterministic Bresenham uniform striding selects exactly `maxPoints` records across the cloud
+  const keptIndices = new Uint32Array(maxPoints);
+  let acc = 0;
+  let kept = 0;
+  let totalOutBytes = 8;
+  for (let i = 0; i < numPoints && kept < maxPoints; i++) {
+    acc += maxPoints;
+    if (acc >= numPoints) {
+      acc -= numPoints;
+      keptIndices[kept++] = i;
+      totalOutBytes += ends[i]! - starts[i]!;
+    }
+  }
+
+  const out = Buffer.allocUnsafe(totalOutBytes);
+  const outView = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  outView.setBigUint64(0, BigInt(kept), true);
+  let cursor = 8;
+  for (let k = 0; k < kept; k++) {
+    const idx = keptIndices[k]!;
+    const slice = buf.subarray(starts[idx]!, ends[idx]!);
+    out.set(slice, cursor);
+    cursor += slice.byteLength;
+  }
+
+  return {
+    buffer: out,
+    originalCount: numPoints,
+    keptCount: kept,
+    subsampled: true,
+  };
+}
+
+/** Deterministically subsamples a COLMAP text `points3D.txt` payload to `<= maxPoints` data lines. */
+export function subsampleColmapPoints3DTxt(
+  text: string,
+  maxPoints: number,
+): { readonly text: string; readonly originalCount: number; readonly keptCount: number; readonly subsampled: boolean } {
+  if (!Number.isInteger(maxPoints) || maxPoints < 1) {
+    throw new ColmapParseError('INVALID_COLMAP_TEXT', 'maxPoints must be a positive integer.');
+  }
+  const lines = text.split(/\r?\n/);
+  const headers: string[] = [];
+  const dataLines: string[] = [];
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    if (trimmed.startsWith('#')) headers.push(raw);
+    else dataLines.push(raw);
+  }
+  const numPoints = dataLines.length;
+  if (numPoints <= maxPoints) {
+    return { text, originalCount: numPoints, keptCount: numPoints, subsampled: false };
+  }
+
+  const keptLines: string[] = [];
+  let acc = 0;
+  for (let i = 0; i < numPoints && keptLines.length < maxPoints; i++) {
+    acc += maxPoints;
+    if (acc >= numPoints) {
+      acc -= numPoints;
+      keptLines.push(dataLines[i]!);
+    }
+  }
+
+  return {
+    text: [...headers, ...keptLines].join('\n') + '\n',
+    originalCount: numPoints,
+    keptCount: keptLines.length,
+    subsampled: true,
+  };
+}
+
 /** Parses COLMAP text `points3D.txt`. */
 export function parseColmapPoints3DTxt(text: string): ColmapPoint3D[] {
   const points: ColmapPoint3D[] = [];

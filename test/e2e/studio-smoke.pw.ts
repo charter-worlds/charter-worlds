@@ -886,11 +886,31 @@ async function run(): Promise<void> {
     await demoEnterBtn.click();
     await demoPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // Room 1: Cloister Courtyard (WebGL2 3DGS ~2.5k splats + WalkGrid collision + locked Chapel Archway + 3D Lantern Pedestal)
+    // Room 1: Cloister Courtyard (WebGL2 3DGS ~20.4k thin-surfel .spz + HiDPI canvas + WalkGrid + 3D Lantern Pedestal)
     await demoPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
     const phase6CourtyardStatus = (await demoPage.locator('#stage-status').textContent())?.trim() ?? '';
-    assert.match(phase6CourtyardStatus, /LIVE 3DGS · WebGL2 · .*2\.5k splats/i);
+    assert.match(phase6CourtyardStatus, /LIVE 3DGS · WebGL2 · .*2\d\.\dk splats/i);
     assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 0/3');
+
+    // Verify desktop HiDPI ResizeObserver matched #splat-canvas backing store to #viewport-frame CSS dimensions
+    const desktopCanvasCheck = await demoPage.evaluate(() => {
+      const frame = document.getElementById('viewport-frame');
+      const canvas = document.getElementById('splat-canvas') as HTMLCanvasElement | null;
+      if (!frame || !canvas) return null;
+      const rect = frame.getBoundingClientRect();
+      return {
+        cssW: rect.width,
+        cssH: rect.height,
+        backingW: canvas.width,
+        backingH: canvas.height,
+      };
+    });
+    assert.ok(desktopCanvasCheck, 'Expected #viewport-frame and #splat-canvas on desktop demo');
+    assert.ok(
+      Math.abs(desktopCanvasCheck.backingW - Math.round(desktopCanvasCheck.cssW)) <= 4 &&
+        Math.abs(desktopCanvasCheck.backingH - Math.round(desktopCanvasCheck.cssH)) <= 4,
+      `Expected desktop backing store to track #viewport-frame CSS size, got ${JSON.stringify(desktopCanvasCheck)}`,
+    );
     await runAxe(demoPage, 'phase6 demo courtyard 3DGS');
 
     // Phase 7B: Hold strafe-right (KeyD) into Cloister Courtyard east WalkGrid wall, verify player stays contained & WebGL2 stays healthy, then reset pose (KeyR)
@@ -918,14 +938,14 @@ async function run(): Promise<void> {
     await demoPage.keyboard.press('KeyE');
     await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // Room 2: Activate unlocked Chapel Archway -> Chapel Nave (2nd 3DGS room ~2.7k splats) -> Altar Ledger (Clues 2/3)
+    // Room 2: Activate unlocked Chapel Archway -> Chapel Nave (2nd 3DGS room ~21.8k thin-surfel .spz) -> Altar Ledger (Clues 2/3)
     await demoPage.locator('#exit-bar button', { hasText: /Chapel Archway/i }).click();
     await demoPage.waitForFunction(
       () => /Chapel Nave/i.test(document.getElementById('room-badge')?.textContent ?? ''),
       { timeout: 10_000 },
     );
     await demoPage.waitForFunction(
-      () => /2\.7k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      () => /21\.\dk splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
       { timeout: 15_000 },
     );
     const phase6NaveStatus = (await demoPage.locator('#stage-status').textContent())?.trim() ?? '';
@@ -1008,11 +1028,12 @@ async function run(): Promise<void> {
     }));
     assert.deepEqual(storageCheck, { ls: 0, ss: 0 }, 'Standalone Web Player must never write web storage');
 
-    // 7C. Phase 8B: Mobile Touch Viewport (390x844, hasTouch: true; omit unsupported isMobile on Firefox)
+    // 7C. Phase 8B + Showcase PR 1: Mobile Retina Touch Viewport (390x844, dpr=2, hasTouch: true; omit unsupported isMobile on Firefox)
     const mobileConsoleErrors: string[] = [];
     const mobilePageErrors: string[] = [];
     const mobileContext = await browser.newContext({
       viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 2,
       hasTouch: true,
       ...(browserEngine === 'firefox' ? {} : { isMobile: true }),
     });
@@ -1038,6 +1059,55 @@ async function run(): Promise<void> {
     await mobilePage.getByRole('button', { name: /Enter Cloister Chapel Demo/i }).click();
     await mobilePage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
     await mobilePage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+
+    // Verify Retina dpr=2 HiDPI backing store + mobile pixel cap + CSS-px 3D pin alignment inside portrait viewport!
+    const mobilePin = mobilePage.locator('.portal-plaque:not([hidden]), .hotspot-pin:not([hidden])').first();
+    await mobilePin.waitFor({ state: 'visible', timeout: 10_000 });
+    const mobileHidpiCheck = await mobilePage.evaluate(() => {
+      const frame = document.getElementById('viewport-frame');
+      const canvas = document.getElementById('splat-canvas') as HTMLCanvasElement | null;
+      const pin = document.querySelector('.portal-plaque:not([hidden]), .hotspot-pin:not([hidden])');
+      if (!frame || !canvas || !pin) return null;
+      const fRect = frame.getBoundingClientRect();
+      const pRect = pin.getBoundingClientRect();
+      return {
+        dpr: window.devicePixelRatio,
+        cssW: fRect.width,
+        cssH: fRect.height,
+        backingW: canvas.width,
+        backingH: canvas.height,
+        pinCenterX: pRect.left + pRect.width / 2,
+        pinCenterY: pRect.top + pRect.height / 2,
+        frameLeft: fRect.left,
+        frameRight: fRect.right,
+        frameTop: fRect.top,
+        frameBottom: fRect.bottom,
+      };
+    });
+    assert.ok(mobileHidpiCheck, 'Expected mobile HiDPI canvas & visible 3D pin metrics');
+    assert.ok(
+      mobileHidpiCheck.backingW >= Math.round(mobileHidpiCheck.cssW * 1.5) &&
+        mobileHidpiCheck.backingH >= Math.round(mobileHidpiCheck.cssH * 1.5),
+      `Expected dpr=2 HiDPI backing store >1.5x CSS px, got ${JSON.stringify(mobileHidpiCheck)}`,
+    );
+    assert.ok(
+      mobileHidpiCheck.backingW * mobileHidpiCheck.backingH <= 1_500_000,
+      `Expected mobile backing store <= 1.5M px Jetsam cap, got ${JSON.stringify(mobileHidpiCheck)}`,
+    );
+    assert.ok(
+      Math.abs(
+        mobileHidpiCheck.backingW / mobileHidpiCheck.backingH -
+          mobileHidpiCheck.cssW / mobileHidpiCheck.cssH,
+      ) < 0.02,
+      `Expected backing aspect ratio to match portrait CSS viewport, got ${JSON.stringify(mobileHidpiCheck)}`,
+    );
+    assert.ok(
+      mobileHidpiCheck.pinCenterX >= mobileHidpiCheck.frameLeft &&
+        mobileHidpiCheck.pinCenterX <= mobileHidpiCheck.frameRight &&
+        mobileHidpiCheck.pinCenterY >= mobileHidpiCheck.frameTop &&
+        mobileHidpiCheck.pinCenterY <= mobileHidpiCheck.frameBottom,
+      `Expected CSS-px 3D pin center inside portrait #viewport-frame on dpr=2, got ${JSON.stringify(mobileHidpiCheck)}`,
+    );
 
     const touchPad = mobilePage.locator('#touch-pad');
     await touchPad.waitFor({ state: 'visible', timeout: 10_000 });

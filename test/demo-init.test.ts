@@ -20,6 +20,8 @@ import {
   initCharterWorkspace,
 } from '../src/server/project-init.js';
 import {
+  generateDemoCourtyardSpz,
+  generateDemoNaveSpz,
   generateSyntheticCourtyardSplatPly,
   generateSyntheticCryptAnchorJpeg,
   generateSyntheticCryptAnchorRgb,
@@ -27,6 +29,7 @@ import {
 import { inferRoomAcousticProfile } from '../src/shared/player-state.js';
 import {
   decodePlySplat,
+  decodeSplatBytes,
   generateSyntheticChapelSplatPly,
 } from '../src/shared/splat-codec.js';
 import { auditTownReachability } from '../src/shared/town-audit.js';
@@ -51,22 +54,37 @@ afterEach(() => {
 });
 
 describe('PR 6C Isolated Procedural MIT Demo Generators', () => {
-  it('generates a deterministic ~2.4k-2.8k Gaussian courtyard .ply distinct from chapel nave', () => {
+  it('generates deterministic ~20k-25k thin-surfel courtyard & nave .spz v3 rooms distinct from sample .ply', async () => {
+    const cyA = generateDemoCourtyardSpz(2026);
+    const cyB = generateDemoCourtyardSpz(2026);
+    expect(sha256(cyA.spz)).toBe(sha256(cyB.spz));
+    expect(cyA.spz.byteLength).toBeLessThan(260_000);
+
+    const decodedCy = await decodeSplatBytes(cyA.spz, 'spz');
+    expect(decodedCy.format).toBe('spz');
+    expect(decodedCy.originalCount).toBeGreaterThanOrEqual(20_000);
+    expect(decodedCy.originalCount).toBeLessThanOrEqual(25_000);
+    expect(decodedCy.count).toBe(decodedCy.originalCount);
+    expect(decodedCy.boundsMax[0]).toBeGreaterThan(decodedCy.boundsMin[0]);
+    expect(decodedCy.boundsMax[1]).toBeGreaterThan(decodedCy.boundsMin[1]);
+    expect(decodedCy.boundsMax[2]).toBeGreaterThan(decodedCy.boundsMin[2]);
+
+    const nvA = generateDemoNaveSpz(42);
+    const nvB = generateDemoNaveSpz(42);
+    expect(sha256(nvA.spz)).toBe(sha256(nvB.spz));
+    expect(nvA.spz.byteLength).toBeLessThan(260_000);
+    const decodedNv = await decodeSplatBytes(nvA.spz, 'spz');
+    expect(decodedNv.format).toBe('spz');
+    expect(decodedNv.originalCount).toBeGreaterThanOrEqual(20_000);
+    expect(decodedNv.originalCount).toBeLessThanOrEqual(25_000);
+    expect(sha256(cyA.spz)).not.toBe(sha256(nvA.spz));
+
+    // Legacy PLY wrapper stays deterministic and distinct from the small codec fixture
     const plyA = generateSyntheticCourtyardSplatPly(2026);
-    const plyB = generateSyntheticCourtyardSplatPly(2026);
-    expect(sha256(plyA)).toBe(sha256(plyB));
-
-    const decoded = decodePlySplat(plyA);
-    expect(decoded.format).toBe('ply');
-    expect(decoded.originalCount).toBeGreaterThanOrEqual(2400);
-    expect(decoded.originalCount).toBeLessThanOrEqual(2800);
-    expect(decoded.count).toBe(decoded.originalCount);
-    expect(decoded.boundsMax[0]).toBeGreaterThan(decoded.boundsMin[0]);
-    expect(decoded.boundsMax[1]).toBeGreaterThan(decoded.boundsMin[1]);
-    expect(decoded.boundsMax[2]).toBeGreaterThan(decoded.boundsMin[2]);
-
-    const chapelPly = generateSyntheticChapelSplatPly(42);
-    expect(sha256(plyA)).not.toBe(sha256(chapelPly));
+    const plyDecoded = decodePlySplat(plyA);
+    expect(plyDecoded.originalCount).toBe(decodedCy.originalCount);
+    const chapelFixturePly = generateSyntheticChapelSplatPly(42);
+    expect(sha256(plyA)).not.toBe(sha256(chapelFixturePly));
   });
 
   it('generates deterministic pure raw-RGB Crypt Threshold JPEG <= 20 KB without SVG', async () => {
@@ -119,6 +137,8 @@ describe('PR 6C CLI-Only initCharterWorkspace & 3-Room MIT Demo Reachability', (
     expect(inferRoomAcousticProfile(nave)).toBe('stone-hall');
     expect(inferRoomAcousticProfile(crypt)).toBe('crypt');
 
+    expect(courtyard.neural.bakedSplat?.format).toBe('spz');
+    expect(nave.neural.bakedSplat?.format).toBe('spz');
     expect(courtyard.neural.bakedSplat?.provenance.license).toBe('MIT');
     expect(nave.neural.bakedSplat?.provenance.license).toBe('MIT');
     expect(crypt.neural.bakedSplat).toBeUndefined();
@@ -186,8 +206,8 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     await runCli(['export', 'player', dir, '--out', outDir, '--commercial-only']);
     expect(existsSync(join(outDir, 'index.html'))).toBe(true);
     expect(existsSync(join(outDir, 'project.charter.json'))).toBe(true);
-    expect(existsSync(join(outDir, 'splats/cloister-courtyard.ply'))).toBe(true);
-    expect(existsSync(join(outDir, 'splats/chapel-nave.ply'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/cloister-courtyard.spz'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/chapel-nave.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
   });
 
@@ -263,8 +283,8 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     const html = readFileSync(join(outDir, 'index.html'), 'utf8');
     expect(html).toContain('Content-Security-Policy');
     expect(existsSync(join(outDir, 'project.charter.json'))).toBe(true);
-    expect(existsSync(join(outDir, 'splats/cloister-courtyard.ply'))).toBe(true);
-    expect(existsSync(join(outDir, 'splats/chapel-nave.ply'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/cloister-courtyard.spz'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/chapel-nave.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
   });
 });

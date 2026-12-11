@@ -22,6 +22,53 @@ export const SPLAT_QUALITY_PRESETS: Readonly<Record<SplatQualityPresetId, SplatQ
     high: { id: 'high', maxSplats: 524_288, label: 'High (524k)' },
   });
 
+export const MAX_CANVAS_DPR = 2;
+export const DESKTOP_MAX_CANVAS_PIXELS = 3_686_400; // 2560 x 1440 HiDPI framebuffer ceiling
+export const MOBILE_MAX_CANVAS_PIXELS = 1_500_000; // iOS Safari Jetsam-safe mobile ceiling
+
+export interface SplatCanvasBackingSize {
+  readonly width: number;
+  readonly height: number;
+  readonly cssWidth: number;
+  readonly cssHeight: number;
+  readonly effectiveDpr: number;
+}
+
+/**
+ * Computes aspect-preserving physical WebGL2 framebuffer dimensions from a CSS box (`entry.contentRect`).
+ * Clamps DPR to `[1, 2]` and uniformly scales down when `rawW * rawH > maxPixels` so 3D pin alignment stays exact.
+ * Returns `null` when the container is hidden or collapsed (`cssW < 2 || cssH < 2`).
+ */
+export function computeSplatCanvasBackingSize(
+  cssW: number,
+  cssH: number,
+  dpr: number = 1,
+  maxPixels: number = DESKTOP_MAX_CANVAS_PIXELS,
+): SplatCanvasBackingSize | null {
+  if (!Number.isFinite(cssW) || !Number.isFinite(cssH) || cssW < 2 || cssH < 2) {
+    return null;
+  }
+  const safeDpr = Number.isFinite(dpr) ? Math.min(MAX_CANVAS_DPR, Math.max(1, dpr)) : 1;
+  const cap = Number.isFinite(maxPixels) && maxPixels >= 4 ? maxPixels : DESKTOP_MAX_CANVAS_PIXELS;
+
+  let width = Math.max(2, Math.round(cssW * safeDpr));
+  let height = Math.max(2, Math.round(cssH * safeDpr));
+  const area = width * height;
+  if (area > cap) {
+    const scale = Math.sqrt(cap / area);
+    width = Math.max(2, Math.floor(width * scale));
+    height = Math.max(2, Math.floor(height * scale));
+  }
+
+  return {
+    width,
+    height,
+    cssWidth: cssW,
+    cssHeight: cssH,
+    effectiveDpr: width / cssW,
+  };
+}
+
 export function resolveQualityPreset(raw: string | undefined): SplatQualityPreset {
   if (raw === 'low' || raw === 'standard' || raw === 'high') {
     return SPLAT_QUALITY_PRESETS[raw];

@@ -6,6 +6,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LocomotionControl } from '../../adapters/world-model-adapter.js';
+import {
+  DESKTOP_MAX_CANVAS_PIXELS,
+  computeSplatCanvasBackingSize,
+} from '../../shared/player-state.js';
 import type { ExitEdge, RoomNode, WalkWorldProject } from '../../shared/schema.js';
 import { resolveDirectionalSplatPose, type SplatSpawnPose } from '../../shared/splat-math.js';
 import { decodeWalkGrid, type DecodedWalkGrid } from '../../shared/walk-grid-runtime.js';
@@ -62,6 +66,7 @@ export function useBakedSplatViewport({
   const portalOverlayRef = useRef<PortalOverlayController | null>(null);
   const splatRendererRef = useRef<BakedSplatRenderer | null>(null);
   const splatCacheRef = useRef(sharedSplatLruCache);
+  const viewportCssRef = useRef<{ width: number; height: number }>({ width: 960, height: 540 });
   const splatDragRef = useRef<{ dragging: boolean; lastX: number; lastY: number }>({
     dragging: false,
     lastX: 0,
@@ -253,10 +258,39 @@ export function useBakedSplatViewport({
     const canvas = splatCanvasRef.current;
     if (!canvas) return;
 
+    const frameHost = canvas.parentElement ?? canvas;
+    const syncStudioSplatCanvasSize = (cssW?: number, cssH?: number) => {
+      const w = cssW ?? frameHost.clientWidth;
+      const h = cssH ?? frameHost.clientHeight;
+      const sized = computeSplatCanvasBackingSize(
+        w,
+        h,
+        window.devicePixelRatio || 1,
+        DESKTOP_MAX_CANVAS_PIXELS,
+      );
+      if (!sized) return;
+      viewportCssRef.current = { width: sized.cssWidth, height: sized.cssHeight };
+      if (canvas.width !== sized.width || canvas.height !== sized.height) {
+        canvas.width = sized.width;
+        canvas.height = sized.height;
+      }
+    };
+    syncStudioSplatCanvasSize();
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const rect = entries[0]?.contentRect;
+        if (rect) syncStudioSplatCanvasSize(rect.width, rect.height);
+      });
+      resizeObserver.observe(frameHost);
+    }
+    const onWinResize = () => syncStudioSplatCanvasSize();
+    window.addEventListener('resize', onWinResize);
+
     let cancelled = false;
     let cancelPrefetch: (() => void) | null = null;
     let rafId = 0;
-    const renderer = new BakedSplatRenderer(canvas);
+    const renderer = new BakedSplatRenderer(canvas, { preserveDrawingBuffer: true });
     splatRendererRef.current = renderer;
     setSplatError(null);
 
@@ -300,6 +334,7 @@ export function useBakedSplatViewport({
             cameraPos: renderer.getCameraPosition(),
             aspect: renderer.getAspect(),
             fovYDeg: renderer.getFovYDeg(),
+            viewportCss: viewportCssRef.current,
           });
         });
         setSplatLoading(false);
@@ -400,6 +435,8 @@ export function useBakedSplatViewport({
 
     return () => {
       cancelled = true;
+      resizeObserver?.disconnect();
+      window.removeEventListener('resize', onWinResize);
       cancelPrefetch?.();
       window.cancelAnimationFrame(rafId);
       renderer.dispose();

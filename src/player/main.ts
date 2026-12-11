@@ -7,7 +7,10 @@
 import type { RoomInteractable, RoomNode, WalkWorldProject } from '../shared/schema.js';
 import { resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import {
+  DESKTOP_MAX_CANVAS_PIXELS,
+  MOBILE_MAX_CANVAS_PIXELS,
   SPLAT_QUALITY_PRESETS,
+  computeSplatCanvasBackingSize,
   getConnectedExits,
   inferRoomAcousticProfile,
   parseSafeRoomHash,
@@ -131,13 +134,37 @@ async function bootPlayer(): Promise<void> {
   }
 
   // Reveal touch walk pad on coarse-pointer or touch-capable mobile/tablet devices
-  if (
+  const isCoarseOrTouch =
     (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
     navigator.maxTouchPoints > 0 ||
-    'ontouchstart' in window
-  ) {
+    'ontouchstart' in window;
+  if (isCoarseOrTouch) {
     touchPadEl.hidden = false;
   }
+
+  // HiDPI WebGL2 canvas backing store synced to #viewport-frame contentRect (CSS px kept separate for pin projection)
+  const maxCanvasPixels = isCoarseOrTouch ? MOBILE_MAX_CANVAS_PIXELS : DESKTOP_MAX_CANVAS_PIXELS;
+  let viewportCss = { width: 1280, height: 720 };
+  const syncCanvasBackingSize = (cssW?: number, cssH?: number): void => {
+    const w = cssW ?? viewportFrameEl.clientWidth;
+    const h = cssH ?? viewportFrameEl.clientHeight;
+    const sized = computeSplatCanvasBackingSize(w, h, window.devicePixelRatio || 1, maxCanvasPixels);
+    if (!sized) return;
+    viewportCss = { width: sized.cssWidth, height: sized.cssHeight };
+    if (canvasEl.width !== sized.width || canvasEl.height !== sized.height) {
+      canvasEl.width = sized.width;
+      canvasEl.height = sized.height;
+    }
+  };
+  syncCanvasBackingSize();
+  if (typeof ResizeObserver === 'function') {
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) syncCanvasBackingSize(rect.width, rect.height);
+    });
+    ro.observe(viewportFrameEl);
+  }
+  window.addEventListener('resize', () => syncCanvasBackingSize());
 
   // Opt-in Pointer-Lock FPS look (hidden gracefully if unsupported)
   const pointerLockSupported = typeof canvasEl.requestPointerLock === 'function';
@@ -704,6 +731,7 @@ async function bootPlayer(): Promise<void> {
     renderInspectBar(room);
     canvasEl.hidden = false;
     anchorFallbackEl.hidden = true;
+    syncCanvasBackingSize();
     canvasEl.setAttribute('aria-label', `Interactive 3D Gaussian Splat view of ${room.name}`);
     statusEl.textContent = `Loading ${room.name}…`;
 
@@ -721,7 +749,7 @@ async function bootPlayer(): Promise<void> {
         cache.set(cacheKey, cloud);
       }
 
-      const activeRenderer = new BakedSplatRenderer(canvasEl);
+      const activeRenderer = new BakedSplatRenderer(canvasEl, { preserveDrawingBuffer: false });
       renderer = activeRenderer;
 
       const resolvedPose = resolveDirectionalSplatPose(splat, fromRoomId);
@@ -759,6 +787,7 @@ async function bootPlayer(): Promise<void> {
           cameraPos: activeRenderer.getCameraPosition(),
           aspect: activeRenderer.getAspect(),
           fovYDeg: activeRenderer.getFovYDeg(),
+          viewportCss,
         });
         if (isPointerLocked) {
           const aim = portalController.getReticleTarget();

@@ -26,6 +26,7 @@ import {
   BAKE_MAPANYTHING_MODEL_ID,
   BakeRunnerError,
   bakeRoomLocal,
+  buildBrushArgv,
   buildSanitizedChildEnv,
   runBakeDoctor,
   validateAllowedBinaryPath,
@@ -33,6 +34,13 @@ import {
   type BakeSubprocessExecutor,
   type SubprocessInvocation,
 } from '../src/server/bake-runner.js';
+import {
+  parseColmapPoints3DBin,
+  subsampleColmapPoints3DBin,
+  subsampleColmapPoints3DTxt,
+} from '../src/server/colmap-parser.js';
+import { decimateCloudToMaxSplats } from '../src/server/splat-stream-ingest.js';
+import { decodeSplatBytes } from '../src/shared/splat-codec.js';
 import {
   CliExitError,
   parseBakeArgs,
@@ -729,6 +737,219 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
       expect(mainJs).toBeTruthy();
       const gzBytes = gzipSync(readFileSync(join(assetsDir, mainJs!)), { level: 9 }).byteLength;
       expect(gzBytes).toBeLessThan(28 * 1024);
+    }
+  });
+
+  it('enforces 3-step --max-splats (60% binary points3D.bin seed cap, native Brush flag, and post-Brush SPZ clamp)', async () => {
+    // Helper to synthesize a valid binary COLMAP points3D.bin with non-zero tracks
+    const buildBinaryPoints3D = (count: number): Buffer => {
+      const recs: Buffer[] = [];
+      const hdr = Buffer.alloc(8);
+      hdr.writeBigUInt64LE(BigInt(count), 0);
+      recs.push(hdr);
+      for (let i = 0; i < count; i++) {
+        const trackLen = (i % 3) + 1;
+        const rec = Buffer.alloc(51 + trackLen * 8);
+        rec.writeBigUInt64LE(BigInt(i + 1), 0);
+        rec.writeDoubleLE(-2.5 + (i % 25) * 0.2, 8);
+        rec.writeDoubleLE(0.0, 16);
+        rec.writeDoubleLE(3.8 + Math.floor(i / 25) * 0.12, 24);
+        rec[32] = 140 + (i % 60);
+        rec[33] = 135;
+        rec[34] = 130;
+        rec.writeDoubleLE(0.15, 35);
+        rec.writeBigUInt64LE(BigInt(trackLen), 43);
+        for (let t = 0; t < trackLen; t++) {
+          rec.writeUInt32LE(t + 1, 51 + t * 8);
+          rec.writeUInt32LE(i + t, 55 + t * 8);
+        }
+        recs.push(rec);
+      }
+      return Buffer.concat(recs);
+    };
+
+    // 1. Unit test binary points3D.bin & points3D.txt subsampling round-trip + determinism + bounds
+    const bin1200 = buildBinaryPoints3D(1200);
+    const subA = subsampleColmapPoints3DBin(bin1200, 600);
+    const subB = subsampleColmapPoints3DBin(bin1200, 600);
+    expect(subA.subsampled).toBe(true);
+    expect(subA.originalCount).toBe(1200);
+    expect(subA.keptCount).toBe(600);
+    expect(Buffer.compare(subA.buffer, subB.buffer)).toBe(0);
+    const reparsed = parseColmapPoints3DBin(subA.buffer);
+    expect(reparsed).toHaveLength(600);
+    expect(reparsed[0]!.trackLength).toBeGreaterThanOrEqual(1);
+
+    const noSub = subsampleColmapPoints3DBin(subA.buffer, 600);
+    expect(noSub.subsampled).toBe(false);
+    expect(noSub.keptCount).toBe(600);
+    expect(() => subsampleColmapPoints3DBin(bin1200, 0)).toThrow();
+    expect(() => subsampleColmapPoints3DBin(new Uint8Array(4), 10)).toThrow();
+
+    const txtLines = ['# Points3D', ...Array.from({ length: 20 }, (_, i) => `${i + 1} 0 0 ${i} 120 120 120 0.1`)].join('\n');
+    const txtSub = subsampleColmapPoints3DTxt(txtLines, 8);
+    expect(txtSub.subsampled).toBe(true);
+    expect(txtSub.keptCount).toBe(8);
+    expect(subsampleColmapPoints3DTxt(txtSub.text, 8).subsampled).toBe(false);
+    expect(() => subsampleColmapPoints3DTxt(txtLines, 0)).toThrow();
+
+    // 2. Unit test buildBrushArgv & parseBakeArgs --max-splats validation
+    const brushWithCap = buildBrushArgv('/work', '/out', {
+      name: 'balanced-10k',
+      steps: 10_000,
+      shDegree: 0,
+      approxSecondsRtx5090: 90,
+      benchmarkPsnrDb: 28.49,
+    }, 150_000);
+    expect(brushWithCap.slice(-2)).toEqual(['--max-splats', '150000']);
+
+    const parsedCap = parseBakeArgs(['bake', './frames', '--room', 'chapel-nave', '--max-splats', '150000']);
+    expect(parsedCap?.maxSplats).toBe(150_000);
+    const parsedCapEq = parseBakeArgs(['bake', './frames', '--room', 'chapel-nave', '--max-splats=120000']);
+    expect(parsedCapEq?.maxSplats).toBe(120_000);
+    expect(() => parseBakeArgs(['bake', './frames', '--room', 'r1', '--max-splats', '500'])).toThrow(CliExitError);
+    expect(() => parseBakeArgs(['bake', './frames', '--room', 'r1', '--max-splats', '2000000'])).toThrow(CliExitError);
+    expect(() => parseBakeArgs(['bake', './frames', '--room', 'r1', '--max-splats', 'abc'])).toThrow(CliExitError);
+
+    // 3. Full 3-step fake-binary E2E: 1,000-seed points3D.bin -> 600 seeds -> Brush gets --max-splats 1000
+    //    -> fake Brush deliberately overshoots to 1,500 splats -> post-Brush SPZ clamp caps strictly to 1,000!
+    const root = mkdtempSync(join(tmpdir(), 'cw-8c-maxsplats-'));
+    tempDirs.push(root);
+    const wsDir = join(root, 'workspace');
+    await initCharterWorkspace({ targetDir: wsDir, demo: true, force: true });
+    const framesDir = join(root, 'frames');
+    mkdirSync(framesDir, { recursive: true });
+    writeFileSync(join(framesDir, 'frame_0000.png'), Buffer.from([137, 80, 78, 71]));
+    writeFileSync(join(framesDir, 'frame_0001.png'), Buffer.from([137, 80, 78, 71]));
+
+    const store = new ProjectStore({ worldsDir: join(wsDir, 'worlds') });
+
+    // Dry-run reflects all 3 steps
+    const dryPlan = await bakeRoomLocal({
+      store,
+      inputPath: framesDir,
+      roomId: 'chapel-nave',
+      preset: 'balanced-10k',
+      maxSplats: 150_000,
+      dryRun: true,
+    });
+    expect(dryPlan.dryRun).toBe(true);
+    if (dryPlan.dryRun) {
+      expect(dryPlan.maxSplats).toBe(150_000);
+      expect(dryPlan.plannedSteps.some((s) => s.step === 'subsample-points3d-seeds' && s.argv.includes('--max-seeds=90000'))).toBe(true);
+      expect(dryPlan.plannedSteps.find((s) => s.step === 'brush-3dgs-train')?.argv).toContain('--max-splats');
+      expect(dryPlan.plannedSteps.find((s) => s.step === 'ingest-spz-v3-and-walkgrid')?.argv).toContain('maxSplats=150000');
+    }
+
+    // Invalid maxSplats passed programmatically throws BAKE_INVALID_MAX_SPLATS
+    await expect(
+      bakeRoomLocal({ store, inputPath: framesDir, roomId: 'chapel-nave', maxSplats: 42, dryRun: true }),
+    ).rejects.toMatchObject({ code: 'BAKE_INVALID_MAX_SPLATS' });
+
+    // Oversized 1,500-splat fake Brush PLY generator (trailing x,y,z + varied opacities)
+    const buildOversizedBrushPly = (vertCount: number): Buffer => {
+      const header = [
+        'ply',
+        'format binary_little_endian 1.0',
+        `element vertex ${vertCount}`,
+        'property float x',
+        'property float y',
+        'property float z',
+        'property float f_dc_0',
+        'property float f_dc_1',
+        'property float f_dc_2',
+        'property float opacity',
+        'property float scale_0',
+        'property float scale_1',
+        'property float scale_2',
+        'property float rot_0',
+        'property float rot_1',
+        'property float rot_2',
+        'property float rot_3',
+        'end_header',
+        '',
+      ].join('\n');
+      const hBuf = Buffer.from(header, 'ascii');
+      const stride = 14 * 4;
+      const bBuf = Buffer.alloc(vertCount * stride);
+      for (let i = 0; i < vertCount; i++) {
+        const o = i * stride;
+        const x = -2.5 + (i % 30) * 0.17;
+        const z = 3.8 + Math.floor(i / 30) * 0.08;
+        bBuf.writeFloatLE(x, o + 0);
+        bBuf.writeFloatLE(0.0, o + 4);
+        bBuf.writeFloatLE(z, o + 8);
+        bBuf.writeFloatLE(0.4, o + 12);
+        bBuf.writeFloatLE(0.35, o + 16);
+        bBuf.writeFloatLE(0.3, o + 20);
+        bBuf.writeFloatLE(i < 500 ? -1.0 : 3.2, o + 24);
+        bBuf.writeFloatLE(Math.log(0.1), o + 28);
+        bBuf.writeFloatLE(Math.log(0.02), o + 32);
+        bBuf.writeFloatLE(Math.log(0.1), o + 36);
+        bBuf.writeFloatLE(1.0, o + 40);
+        bBuf.writeFloatLE(0.0, o + 44);
+        bBuf.writeFloatLE(0.0, o + 48);
+        bBuf.writeFloatLE(0.0, o + 52);
+      }
+      return Buffer.concat([hBuf, bBuf]);
+    };
+
+    let observedBrushArgv: readonly string[] = [];
+    let observedSeedCountBeforeBrush = 0;
+
+    const fakeExec: BakeSubprocessExecutor = async (inv) => {
+      if (inv.tool === 'python') {
+        const outDir = inv.argv[inv.argv.indexOf('--output-dir') + 1]!;
+        const sparseDir = join(outDir, 'sparse', '0');
+        writeFakeColmapScene(sparseDir, false);
+        // Replace points3D.txt with a 1,000-point binary COLMAP points3D.bin
+        rmSync(join(sparseDir, 'points3D.txt'));
+        writeFileSync(join(sparseDir, 'points3D.bin'), buildBinaryPoints3D(1000));
+        return { exitCode: 0, stdout: '', stderr: '' };
+      }
+      if (inv.tool === 'brush') {
+        observedBrushArgv = inv.argv;
+        const colmapWs = inv.argv[0]!;
+        const ptsOnDisk = parseColmapPoints3DBin(readFileSync(join(colmapWs, 'sparse', '0', 'points3D.bin')));
+        observedSeedCountBeforeBrush = ptsOnDisk.length;
+        const exportDir = inv.argv[inv.argv.indexOf('--export-path') + 1]!;
+        const exportName = inv.argv[inv.argv.indexOf('--export-name') + 1]!;
+        // Deliberately overshoot --max-splats 1000 with 1,500 splats to test Step 3 clamp!
+        writeFileSync(join(exportDir, exportName), buildOversizedBrushPly(1500));
+        return { exitCode: 0, stdout: '', stderr: '' };
+      }
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+
+    const res = await bakeRoomLocal({
+      store,
+      inputPath: framesDir,
+      roomId: 'chapel-nave',
+      maxSplats: 1_000,
+      _testSubprocessRunner: fakeExec,
+    });
+    expect(res.dryRun).toBe(false);
+    if (!res.dryRun) {
+      expect(observedBrushArgv).toContain('--max-splats');
+      expect(observedBrushArgv[observedBrushArgv.indexOf('--max-splats') + 1]).toBe('1000');
+      expect(observedSeedCountBeforeBrush).toBe(600); // 60% of 1,000!
+      expect(res.maxSplats).toBe(1_000);
+      expect(res.seedSubsample).toEqual({
+        originalCount: 1000,
+        keptCount: 600,
+        targetSeedCap: 600,
+        subsampled: true,
+      });
+      expect(res.postBrushClamped).toBe(true);
+      expect(res.gaussianCount).toBe(1_000);
+
+      // Verify stored .spz v3 decodes to strictly 1,000 high-opacity Gaussians
+      const storedBytes = store.readRoomSplatBuffer('cloister-chapel-demo', 'chapel-nave')?.buffer;
+      expect(storedBytes).toBeDefined();
+      const decoded = await decodeSplatBytes(new Uint8Array(storedBytes!), 'spz');
+      expect(decoded.count).toBe(1_000);
+      // Verify decimateCloudToMaxSplats passthrough when already <= cap
+      expect(decimateCloudToMaxSplats(decoded, 1_000)).toBe(decoded);
     }
   });
 });

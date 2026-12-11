@@ -12,10 +12,13 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readdirSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, delimiter, extname, join, resolve } from 'node:path';
@@ -25,6 +28,10 @@ import type { WalkGridData, WalkWorldProject } from '../shared/schema.js';
 import type { CaptureEnvelope } from '../shared/splat-math.js';
 import { extractWalkGrid } from '../shared/walk-grid.js';
 import { inspectColmapDir, type ColmapHealthReport } from './colmap-health.js';
+import {
+  subsampleColmapPoints3DBin,
+  subsampleColmapPoints3DTxt,
+} from './colmap-parser.js';
 import type { ProjectStore } from './project-store.js';
 import {
   RAW_PLY_INGEST_MAX_BYTES,
@@ -39,6 +46,9 @@ export const BAKE_GENERATOR_ID = 'map-anything-apache+brush-v0.3';
 export const BAKE_LICENSE = 'Apache-2.0' as const;
 export const BAKE_ATTRIBUTION = 'facebook/map-anything-apache (Apache-2.0) + Brush (Apache-2.0)';
 export const BAKE_VIDEO_TARGET_FRAMES = 32;
+export const BAKE_MIN_MAX_SPLATS = 1_000;
+export const BAKE_MAX_MAX_SPLATS = 1_000_000;
+export const BAKE_SEED_BUDGET_RATIO = 0.6;
 
 export type BakePresetName = 'fast-5k' | 'balanced-10k';
 
@@ -134,6 +144,7 @@ const MAPANYTHING_APACHE_DRIVER_PY = [
 
 export type BakeErrorCode =
   | 'BAKE_INVALID_INPUT_NAME'
+  | 'BAKE_INVALID_MAX_SPLATS'
   | 'BAKE_INPUT_NOT_FOUND'
   | 'BAKE_SYMLINK_REJECTED'
   | 'BAKE_UNSUPPORTED_INPUT'
@@ -690,6 +701,7 @@ export interface BakeRoomDryRunResult {
   readonly inputPath: string;
   readonly inputFrameCount: number;
   readonly preset: BakePresetSpec;
+  readonly maxSplats?: number;
   readonly modelId: typeof BAKE_MAPANYTHING_MODEL_ID;
   readonly license: typeof BAKE_LICENSE;
   readonly commercialUseAllowed: true;
@@ -706,6 +718,7 @@ export interface BakeRoomSuccessResult {
   readonly inputKind: 'frames-dir' | 'video';
   readonly frameCount: number;
   readonly preset: BakePresetSpec;
+  readonly maxSplats?: number;
   readonly modelId: typeof BAKE_MAPANYTHING_MODEL_ID;
   readonly license: typeof BAKE_LICENSE;
   readonly commercialUseAllowed: true;
@@ -717,6 +730,13 @@ export interface BakeRoomSuccessResult {
   readonly splatSha256: string;
   readonly splatByteLength: number;
   readonly gaussianCount?: number;
+  readonly seedSubsample?: {
+    readonly originalCount: number;
+    readonly keptCount: number;
+    readonly targetSeedCap: number;
+    readonly subsampled: boolean;
+  };
+  readonly postBrushClamped?: boolean;
   readonly project: WalkWorldProject;
 }
 
@@ -728,6 +748,7 @@ export interface BakeRoomOptions {
   readonly roomId: string;
   readonly projectId?: string;
   readonly preset?: BakePresetName;
+  readonly maxSplats?: number;
   readonly dryRun?: boolean;
   readonly forceCollapse?: boolean;
   readonly pythonPath?: string;
@@ -768,12 +789,86 @@ function buildMapAnythingArgv(framesDir: string, colmapWorkspaceDir: string): st
   ];
 }
 
-function buildBrushArgv(
+function normalizeBakeMaxSplats(raw: number | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!Number.isInteger(raw) || raw < BAKE_MIN_MAX_SPLATS || raw > BAKE_MAX_MAX_SPLATS) {
+    throw new BakeRunnerError(
+      'BAKE_INVALID_MAX_SPLATS',
+      `Invalid --max-splats value "${String(raw)}". Expected integer in [${BAKE_MIN_MAX_SPLATS}, ${BAKE_MAX_MAX_SPLATS}].`,
+      `Pass a positive integer between ${BAKE_MIN_MAX_SPLATS.toLocaleString()} and ${BAKE_MAX_MAX_SPLATS.toLocaleString()} (e.g. --max-splats 150000).`,
+    );
+  }
+  return raw;
+}
+
+/**
+ * Atomically subsamples COLMAP `sparse/0/points3D.bin` (or `.txt` fallback) down to `<= targetSeedCap`
+ * before Brush starts, leaving ~40% MCMC split budget on Brush v0.3.0 builds predating brush#435.
+ */
+function subsampleColmapSeedPointsAtomic(
+  sparseDir: string,
+  targetSeedCap: number,
+): { originalCount: number; keptCount: number; targetSeedCap: number; subsampled: boolean } | null {
+  const binPath = join(sparseDir, 'points3D.bin');
+  if (existsSync(binPath)) {
+    const st = lstatSync(binPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new BakeRunnerError(
+        'BAKE_SYMLINK_REJECTED',
+        'COLMAP points3D.bin must be a regular file (not a symlink).',
+        'Check MapAnything COLMAP export workspace permissions.',
+      );
+    }
+    const raw = readFileSync(binPath);
+    const res = subsampleColmapPoints3DBin(raw, targetSeedCap);
+    if (res.subsampled) {
+      const tmpPath = `${binPath}.tmp`;
+      writeFileSync(tmpPath, res.buffer);
+      renameSync(tmpPath, binPath);
+    }
+    return {
+      originalCount: res.originalCount,
+      keptCount: res.keptCount,
+      targetSeedCap,
+      subsampled: res.subsampled,
+    };
+  }
+
+  const txtPath = join(sparseDir, 'points3D.txt');
+  if (existsSync(txtPath)) {
+    const st = lstatSync(txtPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      throw new BakeRunnerError(
+        'BAKE_SYMLINK_REJECTED',
+        'COLMAP points3D.txt must be a regular file (not a symlink).',
+        'Check MapAnything COLMAP export workspace permissions.',
+      );
+    }
+    const raw = readFileSync(txtPath, 'utf8');
+    const res = subsampleColmapPoints3DTxt(raw, targetSeedCap);
+    if (res.subsampled) {
+      const tmpPath = `${txtPath}.tmp`;
+      writeFileSync(tmpPath, res.text, 'utf8');
+      renameSync(tmpPath, txtPath);
+    }
+    return {
+      originalCount: res.originalCount,
+      keptCount: res.keptCount,
+      targetSeedCap,
+      subsampled: res.subsampled,
+    };
+  }
+
+  return null;
+}
+
+export function buildBrushArgv(
   colmapWorkspaceDir: string,
   brushOutDir: string,
   preset: BakePresetSpec,
+  maxSplats?: number,
 ): string[] {
-  return [
+  const argv = [
     colmapWorkspaceDir,
     '--total-steps',
     String(preset.steps),
@@ -786,6 +881,10 @@ function buildBrushArgv(
     '--export-name',
     'room.ply',
   ];
+  if (maxSplats !== undefined) {
+    argv.push('--max-splats', String(maxSplats));
+  }
+  return argv;
 }
 
 function parseFfmpegDurationSeconds(stderrText: string): number | null {
@@ -834,6 +933,8 @@ function resolveTargetProject(store: ProjectStore, requestedProjectId?: string):
  */
 export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomResult> {
   const preset = BAKE_PRESETS[options.preset ?? 'fast-5k'];
+  const maxSplats = normalizeBakeMaxSplats(options.maxSplats);
+  const seedCap = maxSplats !== undefined ? Math.max(1, Math.floor(maxSplats * BAKE_SEED_BUDGET_RATIO)) : undefined;
   const validated = validateBakeInput(options.inputPath);
   const project = resolveTargetProject(options.store, options.projectId);
   const targetRoom = project.rooms.find((r) => r.id === options.roomId);
@@ -887,17 +988,30 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       executable: null,
       argv: ['inspect', 'colmap', join(plannedWorkDir, 'sparse', '0')],
     });
+    if (seedCap !== undefined) {
+      plannedSteps.push({
+        step: 'subsample-points3d-seeds',
+        tool: 'builtin',
+        executable: null,
+        argv: ['subsample', join(plannedWorkDir, 'sparse', '0', 'points3D.bin'), `--max-seeds=${seedCap}`],
+      });
+    }
     plannedSteps.push({
       step: 'brush-3dgs-train',
       tool: 'brush',
       executable: brushBin,
-      argv: buildBrushArgv(plannedWorkDir, plannedBrushOut, preset),
+      argv: buildBrushArgv(plannedWorkDir, plannedBrushOut, preset, maxSplats),
     });
     plannedSteps.push({
       step: 'ingest-spz-v3-and-walkgrid',
       tool: 'builtin',
       executable: null,
-      argv: ['compact=spz', 'axis=rdf-to-rub', 'walkgrid=captureEnvelope'],
+      argv: [
+        'compact=spz',
+        'axis=rdf-to-rub',
+        ...(maxSplats !== undefined ? [`maxSplats=${maxSplats}`] : []),
+        'walkgrid=captureEnvelope',
+      ],
     });
 
     return {
@@ -909,6 +1023,7 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       inputPath: validated.absPath,
       inputFrameCount: validated.frameFiles.length,
       preset,
+      ...(maxSplats !== undefined ? { maxSplats } : {}),
       modelId: BAKE_MAPANYTHING_MODEL_ID,
       license: BAKE_LICENSE,
       commercialUseAllowed: true,
@@ -1052,13 +1167,31 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       );
     }
 
-    // 4. Run Brush headless (--sh-degree 0, --with-viewer false) and wait strictly for child 'close'
+    // 3B. Optional deterministic COLMAP seed subsampling (60% of --max-splats) before Brush starts
+    let seedSubsample:
+      | { originalCount: number; keptCount: number; targetSeedCap: number; subsampled: boolean }
+      | undefined;
+    if (seedCap !== undefined && colmapHealth.sparseDir) {
+      const subRes = subsampleColmapSeedPointsAtomic(colmapHealth.sparseDir, seedCap);
+      if (subRes) {
+        seedSubsample = subRes;
+        if (subRes.subsampled) {
+          options.onProgress?.(
+            `Subsampled COLMAP points3D seeds ${subRes.originalCount.toLocaleString()} -> ${subRes.keptCount.toLocaleString()} (60% of --max-splats ${maxSplats?.toLocaleString()})...`,
+          );
+        }
+      }
+    }
+
+    // 4. Run Brush headless (--sh-degree 0, --with-viewer false[, --max-splats N]) and wait strictly for child 'close'
     const brushPlyPath = join(brushOutDir, 'room.ply');
-    options.onProgress?.(`Training 3DGS via Brush (${preset.name}: ${preset.steps} steps, SH0)...`);
+    options.onProgress?.(
+      `Training 3DGS via Brush (${preset.name}: ${preset.steps} steps, SH0${maxSplats !== undefined ? `, max-splats ${maxSplats.toLocaleString()}` : ''})...`,
+    );
     const brushRes = await runSub({
       tool: 'brush',
       executable: brushBin,
-      argv: buildBrushArgv(workDir, brushOutDir, preset),
+      argv: buildBrushArgv(workDir, brushOutDir, preset, maxSplats),
       cwd: workDir,
       env: cleanEnv,
       watchOutputPath: brushPlyPath,
@@ -1087,13 +1220,19 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       );
     }
 
-    // 5. Stream Brush .ply through PR 8A streaming SH0-compacting ingestor -> canonical RUB .spz v3
+    // 5. Stream Brush .ply through PR 8A streaming SH0-compacting ingestor -> canonical RUB .spz v3 (with post-Brush safety clamp)
     options.onProgress?.('Compacting Brush .ply into canonical RUB .spz v3...');
     const ingested = await ingestSplatStream(createReadStream(brushPlyPath), {
       compactMode: 'spz',
+      maxSplats,
       declaredContentLength: outStat.size,
       plyStreamMaxBytes: RAW_PLY_INGEST_MAX_BYTES,
     });
+    const postBrushClamped =
+      maxSplats !== undefined &&
+      ingested.rawGaussianCount !== undefined &&
+      ingested.finalGaussianCount !== undefined &&
+      ingested.finalGaussianCount < ingested.rawGaussianCount;
 
     // 6. Save .spz atomically with Apache-2.0 commercial provenance + camera0Pose
     const saved = await options.store.saveRoomSplat({
@@ -1157,6 +1296,9 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       splatSha256: saved.splatRef.sha256,
       splatByteLength: saved.splatRef.byteLength,
       gaussianCount: saved.splatRef.gaussianCount,
+      ...(maxSplats !== undefined ? { maxSplats } : {}),
+      ...(seedSubsample ? { seedSubsample } : {}),
+      ...(maxSplats !== undefined ? { postBrushClamped } : {}),
       project: finalProject,
     };
   } finally {

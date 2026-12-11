@@ -14,7 +14,10 @@ import {
   type SvgNodeLike,
 } from '../src/player/town-map.js';
 import {
+  DESKTOP_MAX_CANVAS_PIXELS,
+  MOBILE_MAX_CANVAS_PIXELS,
   computeOverlayPinOpacity,
+  computeSplatCanvasBackingSize,
   getConnectedExits,
   pickReticleTarget,
   scoreReticlePriorityTier,
@@ -175,6 +178,54 @@ describe('Isomorphic player-state helpers (URL normalization, validation, exits,
       ])?.id,
     ).toBe('p1');
     expect(pickReticleTarget([], NaN)).toBeNull();
+  });
+
+  it('computes HiDPI aspect-preserving WebGL2 backing sizes with desktop/mobile pixel caps and collapsed guards', () => {
+    // Hidden / collapsed / invalid CSS dimensions return null
+    expect(computeSplatCanvasBackingSize(0, 720, 2)).toBeNull();
+    expect(computeSplatCanvasBackingSize(1280, 1, 2)).toBeNull();
+    expect(computeSplatCanvasBackingSize(NaN, 720, 2)).toBeNull();
+    expect(computeSplatCanvasBackingSize(-100, 720, 2)).toBeNull();
+
+    // Standard 1x desktop & 2x Retina under cap
+    expect(computeSplatCanvasBackingSize(1280, 720, 1, DESKTOP_MAX_CANVAS_PIXELS)).toEqual({
+      width: 1280,
+      height: 720,
+      cssWidth: 1280,
+      cssHeight: 720,
+      effectiveDpr: 1,
+    });
+    expect(computeSplatCanvasBackingSize(960, 540, 2, DESKTOP_MAX_CANVAS_PIXELS)).toEqual({
+      width: 1920,
+      height: 1080,
+      cssWidth: 960,
+      cssHeight: 540,
+      effectiveDpr: 2,
+    });
+
+    // DPR clamped to [1, 2]: dpr=3 mobile portrait stays sharp & under 1.5M px mobile cap
+    const mobilePortrait = computeSplatCanvasBackingSize(390, 700, 3, MOBILE_MAX_CANVAS_PIXELS)!;
+    expect(mobilePortrait.width).toBe(780);
+    expect(mobilePortrait.height).toBe(1400);
+    expect(mobilePortrait.width * mobilePortrait.height).toBeLessThanOrEqual(MOBILE_MAX_CANVAS_PIXELS);
+    expect(Math.abs(mobilePortrait.width / mobilePortrait.height - 390 / 700)).toBeLessThan(0.005);
+
+    // Over-budget 4K desktop uniformly scales down while preserving exact aspect ratio
+    const desktop4k = computeSplatCanvasBackingSize(2560, 1440, 2, DESKTOP_MAX_CANVAS_PIXELS)!;
+    expect(desktop4k.width * desktop4k.height).toBeLessThanOrEqual(DESKTOP_MAX_CANVAS_PIXELS);
+    expect(desktop4k.width).toBe(2560);
+    expect(desktop4k.height).toBe(1440);
+    expect(Math.abs(desktop4k.width / desktop4k.height - 2560 / 1440)).toBeLessThan(0.005);
+
+    // Non-16:9 ultrawide over cap preserves aspect ratio uniformly
+    const ultrawide = computeSplatCanvasBackingSize(2100, 900, 2, DESKTOP_MAX_CANVAS_PIXELS)!;
+    expect(ultrawide.width * ultrawide.height).toBeLessThanOrEqual(DESKTOP_MAX_CANVAS_PIXELS);
+    expect(Math.abs(ultrawide.width / ultrawide.height - 2100 / 900)).toBeLessThan(0.005);
+
+    // Invalid dpr / maxPixels fall back cleanly
+    const fallback = computeSplatCanvasBackingSize(800, 600, NaN, NaN)!;
+    expect(fallback.width).toBe(800);
+    expect(fallback.height).toBe(600);
   });
 });
 
