@@ -120,7 +120,7 @@ const ALLOWED_CHILD_ENV_KEYS = [
 ] as const;
 
 /** Static constant Python script driving MapAnything Apache-2.0 (+ optional BSD-3 pycolmap BA refinement) via sys.argv only. */
-const MAPANYTHING_APACHE_DRIVER_PY = [
+export const MAPANYTHING_APACHE_DRIVER_PY = [
   'import argparse, os, shutil, struct, sys, tempfile',
   'import numpy as np',
   'from PIL import Image, ImageOps',
@@ -156,7 +156,8 @@ const MAPANYTHING_APACHE_DRIVER_PY = [
   'views = load_images(args.frames_dir)',
   'if len(views) != len(names):',
   '    raise SystemExit(f"View count mismatch: loaded {len(views)} vs {len(names)} files")',
-  'preds = model.infer(views, apply_mask=True, mask_edges=True, memory_efficient_inference=True, use_amp=True, amp_dtype="bf16")',
+  'amp_dtype = "bf16" if (device == "cuda" and torch.cuda.is_bf16_supported()) else "fp16"',
+  'preds = model.infer(views, apply_mask=True, mask_edges=True, memory_efficient_inference=True, use_amp=(device == "cuda"), amp_dtype=amp_dtype)',
   'sparse = os.path.join(args.output_dir, "sparse", "0")',
   'os.makedirs(sparse, exist_ok=True)',
   'ba_ok = False',

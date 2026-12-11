@@ -56,10 +56,12 @@ npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 # Start the local authoring Studio (http://127.0.0.1:4310)
 npx charter-worlds --data-dir ./my-world
 
-# Optional: check local Apache-2.0 baking toolchain and bake a splat-capped room
+# Optional: check local Apache-2.0 baking toolchain (or Google Colab T4 / 2x T4 sharded baking)
 charter-worlds doctor --bake
+charter-worlds doctor --bake --colab --json
 charter-worlds inspect colmap ./my-scan/sparse/0 --json
 charter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000
+charter-worlds bake ./room-frames --room chapel-nave --data-dir ./my-world --colab --colab-gpu T4 --colab-cap 5.0 --dry-run
 
 # Export a static Web Player folder + itch.io-ready .zip (commercial-safe)
 charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
@@ -79,8 +81,8 @@ Usage:
   charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
-  charter-worlds doctor --bake [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-cap <cu>] [--colab-workers <n>] [--batch <room=dir>] [--dry-run] [--force-collapse] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]

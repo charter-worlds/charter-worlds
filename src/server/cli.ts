@@ -16,6 +16,15 @@ import {
   runBakeDoctor,
   type BakePresetName,
 } from './bake-runner.js';
+import {
+  ColabBakeError,
+  bakeRoomColab,
+  bakeTownColab,
+  normalizeColabBakeConfig,
+  runColabBakeDoctor,
+  type ColabBakeConfig,
+  type ColabTownBakeItem,
+} from './colab-bake.js';
 import { ColmapHealthError, inspectColmapDir } from './colmap-health.js';
 import { ColmapParseError } from './colmap-parser.js';
 import {
@@ -121,8 +130,8 @@ Usage:
   charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
-  charter-worlds doctor --bake [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -151,6 +160,15 @@ Local Apache-2.0 Bake & COLMAP Inspection Options:
   --dry-run                Validate inputs & print planned Apache-2.0 MapAnything + Brush argv without running
   --force-collapse         Proceed with Brush even if inspect colmap flags OPPOSITE_VIEW_COLLAPSE
   --bake                   Run local Apache-2.0 bake toolchain checks (python, mapanything, brush, ffmpeg)
+  --colab                  Run bake / doctor on Google Colab Compute Units via @mcptoolshop/colab-compute (defaults to T4 fp16)
+  --colab-gpu <chain>      Colab GPU chain: T4 (default) | auto (T4,L4) | L4,T4 | A100 | G4
+  --colab-shape <shape>    Colab VM memory shape: standard (default) | high-mem (auto-guarded on L4/G4)
+  --colab-cap <cu>         Hard aggregate Colab Compute Unit cap (default: 5.0)
+  --colab-max-rate <r>     Optional launch-time max CU/hr rate ceiling
+  --colab-wall-s <sec>     Hard Colab wall-clock limit in seconds (default: 3600)
+  --colab-workers <n>      Horizontal Colab worker count for --batch town baking (1-2 on T4, auto-degrades on 412)
+  --colab-session <name>   Colab session name / prefix (default: cw-bake)
+  --batch <room=dir>       Repeatable room=framesDir pair for sharded 2x T4 Colab town baking
 
 Bundle, Player & Engine Export Options:
   --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
@@ -240,6 +258,9 @@ export interface InspectColmapCliCommand {
 
 export interface DoctorBakeCliCommand {
   kind: 'doctor-bake';
+  colab?: true;
+  colabGpu?: string;
+  colabShape?: string;
   json: boolean;
 }
 
@@ -251,6 +272,9 @@ export interface BakeCliCommand {
   dataDir: string;
   preset: BakePresetName;
   maxSplats?: number;
+  colab?: true;
+  colabConfig?: ColabBakeConfig;
+  batchRooms?: readonly ColabTownBakeItem[];
   dryRun: boolean;
   forceCollapse: boolean;
   json: boolean;
@@ -314,10 +338,23 @@ export function parseInspectArgs(argv: readonly string[]): InspectColmapCliComma
 export function parseDoctorArgs(argv: readonly string[]): DoctorBakeCliCommand | null {
   if (argv[0] !== 'doctor') return null;
   let json = false;
+  let colab = false;
+  let colabGpu: string | undefined;
+  let colabShape: string | undefined;
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '--bake') {
       // explicit bake mode
+    } else if (arg === '--colab') {
+      colab = true;
+    } else if (arg === '--colab-gpu') {
+      colabGpu = argv[++i];
+    } else if (arg.startsWith('--colab-gpu=')) {
+      colabGpu = arg.slice('--colab-gpu='.length);
+    } else if (arg === '--colab-shape') {
+      colabShape = argv[++i];
+    } else if (arg.startsWith('--colab-shape=')) {
+      colabShape = arg.slice('--colab-shape='.length);
     } else if (arg === '--json') {
       json = true;
     } else if (arg === '--debug') {
@@ -326,13 +363,19 @@ export function parseDoctorArgs(argv: readonly string[]): DoctorBakeCliCommand |
       throw new CliExitError({
         code: 'INPUT_UNKNOWN_FLAG',
         message: `Unknown doctor flag: ${arg}`,
-        hint: 'Use "charter-worlds doctor --bake [--json]".',
+        hint: 'Use "charter-worlds doctor --bake [--colab] [--json]".',
         retryable: false,
         exitCode: 1,
       });
     }
   }
-  return { kind: 'doctor-bake', json };
+  return {
+    kind: 'doctor-bake',
+    ...(colab ? { colab: true as const } : {}),
+    ...(colabGpu ? { colabGpu } : {}),
+    ...(colabShape ? { colabShape } : {}),
+    json,
+  };
 }
 
 export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
@@ -346,6 +389,15 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
   let dryRun = false;
   let forceCollapse = false;
   let json = false;
+  let colab = false;
+  let colabGpu: string | undefined;
+  let colabShape: string | undefined;
+  let colabCapRaw: string | undefined;
+  let colabMaxRateRaw: string | undefined;
+  let colabWallSRaw: string | undefined;
+  let colabWorkersRaw: string | undefined;
+  let colabSession: string | undefined;
+  const batchRooms: ColabTownBakeItem[] = [];
   const positionals: string[] = [];
   let endOfOpts = false;
 
@@ -402,6 +454,74 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
       i++;
     } else if (!endOfOpts && arg.startsWith('--max-splats=')) {
       maxSplatsRaw = arg.slice('--max-splats='.length).trim();
+    } else if (!endOfOpts && arg === '--colab') {
+      colab = true;
+    } else if (!endOfOpts && arg === '--colab-gpu') {
+      colab = true;
+      colabGpu = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--colab-gpu=')) {
+      colab = true;
+      colabGpu = arg.slice('--colab-gpu='.length).trim();
+    } else if (!endOfOpts && arg === '--colab-shape') {
+      colab = true;
+      colabShape = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--colab-shape=')) {
+      colab = true;
+      colabShape = arg.slice('--colab-shape='.length).trim();
+    } else if (!endOfOpts && arg === '--colab-cap') {
+      colab = true;
+      colabCapRaw = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--colab-cap=')) {
+      colab = true;
+      colabCapRaw = arg.slice('--colab-cap='.length).trim();
+    } else if (!endOfOpts && arg === '--colab-max-rate') {
+      colab = true;
+      colabMaxRateRaw = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--colab-max-rate=')) {
+      colab = true;
+      colabMaxRateRaw = arg.slice('--colab-max-rate='.length).trim();
+    } else if (!endOfOpts && arg === '--colab-wall-s') {
+      colab = true;
+      colabWallSRaw = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--colab-wall-s=')) {
+      colab = true;
+      colabWallSRaw = arg.slice('--colab-wall-s='.length).trim();
+    } else if (!endOfOpts && arg === '--colab-workers') {
+      colab = true;
+      colabWorkersRaw = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--colab-workers=')) {
+      colab = true;
+      colabWorkersRaw = arg.slice('--colab-workers='.length).trim();
+    } else if (!endOfOpts && arg === '--colab-session') {
+      colab = true;
+      colabSession = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--colab-session=')) {
+      colab = true;
+      colabSession = arg.slice('--colab-session='.length).trim();
+    } else if (!endOfOpts && (arg === '--batch' || arg.startsWith('--batch='))) {
+      colab = true;
+      const rawPair = arg === '--batch' ? takeVal(i++, arg).trim() : arg.slice('--batch='.length).trim();
+      const eq = rawPair.indexOf('=');
+      if (eq <= 0 || eq === rawPair.length - 1) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_BATCH',
+          message: `Invalid --batch entry "${rawPair}". Expected <roomId>=<framesDir>.`,
+          hint: 'Example: --batch courtyard=./frames/courtyard --batch nave=./frames/nave',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      batchRooms.push({
+        roomId: rawPair.slice(0, eq).trim(),
+        inputPath: rawPair.slice(eq + 1).trim(),
+      });
     } else if (!endOfOpts && arg.startsWith('-')) {
       throw new CliExitError({
         code: 'INPUT_UNKNOWN_FLAG',
@@ -415,24 +535,26 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
     }
   }
 
-  const inputPath = positionals[0];
-  if (!inputPath) {
-    throw new CliExitError({
-      code: 'INPUT_MISSING_PATH',
-      message: 'bake requires a <framesDir|video> argument.',
-      hint: 'Example: charter-worlds bake ./room-frames --room chapel-nave --preset fast-5k',
-      retryable: false,
-      exitCode: 1,
-    });
-  }
-  if (!roomId) {
-    throw new CliExitError({
-      code: 'INPUT_MISSING_ROOM',
-      message: 'bake requires --room <room-id>.',
-      hint: 'Example: charter-worlds bake ./room-frames --room chapel-nave',
-      retryable: false,
-      exitCode: 1,
-    });
+  const inputPath = positionals[0] ?? '';
+  if (batchRooms.length === 0) {
+    if (!inputPath) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_PATH',
+        message: 'bake requires a <framesDir|video> argument.',
+        hint: 'Example: charter-worlds bake ./room-frames --room chapel-nave --preset fast-5k',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    if (!roomId) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_ROOM',
+        message: 'bake requires --room <room-id>.',
+        hint: 'Example: charter-worlds bake ./room-frames --room chapel-nave',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
   }
   if (!isBakePreset(presetRaw)) {
     throw new CliExitError({
@@ -468,6 +590,40 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
     maxSplats = parsedMax;
   }
 
+  let colabConfig: ColabBakeConfig | undefined;
+  if (colab) {
+    try {
+      colabConfig = normalizeColabBakeConfig({
+        gpu: colabGpu,
+        shape: colabShape,
+        session: colabSession,
+        workers:
+          colabWorkersRaw !== undefined
+            ? Number(colabWorkersRaw)
+            : batchRooms.length > 1
+              ? 2
+              : 1,
+        capCu: colabCapRaw !== undefined ? Number(colabCapRaw) : undefined,
+        maxRateCuPerHr: colabMaxRateRaw !== undefined ? Number(colabMaxRateRaw) : undefined,
+        wallMs: colabWallSRaw !== undefined ? Math.round(Number(colabWallSRaw) * 1000) : undefined,
+      });
+    } catch (err) {
+      if (err instanceof ColabBakeError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: err.hint,
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
+  }
+
   return {
     kind: 'bake',
     inputPath,
@@ -476,6 +632,9 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
     dataDir,
     preset: presetRaw,
     ...(maxSplats !== undefined ? { maxSplats } : {}),
+    ...(colab ? { colab: true as const } : {}),
+    ...(colabConfig ? { colabConfig } : {}),
+    ...(batchRooms.length > 0 ? { batchRooms } : {}),
     dryRun,
     forceCollapse,
     json,
@@ -1148,6 +1307,40 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 
   const doctorCmd = parseDoctorArgs(argv);
   if (doctorCmd) {
+    if (doctorCmd.colab) {
+      let colabCfg: ColabBakeConfig;
+      try {
+        colabCfg = normalizeColabBakeConfig({
+          gpu: doctorCmd.colabGpu,
+          shape: doctorCmd.colabShape,
+        });
+      } catch (err) {
+        if (err instanceof ColabBakeError) {
+          throw new CliExitError(
+            { code: err.code, message: err.message, hint: err.hint, retryable: false, exitCode: 1 },
+            err,
+          );
+        }
+        throw err;
+      }
+      const report = await runColabBakeDoctor({ colab: colabCfg });
+      if (doctorCmd.json) {
+        console.log(JSON.stringify({ action: 'doctor-bake-colab', ...report }, null, 2));
+      } else {
+        console.log(
+          [
+            `Charter Worlds Colab Bake Doctor (${report.primaryCard} · dtype=${report.recommendedDtype} · poolCeiling=${report.poolCeiling})`,
+            `Ready for Colab bake: ${report.ok ? 'YES' : 'NO'}`,
+            `  GPU chain:   [${report.cardChain.join(', ')}] (shape: ${report.resolvedShape})`,
+            `  Balance:     ${report.balanceCu !== null ? `${report.balanceCu.toFixed(2)} CU` : 'unknown'}`,
+            `  Active VMs:  ${report.activeAssignments !== null ? String(report.activeAssignments) : 'unknown'}`,
+            ...(report.errorMessage ? [`  Error:       ${report.errorMessage}`] : []),
+          ].join('\n'),
+        );
+      }
+      return;
+    }
+
     const report = await runBakeDoctor();
     if (doctorCmd.json) {
       console.log(JSON.stringify({ action: 'doctor-bake', ...report }, null, 2));
@@ -1176,6 +1369,72 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
   if (bakeCmd) {
     const store = new ProjectStore({ worldsDir: resolve(bakeCmd.dataDir, 'worlds') });
     try {
+      if (bakeCmd.colab && bakeCmd.colabConfig) {
+        if (bakeCmd.batchRooms && bakeCmd.batchRooms.length > 0) {
+          const summary = await bakeTownColab({
+            store,
+            projectId: bakeCmd.projectId,
+            rooms: bakeCmd.batchRooms,
+            preset: bakeCmd.preset,
+            maxSplats: bakeCmd.maxSplats,
+            dryRun: bakeCmd.dryRun,
+            forceCollapse: bakeCmd.forceCollapse,
+            colab: bakeCmd.colabConfig,
+            onProgress: bakeCmd.json ? undefined : (msg) => console.error(`[bake:colab] ${msg}`),
+          });
+          if (bakeCmd.json) {
+            console.log(JSON.stringify(summary, null, 2));
+          } else {
+            console.log(
+              [
+                `Colab sharded town bake (${summary.dryRun ? 'DRY-RUN' : 'COMPLETE'} · project=${summary.projectId})`,
+                `Workers: ${summary.provisionedWorkers}/${summary.requestedWorkers} · Succeeded: ${summary.succeeded}/${summary.rooms.length} · Est. CU: ${summary.estimatedCuSpent.toFixed(3)} · Stopped: ${summary.allSessionsStopped}`,
+              ].join('\n'),
+            );
+          }
+          return;
+        }
+
+        const result = await bakeRoomColab({
+          store,
+          inputPath: bakeCmd.inputPath,
+          roomId: bakeCmd.roomId,
+          projectId: bakeCmd.projectId,
+          preset: bakeCmd.preset,
+          maxSplats: bakeCmd.maxSplats,
+          dryRun: bakeCmd.dryRun,
+          forceCollapse: bakeCmd.forceCollapse,
+          colab: bakeCmd.colabConfig,
+          onProgress: bakeCmd.json ? undefined : (msg) => console.error(`[bake:colab] ${msg}`),
+        });
+        if (bakeCmd.json) {
+          if (result.dryRun) {
+            console.log(JSON.stringify(result, null, 2));
+          } else {
+            const { project: _proj, ...summary } = result;
+            void _proj;
+            console.log(JSON.stringify(summary, null, 2));
+          }
+        } else if (result.dryRun) {
+          console.log(
+            [
+              `Dry-run Colab bake plan (${result.license} · ${result.modelId} · ${result.colab.primaryCard} ${result.colab.recommendedDtype} · cap=${result.colab.capCu} CU):`,
+              `Target: project=${result.projectId}, room=${result.roomId}, input=${result.inputKind} (${result.inputPath})`,
+              ...result.plannedSteps.map((s, idx) => `  ${idx + 1}. [${s.where}] ${s.step}: ${s.detail}`),
+            ].join('\n'),
+          );
+        } else {
+          console.log(
+            [
+              `Colab-baked room "${result.roomId}" in project "${result.projectId}" (${result.colab.card} ${result.colab.recommendedDtype} · ${result.preset.name})`,
+              `Stored Splat: ${result.splatRelativePath} (${(result.splatByteLength / 1024).toFixed(1)} KB, ${result.gaussianCount ?? 0} gaussians)`,
+              `Est. CU: ${result.colab.estimatedCuSpent.toFixed(3)} · VM stopped: ${result.colab.sessionStopped}`,
+            ].join('\n'),
+          );
+        }
+        return;
+      }
+
       const result = await bakeRoomLocal({
         store,
         inputPath: bakeCmd.inputPath,
@@ -1217,13 +1476,13 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       }
       return;
     } catch (err) {
-      if (err instanceof BakeRunnerError) {
+      if (err instanceof BakeRunnerError || err instanceof ColabBakeError) {
         throw new CliExitError(
           {
             code: err.code,
             message: err.message,
             hint: err.hint,
-            retryable: false,
+            retryable: err instanceof ColabBakeError ? err.retryable : false,
             exitCode: 1,
           },
           err,
