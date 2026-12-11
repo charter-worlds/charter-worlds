@@ -11,7 +11,7 @@ export default defineConfig({
     starlight({
       title: 'Charter Worlds',
       description:
-        'Walkable 3DGS & neural room studio — local Apache-2.0 room baking, 256 MiB streaming .ply compaction, 10 cm frustum-fan WalkGrid, 27 kB Web Player, and playable Godot 4, Unity 6, UE5, and glTF packs.',
+        'Walkable 3DGS & neural room studio — local Apache-2.0 room baking (--max-splats & optional pycolmap BA), 256 MiB streaming .ply compaction, HiDPI 26.85 KiB Web Player, and playable Godot 4, Unity 6, UE5, and glTF / Blender 5.3 packs.',
       disable404Route: true,
       logo: {
         src: './src/assets/logo.png',

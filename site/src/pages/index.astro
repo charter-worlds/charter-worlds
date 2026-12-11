@@ -20,9 +20,47 @@ import { config } from '../site-config';
   packageLabel={config.packageLabel}
   npmUrl={config.npmUrl}
   footerText={config.footerText}
-  nav={config.sections.map(s => ({ href: `#${s.id}`, label: s.title }))}
+  nav={[
+    { href: '#showcase', label: 'Live Showcase' },
+    ...config.sections.map(s => ({ href: `#${s.id}`, label: s.title })),
+  ]}
 >
   <Hero {...config.hero} />
+
+  <Section
+    id="showcase"
+    title="Live Dual-360° Baked Showcase"
+    subtitle="Walk two full 360° Apache-2.0/MIT photogrammetric rooms (113k–128k cropped Gaussians @ 60 FPS) straight in WebGL2 with 10 cm WalkGrid collision, 3D doorway portals, and interactive clues."
+  >
+    <div class="cw-showcase-grid">
+      <a class="cw-showcase-card" href="./demo/">
+        <img
+          src="./showcase/cloister-courtyard.webp"
+          alt="Cloister Courtyard 360-degree 3D Gaussian Splat room rendered at 60 FPS in the Charter Worlds WebGL2 Player"
+          width="1280"
+          height="720"
+          loading="lazy"
+        />
+        <div class="cw-showcase-caption">
+          <strong>Cloister Courtyard</strong>
+          <span>113.0k cropped splats · 60 FPS · Enter Demo →</span>
+        </div>
+      </a>
+      <a class="cw-showcase-card" href="./demo/#room=chapel-nave">
+        <img
+          src="./showcase/chapel-nave.webp"
+          alt="Chapel Nave 360-degree 3D Gaussian Splat interior with stained-glass lancets and 3D hotspots rendered at 60 FPS"
+          width="1280"
+          height="720"
+          loading="lazy"
+        />
+        <div class="cw-showcase-caption">
+          <strong>Chapel Nave</strong>
+          <span>128.4k cropped splats · 60 FPS · Jump to Room →</span>
+        </div>
+      </a>
+    </div>
+  </Section>
 
   {config.sections.map((s) => (
     <Section id={s.id} title={s.title} subtitle={s.subtitle}>
@@ -33,3 +71,51 @@ import { config } from '../site-config';
     </Section>
   ))}
 </BaseLayout>
+
+<style>
+  .cw-showcase-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    gap: 1.25rem;
+  }
+
+  .cw-showcase-card {
+    display: block;
+    overflow: hidden;
+    border-radius: 0.75rem;
+    border: 1px solid var(--color-border, rgba(255, 255, 255, 0.12));
+    background: var(--color-surface, rgba(15, 23, 42, 0.65));
+    text-decoration: none;
+    color: inherit;
+    transition: transform 140ms ease, border-color 140ms ease;
+  }
+
+  .cw-showcase-card:hover,
+  .cw-showcase-card:focus-visible {
+    transform: translateY(-2px);
+    border-color: var(--color-accent, #f59e0b);
+  }
+
+  .cw-showcase-card img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+    object-fit: cover;
+  }
+
+  .cw-showcase-caption {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+    font-size: 0.9rem;
+  }
+
+  .cw-showcase-caption span {
+    color: var(--color-muted, #94a3b8);
+    font-size: 0.82rem;
+  }
+</style>

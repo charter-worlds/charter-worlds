@@ -1,11 +1,11 @@
 ---
 title: Multi-Engine Export Guide (Godot 4 · Unity 6 · UE5 · glTF)
-description: 1-click co-registered 3DGS + binary glTF 2.0 collision + playable runtime trigger glue for Godot 4, Unity 6, Unreal Engine 5, and glTF 2.0 KHR_gaussian_splatting / Blender 5.3 in Charter Worlds v0.7.0.
+description: 1-click co-registered 3DGS + binary glTF 2.0 collision + playable runtime trigger glue for Godot 4, Unity 6, Unreal Engine 5, and glTF 2.0 KHR_gaussian_splatting / native Blender 5.3.0 in Charter Worlds v0.8.0.
 sidebar:
   order: 4
 ---
 
-Charter Worlds `v0.7.0` turns any aligned `.spz`/`.ply` room or multi-room town into a **playable, co-registered game-engine asset pack** combining a destructively normalized SH0-honest splat file, a deterministic binary glTF 2.0 `room.collision.glb` mesh (with embedded spatial markers), `world.cw.json`, compile-safe editor + runtime trigger glue scripts with **zero third-party plugin dependencies**, and a concise `IMPORT.md` guide.
+Charter Worlds `v0.8.0` turns any aligned `.spz`/`.ply` room or multi-room town into a **playable, co-registered game-engine asset pack** combining a destructively normalized SH0-honest splat file, a deterministic binary glTF 2.0 `room.collision.glb` mesh (with embedded spatial markers), `world.cw.json`, compile-safe editor + runtime trigger glue scripts with **zero third-party plugin dependencies**, and a concise `IMPORT.md` guide.
 
 > **Engine Renderer Boundary:** Exported `room.collision.glb` collision meshes and runtime trigger glue (`CharterRoomController.gd`, `Scripts/CharterRoomTriggers.cs`, `import_charter_world.py`) depend strictly on built-in engine APIs with zero third-party plugin imports. Rendering the companion 3DGS splat file inside Godot 4, Unity 6, or Unreal Engine 5 uses your chosen engine-side Gaussian Splat renderer plugin (or export with `--target gltf` for standard ratified `KHR_gaussian_splatting` `.splat.glb` viewers such as Blender 5.3+ and PlayCanvas).
 
@@ -80,7 +80,7 @@ Every target ships binary glTF 2.0 `room.collision.glb` files authored in standa
 ### glTF 2.0 & Blender 5.3 (`--target gltf`)
 
 - **Files:** `rooms/<id>.splat.glb` (ratified Khronos `KHR_gaussian_splatting`), `rooms/<id>.collision.glb`, `world.cw.json`, `IMPORT.md`.
-- **Zero-offset `Identity` registration:** Both `.splat.glb` and `.collision.glb` share the exact same glTF 2.0 RH `+Y`-up meter coordinate space. Import both into **Blender 5.3+**, **PlayCanvas**, **`shiena/godot-gsplat`**, or **`arloopa/UnitySplats`** at `(0, 0, 0)` with zero rotation, scale, or centroid offsets.
+- **Zero-offset `Identity` registration (verified natively in Blender 5.3.0):** Both `.splat.glb` and `.collision.glb` share the exact same glTF 2.0 RH `+Y`-up meter coordinate space. Import both into **Blender 5.3.0+**, **PlayCanvas**, **`shiena/godot-gsplat`**, or **`arloopa/UnitySplats`** at `(0, 0, 0)` with zero rotation, scale, or centroid offsets.
 - **Standard compliance:** Declares `"extensionsUsed": ["KHR_gaussian_splatting"]` (never `extensionsRequired`, so `COLOR_0` fallback renders cleanly in standard viewers), `mode: 0` (`POINTS`), exact `POSITION` `min`/`max`, `(x, y, z, w)` `KHR_gaussian_splatting:ROTATION`, linear `SCALE`, post-sigmoid `[0, 1]` `OPACITY`, and `SH_DEGREE_0_COEF_0`.
 
 ---
@@ -88,4 +88,4 @@ Every target ships binary glTF 2.0 `room.collision.glb` files authored in standa
 ## SH0-Honest Baking & SPZ v4 Note
 
 - **SH0-honest parity:** `bakeNormalizedSplat()` bakes `SplatTransform` (`M * Σ * Mᵀ === R' * diag(s'²) * R'ᵀ`), `cropBox`, `pruneAlphaBelow`, and `atmosphere` (`exposure` + RGB `tint`) at SH degree `0` so exported rooms match the Studio WebGL2 viewport WYSIWYG. If the source scan contained higher-order spherical harmonics (`f_rest_*` or SPZ `shDegree > 0`), `world.cw.json` explicitly flags `shDegreeIn`, `shDegreeOut: 0`, and `higherOrderShStripped: true`.
-- **SPZ v4 (Zstandard):** Charter Worlds `v0.7.0` decodes SPZ v1/v2/v3 (gzip) and `.ply` natively. If an SPZ v4 Zstandard file is supplied, Charter Worlds returns a clear actionable prompt to re-export as SPZ v3 or `.ply`.
+- **SPZ v4 (Zstandard):** Charter Worlds `v0.8.0` decodes SPZ v1/v2/v3 (gzip) and `.ply` natively. If an SPZ v4 Zstandard file is supplied, Charter Worlds returns a clear actionable prompt to re-export as SPZ v3 or `.ply`.
