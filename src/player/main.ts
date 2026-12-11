@@ -4,13 +4,16 @@
 // Zero-React, zero-runtime-Zod standalone walkable Web Player for Charter Worlds.
 // Serves static exports (GitHub Pages subpaths, itch.io .zip) and `charter-worlds play`.
 
-import type { ExitEdge, RoomInteractable, RoomNode, WalkWorldProject } from '../shared/schema.js';
+import type { RoomInteractable, RoomNode, WalkWorldProject } from '../shared/schema.js';
 import { resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import {
   SPLAT_QUALITY_PRESETS,
+  getConnectedExits,
   inferRoomAcousticProfile,
   parseSafeRoomHash,
   resolveQualityPreset,
+  toRelativeAssetUrl,
+  validatePlayerProject,
 } from '../shared/player-state.js';
 import {
   DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
@@ -36,41 +39,6 @@ import {
 } from '../client/splat-worker-cache.js';
 import { BakedSplatRenderer } from '../client/splat-renderer.js';
 import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
-
-function toRelativeAssetUrl(relPath: string): string {
-  const clean = relPath.replace(/^\/+/, '').replace(/^\.\//, '');
-  return `./${clean}`;
-}
-
-function validatePlayerProject(raw: unknown): WalkWorldProject {
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('Invalid project.charter.json: expected JSON object');
-  }
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.id !== 'string' || typeof obj.name !== 'string') {
-    throw new Error('Invalid project.charter.json: missing id or name');
-  }
-  if (!Array.isArray(obj.rooms) || obj.rooms.length === 0) {
-    throw new Error('Invalid project.charter.json: expected at least one room');
-  }
-  if (!Array.isArray(obj.exits)) {
-    throw new Error('Invalid project.charter.json: missing exits array');
-  }
-  return obj as unknown as WalkWorldProject;
-}
-
-function getConnectedExits(
-  project: WalkWorldProject,
-  roomId: string,
-): Array<{ exit: ExitEdge; targetId: string; targetName: string }> {
-  return project.exits
-    .filter((e) => e.fromRoomId === roomId || (e.bidirectional && e.toRoomId === roomId))
-    .map((e) => {
-      const targetId = e.fromRoomId === roomId ? e.toRoomId : e.fromRoomId;
-      const targetRoom = project.rooms.find((r) => r.id === targetId);
-      return { exit: e, targetId, targetName: targetRoom?.name ?? targetId };
-    });
-}
 
 async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
   // Ignore Content-Type header (itch.io & GitHub Pages often serve .spz/.ply as application/octet-stream)
@@ -165,7 +133,8 @@ async function bootPlayer(): Promise<void> {
   // Reveal touch walk pad on coarse-pointer or touch-capable mobile/tablet devices
   if (
     (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
-    navigator.maxTouchPoints > 0
+    navigator.maxTouchPoints > 0 ||
+    'ontouchstart' in window
   ) {
     touchPadEl.hidden = false;
   }

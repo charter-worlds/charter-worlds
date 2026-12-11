@@ -58,20 +58,18 @@ export function buildTownMapModel(
   return { viewBox: `${vx} ${vy} ${w} ${h}`, nodes, edges };
 }
 
-function el(tag: string, attrs: Record<string, string>): SVGElement {
-  const node = document.createElementNS(SVG_NS, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-  return node;
-}
-
-export function renderTownMapSvg(host: HTMLElement, model: TownMapModel): void {
+export interface SvgNodeLike<T = unknown> { setAttribute(k: string, v: string): void; appendChild(c: T): unknown; textContent: string | null; }
+export type SvgElementFactory<T extends SvgNodeLike<T>> = (ns: string, tag: string) => T;
+export function renderTownMapSvg(host: HTMLElement, model: TownMapModel): void;
+export function renderTownMapSvg<T extends SvgNodeLike<T>>(host: Pick<SvgNodeLike<T>, 'textContent' | 'appendChild'>, model: TownMapModel, createEl: SvgElementFactory<T>): void;
+export function renderTownMapSvg<T extends SvgNodeLike<T> = SVGElement>(
+  host: HTMLElement | Pick<SvgNodeLike<T>, 'textContent' | 'appendChild'>,
+  model: TownMapModel,
+  createEl: SvgElementFactory<T> = (ns, tag) => document.createElementNS(ns, tag) as unknown as T,
+): void {
+  const el = (tag: string, attrs: Record<string, string>): T => { const n = createEl(SVG_NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
   host.textContent = '';
-  const svg = el('svg', {
-    viewBox: model.viewBox,
-    class: 'player-map-svg',
-    role: 'img',
-    'aria-label': `Town map showing ${model.nodes.length} discovered or adjacent rooms`,
-  });
+  const svg = el('svg', { viewBox: model.viewBox, class: 'player-map-svg', role: 'img', 'aria-label': `Town map showing ${model.nodes.length} discovered or adjacent rooms` });
   for (const e of model.edges) {
     svg.appendChild(
       el('line', { x1: String(e.x1), y1: String(e.y1), x2: String(e.x2), y2: String(e.y2), class: e.locked ? 'map-edge locked' : 'map-edge' }),
@@ -85,5 +83,5 @@ export function renderTownMapSvg(host: HTMLElement, model: TownMapModel): void {
     g.appendChild(text);
     svg.appendChild(g);
   }
-  host.appendChild(svg);
+  (host as Pick<SvgNodeLike<T>, 'appendChild'>).appendChild(svg);
 }

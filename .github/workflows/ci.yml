@@ -106,3 +106,65 @@ jobs:
 
       - name: Run headless Chromium + axe-core WCAG 2.1 AA E2E smoke
         run: npm run test:e2e
+
+  e2e-firefox-smoke:
+    name: e2e-firefox-smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build client, player, and server bundles
+        run: npm run build
+
+      - name: Install Playwright Firefox and OS libraries
+        run: ./node_modules/.bin/playwright install --with-deps firefox
+
+      - name: Run headless Firefox WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        run: npx tsx test/e2e/studio-smoke.pw.ts --browser firefox
+
+  e2e-webkit-smoke:
+    name: e2e-webkit-smoke
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build client, player, and server bundles
+        run: npm run build
+
+      - name: Install Playwright WebKit
+        run: ./node_modules/.bin/playwright install webkit
+
+      - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        run: npx tsx test/e2e/studio-smoke.pw.ts --browser webkit

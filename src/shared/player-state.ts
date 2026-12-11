@@ -2,9 +2,10 @@
 // Copyright (c) 2026 MCP Tool Shop
 // src/shared/player-state.ts
 // Pure zero-React, zero-Node, zero-Zod helpers for standalone Web Player quality budgets,
-// allowlisted #room=<id> deep-link parsing, and per-room acoustic profile inference.
+// allowlisted #room=<id> deep-link parsing, asset URLs, project validation, exit graph lookup,
+// per-room acoustic profile inference, and reticle cone / distance×gaze opacity math.
 
-import type { RoomNode } from './schema.js';
+import type { ExitEdge, RoomNode, WalkWorldProject } from './schema.js';
 
 export type SplatQualityPresetId = 'low' | 'standard' | 'high';
 
@@ -52,6 +53,133 @@ export function parseSafeRoomHash(rawHash: string, validRoomIds: readonly string
     return null;
   }
   return null;
+}
+
+/** Normalizes a project-relative asset path into a subpath-safe `./...` URL (GitHub Pages / itch.io). */
+export function toRelativeAssetUrl(relPath: string): string {
+  const clean = relPath.replace(/^\/+/, '').replace(/^\.\//, '');
+  return `./${clean}`;
+}
+
+/** Lightweight zero-Zod runtime validator for standalone Player `project.charter.json` payloads. */
+export function validatePlayerProject(raw: unknown): WalkWorldProject {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Invalid project.charter.json: expected JSON object');
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.id !== 'string' || typeof obj.name !== 'string') {
+    throw new Error('Invalid project.charter.json: missing id or name');
+  }
+  if (!Array.isArray(obj.rooms) || obj.rooms.length === 0) {
+    throw new Error('Invalid project.charter.json: expected at least one room');
+  }
+  if (!Array.isArray(obj.exits)) {
+    throw new Error('Invalid project.charter.json: missing exits array');
+  }
+  return obj as unknown as WalkWorldProject;
+}
+
+export interface ConnectedRoomExit {
+  readonly exit: ExitEdge;
+  readonly targetId: string;
+  readonly targetName: string;
+}
+
+/** Resolves all exits reachable from `roomId` (outgoing + bidirectional incoming) with target room labels. */
+export function getConnectedExits(
+  project: Pick<WalkWorldProject, 'rooms' | 'exits'>,
+  roomId: string,
+): ConnectedRoomExit[] {
+  return project.exits
+    .filter((e) => e.fromRoomId === roomId || (e.bidirectional && e.toRoomId === roomId))
+    .map((e) => {
+      const targetId = e.fromRoomId === roomId ? e.toRoomId : e.fromRoomId;
+      const targetRoom = project.rooms.find((r) => r.id === targetId);
+      return { exit: e, targetId, targetName: targetRoom?.name ?? targetId };
+    });
+}
+
+export interface ReticleCandidate {
+  kind: 'hotspot' | 'portal';
+  id: string;
+  ndcX: number;
+  ndcY: number;
+  distanceMeters: number;
+  visible: boolean;
+  locked?: boolean;
+  inspected?: boolean;
+}
+
+export const DEFAULT_RETICLE_CONE_NDC = 0.18;
+
+function clampUnit(value: number, min: number, max: number, fallback: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.max(min, Math.min(max, value));
+}
+
+/** Computes smooth distance×gaze opacity for projected 3D doorway/hotspot pins (rounded to 3 decimals). */
+export function computeOverlayPinOpacity(
+  distanceMeters: number,
+  ndcX: number,
+  ndcY: number,
+  fadeStart = 6.0,
+  maxDist = 12.0,
+): number {
+  const distFade =
+    distanceMeters <= fadeStart
+      ? 1.0
+      : clampUnit((maxDist - distanceMeters) / Math.max(0.01, maxDist - fadeStart), 0, 1, 0);
+  const gazeFade = clampUnit(1.15 - 0.55 * Math.hypot(ndcX, ndcY), 0.42, 1.0, 0.42);
+  return Math.round(distFade * gazeFade * 1000) / 1000;
+}
+
+/** Priority tier for screen-center reticle targeting: uninspected hotspot < open doorway < inspected/locked hotspot < locked doorway. */
+export function scoreReticlePriorityTier(
+  c: Pick<ReticleCandidate, 'kind' | 'inspected' | 'locked'>,
+): number {
+  if (c.kind === 'hotspot' && !c.inspected && !c.locked) return 0;
+  if (c.kind === 'portal' && !c.locked) return 1;
+  if (c.kind === 'hotspot') return 2;
+  return 3;
+}
+
+/**
+ * Selects the best interactive pin inside the center reticle cone (`hypot(ndcX, ndcY) <= maxNdcRadius`),
+ * preferring uninspected hotspots over adjacent locked portals, then closest angular offset to screen center.
+ */
+export function pickReticleTarget<T extends ReticleCandidate>(
+  candidates: readonly T[],
+  maxNdcRadius: number = DEFAULT_RETICLE_CONE_NDC,
+): T | null {
+  const limit = clampUnit(maxNdcRadius, 0.02, 1.0, DEFAULT_RETICLE_CONE_NDC);
+  let best: T | null = null;
+  let bestTier = Infinity;
+  let bestAng = Infinity;
+  let bestDist = Infinity;
+
+  for (const c of candidates) {
+    if (!c.visible || !Number.isFinite(c.ndcX) || !Number.isFinite(c.ndcY)) continue;
+    const ang = Math.hypot(c.ndcX, c.ndcY);
+    if (ang > limit) continue;
+
+    const tier = scoreReticlePriorityTier(c);
+    const dist = Number.isFinite(c.distanceMeters) ? c.distanceMeters : Infinity;
+
+    if (
+      tier < bestTier ||
+      (tier === bestTier &&
+        (ang < bestAng - 1e-6 ||
+          (Math.abs(ang - bestAng) <= 1e-6 &&
+            (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && best !== null && c.id < best.id)))))
+    ) {
+      best = c;
+      bestTier = tier;
+      bestAng = ang;
+      bestDist = dist;
+    }
+  }
+
+  return best;
 }
 
 export type RoomAcousticProfile = 'stone-hall' | 'open-air' | 'hearth' | 'crypt' | 'silent';

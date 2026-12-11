@@ -23,11 +23,13 @@ npm run test:coverage
 node scripts/verify-reproducible-build.mjs
 ```
 
-To run the real headless Chromium + `@axe-core/playwright` E2E browser smoke locally:
+To run the real headless browser WebGL2 + `@axe-core/playwright` WCAG 2.1 AA E2E smoke locally (CI runs all three engines — Chromium & Firefox on `ubuntu-24.04`, WebKit on `macos-15`):
 
 ```bash
-./node_modules/.bin/playwright install chromium
+./node_modules/.bin/playwright install chromium firefox webkit
 npm run test:e2e
+npx tsx test/e2e/studio-smoke.pw.ts --browser firefox
+npx tsx test/e2e/studio-smoke.pw.ts --browser webkit
 ```
 
 To verify the optional Python Track B harness offline (`$0.00` CPU-only):
@@ -43,7 +45,7 @@ python3 bench/colab/run_eval.py --mode local-cpu --max-cells 4 --work-root /tmp/
 
 1. **Client/server isolation:** Never import `src/server/**`, Node built-ins (`node:fs`, `node:zlib`, `node:child_process`), or API environment variables into `src/client/**` or `src/shared/**`. `tsconfig.client.json` enforces `"types": []` and CI scans `dist/client`.
 2. **Preserve runtime-sandbox controls:** Keep default server binding on `127.0.0.1`, route file paths through `resolveContainedPath()` (`src/server/path-guard.ts`), preserve timing-safe `X-Charter-Token` CSRF and loopback `Origin` checks, keep `buildSafeSubprocessEnv()` allowlisted, and keep `z.config({ jitless: true })` so strict CSP stays at `0` violations.
-3. **Coverage, fuzzing & SPDX headers:** Maintain `>= 90%` statements/lines/functions and `>= 80%` branches across `src/{shared,server,adapters}/**/*.ts`, add `fast-check` fuzz properties for new parsers/importers, and include these two header lines at the top of every `.ts`, `.tsx`, and `.mjs` file:
+3. **Coverage, fuzzing & SPDX headers:** Maintain `>= 90%` statements/lines/functions and `>= 80%` branches under the unified zero-`jsdom` V8 gate covering `src/{shared,server,adapters}/**/*.ts` plus the browser/player runtime state machines (`src/player/town-map.ts`, `src/client/splat-worker-cache.ts`, `src/client/foley-synth.ts`, `src/client/stage-client.ts`), add `fast-check` fuzz properties for new parsers/importers, and include these two header lines at the top of every `.ts`, `.tsx`, and `.mjs` file:
    ```ts
    // SPDX-License-Identifier: MIT
    // Copyright (c) 2026 MCP Tool Shop

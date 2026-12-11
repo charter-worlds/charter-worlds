@@ -74,6 +74,20 @@ export interface SplatSpawnPose {
   moveRadiusMeters: number;
 }
 
+import {
+  DEFAULT_RETICLE_CONE_NDC,
+  computeOverlayPinOpacity,
+  pickReticleTarget,
+  type ReticleCandidate,
+} from './player-state.js';
+
+export {
+  DEFAULT_RETICLE_CONE_NDC,
+  computeOverlayPinOpacity,
+  pickReticleTarget,
+  type ReticleCandidate,
+};
+
 export interface SplatCameraState {
   x: number;
   y: number;
@@ -1068,13 +1082,7 @@ export function projectWorldToScreen(
   const uPct = (ndcX * 0.5 + 0.5) * 100;
   const vPct = (0.5 - ndcY * 0.5) * 100;
   const scale = roundTo(clampFinite(2.8 / Math.max(1.2, distanceMeters), 0.72, 1.15, 1), 3);
-
-  const distFade =
-    distanceMeters <= fadeStart
-      ? 1.0
-      : clampFinite((maxDist - distanceMeters) / Math.max(0.01, maxDist - fadeStart), 0, 1, 0);
-  const gazeFade = clampFinite(1.15 - 0.55 * Math.hypot(ndcX, ndcY), 0.42, 1.0, 0.42);
-  const opacity = roundTo(distFade * gazeFade, 3);
+  const opacity = computeOverlayPinOpacity(distanceMeters, ndcX, ndcY, fadeStart, maxDist);
 
   return {
     visible: true,
@@ -1122,69 +1130,10 @@ export interface PortalStepResult {
   lockedBumpExitId: string | null;
 }
 
-export interface ReticleCandidate {
-  kind: 'hotspot' | 'portal';
-  id: string;
-  ndcX: number;
-  ndcY: number;
-  distanceMeters: number;
-  visible: boolean;
-  locked?: boolean;
-  inspected?: boolean;
-}
-
-export const DEFAULT_RETICLE_CONE_NDC = 0.18;
-
 /** Computes a stable focus-safe CSS z-index in [1, 1000] from distance (closer pins stack above distant pins without DOM reordering). */
 export function computePinZIndex(distanceMeters: number): number {
   if (!Number.isFinite(distanceMeters) || distanceMeters <= 0) return 1000;
   return 1000 - Math.min(999, Math.round(distanceMeters * 40));
-}
-
-function reticlePriorityTier(c: ReticleCandidate): number {
-  if (c.kind === 'hotspot' && !c.inspected && !c.locked) return 0; // Uninspected hotspot wins first
-  if (c.kind === 'portal' && !c.locked) return 1; // Open doorway beats already-inspected hotspot
-  if (c.kind === 'hotspot') return 2; // Inspected or locked hotspot
-  return 3; // Locked portal
-}
-
-/**
- * Selects the best interactive pin inside the center reticle cone (`hypot(ndcX, ndcY) <= maxNdcRadius`),
- * preferring uninspected hotspots over adjacent locked portals, then closest angular offset to screen center.
- */
-export function pickReticleTarget<T extends ReticleCandidate>(
-  candidates: readonly T[],
-  maxNdcRadius: number = DEFAULT_RETICLE_CONE_NDC,
-): T | null {
-  const limit = clampFinite(maxNdcRadius, 0.02, 1.0, DEFAULT_RETICLE_CONE_NDC);
-  let best: T | null = null;
-  let bestTier = Infinity;
-  let bestAng = Infinity;
-  let bestDist = Infinity;
-
-  for (const c of candidates) {
-    if (!c.visible || !Number.isFinite(c.ndcX) || !Number.isFinite(c.ndcY)) continue;
-    const ang = Math.hypot(c.ndcX, c.ndcY);
-    if (ang > limit) continue;
-
-    const tier = reticlePriorityTier(c);
-    const dist = Number.isFinite(c.distanceMeters) ? c.distanceMeters : Infinity;
-
-    if (
-      tier < bestTier ||
-      (tier === bestTier &&
-        (ang < bestAng - 1e-6 ||
-          (Math.abs(ang - bestAng) <= 1e-6 &&
-            (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && best !== null && c.id < best.id)))))
-    ) {
-      best = c;
-      bestTier = tier;
-      bestAng = ang;
-      bestDist = dist;
-    }
-  }
-
-  return best;
 }
 
 /** Computes the spatial re-arm radius (`max(1.20 m, triggerRadius + 0.45 m)`) preventing doorway ping-pong loops. */
