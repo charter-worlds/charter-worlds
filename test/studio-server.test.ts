@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
+import { ProjectStore } from '../src/server/project-store.js';
 import {
   GENIE4_ESTIMATED_USD_PER_SEC,
   GENIE4_FLUSH_TAIL_USD,
@@ -13,6 +14,7 @@ import {
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
 import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { ANCHOR_MAX_BYTES, type WalkWorldProject } from '../src/shared/schema.js';
+import { generateSyntheticChapelSplatPly } from '../src/shared/splat-codec.js';
 import { mergeWorldForgeReimport } from '../src/shared/wf-importer.js';
 
 const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
@@ -224,5 +226,299 @@ describe('Charter Worlds Phase 1A Studio Server (real 127.0.0.1 HTTP boundary)',
     const est30 = estimateBurstCostUsd(30, GENIE4_ESTIMATED_USD_PER_SEC);
     expect(est30).toBeCloseTo(30 * GENIE4_ESTIMATED_USD_PER_SEC + GENIE4_FLUSH_TAIL_USD, 6);
     expect(estimateBurstCostUsd(30, 0)).toBe(0);
+  });
+
+  it('exercises ProjectStore multi-slot anchors, deletes, uniqueId collisions, corrupt-folder resilience, and splat errors', async () => {
+    const { worldsDir } = createTempWorkspace();
+    const store = new ProjectStore({ worldsDir, chapelFixturePath: CHAPEL_FIXTURE_PATH });
+    await store.ensureSeededWorlds();
+
+    // Corrupt folder inside worldsDir is skipped cleanly by listProjects()
+    const corruptDir = join(worldsDir, 'corrupt-world');
+    mkdirSync(corruptDir, { recursive: true });
+    writeFileSync(join(corruptDir, 'project.charter.json'), '{not-valid-json', 'utf8');
+    expect(store.listProjects().some((p) => p.id === 'corrupt-world')).toBe(false);
+
+    // Duplicate names produce unique suffixed IDs
+    const p1 = store.createProject({ kind: 'room', name: 'Quiet Study' });
+    const p2 = store.createProject({ kind: 'room', name: 'Quiet Study' });
+    const p3 = store.createProject({ kind: 'town', name: 'Quiet Study' });
+    expect(p1.id).toBe('quiet-study');
+    expect(p2.id).toBe('quiet-study-2');
+    expect(p3.id).toBe('quiet-study-3');
+
+    // Strip artPresetId on disk to verify getProject backfill
+    const rawDisk = JSON.parse(
+      readFileSync(join(worldsDir, p1.id, 'project.charter.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    delete rawDisk.artPresetId;
+    writeFileSync(join(worldsDir, p1.id, 'project.charter.json'), JSON.stringify(rawDisk), 'utf8');
+    const backfilled = store.getProject(p1.id);
+    expect(backfilled?.artPresetId).toBeTruthy();
+
+    // Multi-slot anchors: canonical, architectural, entry:<from>, variant:<hash>
+    const img = await generateSyntheticRoomImage(21, 640, 360);
+    const roomId = p1.rooms[0]!.id;
+    for (const slot of ['canonical', 'architectural', 'entry:street', 'variant:night-rain'] as const) {
+      const saved = await store.saveRoomAnchor({
+        projectId: p1.id,
+        roomId,
+        slot,
+        imageBuffer: img,
+      });
+      expect(saved.anchorRef.byteLength).toBeLessThanOrEqual(ANCHOR_MAX_BYTES);
+    }
+
+    for (const slot of ['architectural', 'entry:street', 'variant:night-rain', 'canonical'] as const) {
+      const updated = store.deleteRoomAnchor({ projectId: p1.id, roomId, slot });
+      expect(updated.id).toBe(p1.id);
+    }
+
+    // Error paths on missing project/room
+    await expect(
+      store.saveRoomAnchor({ projectId: 'no-such-proj', roomId, slot: 'canonical', imageBuffer: img }),
+    ).rejects.toThrow(/not found/);
+    await expect(
+      store.saveRoomAnchor({ projectId: p1.id, roomId: 'no-such-room', slot: 'canonical', imageBuffer: img }),
+    ).rejects.toThrow(/not found/);
+    expect(() =>
+      store.deleteRoomAnchor({ projectId: 'no-such-proj', roomId, slot: 'canonical' }),
+    ).toThrow(/not found/);
+    expect(() =>
+      store.deleteRoomAnchor({ projectId: p1.id, roomId: 'no-such-room', slot: 'canonical' }),
+    ).toThrow(/not found/);
+
+    // Splat error paths + explicit empty sourceAnchorSha256 + delete errors
+    const ply = Buffer.from(generateSyntheticChapelSplatPly(9));
+    await expect(
+      store.saveRoomSplat({ projectId: 'no-such-proj', roomId, buffer: ply }),
+    ).rejects.toThrow(/not found/);
+    await expect(
+      store.saveRoomSplat({ projectId: p1.id, roomId: 'no-such-room', buffer: ply }),
+    ).rejects.toThrow(/not found/);
+    const splatSaved = await store.saveRoomSplat({
+      projectId: p1.id,
+      roomId,
+      buffer: ply,
+      sourceAnchorSha256: '',
+      generatorId: '  ',
+    });
+    expect(splatSaved.splatRef.provenance.generatorId).toBe('manual-upload');
+    expect(splatSaved.splatRef.provenance.sourceAnchorSha256).toBeUndefined();
+    expect(() => store.deleteRoomSplat({ projectId: 'no-such-proj', roomId })).toThrow(/not found/);
+    expect(() => store.deleteRoomSplat({ projectId: p1.id, roomId: 'no-such-room' })).toThrow(/not found/);
+
+    // Re-import via store.importWorldForge (fresh + merge into targetProjectId)
+    const wfJson = JSON.parse(readFileSync(CHAPEL_FIXTURE_PATH, 'utf8'));
+    const freshImp = store.importWorldForge({ wfJson });
+    expect(freshImp.preservedAnchors).toBe(0);
+    const mergedImp = store.importWorldForge({ wfJson, targetProjectId: freshImp.project.id });
+    expect(mergedImp.project.id).toBe(freshImp.project.id);
+
+    // Delete existing, non-existent, and invalid project IDs
+    expect(store.deleteProject(p2.id)).toBe(true);
+    expect(store.deleteProject('nonexistent-world')).toBe(false);
+    expect(store.deleteProject('Bad Upper')).toBe(false);
+    expect(store.getProject('Bad Upper')).toBeNull();
+  });
+
+  it('exercises remaining StudioServer HTTP routes (PUT, DELETE, import-wf, anchor DELETE, RPG 409/503, SPA/fallback, malformed URI)', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'charter-http-'));
+    tempDirs.push(base);
+    const clientDir = join(base, 'client');
+    mkdirSync(clientDir, { recursive: true });
+    writeFileSync(join(clientDir, 'index.html'), '<!doctype html><html><body>SPA</body></html>', 'utf8');
+
+    const srv = await createStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      worldsDir: join(base, 'worlds'),
+      ledgerPath: join(base, 'ledger.json'),
+      chapelFixturePath: CHAPEL_FIXTURE_PATH,
+      staticClientDir: clientDir,
+    });
+    runningServers.push(srv);
+    const headers = { 'Content-Type': 'application/json', 'X-Charter-Token': srv.csrfToken };
+
+    // 404 on unknown project / export / route + 400 on malformed URI
+    expect((await fetch(`${srv.url}/api/projects/does-not-exist`)).status).toBe(404);
+    expect((await fetch(`${srv.url}/api/projects/does-not-exist/export/split`)).status).toBe(404);
+    expect((await fetch(`${srv.url}/api/unknown-endpoint`)).status).toBe(404);
+    expect((await fetch(`${srv.url}/%E0%A4%A`)).status).toBe(400);
+
+    // SPA fallback for unknown non-api route serves index.html
+    const spa = await fetch(`${srv.url}/rooms/chapel-nave`);
+    expect(spa.status).toBe(200);
+    expect(await spa.text()).toContain('SPA');
+
+    // import-wf 400 + 200 fresh
+    expect(
+      (await fetch(`${srv.url}/api/projects/import-wf`, { method: 'POST', headers, body: '{}' })).status,
+    ).toBe(400);
+    const wfJson = JSON.parse(readFileSync(CHAPEL_FIXTURE_PATH, 'utf8'));
+    const imp1 = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ wfJson }),
+    });
+    expect(imp1.status).toBe(200);
+    const imp1Data = (await imp1.json()) as { project: { id: string; name: string } };
+
+    // PUT update
+    const putRes = await fetch(`${srv.url}/api/projects/${imp1Data.project.id}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ ...imp1Data.project, name: 'Updated Chapel' }),
+    });
+    expect(putRes.status).toBe(200);
+
+    // Anchor validation errors (missing base64Data, too small) + valid upload + DELETE slot
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rooms/chapel-nave/anchor`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rooms/chapel-nave/anchor`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ base64Data: 'AAAA' }),
+        })
+      ).status,
+    ).toBe(400);
+
+    const img = await generateSyntheticRoomImage(3, 640, 360);
+    const upArch = await fetch(
+      `${srv.url}/api/projects/${imp1Data.project.id}/rooms/chapel-nave/anchor`,
+      {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ slot: 'architectural', base64Data: img.toString('base64') }),
+      },
+    );
+    expect(upArch.status).toBe(200);
+
+    const delArch = await fetch(
+      `${srv.url}/api/projects/${imp1Data.project.id}/rooms/chapel-nave/anchor/architectural`,
+      { method: 'DELETE', headers },
+    );
+    expect(delArch.status).toBe(200);
+
+    // Splat validation errors (JSON missing base64Data, binary too small) + query pose params
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rooms/chapel-nave/splat`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rooms/chapel-nave/splat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream', 'X-Charter-Token': srv.csrfToken },
+          body: Buffer.from('tiny'),
+        })
+      ).status,
+    ).toBe(400);
+    const posePost = await fetch(
+      `${srv.url}/api/projects/${imp1Data.project.id}/rooms/chapel-nave/splat?format=ply&spawnX=0.5&spawnY=1.6&spawnZ=2.0&yawDeg=15&moveRadiusMeters=3.0&sourceAnchorSha256=`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Charter-Token': srv.csrfToken },
+        body: Buffer.from(generateSyntheticChapelSplatPly(12)),
+      },
+    );
+    expect(posePost.status).toBe(200);
+
+    // RPG endpoints when inactive (state, 409 action/advance/save, 200 stop, 404/503 start)
+    expect((await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rpg/state`)).status).toBe(200);
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rpg/action`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ verb: 'inspect' }),
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rpg/advance`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ rounds: 1 }),
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rpg/save`, {
+          method: 'POST',
+          headers,
+          body: '{}',
+        })
+      ).status,
+    ).toBe(409);
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rpg/stop`, {
+          method: 'POST',
+          headers,
+          body: '{}',
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await fetch(`${srv.url}/api/projects/no-such-project/rpg/start`, {
+          method: 'POST',
+          headers,
+          body: '{}',
+        })
+      ).status,
+    ).toBe(404);
+
+    // 503 SidecarNotFoundError when AI_RPG_ENGINE_CLI_PATH points to missing binary
+    const prevCli = process.env.AI_RPG_ENGINE_CLI_PATH;
+    process.env.AI_RPG_ENGINE_CLI_PATH = join(base, 'definitely-missing-cli.js');
+    try {
+      const missingSidecar = await fetch(`${srv.url}/api/projects/${imp1Data.project.id}/rpg/start`, {
+        method: 'POST',
+        headers,
+        body: '{}',
+      });
+      expect(missingSidecar.status).toBe(503);
+    } finally {
+      if (prevCli === undefined) delete process.env.AI_RPG_ENGINE_CLI_PATH;
+      else process.env.AI_RPG_ENGINE_CLI_PATH = prevCli;
+    }
+
+    // DELETE project -> 200 then 404
+    expect(
+      (await fetch(`${srv.url}/api/projects/${imp1Data.project.id}`, { method: 'DELETE', headers })).status,
+    ).toBe(200);
+    expect(
+      (await fetch(`${srv.url}/api/projects/${imp1Data.project.id}`, { method: 'DELETE', headers })).status,
+    ).toBe(404);
+
+    // Plain-text fallback when staticClientDir is omitted
+    const apiOnly = await createStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      worldsDir: join(base, 'worlds-api-only'),
+      ledgerPath: join(base, 'ledger-api-only.json'),
+    });
+    runningServers.push(apiOnly);
+    const plainRes = await fetch(`${apiOnly.url}/`);
+    expect(plainRes.status).toBe(200);
+    expect(await plainRes.text()).toContain('Charter Worlds API server running');
   });
 });

@@ -13,6 +13,7 @@ on:
       - 'src/server/cli.ts'
       - 'src/server/demo-splats.ts'
       - 'src/server/engine-exporter.ts'
+      - 'src/server/engine-templates/**'
       - 'src/server/player-exporter.ts'
       - 'src/server/project-init.ts'
       - 'src/server/splat-baker.ts'

@@ -13,11 +13,14 @@ import type { BakedSplatRef, WalkWorldProject } from '../src/shared/schema.js';
 import type { BackendDescriptor } from '../src/shared/stage-protocol.js';
 import {
   compressGzipBytes,
+  decodePlySplat,
   decodeSplatBytes,
   encodeSpzUncompressed,
   encodeSpzV3Uncompressed,
   generateSyntheticChapelSplatPly,
   inspectSplatBytes,
+  parsePlyHeader,
+  parseSpzHeaderFromUncompressed,
 } from '../src/shared/splat-codec.js';
 import { mergeWorldForgeReimport } from '../src/shared/wf-importer.js';
 
@@ -617,5 +620,122 @@ describe('Phase 3A Studio Server /splat HTTP Routes (real 127.0.0.1 boundary)', 
 
     const getAfterDel = await fetch(`${srv.url}/api/projects/chapel-threshold/rooms/chapel-nave/splat`);
     expect(getAfterDel.status).toBe(404);
+  });
+
+  it('decodes all PLY scalar types (double/uchar/char/ushort/short/uint/int), ASCII SH+alpha, and rejects malformed PLY/SPZ headers', async () => {
+    // Binary PLY exercising double, uchar, char, ushort, short, uint, int + RGB/alpha (no f_dc_0 / opacity)
+    const headerStr = [
+      'ply',
+      'format binary_little_endian 1.0',
+      'comment multi-type vertex test',
+      'element vertex 1',
+      'property double x',
+      'property double y',
+      'property double z',
+      'property uchar red',
+      'property uchar green',
+      'property uchar blue',
+      'property uchar alpha',
+      'property char c_pad',
+      'property ushort us_pad',
+      'property short s_pad',
+      'property uint ui_pad',
+      'property int i_pad',
+      'element face 0',
+      'end_header',
+      '',
+    ].join('\n');
+    const hdrBytes = new TextEncoder().encode(headerStr);
+    const bodyBytes = new Uint8Array(8 * 3 + 4 + 1 + 2 + 2 + 4 + 4);
+    const dv = new DataView(bodyBytes.buffer);
+    dv.setFloat64(0, 1.25, true);
+    dv.setFloat64(8, 2.5, true);
+    dv.setFloat64(16, -3.75, true);
+    dv.setUint8(24, 200);
+    dv.setUint8(25, 100);
+    dv.setUint8(26, 50);
+    dv.setUint8(27, 230);
+    dv.setInt8(28, -5);
+    dv.setUint16(29, 10, true);
+    dv.setInt16(31, -10, true);
+    dv.setUint32(33, 100, true);
+    dv.setInt32(37, -100, true);
+    const binPly = new Uint8Array(hdrBytes.byteLength + bodyBytes.byteLength);
+    binPly.set(hdrBytes, 0);
+    binPly.set(bodyBytes, hdrBytes.byteLength);
+
+    const decBin = decodePlySplat(binPly);
+    expect(decBin.count).toBe(1);
+    expect(decBin.positions[0]).toBeCloseTo(1.25, 4);
+    expect(decBin.colors[0]).toBe(200);
+    expect(decBin.colors[3]).toBe(230);
+
+    // ASCII PLY with f_dc_0/1/2 + alpha float (no opacity/scale/rot)
+    const asciiSh = new TextEncoder().encode(
+      [
+        'ply',
+        'format ascii 1.0',
+        'element vertex 1',
+        'property float x',
+        'property float y',
+        'property float z',
+        'property float f_dc_0',
+        'property float f_dc_1',
+        'property float f_dc_2',
+        'property float alpha',
+        'end_header',
+        '0 1 -2 0.5 -0.2 0.1 0.8',
+        '',
+      ].join('\n'),
+    );
+    const decAsciiSh = await decodeSplatBytes(asciiSh);
+    expect(decAsciiSh.count).toBe(1);
+    expect(decAsciiSh.colors[3]).toBe(204);
+
+    // PLY & SPZ header error branches
+    expect(() => parsePlyHeader(new TextEncoder().encode('not-ply'))).toThrow(/missing "ply"/);
+    expect(() => parsePlyHeader(new TextEncoder().encode('ply\nformat ascii 1.0\n'))).toThrow(
+      /end_header/,
+    );
+    expect(() =>
+      parsePlyHeader(new TextEncoder().encode('ply\nformat binary_big_endian 1.0\nend_header\n')),
+    ).toThrow(/Unsupported PLY format/);
+    expect(() =>
+      parsePlyHeader(
+        new TextEncoder().encode(
+          'ply\nformat ascii 1.0\nelement vertex 1\nproperty list uchar int idx\nend_header\n',
+        ),
+      ),
+    ).toThrow(/list property/);
+    expect(() =>
+      parsePlyHeader(
+        new TextEncoder().encode(
+          'ply\nformat ascii 1.0\nelement vertex 1\nproperty bogus x\nend_header\n',
+        ),
+      ),
+    ).toThrow(/Unsupported PLY vertex property/);
+    expect(() =>
+      parsePlyHeader(
+        new TextEncoder().encode('ply\nelement vertex 1\nproperty float x\nend_header\n'),
+      ),
+    ).toThrow(/missing format/);
+    expect(() =>
+      parsePlyHeader(
+        new TextEncoder().encode(
+          'ply\nformat ascii 1.0\nelement vertex 0\nproperty float x\nend_header\n',
+        ),
+      ),
+    ).toThrow(/positive integer/);
+    expect(() =>
+      parsePlyHeader(
+        new TextEncoder().encode(
+          'ply\nformat ascii 1.0\nelement vertex 1\nproperty float x\nend_header\n',
+        ),
+      ),
+    ).toThrow(/x, y, z/);
+    expect(() => parseSpzHeaderFromUncompressed(new Uint8Array(4))).toThrow(/shorter than 16/);
+    expect(() => parseSpzHeaderFromUncompressed(new Uint8Array(16))).toThrow(/Invalid SPZ magic/);
+    await expect(inspectSplatBytes(new Uint8Array(4))).rejects.toThrow(/too small/);
+    await expect(decodeSplatBytes(new Uint8Array(20), 'ply')).rejects.toThrow(/Cannot decode splat/);
   });
 });

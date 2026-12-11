@@ -7,6 +7,8 @@ sidebar:
 
 Charter Worlds `v0.7.0` turns any aligned `.spz`/`.ply` room or multi-room town into a **playable, co-registered game-engine asset pack** combining a destructively normalized SH0-honest splat file, a deterministic binary glTF 2.0 `room.collision.glb` mesh (with embedded spatial markers), `world.cw.json`, compile-safe editor + runtime trigger glue scripts with **zero third-party plugin dependencies**, and a concise `IMPORT.md` guide.
 
+> **Engine Renderer Boundary:** Exported `room.collision.glb` collision meshes and runtime trigger glue (`CharterRoomController.gd`, `Scripts/CharterRoomTriggers.cs`, `import_charter_world.py`) depend strictly on built-in engine APIs with zero third-party plugin imports. Rendering the companion 3DGS splat file inside Godot 4, Unity 6, or Unreal Engine 5 uses your chosen engine-side Gaussian Splat renderer plugin (or export with `--target gltf` for standard ratified `KHR_gaussian_splatting` `.splat.glb` viewers such as Blender 5.3+ and PlayCanvas).
+
 ## 1-Click CLI & Studio Export
 
 Export directly from the CLI (supporting both `--out <dir>` and deterministic `--zip <pack.zip>`, with identical `--commercial-only` / `--strip-nc` SPDX license enforcement):

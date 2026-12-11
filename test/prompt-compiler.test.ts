@@ -4,6 +4,12 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_DARK_ART_PRESET_ID,
+  DEFAULT_TOWN_ART_PRESET_ID,
+  getArtStylePreset,
+  selectDefaultArtPreset,
+} from '../src/shared/art-presets.js';
+import {
   compileRoomSeed,
   formatGenie4InputEvent,
   formatGenie4WorldSetupPayload,
@@ -89,5 +95,52 @@ describe('prompt-compiler & Genie 4 linter', () => {
       event_type: 'input',
       content: [{ type: 'text', text: '"Who disturbs the ashes beneath the chapel seal?"' }],
     });
+  });
+
+  it('selects art presets, honors manualPromptOverride, compiles dynamic lighting/weather overrides, and flags oversized WebRTC seeds', () => {
+    expect(selectDefaultArtPreset('gothic dungeon', ['solemn']).id).toBe(DEFAULT_DARK_ART_PRESET_ID);
+    expect(selectDefaultArtPreset('sunny harbor', ['warm']).id).toBe(DEFAULT_TOWN_ART_PRESET_ID);
+    expect(getArtStylePreset(undefined)).toBeUndefined();
+    expect(getArtStylePreset('noir-charcoal')?.id).toBe('noir-charcoal');
+
+    const { project } = importFromWorldForge(CHAPEL_FIXTURE);
+    project.rooms[0]!.neural.lockOverride = true;
+    project.rooms[0]!.neural.manualPromptOverride =
+      'First-person POV locked custom dock view. Audio: Waves.';
+    const lockedSeed = compileRoomSeed(project, project.rooms[0]!.id);
+    expect(lockedSeed.compiledPrompt).toContain('locked custom dock view');
+
+    const dynamicSeed = compileRoomSeed(project, 'crypt-chamber', {
+      architecturalOnly: false,
+      lightingOverride: 'flickering tallow candle glow',
+      weatherOverride: 'damp sea mist',
+      dynamicOccupants: [
+        {
+          id: 'scout',
+          name: 'Lantern Scout',
+          role: 'companion',
+          appearancePrompt: 'hooded scout holding a brass lantern',
+          waitForTrigger: true,
+        },
+      ],
+    });
+    expect(dynamicSeed.compiledPrompt).toContain('hooded scout holding a brass lantern');
+    expect(formatGenie4InputEvent({ kind: 'interaction', text: 'Pull the lever' }).content[0]!.text).toContain(
+      'Pull the lever',
+    );
+
+    const badLint = lintWorldSeed({
+      roomId: 'x',
+      compiledPrompt: 'Cut to wide shot with epic orchestral soundtrack music.',
+      seedImage: {
+        mimeType: 'image/jpeg',
+        base64Data: 'A'.repeat(70_000),
+        byteLength: 52_000,
+        width: 1280,
+        height: 720,
+      },
+    });
+    expect(badLint.ok).toBe(false);
+    expect(badLint.issues.length).toBeGreaterThanOrEqual(3);
   });
 });

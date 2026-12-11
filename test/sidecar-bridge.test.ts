@@ -5,7 +5,7 @@
 // byte-exact LSP framing, non-disruptive worker probing, variant anchor HTTP CRUD,
 // graceful 503 SIDECAR_NOT_FOUND, and REAL-BOUNDARY @ai-rpg-engine/cli stdio execution.
 
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -13,6 +13,8 @@ import { WebSocket, WebSocketServer } from 'ws';
 import {
   DEFAULT_AI_RPG_ENGINE_CLI_PATH,
   LspFrameReader,
+  SidecarManager,
+  SidecarNotFoundError,
   encodeLspFrame,
   resolveAiRpgEngineCliPath,
 } from '../src/server/sidecar-bridge.js';
@@ -33,7 +35,7 @@ import {
   sanitizeImpulseForDiT,
   translateRpgEventsToVisualBeat,
 } from '../src/shared/rpg-visual-translator.js';
-import type { AnchorImageRef, RoomNode } from '../src/shared/schema.js';
+import { createStarterTownProject, type AnchorImageRef, type RoomNode } from '../src/shared/schema.js';
 
 const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const tempDirs: string[] = [];
@@ -726,3 +728,281 @@ describe.skipIf(!hasRealSidecarCli)(
     );
   },
 );
+
+describe('Sidecar LSP Subprocess Notifications, RPC Errors & Visual Beat Edge Matrix', () => {
+  it('exercises real spawned sidecar notifications (sim/tick, sim/closing), expansions, combat chips, advance, save, RPC errors, and killSync', async () => {
+    const base = makeTempDir('charter-mock-sidecar-');
+    const cliScript = join(base, 'fake-sidecar.mjs');
+    writeFileSync(
+      cliScript,
+      `
+import { Buffer } from 'node:buffer';
+function send(msg) {
+  const b = Buffer.from(JSON.stringify(msg), 'utf8');
+  process.stdout.write(Buffer.concat([Buffer.from('Content-Length: ' + b.byteLength + '\\r\\n\\r\\n', 'ascii'), b]));
+}
+let buf = Buffer.alloc(0);
+process.stdin.on('data', (chunk) => {
+  buf = Buffer.concat([buf, chunk]);
+  for (;;) {
+    const idx = buf.indexOf('\\r\\n\\r\\n');
+    if (idx < 0) return;
+    const hdr = buf.subarray(0, idx).toString('ascii');
+    const m = /Content-Length:\\s*(\\d+)/i.exec(hdr);
+    const len = Number(m[1]);
+    if (buf.byteLength < idx + 4 + len) return;
+    const msg = JSON.parse(buf.subarray(idx + 4, idx + 4 + len).toString('utf8'));
+    buf = buf.subarray(idx + 4 + len);
+    if (msg.method === 'initialize') {
+      process.stderr.write('sidecar-boot-stderr\\n');
+      send({ jsonrpc: '2.0', id: msg.id, result: { engineVersion: '3.12.0', tick: 0, playerId: 'hero', locationId: 'market-square', packIntake: { dropped: [], advisories: [] } } });
+    } else if (msg.method === 'snapshot') {
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          tick: 0,
+          hash: 'h0',
+          snapshotSeq: 2,
+          delta: [
+            { op: 'set', path: ['playerId'], value: 'hero' },
+            { op: 'set', path: ['locationId'], value: 'market-square' },
+            { op: 'set', path: ['zones', 'market-square'], value: { name: 'Market Square', neighbors: ['harbor-tavern'], scene: { timeOfDay: 'dusk' } } },
+            { op: 'set', path: ['zones', 'harbor-tavern'], value: { name: 'Harbor Tavern', neighbors: ['market-square'] } },
+            { op: 'set', path: ['entities', 'hero'], value: { name: 'Hero', type: 'player', zoneId: 'market-square', resources: { hp: 20, maxHp: 20, stamina: 10, maxStamina: 10 }, tags: [] } },
+            { op: 'set', path: ['entities', 'merchant'], value: { name: 'Merchant', type: 'npc', zoneId: 'market-square', resources: { hp: 10, maxHp: 10 }, tags: [] } },
+            { op: 'set', path: ['entities', 'raider'], value: { name: 'Raider', type: 'enemy', zoneId: 'market-square', resources: { hp: 12, maxHp: 12 }, tags: ['hostile'] } },
+            { op: 'set', path: ['entities', 'fallen'], value: { name: 'Fallen', type: 'enemy', zoneId: 'market-square', resources: { hp: 0, maxHp: 10 }, tags: ['hostile'] } },
+          ],
+        },
+      });
+    } else if (msg.method === 'listActions') {
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        result: {
+          actions: [
+            { verb: 'cognition-tick', available: true },
+            { verb: 'move', available: true },
+            { verb: 'speak', available: true },
+            { verb: 'attack', available: true },
+            { verb: 'defend', available: true },
+            { verb: 'inspect', available: true, expansions: [{ targetIds: ['merchant'], label: 'Inspect Merchant' }] },
+            { verb: 'locked-verb', available: false, reason: 'locked' },
+            { verb: 'wait', available: true },
+          ],
+        },
+      });
+    } else if (msg.method === 'submitAction') {
+      if (msg.params.verb === 'boom') {
+        send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'Bad action verb' } });
+      } else {
+        // Also emit a stale snapshotSeq notification, a duplicate tick notification, and a fresh live sim/tick
+        send({ jsonrpc: '2.0', method: 'sim/tick', params: { tick: 99, snapshotSeq: 1, hash: 'stale' } });
+        send({ jsonrpc: '2.0', method: 'sim/tick', params: { tick: 0, snapshotSeq: 2, hash: 'dup' } });
+        send({ jsonrpc: '2.0', id: msg.id, result: { tick: 1, hash: 'h1', events: [], delta: [{ op: 'set', path: ['entities', 'raider', 'resources', 'hp'], value: 8 }] } });
+        setTimeout(() => {
+          send({ jsonrpc: '2.0', method: 'sim/tick', params: { tick: 2, snapshotSeq: 2, hash: 'h2', delta: [{ op: 'set', path: ['entities', 'raider', 'resources', 'hp'], value: 6 }] } });
+        }, 15);
+      }
+    } else if (msg.method === 'advance') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { tick: 3, hash: 'h3', events: [], delta: [] } });
+    } else if (msg.method === 'save') {
+      send({ jsonrpc: '2.0', id: msg.id, result: { serialized: '{"tick":3}', tick: 3 } });
+    } else if (msg.method === 'shutdown') {
+      send({ jsonrpc: '2.0', method: 'sim/closing', params: {} });
+      send({ jsonrpc: '2.0', id: msg.id, result: { ok: true } });
+      setTimeout(() => process.exit(0), 10);
+    }
+  }
+});
+`,
+      'utf8',
+    );
+
+    const prevCli = process.env.AI_RPG_ENGINE_CLI_PATH;
+    process.env.AI_RPG_ENGINE_CLI_PATH = cliScript;
+    const manager = new SidecarManager(join(base, 'sessions'));
+    const town = createStarterTownProject('Sidecar Test Town');
+
+    try {
+      // 1. Drive real StudioServer HTTP /rpg/* endpoints against the spawned LSP sidecar (runs identically on Ubuntu CI!)
+      const srv = await createStudioServer({
+        host: '127.0.0.1',
+        port: 0,
+        worldsDir: join(base, 'worlds-rpg-http'),
+        ledgerPath: join(base, 'ledger-rpg-http.json'),
+      });
+      activeServers.push(srv);
+      const httpHeaders = { 'Content-Type': 'application/json', 'X-Charter-Token': srv.csrfToken };
+
+      const httpStart = await fetch(`${srv.url}/api/projects/harbor-crossing/rpg/start`, {
+        method: 'POST',
+        headers: httpHeaders,
+        body: JSON.stringify({ seed: 7 }),
+      });
+      expect(httpStart.status).toBe(200);
+      const httpState = await fetch(`${srv.url}/api/projects/harbor-crossing/rpg/state`);
+      expect(httpState.status).toBe(200);
+      const httpAct = await fetch(`${srv.url}/api/projects/harbor-crossing/rpg/action`, {
+        method: 'POST',
+        headers: httpHeaders,
+        body: JSON.stringify({ verb: 'attack', targetIds: ['raider'] }),
+      });
+      expect(httpAct.status).toBe(200);
+      const httpAdv = await fetch(`${srv.url}/api/projects/harbor-crossing/rpg/advance`, {
+        method: 'POST',
+        headers: httpHeaders,
+        body: JSON.stringify({ rounds: 1 }),
+      });
+      expect(httpAdv.status).toBe(200);
+      const httpSave = await fetch(`${srv.url}/api/projects/harbor-crossing/rpg/save`, {
+        method: 'POST',
+        headers: httpHeaders,
+        body: '{}',
+      });
+      expect(httpSave.status).toBe(200);
+      const httpStop = await fetch(`${srv.url}/api/projects/harbor-crossing/rpg/stop`, {
+        method: 'POST',
+        headers: httpHeaders,
+        body: '{}',
+      });
+      expect(httpStop.status).toBe(200);
+
+      // 2. Direct SidecarManager edge checks (stderr, expansions, RPC error, live sim/tick, restart reap, killSync)
+      const state = await manager.start({ project: town });
+      expect(state.active).toBe(true);
+      expect(state.availableActions.some((a) => a.verb === 'attack')).toBe(true);
+      expect(state.availableActions.some((a) => a.verb === 'speak')).toBe(true);
+      expect(
+        state.availableActions.some((a) => a.verb === 'inspect' && a.label === 'Inspect Merchant'),
+      ).toBe(true);
+      expect(state.stderrTail?.some((l) => l.includes('sidecar-boot-stderr'))).toBe(true);
+
+      const active = manager.getActive()!;
+      active.updateProjectSnapshot(town);
+      await expect(active.submitAction({ verb: 'boom' })).rejects.toThrow(/Bad action verb/);
+      const actRes = await active.submitAction({ verb: 'attack', targetIds: ['raider'] });
+      expect(actRes.state.tick).toBeGreaterThanOrEqual(1);
+      await new Promise((r) => setTimeout(r, 40)); // let tick=2 notification arrive
+      expect(manager.getStateForProject(town.id).tick).toBeGreaterThanOrEqual(2);
+
+      const advRes = await active.advance(2, true);
+      expect(advRes.state.tick).toBe(3);
+
+      const saved = await active.save();
+      expect(saved.tick).toBe(3);
+
+      // Re-starting while active reaps the old session cleanly
+      const restarted = await manager.start({ project: town });
+      expect(restarted.active).toBe(true);
+      manager.getActive()!.killSync();
+      await manager.close();
+      expect(manager.getStateForProject('other').active).toBe(false);
+    } finally {
+      await manager.close();
+      if (prevCli === undefined) delete process.env.AI_RPG_ENGINE_CLI_PATH;
+      else process.env.AI_RPG_ENGINE_CLI_PATH = prevCli;
+    }
+
+    const err = new SidecarNotFoundError('/tmp/missing');
+    expect(err.code).toBe('SIDECAR_NOT_FOUND');
+  });
+
+  it('covers rpg-visual-translator combat/mechanism/inspect branches and ImpulseCooldownGate.clear()', () => {
+    const defeatBeat = translateRpgEventsToVisualBeat({
+      verb: 'attack',
+      tick: 5,
+      events: [
+        {
+          id: 'e1',
+          tick: 5,
+          type: 'combat.defeat',
+          targetIds: ['raider'],
+          presentation: { narrative: 'The raider falls.' },
+        },
+      ],
+      entityNamesById: { raider: 'Dock Raider' },
+      roomName: 'Dock Square',
+      nativeAudioOutput: false,
+      locationChanged: false,
+    });
+    expect(defeatBeat.impulseText).toContain('Dock Raider');
+    expect(defeatBeat.narrationEntries[0]?.text).toBe('The raider falls.');
+
+    const missBeat = translateRpgEventsToVisualBeat({
+      verb: 'attack',
+      tick: 6,
+      events: [{ id: 'e2', tick: 6, type: 'combat.miss', targetIds: ['raider'], payload: { damage: 0 } }],
+      entityNamesById: { raider: 'Dock Raider' },
+      roomName: 'Dock Square',
+      nativeAudioOutput: false,
+      locationChanged: false,
+    });
+    expect(missBeat.impulseText).toContain('sidesteps');
+
+    const moveBeat = translateRpgEventsToVisualBeat({
+      verb: 'move',
+      tick: 7,
+      events: [{ id: 'e3', tick: 7, type: 'zone.entered' }],
+      entityNamesById: {},
+      roomName: 'Smuggler Cellar',
+      nativeAudioOutput: false,
+      locationChanged: true,
+    });
+    expect(moveBeat.impulseText).toBeNull();
+    expect(moveBeat.narrationEntries[0]?.text).toContain('Smuggler Cellar');
+
+    const useBeat = translateRpgEventsToVisualBeat({
+      verb: 'use',
+      tick: 8,
+      events: [
+        {
+          id: 'e4',
+          tick: 8,
+          type: 'mechanism.activated',
+          payload: { description: 'Iron chains groan open.' },
+        },
+      ],
+      entityNamesById: {},
+      roomName: 'Dock Square',
+      nativeAudioOutput: false,
+      locationChanged: false,
+    });
+    expect(useBeat.impulseKind).toBe('interaction');
+    expect(useBeat.impulseText).toContain('Iron chains groan open');
+
+    const inspectEmpty = translateRpgEventsToVisualBeat({
+      verb: 'inspect',
+      tick: 9,
+      events: [],
+      entityNamesById: {},
+      roomName: 'Dock Square',
+      nativeAudioOutput: false,
+      locationChanged: false,
+    });
+    expect(inspectEmpty.impulseText).toBeNull();
+    expect(inspectEmpty.narrationEntries[0]?.text).toContain('Dock Square');
+
+    const sub = reconcileImpulseAckSubtitle(
+      null,
+      { kind: 'environment', text: 'Thunder rolls', burstTotal: 1 },
+      1000,
+    );
+    expect(sub.speaker).toBe('World Event');
+
+    const dispatched: string[] = [];
+    let fakeNow = 1000;
+    const gate = new ImpulseCooldownGate(
+      200,
+      (_k, t) => dispatched.push(t),
+      () => fakeNow,
+    );
+    expect(gate.enqueue('environment', '   ')).toBe(false);
+    expect(gate.enqueue('environment', 'First')).toBe(true);
+    fakeNow = 1010;
+    expect(gate.enqueue('environment', 'Pending')).toBe(false);
+    gate.clear();
+    expect(dispatched).toEqual(['First']);
+  });
+});

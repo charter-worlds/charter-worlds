@@ -115,16 +115,29 @@ export class StageClient {
     this.ws = ws;
 
     ws.onopen = () => {
+      if (this.disposed) {
+        try {
+          ws.close();
+        } catch {
+          // ignore
+        }
+        return;
+      }
       this.callbacks.onConnectionChange(true);
     };
 
     ws.onclose = () => {
-      this.ws = null;
+      if (this.ws === ws) {
+        this.ws = null;
+      }
       this.pcmPlayer.reset();
-      this.callbacks.onConnectionChange(false);
+      if (!this.disposed) {
+        this.callbacks.onConnectionChange(false);
+      }
     };
 
     ws.onmessage = (ev) => {
+      if (this.disposed) return;
       if (typeof ev.data === 'string') {
         try {
           const msg = JSON.parse(ev.data) as ServerStageMessage;

@@ -2,6 +2,7 @@
 // Copyright (c) 2026 MCP Tool Shop
 import { describe, expect, it } from 'vitest';
 import { StubWorldModelAdapter } from '../src/adapters/stub-adapter.js';
+import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { ANCHOR_MAX_BYTES } from '../src/shared/schema.js';
 
 describe('StubWorldModelAdapter ($0 offline adapter)', () => {
@@ -37,5 +38,22 @@ describe('StubWorldModelAdapter ($0 offline adapter)', () => {
     expect(receipt.estimatedCostUsd).toBe(0);
     expect(receipt.terminationReason).toBe('user_freeze');
     expect(() => adapter.assertNoLeakedSessions()).not.toThrow();
+  });
+
+  it('passes through seedImage on captureFrameJpeg and rejects post-termination operations', async () => {
+    const stub = new StubWorldModelAdapter({ ttffMs: 0, impulseCooldownMs: 50 });
+    const seedImg = (await encodeAnchorJpeg(await generateSyntheticRoomImage(2), ANCHOR_MAX_BYTES))
+      .payload;
+    const h = await stub.startSession({
+      roomId: 'dock-square',
+      compiledPrompt: 'First-person POV dock.',
+      seedImage: seedImg,
+    });
+    expect((await h.captureFrameJpeg(ANCHOR_MAX_BYTES)).byteLength).toBe(seedImg.byteLength);
+    await h.terminate('user_freeze');
+    await expect(h.terminate('user_freeze')).rejects.toThrow(/more than once/);
+    await expect(h.sendControl('move_forward', 'down')).rejects.toThrow(/already terminated/);
+    expect((await h.steerWorld({ kind: 'environment', text: 'late' })).accepted).toBe(false);
+    expect(stub.traces).toHaveLength(1);
   });
 });
