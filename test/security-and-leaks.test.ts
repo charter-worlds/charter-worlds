@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { request as httpRequest } from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import {
@@ -723,29 +723,19 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
       }
     }
 
-    // Resolve npm-cli.js directly for cross-platform shell:false execution (Windows + POSIX)
-    const execDir = dirname(process.execPath);
-    const npmCandidates = [
-      process.env.npm_execpath,
-      resolve(execDir, 'node_modules/npm/bin/npm-cli.js'),
-      resolve(execDir, '../lib/node_modules/npm/bin/npm-cli.js'),
-    ].filter((p): p is string => Boolean(p && /\.[cm]?js$/i.test(p) && existsSync(p)));
-
-    const sbomArgs = ['sbom', '--sbom-format=cyclonedx', '--omit=dev', '--omit=peer', '--package-lock-only'];
-    const sbomRaw = npmCandidates[0]
-      ? execFileSync(process.execPath, [npmCandidates[0], ...sbomArgs], {
-          cwd: process.cwd(),
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        })
-      : execFileSync('npm', sbomArgs, {
-          cwd: process.cwd(),
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'pipe'],
-        });
+    const sbomRaw = execFileSync(
+      process.execPath,
+      [resolve(process.cwd(), 'scripts/generate-prod-sbom.mjs')],
+      {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
 
     const sbom = JSON.parse(sbomRaw) as {
       components?: Array<{ name?: string; group?: string; purl?: string }>;
+      dependencies?: Array<{ ref?: string; dependsOn?: string[] }>;
     };
     const components = sbom.components ?? [];
     expect(components.length).toBeGreaterThan(0);
@@ -762,5 +752,20 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
       );
     });
     expect(leaked, `Unexpected dev/peer components in production SBOM: ${JSON.stringify(leaked)}`).toEqual([]);
+
+    const componentNames = new Set(components.map((c) => (c.group ? `${c.group}/${c.name}` : c.name)));
+    for (const required of ['sharp', 'ws', 'zod', 'semver']) {
+      expect(componentNames.has(required), `Missing required prod component "${required}" in SBOM`).toBe(true);
+    }
+
+    const rootDepEntry = (sbom.dependencies ?? []).find((d) => d.ref?.startsWith('charter-worlds@'));
+    expect(rootDepEntry, 'Missing charter-worlds root entry in SBOM dependencies').toBeDefined();
+    const rootDependsOn = rootDepEntry?.dependsOn ?? [];
+    for (const directPrefix of ['sharp@', 'ws@', 'zod@']) {
+      expect(
+        rootDependsOn.some((dep) => dep.startsWith(directPrefix)),
+        `Expected charter-worlds dependsOn to include ${directPrefix}*; got ${JSON.stringify(rootDependsOn)}`,
+      ).toBe(true);
+    }
   });
 });

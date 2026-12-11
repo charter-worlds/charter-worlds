@@ -74,7 +74,7 @@ jobs:
           PKG_VERSION="${{ steps.pkg.outputs.version }}"
           npm pack
           test -f "charter-worlds-${PKG_VERSION}.tgz"
-          npm sbom --sbom-format cyclonedx --omit=dev --omit=peer --package-lock-only > "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
+          node scripts/generate-prod-sbom.mjs > "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
           sha256sum "charter-worlds-${PKG_VERSION}.tgz" "charter-worlds-${PKG_VERSION}.sbom.cdx.json" > SHA256SUMS
           cat SHA256SUMS
 
