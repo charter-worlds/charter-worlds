@@ -119,9 +119,11 @@ const ALLOWED_CHILD_ENV_KEYS = [
   'XDG_CACHE_HOME',
 ] as const;
 
-/** Static constant Python script driving MapAnything Apache-2.0 via sys.argv only (zero template interpolation). */
+/** Static constant Python script driving MapAnything Apache-2.0 (+ optional BSD-3 pycolmap BA refinement) via sys.argv only. */
 const MAPANYTHING_APACHE_DRIVER_PY = [
-  'import argparse, os, sys',
+  'import argparse, os, shutil, struct, sys, tempfile',
+  'import numpy as np',
+  'from PIL import Image, ImageOps',
   'p = argparse.ArgumentParser()',
   'p.add_argument("--apache", action="store_true", required=True)',
   'p.add_argument("--frames-dir", required=True)',
@@ -133,13 +135,130 @@ const MAPANYTHING_APACHE_DRIVER_PY = [
   'import torch',
   'from mapanything.models import MapAnything',
   'from mapanything.utils.image import load_images',
-  'from mapanything.utils.colmap_export import export_predictions_to_colmap',
+  'def _r2q(R):',
+  '    Rxx, Ryx, Rzx, Rxy, Ryy, Rzy, Rxz, Ryz, Rzz = R.astype(np.float64).flat',
+  '    K = np.array([[Rxx-Ryy-Rzz,0,0,0],[Ryx+Rxy,Ryy-Rxx-Rzz,0,0],[Rzx+Rxz,Rzy+Ryz,Rzz-Rxx-Ryy,0],[Ryz-Rzy,Rzx-Rxz,Rxy-Ryx,Rxx+Ryy+Rzz]]) / 3.0',
+  '    ev, ec = np.linalg.eigh(K)',
+  '    q = ec[[3, 0, 1, 2], int(np.argmax(ev))]',
+  '    return -q if q[0] < 0 else q',
   'device = "cuda" if torch.cuda.is_available() else "cpu"',
+  'if device == "cuda":',
+  '    try: torch.cuda.set_per_process_memory_fraction(0.86, 0)',
+  '    except Exception: pass',
+  'exts = (".jpg", ".jpeg", ".png", ".webp")',
+  'names = [f for f in sorted(os.listdir(args.frames_dir)) if f.lower().endswith(exts)]',
+  'orig_sizes = []',
+  'for n in names:',
+  '    with Image.open(os.path.join(args.frames_dir, n)) as im:',
+  '        im = ImageOps.exif_transpose(im)',
+  '        orig_sizes.append(im.size)',
   'model = MapAnything.from_pretrained("facebook/map-anything-apache").to(device)',
   'views = load_images(args.frames_dir)',
-  'preds = model.infer(views, apply_mask=True, mask_edges=True, memory_efficient_inference=True)',
-  'os.makedirs(os.path.join(args.output_dir, "sparse", "0"), exist_ok=True)',
-  'export_predictions_to_colmap(preds, args.frames_dir, os.path.join(args.output_dir, "sparse", "0"))',
+  'if len(views) != len(names):',
+  '    raise SystemExit(f"View count mismatch: loaded {len(views)} vs {len(names)} files")',
+  'preds = model.infer(views, apply_mask=True, mask_edges=True, memory_efficient_inference=True, use_amp=True, amp_dtype="bf16")',
+  'sparse = os.path.join(args.output_dir, "sparse", "0")',
+  'os.makedirs(sparse, exist_ok=True)',
+  'ba_ok = False',
+  'uniform_size = len(set(orig_sizes)) == 1 and len(names) >= 4',
+  'if uniform_size:',
+  '    try:',
+  '        import pycolmap',
+  '        w1, h1 = orig_sizes[0]',
+  '        h2, w2 = preds[0]["pts3d"][0].shape[:2]',
+  '        sc = max(float(w2) / float(w1), float(h2) / float(h1))',
+  '        f_med = float(np.median([0.5 * (float(pr["intrinsics"][0][0,0]) + float(pr["intrinsics"][0][1,1])) / sc for pr in preds]))',
+  '        ba_tmp = tempfile.mkdtemp(prefix="cw_ba_")',
+  '        try:',
+  '            db = os.path.join(ba_tmp, "db.sqlite")',
+  '            tri_out = os.path.join(ba_tmp, "tri")',
+  '            os.makedirs(tri_out, exist_ok=True)',
+  '            ro = pycolmap.ImageReaderOptions()',
+  '            ro.camera_model = "SIMPLE_PINHOLE"',
+  '            ro.camera_params = f"{f_med},{w1/2.0},{h1/2.0}"',
+  '            pycolmap.extract_features(db, args.frames_dir, camera_mode=pycolmap.CameraMode.SINGLE, reader_options=ro, device=pycolmap.Device.cpu)',
+  '            pycolmap.match_exhaustive(db, device=pycolmap.Device.cpu)',
+  '            with pycolmap.Database.open(db) as database:',
+  '                db_cams = database.read_all_cameras()',
+  '                db_imgs = {im.name: im for im in database.read_all_images()}',
+  '            cam = db_cams[0]',
+  '            recon = pycolmap.Reconstruction()',
+  '            recon.add_camera(cam)',
+  '            rig = pycolmap.Rig(rig_id=cam.camera_id)',
+  '            rig.add_ref_sensor(pycolmap.sensor_t(pycolmap.SensorType.CAMERA, cam.camera_id))',
+  '            recon.add_rig(rig)',
+  '            for pr, nm in zip(preds, names):',
+  '                db_im = db_imgs[nm]',
+  '                c2w = pr["camera_poses"][0].float().cpu().numpy().astype(np.float64)',
+  '                w2c = np.linalg.inv(c2w)',
+  '                cfw = pycolmap.Rigid3d(pycolmap.Rotation3d(w2c[:3,:3]), w2c[:3,3])',
+  '                fr = pycolmap.Frame(frame_id=db_im.image_id, rig_id=rig.rig_id, rig_from_world=cfw)',
+  '                fr.add_data_id(pycolmap.data_t(pycolmap.sensor_t(pycolmap.SensorType.CAMERA, cam.camera_id), db_im.image_id))',
+  '                recon.add_frame(fr)',
+  '                recon.add_image(pycolmap.Image(image_id=db_im.image_id, name=nm, camera_id=cam.camera_id, frame_id=fr.frame_id))',
+  '            tri_opts = pycolmap.IncrementalPipelineOptions()',
+  '            tri_opts.ba_refine_focal_length = True',
+  '            tri_opts.ba_refine_principal_point = False',
+  '            tri_opts.ba_refine_extra_params = False',
+  '            tri_opts.triangulation.re_max_angle_error = 6.0',
+  '            ba_opts = pycolmap.BundleAdjustmentOptions()',
+  '            ba_opts.refine_focal_length = True',
+  '            ba_opts.refine_principal_point = False',
+  '            ba_opts.refine_extra_params = False',
+  '            ref = pycolmap.triangulate_points(recon, db, args.frames_dir, tri_out, clear_points=True, options=tri_opts, refine_intrinsics=True)',
+  '            pycolmap.bundle_adjustment(ref, ba_opts)',
+  '            ref = pycolmap.triangulate_points(ref, db, args.frames_dir, tri_out, clear_points=False, options=tri_opts, refine_intrinsics=True)',
+  '            pycolmap.bundle_adjustment(ref, ba_opts)',
+  '            if len(ref.images) == len(names) and len(ref.points3D) >= 500:',
+  '                ref.write_binary(sparse)',
+  '                ba_ok = True',
+  '        finally:',
+  '            shutil.rmtree(ba_tmp, ignore_errors=True)',
+  '    except Exception as exc:',
+  '        sys.stderr.write(f"[charter-bake] pycolmap BA skipped ({exc}); using raw MapAnything poses.\\n")',
+  'if not ba_ok:',
+  '    all_pts, all_rgb = [], []',
+  '    cams, imgs = [], []',
+  '    for i, (pred, name, (w1, h1)) in enumerate(zip(preds, names, orig_sizes)):',
+  '        pts = pred["pts3d"][0].float().cpu().numpy()',
+  '        h2, w2 = pts.shape[:2]',
+  '        mask = pred["mask"][0].squeeze(-1).cpu().numpy().astype(bool)',
+  '        dz = pred["depth_z"][0].squeeze(-1).float().cpu().numpy()',
+  '        ok = mask & (dz > 0) & np.isfinite(pts).all(axis=-1)',
+  '        rgb = np.clip(pred["img_no_norm"][0].float().cpu().numpy() * 255.0, 0, 255).astype(np.uint8)',
+  '        all_pts.append(pts[ok])',
+  '        all_rgb.append(rgb[ok])',
+  '        K = pred["intrinsics"][0].float().cpu().numpy()',
+  '        sc = max(float(w2) / float(w1), float(h2) / float(h1))',
+  '        mx, my = 0.5 * (w1 * sc - w2), 0.5 * (h1 * sc - h2)',
+  '        fx, fy = float(K[0, 0]) / sc, float(K[1, 1]) / sc',
+  '        cx, cy = (float(K[0, 2]) + 0.5 + mx) / sc, (float(K[1, 2]) + 0.5 + my) / sc',
+  '        cams.append((i + 1, 1, int(w1), int(h1), fx, fy, cx, cy))',
+  '        c2w = pred["camera_poses"][0].float().cpu().numpy().astype(np.float64)',
+  '        w2c = np.linalg.inv(c2w)',
+  '        q = _r2q(w2c[:3, :3])',
+  '        t = w2c[:3, 3]',
+  '        imgs.append((i + 1, q, t, i + 1, name))',
+  '    with open(os.path.join(sparse, "cameras.bin"), "wb") as f:',
+  '        f.write(struct.pack("<Q", len(cams)))',
+  '        for cid, mid, w, h, fx, fy, cx, cy in cams:',
+  '            f.write(struct.pack("<IiQQ4d", cid, mid, w, h, fx, fy, cx, cy))',
+  '    with open(os.path.join(sparse, "images.bin"), "wb") as f:',
+  '        f.write(struct.pack("<Q", len(imgs)))',
+  '        for iid, q, t, cid, name in imgs:',
+  '            f.write(struct.pack("<I4d3dI", iid, q[0], q[1], q[2], q[3], t[0], t[1], t[2], cid))',
+  '            f.write(name.encode("utf-8") + b"\\x00")',
+  '            f.write(struct.pack("<Q", 0))',
+  '    pts_cat = np.concatenate(all_pts, axis=0) if all_pts else np.zeros((0, 3), np.float32)',
+  '    rgb_cat = np.concatenate(all_rgb, axis=0) if all_rgb else np.zeros((0, 3), np.uint8)',
+  '    max_pts = 250000',
+  '    if len(pts_cat) > max_pts:',
+  '        idx = np.linspace(0, len(pts_cat) - 1, max_pts, dtype=np.int64)',
+  '        pts_cat, rgb_cat = pts_cat[idx], rgb_cat[idx]',
+  '    with open(os.path.join(sparse, "points3D.bin"), "wb") as f:',
+  '        f.write(struct.pack("<Q", len(pts_cat)))',
+  '        for pid, (xyz, c) in enumerate(zip(pts_cat, rgb_cat), start=1):',
+  '            f.write(struct.pack("<Q3d3BdQ", pid, float(xyz[0]), float(xyz[1]), float(xyz[2]), int(c[0]), int(c[1]), int(c[2]), 0.0, 0))',
 ].join('\n');
 
 export type BakeErrorCode =
@@ -874,8 +993,8 @@ export function buildBrushArgv(
     String(preset.steps),
     '--sh-degree',
     String(preset.shDegree),
-    '--with-viewer',
-    'false',
+    '--export-every',
+    String(preset.steps),
     '--export-path',
     brushOutDir,
     '--export-name',
@@ -928,7 +1047,7 @@ function resolveTargetProject(store: ProjectStore, requestedProjectId?: string):
 /**
  * Executes the end-to-end local Apache-2.0 room bake pipeline:
  * [optional ffmpeg 32-frame extract] -> MapAnything (--apache, memory_efficient_inference=True)
- * -> inspectColmap pose-health gate -> Brush (--sh-degree 0, --with-viewer false, close-guarded)
+ * -> inspectColmap pose-health gate -> Brush (headless, --sh-degree 0, close-guarded)
  * -> streaming SH0 .spz v3 ingest -> captureEnvelope + WalkGrid -> atomic project save.
  */
 export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomResult> {
@@ -1144,9 +1263,10 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       env: cleanEnv,
     });
     if (maRes.exitCode !== 0) {
+      const detail = maRes.stderr.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 320);
       throw new BakeRunnerError(
         'BAKE_SUBPROCESS_FAILED',
-        `MapAnything Apache-2.0 failed with exit code ${maRes.exitCode}.`,
+        `MapAnything Apache-2.0 failed with exit code ${maRes.exitCode}.${detail ? ` (${detail})` : ''}`,
         'Run `charter-worlds doctor --bake` to verify PyTorch, CUDA, and facebook/map-anything-apache.',
       );
     }
@@ -1183,7 +1303,7 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       }
     }
 
-    // 4. Run Brush headless (--sh-degree 0, --with-viewer false[, --max-splats N]) and wait strictly for child 'close'
+    // 4. Run Brush headless (omit --with-viewer, --sh-degree 0[, --max-splats N]) and wait strictly for child 'close'
     const brushPlyPath = join(brushOutDir, 'room.ply');
     options.onProgress?.(
       `Training 3DGS via Brush (${preset.name}: ${preset.steps} steps, SH0${maxSplats !== undefined ? `, max-splats ${maxSplats.toLocaleString()}` : ''})...`,
@@ -1197,9 +1317,10 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       watchOutputPath: brushPlyPath,
     });
     if (brushRes.exitCode !== 0) {
+      const detail = brushRes.stderr.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 320);
       throw new BakeRunnerError(
         'BAKE_SUBPROCESS_FAILED',
-        `Brush 3DGS training failed with exit code ${brushRes.exitCode}.`,
+        `Brush 3DGS training failed with exit code ${brushRes.exitCode}.${detail ? ` (${detail})` : ''}`,
         'Inspect GPU/Vulkan availability and run `charter-worlds doctor --bake`.',
       );
     }

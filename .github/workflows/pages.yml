@@ -17,6 +17,7 @@ on:
       - 'src/server/player-exporter.ts'
       - 'src/server/project-init.ts'
       - 'src/server/splat-baker.ts'
+      - 'scripts/overlay-pages-demo.mjs'
       - 'vite.player.config.ts'
       - 'package-lock.json'
   workflow_dispatch:
@@ -59,16 +60,26 @@ jobs:
         working-directory: site
         run: npm run build
 
+      - name: Cache Showcase PR 2 baked .spz demo assets
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/demo-showcase
+          key: demo-showcase-b1978e50-9a87b686
+
       - name: Generate and export live interactive demo into site/dist/demo
         run: |
           node dist/server/cli.js init /tmp/cw-demo --demo --force
+          node scripts/overlay-pages-demo.mjs --workspace /tmp/cw-demo --cache-dir .cache/demo-showcase
           node dist/server/cli.js export player cloister-chapel-demo --data-dir /tmp/cw-demo --out site/dist/demo --commercial-only
           rm -rf /tmp/cw-demo
           test -f site/dist/demo/index.html
           grep -q "Content-Security-Policy" site/dist/demo/index.html
+          grep -q "connect-src 'self'" site/dist/demo/index.html
           test -f site/dist/demo/project.charter.json
           test -f site/dist/demo/splats/cloister-courtyard.spz
           test -f site/dist/demo/splats/chapel-nave.spz
+          test "$(wc -c < site/dist/demo/splats/cloister-courtyard.spz)" -gt 1000000
+          test "$(wc -c < site/dist/demo/splats/chapel-nave.spz)" -gt 1000000
           test -f site/dist/demo/anchors/crypt-threshold.jpg
 
       - name: Upload Pages artifact
