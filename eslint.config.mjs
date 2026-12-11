@@ -13,13 +13,12 @@ export default tseslint.config(
       'node_modules/**',
       'bench/**',
       'data/**',
-      'spike/evidence/**',
     ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
-    files: ['src/**/*.{ts,tsx}', 'test/**/*.ts', 'spike/**/*.ts'],
+    files: ['src/**/*.{ts,tsx}', 'test/**/*.ts'],
     rules: {
       'eqeqeq': ['error', 'always'],
       'no-var': 'error',

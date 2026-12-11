@@ -16,7 +16,7 @@ import { dirname, resolve } from 'node:path';
 import {
   generateSyntheticCourtyardSplatPly,
   generateSyntheticCryptAnchorJpeg,
-} from '../shared/demo-splats.js';
+} from './demo-splats.js';
 import {
   ANCHOR_HEIGHT,
   ANCHOR_WIDTH,

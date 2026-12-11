@@ -8,7 +8,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/shared/**/*.ts', 'src/server/**/*.ts', 'src/adapters/**/*.ts'],
-      exclude: ['src/client/**', 'spike/**', '**/*.d.ts'],
+      exclude: ['src/client/**', '**/*.d.ts'],
       thresholds: {
         statements: 90,
         lines: 90,

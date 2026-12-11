@@ -22,7 +22,7 @@ import {
   gzipDeterministic,
   importProjectBundle,
 } from '../src/server/tar-bundle.js';
-import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import {
   AnchorImageRefSchema,
   BakedSplatRefSchema,
@@ -37,7 +37,7 @@ import {
 } from '../src/shared/splat-lru-cache.js';
 import { DEFAULT_SPLAT_SPAWN_POSE, resolveDirectionalSplatPose } from '../src/shared/splat-math.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const CLI_DIST_PATH = resolve(process.cwd(), 'dist/server/cli.js');
 
 const tempDirs: string[] = [];

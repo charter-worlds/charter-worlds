@@ -23,7 +23,7 @@ import {
   generateSyntheticCourtyardSplatPly,
   generateSyntheticCryptAnchorJpeg,
   generateSyntheticCryptAnchorRgb,
-} from '../src/shared/demo-splats.js';
+} from '../src/server/demo-splats.js';
 import { inferRoomAcousticProfile } from '../src/shared/player-state.js';
 import {
   decodePlySplat,

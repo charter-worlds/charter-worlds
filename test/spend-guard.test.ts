@@ -5,22 +5,75 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  evaluateExp1A,
-  evaluateExp1B,
-  extractVideoOrOutputTokens,
-  normalizeInteractionId,
-} from '../spike/assertions/exp1-assertions.js';
-import {
   computePcm16RmsDb,
   extractUsageFromTerminalEvent,
   sanitizeWsEvent,
-} from '../spike/ws-audit.js';
+} from '../src/server/ws-audit.js';
 import {
   BudgetCapError,
   GENIE4_ESTIMATED_USD_PER_SEC,
   SpendGuard,
   computeActualGenie4CostUsd,
 } from '../src/server/spend-guard.js';
+
+interface InteractionGetResponse {
+  id: string;
+  status: string;
+  usage?: {
+    total_output_tokens?: number;
+    totalOutputTokens?: number;
+    output_tokens_by_modality?: Array<{ modality: string; tokens: number }>;
+    outputTokensByModality?: Array<{ modality: string; tokens: number }>;
+  };
+}
+
+const TERMINAL_CANCEL_STATUSES = new Set(['cancelled', 'canceled', 'failed', 'completed']);
+const EXP1A_TOKEN_TOLERANCE = 1920;
+const EXP1B_MAX_TOKENS_AFTER_CANCEL = 85_000;
+
+function normalizeInteractionId(interactionId: string): string {
+  return interactionId.trim().replace(/^interactions\//, '');
+}
+
+function extractVideoOrOutputTokens(res: InteractionGetResponse): number {
+  const modalities = res.usage?.output_tokens_by_modality ?? res.usage?.outputTokensByModality;
+  const byVideo = modalities?.find((m) => m.modality.toLowerCase() === 'video')?.tokens;
+  const totalOut = res.usage?.total_output_tokens ?? res.usage?.totalOutputTokens;
+  if (typeof byVideo === 'number') return byVideo;
+  if (typeof totalOut === 'number') return totalOut;
+  throw new Error(`Missing usage token counts on interaction ${res.id} (status=${res.status})`);
+}
+
+function evaluateExp1A(res: InteractionGetResponse, framesEmitted: number) {
+  const reasons: string[] = [];
+  const tokens = extractVideoOrOutputTokens(res);
+  const expectedTokens = framesEmitted * 240;
+  if (res.status !== 'completed') reasons.push(`Expected status "completed", got "${res.status}"`);
+  const delta = Math.abs(tokens - expectedTokens);
+  if (delta > EXP1A_TOKEN_TOLERANCE) {
+    reasons.push(`Token mismatch: actual=${tokens}, expected=${expectedTokens} (delta=${delta})`);
+  }
+  return { passed: reasons.length === 0, reasons, tokens, expectedTokens, status: res.status };
+}
+
+function evaluateExp1B(settled: InteractionGetResponse, final30s: InteractionGetResponse) {
+  const reasons: string[] = [];
+  const settledTokens = extractVideoOrOutputTokens(settled);
+  const finalTokens = extractVideoOrOutputTokens(final30s);
+  if (!TERMINAL_CANCEL_STATUSES.has(settled.status)) {
+    reasons.push(`Settled status "${settled.status}" is not a terminal status`);
+  }
+  if (final30s.status !== settled.status) {
+    reasons.push(`Status changed between settled ("${settled.status}") and +30s ("${final30s.status}")`);
+  }
+  if (finalTokens !== settledTokens) {
+    reasons.push(`BILLING LEAK DETECTED: tokens grew after /cancel (${settledTokens} -> ${finalTokens})`);
+  }
+  if (finalTokens > EXP1B_MAX_TOKENS_AFTER_CANCEL) {
+    reasons.push(`Post-cancel token total ${finalTokens} exceeds ${EXP1B_MAX_TOKENS_AFTER_CANCEL} ceiling`);
+  }
+  return { passed: reasons.length === 0, reasons, tokens: finalTokens, status: final30s.status };
+}
 
 const tempDirs: string[] = [];
 

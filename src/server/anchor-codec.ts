@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
-// src/shared/anchor-codec.ts
+// src/server/anchor-codec.ts
 // 1280x720 16:9 JPEG anchor encoder enforcing <= 44,000 byte WebRTC SCTP budget + WAV/similarity utilities.
 
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import type { SeedImagePayload } from '../adapters/world-model-adapter.js';
-import { ANCHOR_HEIGHT, ANCHOR_MAX_BYTES, ANCHOR_WIDTH } from './schema.js';
+import { ANCHOR_HEIGHT, ANCHOR_MAX_BYTES, ANCHOR_WIDTH } from '../shared/schema.js';
 
 export interface EncodedAnchorResult {
   payload: SeedImagePayload;

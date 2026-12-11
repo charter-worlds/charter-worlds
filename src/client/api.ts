@@ -49,6 +49,7 @@ export interface BootstrapResponse {
   stageWsPath?: string;
   defaultOpenSourceWorkerUrl?: string;
   genie4Configured?: boolean;
+  genie4SdkInstalled?: boolean;
   limits: {
     anchorMaxBytes: number;
     webrtcSctpMaxBytes: number;

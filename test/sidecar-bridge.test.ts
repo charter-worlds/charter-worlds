@@ -17,7 +17,7 @@ import {
   resolveAiRpgEngineCliPath,
 } from '../src/server/sidecar-bridge.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
-import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import {
   computeRoomVisualKey,
   resolveRoomAnchor,
@@ -35,7 +35,7 @@ import {
 } from '../src/shared/rpg-visual-translator.js';
 import type { AnchorImageRef, RoomNode } from '../src/shared/schema.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const tempDirs: string[] = [];
 const activeServers: StudioServerInstance[] = [];
 const activeWss: WebSocketServer[] = [];

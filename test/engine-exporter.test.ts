@@ -26,7 +26,7 @@ import { TarBundleError } from '../src/server/tar-bundle.js';
 import { GLB_CHUNK_JSON, GLB_MAGIC, GLB_VERSION } from '../src/shared/glb-writer.js';
 import { generateSyntheticChapelSplatPly } from '../src/shared/splat-codec.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const tempDirs: string[] = [];
 const runningServers: StudioServerInstance[] = [];
 

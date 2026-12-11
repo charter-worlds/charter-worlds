@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import {
   encodeAnchorJpeg,
   generateSyntheticRoomImage,
-} from '../shared/anchor-codec.js';
+} from '../server/anchor-codec.js';
 import { ANCHOR_MAX_BYTES } from '../shared/schema.js';
 import type {
   LocomotionControl,

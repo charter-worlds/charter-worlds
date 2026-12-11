@@ -8,7 +8,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { generateSyntheticCourtyardSplatPly } from '../src/shared/demo-splats.js';
+import { generateSyntheticCourtyardSplatPly } from '../src/server/demo-splats.js';
 import {
   WalkGridDataSchema,
   WalkGridOverrideSchema,

@@ -25,7 +25,7 @@ import {
 } from '../src/shared/player-state.js';
 import { createStarterTownProject, slugifyId } from '../src/shared/schema.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const tempDirs: string[] = [];
 const runningServers: StudioServerInstance[] = [];
 

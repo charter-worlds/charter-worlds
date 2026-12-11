@@ -28,7 +28,7 @@ import {
   generateSyntheticChapelSplatPly,
 } from '../src/shared/splat-codec.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const tempDirs: string[] = [];
 
 function makeTempDir(prefix: string): string {

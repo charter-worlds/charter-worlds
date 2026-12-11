@@ -33,7 +33,7 @@ import {
   SplatLruCache,
   decodeSplatOffThread,
   scheduleNeighborPrefetch,
-} from '../client/splat-lru-cache.js';
+} from '../client/splat-worker-cache.js';
 import { BakedSplatRenderer } from '../client/splat-renderer.js';
 import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
 

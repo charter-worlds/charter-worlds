@@ -19,7 +19,7 @@ import {
   extractUsageFromTerminalEvent,
   sanitizeWsEvent,
 } from '../src/server/ws-audit.js';
-import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import {
   DEFAULT_DARK_ART_PRESET_ID,
   DEFAULT_TOWN_ART_PRESET_ID,
@@ -47,7 +47,7 @@ import {
 } from '../src/shared/splat-codec.js';
 import { importFromWorldForge, mergeWorldForgeReimport } from '../src/shared/wf-importer.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 
 const tempDirs: string[] = [];
 const runningServers: StudioServerInstance[] = [];

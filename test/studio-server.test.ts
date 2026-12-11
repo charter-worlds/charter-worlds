@@ -11,12 +11,11 @@ import {
   estimateBurstCostUsd,
 } from '../src/server/spend-guard.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
-import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { ANCHOR_MAX_BYTES, type WalkWorldProject } from '../src/shared/schema.js';
 import { mergeWorldForgeReimport } from '../src/shared/wf-importer.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
-const CHAPEL_ANCHOR_PATH = resolve(process.cwd(), 'spike/evidence/chapel-nave.arch.jpg');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 
 const tempDirs: string[] = [];
 const runningServers: StudioServerInstance[] = [];
@@ -85,7 +84,6 @@ describe('Charter Worlds Phase 1A Studio Server (real 127.0.0.1 HTTP boundary)',
       worldsDir,
       ledgerPath,
       chapelFixturePath: CHAPEL_FIXTURE_PATH,
-      chapelPhase0AnchorPath: CHAPEL_ANCHOR_PATH,
     });
     runningServers.push(srv);
 
@@ -94,10 +92,12 @@ describe('Charter Worlds Phase 1A Studio Server (real 127.0.0.1 HTTP boundary)',
     expect(bootRes.status).toBe(200);
     const boot = (await bootRes.json()) as {
       csrfToken: string;
+      genie4SdkInstalled?: boolean;
       limits: { anchorMaxBytes: number };
       backend: { providerId: string; estimatedCostPerSecUsd: number; liveEnabled: boolean };
     };
     expect(boot.limits.anchorMaxBytes).toBe(44_000);
+    expect(boot.genie4SdkInstalled).toBe(true);
     expect(boot.backend.providerId).toBe('stub');
     expect(boot.backend.estimatedCostPerSecUsd).toBe(0);
     expect(boot.backend.liveEnabled).toBe(false);

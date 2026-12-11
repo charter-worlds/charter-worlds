@@ -13,7 +13,7 @@ import {
 import { importFromWorldForge } from '../src/shared/wf-importer.js';
 
 const CHAPEL_FIXTURE = JSON.parse(
-  readFileSync(resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json'), 'utf8'),
+  readFileSync(resolve(process.cwd(), 'fixtures/chapel-threshold.json'), 'utf8'),
 );
 
 describe('prompt-compiler & Genie 4 linter', () => {

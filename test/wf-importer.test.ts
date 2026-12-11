@@ -16,7 +16,7 @@ import {
 } from '../src/shared/wf-importer.js';
 
 const CHAPEL_FIXTURE = JSON.parse(
-  readFileSync(resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json'), 'utf8'),
+  readFileSync(resolve(process.cwd(), 'fixtures/chapel-threshold.json'), 'utf8'),
 );
 
 describe('wf-importer (world-forge@5.2.0 -> WalkWorldProject v1)', () => {
