@@ -17,7 +17,7 @@ import {
 } from 'node:fs';
 import { resolve } from 'node:path';
 import { resolveContainedPath } from './path-guard.js';
-import { encodeAnchorJpeg } from '../shared/anchor-codec.js';
+import { encodeAnchorJpeg } from './anchor-codec.js';
 import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import {
   ANCHOR_MAX_BYTES,

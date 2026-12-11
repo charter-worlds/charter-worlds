@@ -7,13 +7,15 @@ import sharp from 'sharp';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
 import {
+  GENIE_SDK_INSTALL_MESSAGE,
+  Genie4SdkNotInstalledError,
   attachStageRelay,
   type Genie4ClientFactory,
   type Genie4UpstreamSession,
 } from '../src/server/stage-relay.js';
 import { SpendGuard } from '../src/server/spend-guard.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
-import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { ART_STYLE_PRESETS } from '../src/shared/art-presets.js';
 import { compileRoomSeed, lintWorldSeed } from '../src/shared/prompt-compiler.js';
 import {
@@ -27,7 +29,7 @@ import {
   type ServerStageMessage,
 } from '../src/shared/stage-protocol.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 
 const tempDirs: string[] = [];
 const runningServers: StudioServerInstance[] = [];
@@ -786,5 +788,77 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
 
     // Ensure attachStageRelay export type-checks cleanly
     expect(typeof attachStageRelay).toBe('function');
+  });
+
+  it('returns GENIE_SDK_NOT_INSTALLED before SpendGuard reservation when optional @google/genai peer is absent', async () => {
+    const prevKey = process.env.GEMINI_API_KEY;
+    process.env.GEMINI_API_KEY = 'test-fake-genie-key-no-sdk';
+    const paths = createTempPaths();
+
+    try {
+      const srv = await createStudioServer({
+        host: '127.0.0.1',
+        port: 0,
+        ...paths,
+        chapelFixturePath: CHAPEL_FIXTURE_PATH,
+        genie4SdkLoader: async () => {
+          throw new Genie4SdkNotInstalledError();
+        },
+      });
+      runningServers.push(srv);
+
+      const wsBase = srv.url.replace('http://', 'ws://');
+      const ws = new WebSocket(`${wsBase}/api/stage?token=${encodeURIComponent(srv.csrfToken)}`);
+      const msgs: ServerStageMessage[] = [];
+      ws.on('message', (d, isBin) => {
+        if (!isBin) msgs.push(JSON.parse(d.toString('utf8')) as ServerStageMessage);
+      });
+      await new Promise<void>((res, rej) => {
+        ws.once('open', () => res());
+        ws.once('error', rej);
+      });
+
+      ws.send(
+        JSON.stringify({
+          type: 'stage.start',
+          projectId: 'chapel-threshold',
+          roomId: 'chapel-entrance',
+          backendId: 'genie-4-cloud',
+          burstDurationSec: 10,
+          useAnchor: false,
+          confirmPaidSpend: true,
+        }),
+      );
+
+      const start = Date.now();
+      while (
+        !msgs.some((m) => m.type === 'stage.error' && m.code === 'GENIE_SDK_NOT_INSTALLED') &&
+        Date.now() - start < 3000
+      ) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+
+      const sdkErr = msgs.find(
+        (m): m is Extract<ServerStageMessage, { type: 'stage.error' }> =>
+          m.type === 'stage.error' && m.code === 'GENIE_SDK_NOT_INSTALLED',
+      );
+      expect(sdkErr).toBeDefined();
+      expect(sdkErr?.message).toBe(GENIE_SDK_INSTALL_MESSAGE);
+      ws.close();
+
+      // Critical: SpendGuard ledger must have ZERO sessions/RPD leaked when SDK is missing!
+      const guard = new SpendGuard({
+        ledgerPath: paths.ledgerPath,
+        maxCumulativeSpendUsd: 18,
+        maxSessionCostUsd: 3.5,
+        maxBurstSeconds: 30,
+        dailyRpdLimit: 50,
+      });
+      expect(guard.getSnapshot().sessions).toHaveLength(0);
+      expect(guard.getSnapshot().cumulativeActualUsd).toBe(0);
+    } finally {
+      if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevKey;
+    }
   });
 });

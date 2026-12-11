@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { clampPositionToSpawnRadius, computeViewMatrix } from '../src/shared/splat-math.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
-import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import type { BakedSplatRef, WalkWorldProject } from '../src/shared/schema.js';
 import type { BackendDescriptor } from '../src/shared/stage-protocol.js';
 import {
@@ -21,8 +21,8 @@ import {
 } from '../src/shared/splat-codec.js';
 import { mergeWorldForgeReimport } from '../src/shared/wf-importer.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
-const SAMPLE_PLY_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-nave-sample.ply');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
+const SAMPLE_PLY_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-nave-sample.ply');
 
 const tempDirs: string[] = [];
 const runningServers: StudioServerInstance[] = [];

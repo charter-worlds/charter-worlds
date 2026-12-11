@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
-// src/client/splat-lru-cache.ts
+// src/client/splat-worker-cache.ts
 // Browser 3DGS off-thread decode driver, bounded LRU cache (<= 3 rooms, <= 36 MiB), and idle neighbor prefetch.
 
 import {

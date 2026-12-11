@@ -1454,15 +1454,13 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 
   loadDotEnvIfPresent(opts.dataDir);
 
-  const archAnchorCandidate = resolve(PACKAGE_ROOT, 'spike/evidence/chapel-nave.arch.jpg');
   const instance = await createStudioServer({
     host: opts.host,
     port: opts.port,
     worldsDir: resolve(opts.dataDir, 'worlds'),
     ledgerPath: resolve(opts.dataDir, 'spend-ledger.json'),
     activeRescuePath: resolve(opts.dataDir, 'active-genie4-session.json'),
-    chapelFixturePath: resolve(PACKAGE_ROOT, 'spike/fixtures/chapel-threshold.json'),
-    chapelPhase0AnchorPath: existsSync(archAnchorCandidate) ? archAnchorCandidate : undefined,
+    chapelFixturePath: resolve(PACKAGE_ROOT, 'fixtures/chapel-threshold.json'),
     staticClientDir: resolve(PACKAGE_ROOT, 'dist/client'),
     staticPlayerDir: resolve(PACKAGE_ROOT, 'dist/player'),
   });

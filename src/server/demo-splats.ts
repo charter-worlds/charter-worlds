@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
-// src/shared/demo-splats.ts
+// src/server/demo-splats.ts
 // Isolated MIT procedural 3DGS & pure raw-RGB 2D anchor generators for `charter-worlds init --demo`
 // and the live GitHub Pages demo. NEVER imported by `src/player/` or `src/client/`.
 
 import sharp from 'sharp';
 import { encodeAnchorJpeg, type EncodedAnchorResult } from './anchor-codec.js';
-import { ANCHOR_HEIGHT, ANCHOR_WIDTH } from './schema.js';
+import { ANCHOR_HEIGHT, ANCHOR_WIDTH } from '../shared/schema.js';
 
 const SH_C0 = 0.28209479177387814;
 

@@ -22,7 +22,7 @@ const TARGET_PRESET_IDS = [
 ] as const;
 
 const chapelRaw = JSON.parse(
-  readFileSync(resolve(REPO_ROOT, 'spike/fixtures/chapel-threshold.json'), 'utf8'),
+  readFileSync(resolve(REPO_ROOT, 'fixtures/chapel-threshold.json'), 'utf8'),
 );
 const { project: chapelProject } = importFromWorldForge(chapelRaw);
 const harborProject = createStarterTownProject('Harbor Crossing', 'low-fantasy frontier');

@@ -7,7 +7,7 @@ import {
   computeImageCosineSimilarity,
   encodeAnchorJpeg,
   generateSyntheticRoomImage,
-} from '../src/shared/anchor-codec.js';
+} from '../src/server/anchor-codec.js';
 import { formatGenie4WorldSetupPayload } from '../src/shared/prompt-compiler.js';
 import { ANCHOR_HEIGHT, ANCHOR_MAX_BYTES, ANCHOR_WIDTH } from '../src/shared/schema.js';
 

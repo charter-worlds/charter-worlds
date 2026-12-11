@@ -32,6 +32,25 @@ Include in your report:
 
 ---
 
+## Credential Hygiene & Rotation (`OSPS-BR-07.02`)
+
+- **Zero long-lived release tokens:** npm publishing uses **GitHub Actions OIDC Trusted Publishing** (zero stored `NPM_TOKEN` secrets), and GitHub Releases / Sigstore attestations use short-lived job-scoped `GITHUB_TOKEN` with explicit least-privilege `permissions` blocks.
+- **No committed credentials:** Secrets, API keys (`GEMINI_API_KEY`, `GOOGLE_API_KEY`), tokens, and local home paths are scanned on every PR via `test/security-and-leaks.test.ts` and GitHub secret scanning.
+- **User & maintainer rotation policy:** If an optional local `GEMINI_API_KEY` or any collaborator credential is ever suspected of exposure, immediately revoke and replace the key in Google AI Studio / GitHub settings (target `< 24 hours` for active exposure; periodic rotation at least every `90 days` for any manually provisioned developer API key), audit recent usage in the provider console, and rotate any local `.env` copy outside version control.
+
+---
+
+## Dependency, Vulnerability & License Governance (`OSPS-VM-05`)
+
+- **Automated SCA & PR gates (`OSPS-VM-05.01`, `05.02`):** Every pull request runs `npm audit --audit-level=high` (root and `site/`), CodeQL SAST (`actions`, `javascript-typescript`, `python`), and SHA-pinned `actions/dependency-review-action` (blocking new `high`/`critical` advisories and strong-copyleft `GPL-*`/`AGPL-*` dependencies while permitting `LGPL-3.0-or-later` for `sharp`/`libvips` server prebuilds; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).
+- **Remediation SLAs (`OSPS-VM-05.03`):**
+  - **Critical (`CVSS >= 9.0`):** Patch or mitigate within **7 days** of disclosure / fix availability.
+  - **High (`CVSS 7.0–8.9`):** Patch or mitigate within **14 days** of disclosure / fix availability.
+  - **Moderate / Low:** Triaged and resolved in the next scheduled dependency wave (Dependabot weekly updates, `.github/dependabot.yml`) within **30–90 days**.
+- **Risk acceptance & SBOM transparency (`OSPS-VM-05.04`):** Any temporary exception for an unpatched transitive dev-only advisory requires a documented rationale and expiration date in an issue/PR. Every release publishes a CycloneDX SBOM (`charter-worlds-<version>.sbom.cdx.json`, generated with `--omit=dev --omit=peer`) and Sigstore provenance bundle.
+
+---
+
 ## Security Architecture & Runtime-Sandbox Controls
 
 Charter Worlds operates **local-first** on developer workstations and enforces defense-in-depth at every trust boundary:

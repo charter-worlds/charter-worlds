@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { request as httpRequest } from 'node:http';
 import net from 'node:net';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import {
@@ -26,10 +26,10 @@ import {
   encodeLspFrame,
 } from '../src/server/sidecar-bridge.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
-import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { generateSyntheticChapelSplatPly } from '../src/shared/splat-codec.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const DIR_LINK_TYPE = process.platform === 'win32' ? 'junction' : 'dir';
 
 const tempDirs: string[] = [];
@@ -684,5 +684,83 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
       }
     }
     expect(checked).toBeGreaterThan(30);
+  });
+
+  it('enforces 100% pure browser+Node isomorphism across every src/shared/**/*.ts file', () => {
+    const sharedDir = resolve(process.cwd(), 'src/shared');
+    const sharedFiles = collectFilesRecursive(sharedDir, new Set(['.ts']));
+    expect(sharedFiles.length).toBeGreaterThan(8);
+
+    const forbiddenSharedImports: Array<{ name: string; re: RegExp }> = [
+      { name: 'node:* built-in', re: /\bfrom\s+['"]node:[^'"]+['"]|\bimport\s*\(\s*['"]node:[^'"]+['"]\s*\)/ },
+      { name: 'sharp', re: /\bfrom\s+['"]sharp['"]|\bimport\s*\(\s*['"]sharp['"]\s*\)/ },
+      { name: 'ws', re: /\bfrom\s+['"]ws['"]|\bimport\s*\(\s*['"]ws['"]\s*\)/ },
+      { name: 'react', re: /\bfrom\s+['"]react(?:-dom)?(?:\/[^'"]*)?['"]/ },
+      { name: '@google/genai', re: /\bfrom\s+['"]@google\/genai(?:\/[^'"]*)?['"]|\bimport\s*\(\s*['"]@google\/genai/ },
+      { name: '../server/*', re: /\bfrom\s+['"]\.\.\/server\// },
+      { name: '../client/*', re: /\bfrom\s+['"]\.\.\/client\// },
+    ];
+
+    for (const file of sharedFiles) {
+      const content = readFileSync(file, 'utf8');
+      for (const { name, re } of forbiddenSharedImports) {
+        expect(content, `Forbidden ${name} import in pure src/shared file ${file}`).not.toMatch(re);
+      }
+    }
+  });
+
+  it('emits zero @google/genai or react references in dist/**/*.d.ts and omits both from production CycloneDX SBOM', () => {
+    const distDir = resolve(process.cwd(), 'dist');
+    if (existsSync(distDir)) {
+      const dtsFiles = collectFilesRecursive(distDir, new Set(['.ts'])).filter((f) =>
+        f.endsWith('.d.ts'),
+      );
+      expect(dtsFiles.length).toBeGreaterThan(10);
+      for (const file of dtsFiles) {
+        const content = readFileSync(file, 'utf8');
+        expect(content, `@google/genai leaked into declaration ${file}`).not.toContain('@google/genai');
+        expect(content, `react leaked into declaration ${file}`).not.toMatch(/\bfrom\s+['"]react(?:-dom)?['"]/);
+      }
+    }
+
+    // Resolve npm-cli.js directly for cross-platform shell:false execution (Windows + POSIX)
+    const execDir = dirname(process.execPath);
+    const npmCandidates = [
+      process.env.npm_execpath,
+      resolve(execDir, 'node_modules/npm/bin/npm-cli.js'),
+      resolve(execDir, '../lib/node_modules/npm/bin/npm-cli.js'),
+    ].filter((p): p is string => Boolean(p && /\.[cm]?js$/i.test(p) && existsSync(p)));
+
+    const sbomArgs = ['sbom', '--sbom-format=cyclonedx', '--omit=dev', '--omit=peer', '--package-lock-only'];
+    const sbomRaw = npmCandidates[0]
+      ? execFileSync(process.execPath, [npmCandidates[0], ...sbomArgs], {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      : execFileSync('npm', sbomArgs, {
+          cwd: process.cwd(),
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+
+    const sbom = JSON.parse(sbomRaw) as {
+      components?: Array<{ name?: string; group?: string; purl?: string }>;
+    };
+    const components = sbom.components ?? [];
+    expect(components.length).toBeGreaterThan(0);
+
+    const leaked = components.filter((c) => {
+      const id = `${c.group ?? ''}/${c.name ?? ''} ${c.purl ?? ''}`;
+      return (
+        c.name === 'react' ||
+        c.name === 'react-dom' ||
+        (c.group === '@google' && c.name === 'genai') ||
+        id.includes('pkg:npm/%40google/genai') ||
+        id.includes('pkg:npm/react@') ||
+        id.includes('pkg:npm/react-dom@')
+      );
+    });
+    expect(leaked, `Unexpected dev/peer components in production SBOM: ${JSON.stringify(leaked)}`).toEqual([]);
   });
 });

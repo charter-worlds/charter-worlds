@@ -10,9 +10,9 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, Server } from 'node:http';
+import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
 import type { Duplex } from 'node:stream';
-import { GoogleGenAI } from '@google/genai';
 import { WebSocket, WebSocketServer } from 'ws';
 import type {
   LocomotionControl,
@@ -22,7 +22,7 @@ import type {
   WorldModelCapabilities,
 } from '../adapters/world-model-adapter.js';
 import { extractUsageFromTerminalEvent, sanitizeWsEvent, type SanitizedWsEvent } from './ws-audit.js';
-import { encodeAnchorJpeg, generateSyntheticRoomImage } from '../shared/anchor-codec.js';
+import { encodeAnchorJpeg, generateSyntheticRoomImage } from './anchor-codec.js';
 import { resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import {
   compileRoomSeed,
@@ -66,6 +66,71 @@ const CONTROL_TO_GENIE_KEY: Record<LocomotionControl, string> = {
   look_right: 'arrow_right',
 };
 
+export interface GenieInteractionsClientLike {
+  create(params: { model: string; api_version?: string }): Promise<{ id?: string }>;
+  connect(
+    interactionId: string,
+    params: { transport: 'websocket'; api_version: 'v1beta' },
+  ): Promise<unknown>;
+}
+
+export interface GenieClientLike {
+  readonly interactions: GenieInteractionsClientLike;
+}
+
+export interface GenieSdkLike {
+  readonly GoogleGenAI: new (options: {
+    apiKey: string;
+    httpOptions?: { apiVersion?: string };
+  }) => GenieClientLike;
+}
+
+export type Genie4SdkLoader = () => Promise<GenieSdkLike>;
+
+export const GENIE_SDK_INSTALL_MESSAGE: string =
+  'Install @google/genai (npm i @google/genai, or npx -p charter-worlds -p @google/genai charter-worlds studio)';
+
+export class Genie4SdkNotInstalledError extends Error {
+  readonly code = 'GENIE_SDK_NOT_INSTALLED' as const;
+
+  constructor(message: string = GENIE_SDK_INSTALL_MESSAGE) {
+    super(message);
+    this.name = 'Genie4SdkNotInstalledError';
+  }
+}
+
+const GENIE_SDK_PACKAGE = '@google/genai';
+const moduleRequire = createRequire(import.meta.url);
+
+/** Checks via module-anchored resolution (never process.cwd()) whether the optional Genie SDK peer is installed. */
+export function isGenie4SdkInstalled(): boolean {
+  try {
+    moduleRequire.resolve(GENIE_SDK_PACKAGE);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Indirect dynamic import keeping the optional Genie SDK absent from dist/*.d.ts. */
+export async function loadGenie4Sdk(): Promise<GenieSdkLike> {
+  try {
+    const pkg = GENIE_SDK_PACKAGE;
+    const mod = (await import(pkg)) as Partial<GenieSdkLike>;
+    if (typeof mod.GoogleGenAI !== 'function') {
+      throw new Genie4SdkNotInstalledError();
+    }
+    return { GoogleGenAI: mod.GoogleGenAI };
+  } catch (err) {
+    if (err instanceof Genie4SdkNotInstalledError) throw err;
+    const code = (err as { code?: string } | null)?.code;
+    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
+      throw new Genie4SdkNotInstalledError();
+    }
+    throw err;
+  }
+}
+
 export interface Genie4UpstreamSession {
   send(payload: Record<string, unknown>): Promise<void>;
   complete(): Promise<void>;
@@ -78,24 +143,31 @@ export interface Genie4ClientFactory {
   connectInteraction(apiKey: string, interactionId: string): Promise<Genie4UpstreamSession>;
 }
 
-const defaultGenie4ClientFactory: Genie4ClientFactory = {
-  async createInteraction(apiKey: string): Promise<{ id: string }> {
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-    const interaction = await ai.interactions.create({
-      model: 'genie-4',
-      api_version: 'v1beta',
-    } as Parameters<typeof ai.interactions.create>[0]);
-    return { id: (interaction as { id: string }).id };
-  },
-  async connectInteraction(apiKey: string, interactionId: string): Promise<Genie4UpstreamSession> {
-    const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
-    const ws = await ai.interactions.connect(interactionId, {
-      transport: 'websocket',
-      api_version: 'v1beta',
-    });
-    return ws as unknown as Genie4UpstreamSession;
-  },
-};
+function createDefaultGenie4ClientFactory(sdkLoader: Genie4SdkLoader): Genie4ClientFactory {
+  return {
+    async createInteraction(apiKey: string): Promise<{ id: string }> {
+      const { GoogleGenAI } = await sdkLoader();
+      const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
+      const interaction = await ai.interactions.create({
+        model: 'genie-4',
+        api_version: 'v1beta',
+      });
+      if (!interaction.id) {
+        throw new Error('Genie 4 interactions.create returned no interaction id.');
+      }
+      return { id: interaction.id };
+    },
+    async connectInteraction(apiKey: string, interactionId: string): Promise<Genie4UpstreamSession> {
+      const { GoogleGenAI } = await sdkLoader();
+      const ai = new GoogleGenAI({ apiKey, httpOptions: { apiVersion: 'v1beta' } });
+      const ws = await ai.interactions.connect(interactionId, {
+        transport: 'websocket',
+        api_version: 'v1beta',
+      });
+      return ws as unknown as Genie4UpstreamSession;
+    },
+  };
+}
 
 export interface StageRelayOptions {
   server: Server;
@@ -110,6 +182,8 @@ export interface StageRelayOptions {
   maxSessionCostUsd?: number;
   /** Optional injectable Genie 4 client factory (e.g., real 127.0.0.1 loopback WS test harness). */
   genie4ClientFactory?: Genie4ClientFactory;
+  /** Optional injectable Genie 4 SDK dynamic loader (for missing-SDK error testing). */
+  genie4SdkLoader?: Genie4SdkLoader;
   /** Optional override for Genie 4 impulse repeat delay ms (default 150 ms). */
   genie4ImpulseIntervalMs?: number;
   /** Optional override for Genie 4 shutdown wait ms (default 700 ms). */
@@ -207,7 +281,10 @@ export interface StageRelayHandle {
 
 export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
   const wss = new WebSocketServer({ noServer: true });
-  const genie4Client = options.genie4ClientFactory ?? defaultGenie4ClientFactory;
+  const genie4SdkLoader = options.genie4SdkLoader ?? loadGenie4Sdk;
+  const usesCustomGenieFactory = Boolean(options.genie4ClientFactory);
+  const genie4Client =
+    options.genie4ClientFactory ?? createDefaultGenie4ClientFactory(genie4SdkLoader);
   const genie4ImpulseIntervalMs = options.genie4ImpulseIntervalMs ?? 150;
   const genie4CompleteWaitMs = options.genie4CompleteWaitMs ?? 700;
   const defaultWorkerUrl =
@@ -1051,6 +1128,23 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                 message: 'Explicit confirmPaidSpend opt-in is required before launching Genie 4 Premium Cloud (~$0.10/s).',
               });
               return;
+            }
+
+            // Verify optional @google/genai peer BEFORE guard.reserveSession() so missing SDK never leaks a reservation
+            if (!usesCustomGenieFactory) {
+              try {
+                await genie4SdkLoader();
+              } catch (err) {
+                if (err instanceof Genie4SdkNotInstalledError) {
+                  sendJson(clientWs, {
+                    type: 'stage.error',
+                    code: err.code,
+                    message: err.message,
+                  });
+                  return;
+                }
+                throw err;
+              }
             }
 
             const guard = getSpendGuard();

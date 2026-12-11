@@ -41,7 +41,7 @@ import {
   sharedSplatLruCache,
   decodeSplatOffThread,
   scheduleNeighborPrefetch,
-} from '../splat-lru-cache.js';
+} from '../splat-worker-cache.js';
 import {
   BakedSplatRenderer,
   type SplatTelemetry,

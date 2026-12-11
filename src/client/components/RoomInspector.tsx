@@ -61,7 +61,7 @@ import {
   type ClientAnchorSlot,
   type RoomCompiledDiagnostic,
 } from '../api.js';
-import { decodeSplatOffThread, sharedSplatLruCache } from '../splat-lru-cache.js';
+import { decodeSplatOffThread, sharedSplatLruCache } from '../splat-worker-cache.js';
 import { HotspotAuthoringPanel } from './HotspotAuthoringPanel.js';
 import { PortalAuthoringPanel } from './PortalAuthoringPanel.js';
 import { SplatTransformPanel } from './SplatTransformPanel.js';

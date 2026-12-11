@@ -34,7 +34,6 @@
     "src/adapters/world-model-adapter.ts"
   ],
   "exclude": [
-    "src/server/**",
-    "src/shared/anchor-codec.ts"
+    "src/server/**"
   ]
 }

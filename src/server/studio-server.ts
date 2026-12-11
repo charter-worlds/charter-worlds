@@ -50,7 +50,12 @@ import { exportStaticPlayer } from './player-exporter.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
 import { SidecarManager, SidecarNotFoundError } from './sidecar-bridge.js';
 import { SpendGuard, getPacificDateKey } from './spend-guard.js';
-import { attachStageRelay, type Genie4ClientFactory } from './stage-relay.js';
+import {
+  attachStageRelay,
+  isGenie4SdkInstalled,
+  type Genie4ClientFactory,
+  type Genie4SdkLoader,
+} from './stage-relay.js';
 import {
   BUNDLE_MAX_COMPRESSED_BYTES,
   TarBundleError,
@@ -121,6 +126,7 @@ export interface StudioServerOptions {
   poseImportMaxBytes?: number;
   bundleMaxBytes?: number;
   genie4ClientFactory?: Genie4ClientFactory;
+  genie4SdkLoader?: Genie4SdkLoader;
   genie4ImpulseIntervalMs?: number;
   genie4CompleteWaitMs?: number;
   genie4MaxCutoffFrames?: number;
@@ -364,6 +370,7 @@ export async function createStudioServer(
             process.env.CHARTER_OS_WORKER_URL ??
             'ws://127.0.0.1:8090',
           genie4Configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+          genie4SdkInstalled: isGenie4SdkInstalled(),
           limits: {
             anchorMaxBytes: ANCHOR_MAX_BYTES,
             webrtcSctpMaxBytes: WEBRTC_SCTP_MAX_BYTES,
@@ -1202,6 +1209,7 @@ export async function createStudioServer(
     maxCumulativeSpendUsd,
     dailyRpdLimit,
     genie4ClientFactory: options.genie4ClientFactory,
+    genie4SdkLoader: options.genie4SdkLoader,
     genie4ImpulseIntervalMs: options.genie4ImpulseIntervalMs,
     genie4CompleteWaitMs: options.genie4CompleteWaitMs,
     genie4MaxCutoffFrames: options.genie4MaxCutoffFrames,

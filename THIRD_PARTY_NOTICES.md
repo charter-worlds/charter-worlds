@@ -1,0 +1,37 @@
+# Third-Party Notices
+
+**Charter Worlds** is licensed under the [MIT License](LICENSE) (`Copyright (c) 2026 MCP Tool Shop`).
+
+This document clarifies the third-party license boundary for direct runtime dependencies installed with the `charter-worlds` Node.js server/CLI package versus exported end-user outputs.
+
+---
+
+## Exported Outputs (`dist/player/` & Multi-Engine Packs)
+
+- **Zero `sharp` / `libvips` bytes:** Exported standalone Web Players (`charter-worlds export player`) and multi-engine asset packs (`charter-worlds export engine --target godot|unity|ue5|gltf`) contain **no `sharp`, `libvips`, `React`, or `@google/genai` code**.
+- **Pure permissive runtime:** Exported Web Player HTML/JS/CSS, `room.collision.glb`, runtime trigger glue scripts (`CharterRoomController.gd`, `Scripts/CharterRoomTriggers.cs`, `import_charter_world.py`), and `init --demo` assets are strictly **MIT** (and locally baked rooms via `charter-worlds bake` are **Apache-2.0** when using `facebook/map-anything-apache` + `Brush v0.3.0`).
+
+---
+
+## Server & CLI Direct Runtime Dependencies
+
+The `charter-worlds` local authoring Studio and CLI (`package.json` `"dependencies"`) rely on three direct runtime packages:
+
+| Package | License | Role in Server / CLI |
+|---|---|---|
+| [`ws`](https://github.com/websockets/ws) | MIT | Loopback WebSocket stage relay (`/api/stage`) |
+| [`zod`](https://github.com/colinhacks/zod) | MIT | Runtime schema validation (`z.config({ jitless: true })`) |
+| [`sharp`](https://github.com/lovell/sharp) | Apache-2.0 | Server/CLI 16:9 JPEG anchor compression (`src/server/anchor-codec.ts`) and demo anchor encoding (`src/server/demo-splats.ts`) |
+
+### `sharp` & `libvips` (`LGPL-3.0-or-later`) Redistributor Notice
+
+- `sharp` itself is licensed under **Apache-2.0**, and by default installs platform-specific prebuilt native binaries (`@img/sharp-libvips-*`) containing dynamically linked **libvips** (`LGPL-3.0-or-later`) and its image codec dependencies (such as libjpeg-turbo, libpng, libwebp, and zlib).
+- Running `charter-worlds` locally or invoking it via `npx charter-worlds` does not distribute `libvips` in your exported worlds or games.
+- If you redistribute a bundled standalone executable or container image that statically or dynamically includes `sharp` and its prebuilt `libvips` shared libraries, follow the **`LGPL-3.0-or-later`** compliance obligations documented by the upstream `sharp` project (preserving dynamic relinking ability and upstream copyright/license notices for `libvips`, see `https://sharp.pixelplumbing.com/install/`).
+
+---
+
+## Optional Peer Dependency (`@google/genai`)
+
+- `@google/genai` (**Apache-2.0**) is declared as an **optional `peerDependency`** (`peerDependenciesMeta: { "@google/genai": { "optional": true } }`) and is **not** installed by default on offline `npm install` / `npx charter-worlds` runs.
+- It is loaded dynamically only if a user explicitly installs `@google/genai`, configures `GEMINI_API_KEY`, and opts into a paid `genie-4` cloud burst.

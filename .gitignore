@@ -7,11 +7,6 @@ coverage/
 .env.*.local
 data/
 bench/colab/runs/
-spike/evidence/*
-!spike/evidence/.gitkeep
-!spike/evidence/spike-receipt.json
-!spike/evidence/exp1b-receipt.json
-!spike/evidence/report.md
 *.log
 site/.astro/
 site/dist/

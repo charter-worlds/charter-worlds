@@ -40,11 +40,11 @@ import {
   encodeDeterministicZip,
   validateZipEntryPath,
 } from '../src/server/zip-writer.js';
-import { generateSyntheticRoomImage } from '../src/shared/anchor-codec.js';
+import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { createBlankRoomProject, createStarterTownProject } from '../src/shared/schema.js';
 import { generateSyntheticChapelSplatPly } from '../src/shared/splat-codec.js';
 
-const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'spike/fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
 const CLI_DIST_PATH = resolve(process.cwd(), 'dist/server/cli.js');
 const PLAYER_DIST_DIR = resolve(process.cwd(), 'dist/player');
 
