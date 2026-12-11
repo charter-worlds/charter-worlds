@@ -2,7 +2,7 @@
 // Copyright (c) 2026 MCP Tool Shop
 // test/bake-runner.test.ts
 // Phase 8C CLI-only Apache-2.0 local room baker tests ($0.00 CI):
-// - --dry-run --json argv contract (--apache, memory_efficient_inference=True, --sh-degree 0, --with-viewer false)
+// - --dry-run --json argv contract (--apache, memory_efficient_inference=True, --sh-degree 0, headless omit --with-viewer)
 // - Security guards (dash-prefix input, symlink rejection, node.exe allowlist rejection, stripped child env)
 // - Full-chain fake-binary E2E (frames & .mp4 -> fake MapAnything -> inspectColmap -> fake Brush SH3 trailing-xyz .ply -> streaming .spz v3 -> captureEnvelope + WalkGrid)
 // - Hard module isolation (studio-server.ts never imports bake-runner.ts) & < 28 KiB gz player guard.
@@ -261,8 +261,8 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
     expect(brushStep).toBeDefined();
     expect(brushStep!.argv).toContain('--sh-degree');
     expect(brushStep!.argv).toContain('0');
-    expect(brushStep!.argv).toContain('--with-viewer');
-    expect(brushStep!.argv).toContain('false');
+    expect(brushStep!.argv).not.toContain('--with-viewer');
+    expect(brushStep!.argv).toContain('--export-every');
     expect(brushStep!.argv).toContain('--total-steps');
     expect(brushStep!.argv).toContain('10000');
   });
@@ -597,10 +597,30 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
         inputPath: framesDir,
         roomId: 'chapel-nave',
         onProgress: (m) => progressMsgs.push(m),
-        _testSubprocessRunner: async () => ({ exitCode: 2, stdout: '', stderr: 'boom' }),
+        _testSubprocessRunner: async () => ({
+          exitCode: 2,
+          stdout: '',
+          stderr: 'line1\nline2\nline3\nboom detail',
+        }),
       }),
-    ).rejects.toMatchObject({ code: 'BAKE_SUBPROCESS_FAILED' });
+    ).rejects.toMatchObject({
+      code: 'BAKE_SUBPROCESS_FAILED',
+      message: expect.stringContaining('boom detail'),
+    });
     expect(progressMsgs.length).toBeGreaterThan(0);
+
+    // MapAnything fails with empty stderr -> clean message without empty parens
+    await expect(
+      bakeRoomLocal({
+        store,
+        inputPath: framesDir,
+        roomId: 'chapel-nave',
+        _testSubprocessRunner: async () => ({ exitCode: 3, stdout: '', stderr: '' }),
+      }),
+    ).rejects.toMatchObject({
+      code: 'BAKE_SUBPROCESS_FAILED',
+      message: 'MapAnything Apache-2.0 failed with exit code 3.',
+    });
 
     await expect(
       bakeRoomLocal({
@@ -639,7 +659,7 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
       }),
     ).rejects.toMatchObject({ code: 'BAKE_MISSING_OUTPUT_PLY' });
 
-    // Brush exits non-zero -> BAKE_SUBPROCESS_FAILED
+    // Brush exits non-zero -> BAKE_SUBPROCESS_FAILED with stderr tail surfaced
     await expect(
       bakeRoomLocal({
         store,
@@ -654,7 +674,30 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
           return { exitCode: 1, stdout: '', stderr: 'vulkan error' };
         },
       }),
-    ).rejects.toMatchObject({ code: 'BAKE_SUBPROCESS_FAILED' });
+    ).rejects.toMatchObject({
+      code: 'BAKE_SUBPROCESS_FAILED',
+      message: expect.stringContaining('vulkan error'),
+    });
+
+    // Brush exits non-zero with empty stderr -> clean message without empty parens
+    await expect(
+      bakeRoomLocal({
+        store,
+        inputPath: framesDir,
+        roomId: 'chapel-nave',
+        _testSubprocessRunner: async (inv) => {
+          if (inv.tool === 'python') {
+            const outDir = inv.argv[inv.argv.indexOf('--output-dir') + 1]!;
+            writeFakeColmapScene(join(outDir, 'sparse', '0'), false);
+            return { exitCode: 0, stdout: '', stderr: '' };
+          }
+          return { exitCode: 2, stdout: '', stderr: '' };
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: 'BAKE_SUBPROCESS_FAILED',
+      message: 'Brush 3DGS training failed with exit code 2.',
+    });
 
     // CLI parser branch coverage (inspect / doctor / bake flags & errors)
     expect(parseInspectArgs(['other'])).toBeNull();
