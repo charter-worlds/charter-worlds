@@ -272,6 +272,11 @@ async function bootPlayer(): Promise<void> {
             closeLoreCard();
             closeMapDrawer(false);
           },
+          onUnlockPointer: unlockPointer,
+          onSnapToPose: (pose) => {
+            renderer?.setCameraPose(pose.position, pose.yawDeg, pose.pitchDeg);
+          },
+          onNavigateRoom: (roomId, narration) => enterRoom(roomId, currentRoomId, narration),
           getCurrentPose: () => {
             const p = renderer?.getCurrentPose();
             return p
@@ -301,6 +306,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function openMapDrawer(): void {
+    if (rpg?.isEncounterOpen()) return;
     rpg?.closeAllDrawers(false);
     renderTownMapSvg(
       mapSvgHostEl,
@@ -421,13 +427,16 @@ async function bootPlayer(): Promise<void> {
         activeFlags.has(`pacified:${entityId}`) || activeFlags.has(`pacified:${occ.id}`);
       if (isDefeated && !isPacified) continue;
       const headHeight = (anchor.standeeVisual?.worldHeightMeters ?? 1.72) + 0.14;
+      const dialogueId = anchor.dialogueId ?? occ.dialogueId;
+      const directConfront = occ.role === 'hostile' && !isDefeated && !isPacified && !dialogueId;
       items.push({
         occupantId: occ.id,
         label: anchor.label?.trim() || occ.name,
         role: occ.role,
         position: [anchor.position[0], anchor.position[1] + headHeight, anchor.position[2]],
         interactRadiusMeters: anchor.interactRadiusMeters ?? 1.8,
-        dialogueId: anchor.dialogueId ?? occ.dialogueId,
+        dialogueId,
+        actionVerb: directConfront ? 'confront' : 'talk',
       });
     }
     return items;
@@ -435,7 +444,7 @@ async function bootPlayer(): Promise<void> {
 
   function talkToOccupant(room: RoomNode, occupantId: string): void {
     const occ = room.occupants.find((o) => o.id === occupantId);
-    if (!occ || rpg?.openOccupantDialogue(room.id, occupantId)) return;
+    if (!occ || rpg?.handleOccupantInteract(room.id, occupantId)) return;
     showLoreCard(
       occ.name,
       occ.greetingDialogue?.trim() || `${occ.name} watches you quietly from nearby.`,
@@ -553,6 +562,7 @@ async function bootPlayer(): Promise<void> {
 
   const portalController = new PortalOverlayController(portalHostEl, {
     onActivatePortal: (portal) => {
+      if (rpg?.isEncounterOpen()) return;
       void enterRoom(portal.targetRoomId, currentRoomId, portal.transitionNarration);
     },
     onLockedPortalAttempt: (portal) => {
@@ -842,6 +852,11 @@ async function bootPlayer(): Promise<void> {
     const splat = room.neural.bakedSplat;
     if (!splat) {
       showAnchorFallback(room, fromRoomId);
+      rpg?.onRoomEntered(room.id, {
+        fromRoomId,
+        entryPose: opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
+        skipEngageOnEntry: Boolean(opts?.skipRpgEnterZone),
+      });
       return;
     }
 
@@ -904,8 +919,20 @@ async function bootPlayer(): Promise<void> {
         buildRoomStandeeEntries(room, toRelativeAssetUrl, rpg?.getPropStates(), getActiveFlags()),
       );
 
+      const entryPose: CharterRpgSnapshotPose = opts?.overridePose
+        ? {
+            position: [...opts.overridePose.position],
+            yawDeg: opts.overridePose.yawDeg,
+            pitchDeg: opts.overridePose.pitchDeg,
+          }
+        : {
+            position: [...resolvedPose.pose.position],
+            yawDeg: resolvedPose.pose.yawDeg,
+            pitchDeg: 0,
+          };
+
       portalController.resetOnRoomEntry(
-        opts?.overridePose ? opts.overridePose.position : resolvedPose.pose.position,
+        entryPose.position,
         buildPortalItems(room),
         buildHotspotItems(room),
         buildOccupantItems(room),
@@ -925,7 +952,9 @@ async function bootPlayer(): Promise<void> {
           if (aim) {
             reticleHintEl.textContent =
               aim.kind === 'occupant'
-                ? `[E] Talk to ${aim.item.label}`
+                ? aim.item.actionVerb === 'confront'
+                  ? `[E] Confront ${aim.item.label}`
+                  : `[E] Talk to ${aim.item.label}`
                 : aim.kind === 'hotspot'
                   ? `[E] Inspect ${aim.item.label}`
                   : aim.item.locked
@@ -984,19 +1013,24 @@ async function bootPlayer(): Promise<void> {
         const dt = Math.min(0.08, Math.max(0.001, (ts - lastTs) / 1000));
         lastTs = ts;
 
-        const forward =
-          (keysHeld.has('KeyW') || touchHeld.forward ? 1 : 0) -
-          (keysHeld.has('KeyS') || touchHeld.backward ? 1 : 0);
-        const strafe =
-          (keysHeld.has('KeyD') || touchHeld.right ? 1 : 0) -
-          (keysHeld.has('KeyA') || touchHeld.left ? 1 : 0);
-        const keyYaw =
-          ((keysHeld.has('ArrowLeft') ? 1 : 0) - (keysHeld.has('ArrowRight') ? 1 : 0)) * 1.8 * dt;
-        const keyPitch =
-          ((keysHeld.has('ArrowUp') ? 1 : 0) - (keysHeld.has('ArrowDown') ? 1 : 0)) * 1.4 * dt;
+        const frozen = Boolean(rpg?.isAnyDrawerOpen());
+        const forward = frozen
+          ? 0
+          : (keysHeld.has('KeyW') || touchHeld.forward ? 1 : 0) -
+            (keysHeld.has('KeyS') || touchHeld.backward ? 1 : 0);
+        const strafe = frozen
+          ? 0
+          : (keysHeld.has('KeyD') || touchHeld.right ? 1 : 0) -
+            (keysHeld.has('KeyA') || touchHeld.left ? 1 : 0);
+        const keyYaw = frozen
+          ? 0
+          : ((keysHeld.has('ArrowLeft') ? 1 : 0) - (keysHeld.has('ArrowRight') ? 1 : 0)) * 1.8 * dt;
+        const keyPitch = frozen
+          ? 0
+          : ((keysHeld.has('ArrowUp') ? 1 : 0) - (keysHeld.has('ArrowDown') ? 1 : 0)) * 1.4 * dt;
 
-        const mYaw = pendingLook.yaw;
-        const mPitch = pendingLook.pitch;
+        const mYaw = frozen ? 0 : pendingLook.yaw;
+        const mPitch = frozen ? 0 : pendingLook.pitch;
         pendingLook.yaw = 0;
         pendingLook.pitch = 0;
 
@@ -1016,6 +1050,10 @@ async function bootPlayer(): Promise<void> {
           }
         }
 
+        if (!frozen) {
+          rpg?.tickSpatialFrame(ts, activeRenderer.getCameraPosition(), decodedWalkGrid);
+        }
+
         activeRenderer.render();
         fpsFrames++;
         if (ts - fpsStart >= 500) {
@@ -1028,6 +1066,11 @@ async function bootPlayer(): Promise<void> {
 
       activeRenderer.render();
       statusEl.textContent = fmtStatus(60);
+      rpg?.onRoomEntered(room.id, {
+        fromRoomId,
+        entryPose,
+        skipEngageOnEntry: Boolean(opts?.skipRpgEnterZone),
+      });
       rafId = window.requestAnimationFrame(loop);
     } catch {
       if (mySeq !== loadSeq) return;

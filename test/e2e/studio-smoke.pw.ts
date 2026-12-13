@@ -1338,6 +1338,139 @@ async function run(): Promise<void> {
       writeFileSync(ephemeralProjPath, JSON.stringify(ephemeralProj, null, 2), 'utf8');
     }
 
+    // PR 12B: Export a dedicated Living World combat + 5-slot equipment + disposition showcase (`demo-combat`)
+    // so all 3 browsers (Chromium, Firefox, WebKit) audit EVERY WCAG 2.1 AA Encounter HUD sub-state with axe-core!
+    const combatDemoDir = join(subpathRoot, 'demo-combat');
+    execFileSync(
+      process.execPath,
+      [CLI_PATH, 'export', 'player', 'chapel-threshold', '--out', combatDemoDir, '--data-dir', dataDir],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    {
+      const combatProjPath = join(combatDemoDir, 'project.charter.json');
+      const combatProj = JSON.parse(readFileSync(combatProjPath, 'utf8')) as {
+        startingRoomId: string;
+        rooms: Array<{
+          id: string;
+          occupants: Array<Record<string, unknown>>;
+          neural: {
+            bakedSplat?: {
+              occupantAnchors?: Record<string, Record<string, unknown>>;
+            };
+          };
+        }>;
+        rpg?: Record<string, unknown>;
+      };
+      combatProj.startingRoomId = 'chapel-nave';
+      const nave = combatProj.rooms.find((r) => r.id === 'chapel-nave');
+      if (nave) {
+        nave.occupants = [
+          {
+            id: 'oathbound-sentinel',
+            engineEntityId: 'oathbound-sentinel',
+            name: 'Oathbound Sentinel',
+            role: 'hostile',
+            appearancePrompt: 'Weathered limestone warden holding a halberd',
+            waitForTrigger: true,
+            dialogueId: 'sentinel-parley',
+            aiProfile: 'aggressive',
+            faction: 'crypt-guard',
+            combatStats: { maxHp: 40, maxStamina: 6, might: 16, agility: 6, will: 3 },
+            defeatSetsFlag: 'sentinel_defeated',
+          },
+          {
+            id: 'hollow-acolyte',
+            engineEntityId: 'hollow-acolyte',
+            name: 'Hollow Acolyte',
+            role: 'hostile',
+            appearancePrompt: 'Ashen robed sentinel',
+            waitForTrigger: true,
+            aiProfile: 'aggressive',
+            faction: 'crypt-guard',
+            combatStats: { maxHp: 30, maxStamina: 6, might: 14, agility: 5, will: 3 },
+          },
+        ];
+        if (nave.neural.bakedSplat) {
+          nave.neural.bakedSplat.occupantAnchors = {
+            'oathbound-sentinel': {
+              position: [0, 0, -2.6],
+              facingYawDeg: 0,
+              interactRadiusMeters: 4.5,
+              solid: true,
+              collisionRadiusMeters: 0.3,
+              dialogueId: 'sentinel-parley',
+              label: 'Oathbound Sentinel',
+            },
+            'hollow-acolyte': {
+              position: [1.2, 0, -2.9],
+              facingYawDeg: 0,
+              interactRadiusMeters: 4.5,
+              solid: true,
+              collisionRadiusMeters: 0.3,
+              label: 'Hollow Acolyte',
+            },
+          };
+        }
+      }
+      combatProj.rpg = {
+        enabled: true,
+        seed: 77,
+        rulesetId: 'standard-v1',
+        playerName: 'Traveler',
+        savePersistence: 'opt-in-browser',
+        playerCombatStats: { maxHp: 8, maxStamina: 0, might: 4, agility: 3, will: 3 },
+        startingInventory: ['warden-mace', 'monastery-tonic'],
+        items: [
+          {
+            id: 'warden-mace',
+            name: 'Warden Mace',
+            description: 'Heavy iron chapel mace.',
+            equipment: {
+              slot: 'weapon',
+              rarity: 'uncommon',
+              statModifiers: { might: 3 },
+            },
+          },
+          {
+            id: 'monastery-tonic',
+            name: 'Monastery Tonic',
+            description: 'Warm herbal restorative.',
+            usable: {
+              consumeOnUse: true,
+              useText: 'Warm tonic steadies your hands.',
+              resourceDeltas: { hp: 3 },
+            },
+          },
+        ],
+        quests: [],
+        dialogues: [
+          {
+            id: 'sentinel-parley',
+            speakers: ['oathbound-sentinel'],
+            entryNodeId: 'halt',
+            nodes: {
+              halt: {
+                id: 'halt',
+                speaker: 'Oathbound Sentinel',
+                text: 'State your charter before crossing the nave.',
+                choices: [
+                  {
+                    id: 'draw-steel',
+                    text: 'Draw steel and challenge the Sentinel',
+                    nextNodeId: 'fight',
+                    effects: [{ type: 'start-encounter', params: { targetId: 'oathbound-sentinel' } }],
+                  },
+                  { id: 'step-back', text: 'Step back', nextNodeId: 'back' },
+                ],
+              },
+              back: { id: 'back', speaker: 'Oathbound Sentinel', text: 'Stand aside.' },
+            },
+          },
+        ],
+      };
+      writeFileSync(combatProjPath, JSON.stringify(combatProj, null, 2), 'utf8');
+    }
+
     // Write sandboxed iframe host pages for PR 11B null-origin Tier 3/4 fallback verification.
     // Chromium & Firefox execute strict `<meta>` CSP `'self'` scripts cleanly under `sandbox="allow-scripts"`
     // (opaque null origin). WebKit evaluates `<meta>` `'self'` against opaque origins (WebKit #223848), so on
@@ -1825,6 +1958,112 @@ async function run(): Promise<void> {
     );
     await sandboxPage.close();
 
+    // 7D. PR 12B: 3-Browser WCAG 2.1 AA Encounter HUD, 5-Slot Equipment Loadout & NPC Disposition Pill E2E
+    const combatPage = await context.newPage();
+    const combatConsoleErrors: string[] = [];
+    const combatPageErrors: string[] = [];
+    combatPage.on('console', (msg) => {
+      if (msg.type() === 'error') combatConsoleErrors.push(msg.text());
+    });
+    combatPage.on('pageerror', (err) => {
+      combatPageErrors.push(err.message);
+    });
+    const combatUrl = `${staticServer.url}/demo-combat/index.html`;
+    const combatResp = await combatPage.goto(combatUrl, { waitUntil: 'networkidle' });
+    assert.ok(combatResp && combatResp.ok(), `Expected HTTP 200 on ${combatUrl}`);
+    await combatPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await combatPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await combatPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+
+    // 1. 5-Slot Equipment Loadout inside Bag (I): axe-core -> Equip Warden Mace -> verify effective Might 7 (4+3)
+    await combatPage.keyboard.press('KeyI');
+    const cBag = combatPage.locator('#rpg-bag-drawer[role="dialog"]:not([hidden])');
+    await cBag.waitFor({ state: 'visible', timeout: 5_000 });
+    await cBag.getByText(/Equipped Loadout \(5 Slots\)/i).waitFor({ timeout: 5_000 });
+    await runAxe(combatPage, 'PR 12B Bag Drawer 5-Slot Equipment Loadout');
+    await cBag.getByRole('button', { name: 'Equip Warden Mace' }).click();
+    await cBag.getByText(/Might 7 \(4\+3\)/i).waitFor({ timeout: 5_000 });
+    await runAxe(combatPage, 'PR 12B Bag Drawer after Equipping Weapon');
+    await combatPage.keyboard.press('Escape');
+    await combatPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // 2. Dialogue Drawer NPC Disposition Pill + [Confront] button on parleyable hostile
+    const sentinelPin = combatPage.locator('.occupant-pin[data-occupant-id="oathbound-sentinel"]');
+    await sentinelPin.waitFor({ state: 'visible', timeout: 10_000 });
+    const acolytePin = combatPage.locator('.occupant-pin[data-occupant-id="hollow-acolyte"]');
+    await acolytePin.waitFor({ state: 'visible', timeout: 10_000 });
+    assert.equal(
+      await acolytePin.evaluate((el) => el.classList.contains('hostile')),
+      true,
+      'Expected direct hostile pin to carry .hostile class',
+    );
+    await sentinelPin.click();
+    const cDlg = combatPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])');
+    await cDlg.waitFor({ state: 'visible', timeout: 5_000 });
+    await cDlg.getByText(/Disposition: Neutral/i).waitFor({ timeout: 5_000 });
+    await runAxe(combatPage, 'PR 12B Dialogue Drawer with Disposition Pill and Confront');
+
+    // 3. Click [Confront] -> WCAG 2.1 AA Encounter HUD opens (0-stamina auto-focuses Guard, Saves disabled)
+    await cDlg.getByRole('button', { name: /Confront Oathbound Sentinel/i }).click();
+    const encHud = combatPage.locator('#rpg-encounter-hud[role="dialog"]:not([hidden])');
+    await encHud.waitFor({ state: 'visible', timeout: 5_000 });
+    assert.equal(
+      await combatPage.locator('#rpg-saves-btn').isDisabled(),
+      true,
+      'Expected Saves button disabled while encounter is active',
+    );
+    // 0-stamina focus preservation: Strike has aria-disabled="true" (NOT disabled) & focus sits on Guard (never body!)
+    const strikeAriaDisabled = await encHud
+      .locator('[data-enc-verb="attack"]')
+      .getAttribute('aria-disabled');
+    assert.equal(strikeAriaDisabled, 'true', 'Expected Strike aria-disabled="true" at 0 stamina');
+    const activeVerb0 = await combatPage.evaluate(
+      () => (document.activeElement as HTMLElement | null)?.dataset?.encVerb ?? null,
+    );
+    assert.equal(activeVerb0, 'guard', 'Expected 0-stamina focus auto-advanced to Guard (never body)');
+    await runAxe(combatPage, 'PR 12B Encounter HUD multi-target + 0-stamina state');
+
+    // 4. Multi-target radiogroup ArrowRight cycling (separate from Tab)
+    await encHud.locator('[role="radio"]').first().focus();
+    await combatPage.keyboard.press('ArrowRight');
+    const secondChecked = await encHud
+      .locator('[role="radio"]')
+      .nth(1)
+      .getAttribute('aria-checked');
+    assert.equal(secondChecked, 'true', 'Expected ArrowRight in radiogroup to select second hostile');
+
+    // 5. Inline consumable picker [4] -> axe-core -> Escape restores focus to [4]
+    await combatPage.keyboard.press('Digit4');
+    await encHud.locator('.cw-enc-item-picker:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(combatPage, 'PR 12B Encounter HUD consumable picker open');
+    await combatPage.keyboard.press('Escape');
+    await encHud.locator('.cw-enc-item-picker').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // 6. Drive to Defeat Recovery bar via [2] Guard (two high-might enemies defeat 8 HP player) -> axe-core -> [1] Rewind
+    for (let step = 0; step < 6; step++) {
+      const hasDefeat = await encHud.locator('[data-enc-verb="rewind"]').isVisible();
+      if (hasDefeat) break;
+      await combatPage.keyboard.press('Digit2');
+      await combatPage.waitForTimeout(100);
+    }
+    await encHud.locator('[data-enc-verb="rewind"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(combatPage, 'PR 12B Encounter HUD Defeat Recovery bar');
+    await combatPage.keyboard.press('Digit1');
+    await combatPage.locator('#rpg-encounter-hud').waitFor({ state: 'hidden', timeout: 5_000 });
+    assert.equal(
+      await combatPage.locator('#rpg-saves-btn').isDisabled(),
+      false,
+      'Expected Saves button re-enabled after Rewind Before Encounter',
+    );
+    const combatCspViolations = await combatPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    assert.deepEqual(combatCspViolations, [], 'Expected 0 CSP violations on PR 12B combat player');
+    assert.deepEqual(combatConsoleErrors, [], 'Expected 0 console errors on PR 12B combat player');
+    assert.deepEqual(combatPageErrors, [], 'Expected 0 page errors on PR 12B combat player');
+    await combatPage.close();
+
     // 7C. Phase 8B + Showcase PR 1: Mobile Retina Touch Viewport (390x844, dpr=2, hasTouch: true; omit unsupported isMobile on Firefox)
     const mobileConsoleErrors: string[] = [];
     const mobilePageErrors: string[] = [];
@@ -2063,6 +2302,7 @@ async function run(): Promise<void> {
           phase11bDrawersAndSandboxedSavesVerified: true,
           phase11cVoiceBakingDuckingAndCaptionsVerified: true,
           phase11dStudioAuthoringAndExportsVerified: true,
+          phase12bEncounterHudLoadoutAndAudioVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,

@@ -15,6 +15,7 @@ export default defineConfig({
     format: 'es',
   },
   build: {
+    target: 'es2022',
     outDir: resolve(__dirname, 'dist/player'),
     emptyOutDir: true,
     sourcemap: false,

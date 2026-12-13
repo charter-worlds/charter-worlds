@@ -3085,6 +3085,8 @@ export class CharterRpgSession {
    */
   startEncounter(options: { roomId?: string; primaryTargetId?: string } = {}): EncounterStateView | null {
     const roomId = options.roomId ?? this.locationId;
+    const player = this.engine.store.state.entities[this.playerId];
+    if (!player || (player.resources.hp ?? 0) <= 0) return null;
     const hostiles = this.getActiveHostilesInRoom(roomId);
     if (hostiles.length === 0) return null;
 
@@ -3230,6 +3232,32 @@ export class CharterRpgSession {
       return this.disengageEncounter();
     }
 
+    const prePlayer = this.engine.store.state.entities[this.playerId];
+    if (!prePlayer || (prePlayer.resources.hp ?? 0) <= 0) {
+      const existing = this.getEncounterState() ?? {
+        active: false,
+        roomId: this.locationId,
+        round: 1,
+        outcome: 'defeat' as const,
+        canRewind: this.preEncounterSnapshot !== null,
+        player: this.buildCombatantView(this.playerId, 'player'),
+        allies: [],
+        hostiles: [],
+        recentLog: [],
+      };
+      return {
+        ok: false,
+        verb,
+        outcome: 'defeat',
+        encounter: existing,
+        events: [],
+        soundCues: [],
+        lootGranted: [],
+        flagsChanged: [],
+        reason: 'Player is defeated — choose Rewind or Press On Wounded.',
+      };
+    }
+
     const nsCheck = getRuntimeNs(this.engine);
     if (!nsCheck.encounter?.active) {
       const auto = this.startEncounter({ primaryTargetId: opts.targetId });
@@ -3348,28 +3376,47 @@ export class CharterRpgSession {
           };
         }
 
-        const pEvents = this.engine.submitAction(
-          verb,
-          resolvedTarget && (verb === 'attack' || verb === 'reposition')
-            ? { targetIds: [resolvedTarget] }
-            : {},
-        );
-        const rejected = pEvents.find((e) => e.type === 'action.rejected');
-        if (rejected) {
-          const reason = String((rejected.payload as { reason?: string } | undefined)?.reason ?? 'Action rejected.');
-          return {
-            ok: false,
-            verb,
-            outcome: enc.outcome,
-            encounter: this.getEncounterState()!,
-            events: [],
-            soundCues: [],
-            lootGranted: [],
-            flagsChanged: [],
-            reason,
+        if (verb === 'guard' && typeof player.resources.stamina === 'number' && player.resources.stamina < 1) {
+          const maxSta = typeof player.resources.maxStamina === 'number' ? player.resources.maxStamina : 6;
+          if (maxSta > 0) {
+            player.resources.stamina = Math.min(maxSta, player.resources.stamina + 1);
+          }
+          const guardEvt: ResolvedEvent = {
+            id: '',
+            tick: this.engine.tick,
+            type: 'combat.guard.start',
+            actorId: this.playerId,
+            payload: { entityId: this.playerId, entityName: player.name, recoveredStamina: maxSta > 0 ? 1 : 0 },
+            tags: ['combat', 'guard'],
+            presentation: { channels: ['narrator'], priority: 'normal', soundCues: ['combat.guard'] },
           };
+          this.engine.store.recordEvent(guardEvt);
+          this.engine.store.advanceTick();
+          recordEvents([guardEvt]);
+        } else {
+          const pEvents = this.engine.submitAction(
+            verb,
+            resolvedTarget && (verb === 'attack' || verb === 'reposition')
+              ? { targetIds: [resolvedTarget] }
+              : {},
+          );
+          const rejected = pEvents.find((e) => e.type === 'action.rejected');
+          if (rejected) {
+            const reason = String((rejected.payload as { reason?: string } | undefined)?.reason ?? 'Action rejected.');
+            return {
+              ok: false,
+              verb,
+              outcome: enc.outcome,
+              encounter: this.getEncounterState()!,
+              events: [],
+              soundCues: [],
+              lootGranted: [],
+              flagsChanged: [],
+              reason,
+            };
+          }
+          recordEvents(pEvents);
         }
-        recordEvents(pEvents);
       }
 
       const postPlayer = this.syncDefeatedHostilesAndLoot();

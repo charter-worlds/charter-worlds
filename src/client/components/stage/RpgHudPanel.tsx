@@ -114,7 +114,7 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
             <button
               type="button"
               className="sm"
-              disabled={rpgBusy}
+              disabled={rpgBusy || Boolean(rpgState.activeEncounter?.active)}
               onClick={onOpenBag}
               title="Open Play Mode Inventory"
             >
@@ -125,7 +125,7 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
             <button
               type="button"
               className="sm"
-              disabled={rpgBusy}
+              disabled={rpgBusy || Boolean(rpgState.activeEncounter?.active)}
               onClick={onOpenQuests}
               title="Open Play Mode Quest Journal"
             >
@@ -136,9 +136,13 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
             <button
               type="button"
               className="sm"
-              disabled={rpgBusy}
+              disabled={rpgBusy || Boolean(rpgState.activeEncounter?.active)}
               onClick={onOpenSaves}
-              title="Open .cwsave.json & CW1. Save/Load Drawer"
+              title={
+                rpgState.activeEncounter?.active
+                  ? 'Finish or disengage from the encounter to save'
+                  : 'Open .cwsave.json & CW1. Save/Load Drawer'
+              }
             >
               Saves
             </button>
@@ -146,7 +150,7 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
           <button
             type="button"
             className="sm"
-            disabled={rpgBusy}
+            disabled={rpgBusy || Boolean(rpgState.activeEncounter?.active)}
             onClick={() => void onSaveRpg()}
             title="Save deterministic engine checkpoint JSON"
           >

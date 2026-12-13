@@ -162,24 +162,44 @@ export function useBakedSplatViewport({
     return items;
   }, [bakedSplat?.hotspotAnchors, isBakedSplatActive, livePropStates, room.id, room.interactables, rpgActive, rpgGlobals]);
 
+  const activeFlagSet = useMemo<ReadonlySet<string> | undefined>(() => {
+    if (!rpgActive || !rpgGlobals) return undefined;
+    const s = new Set<string>();
+    for (const [k, v] of Object.entries(rpgGlobals)) {
+      if (v) s.add(k);
+    }
+    return s;
+  }, [rpgActive, rpgGlobals]);
+
   const occupantOverlayItems = useMemo<OccupantOverlayItem[]>(() => {
     if (!isBakedSplatActive || !bakedSplat?.occupantAnchors) return [];
     const items: OccupantOverlayItem[] = [];
     for (const occ of room.occupants) {
       const anchor = bakedSplat.occupantAnchors[occ.id];
       if (!anchor) continue;
+      const entityId = occ.engineEntityId ?? occ.id;
+      const isDefeated = Boolean(
+        activeFlagSet && (activeFlagSet.has(`defeated:${entityId}`) || activeFlagSet.has(`defeated:${occ.id}`)),
+      );
+      const isPacified = Boolean(
+        activeFlagSet && (activeFlagSet.has(`pacified:${entityId}`) || activeFlagSet.has(`pacified:${occ.id}`)),
+      );
+      if (isDefeated && !isPacified) continue;
       const headHeight = (anchor.standeeVisual?.worldHeightMeters ?? 1.72) + 0.14;
+      const dialogueId = anchor.dialogueId ?? occ.dialogueId;
+      const directConfront = occ.role === 'hostile' && !isDefeated && !isPacified && !dialogueId;
       items.push({
         occupantId: occ.id,
         label: anchor.label?.trim() || occ.name,
         role: occ.role,
         position: [anchor.position[0], anchor.position[1] + headHeight, anchor.position[2]],
         interactRadiusMeters: anchor.interactRadiusMeters ?? 1.8,
-        dialogueId: anchor.dialogueId ?? occ.dialogueId,
+        dialogueId,
+        actionVerb: directConfront ? 'confront' : 'talk',
       });
     }
     return items;
-  }, [bakedSplat?.occupantAnchors, isBakedSplatActive, room.occupants]);
+  }, [activeFlagSet, bakedSplat?.occupantAnchors, isBakedSplatActive, room.occupants]);
 
   const roomStandeeEntries = useMemo(() => {
     if (!isBakedSplatActive || !bakedSplat) return [];
@@ -187,8 +207,10 @@ export function useBakedSplatViewport({
       room,
       (relPath) => spriteAssetUrl(project.id, relPath) ?? relPath,
       livePropStates,
+      activeFlagSet,
     );
   }, [
+    activeFlagSet,
     bakedSplat,
     bakedSplat?.occupantAnchors,
     bakedSplat?.hotspotAnchors,

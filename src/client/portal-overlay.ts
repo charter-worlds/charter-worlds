@@ -52,6 +52,7 @@ export interface OccupantOverlayItem {
   position: [number, number, number];
   interactRadiusMeters: number;
   dialogueId?: string;
+  actionVerb?: 'talk' | 'confront';
 }
 
 export interface PortalFrameSnapshot {
@@ -340,8 +341,11 @@ export class PortalOverlayController {
       }
 
       rec.occupant = occ;
+      const isConfront = occ.actionVerb === 'confront';
+      rec.iconSpan.textContent = isConfront ? '⚔' : '💬';
       rec.titleSpan.textContent = occ.label;
-      rec.button.title = `Talk to ${occ.label}`;
+      rec.button.classList.toggle('hostile', isConfront || occ.role === 'hostile');
+      rec.button.title = isConfront ? `Confront ${occ.label}` : `Talk to ${occ.label}`;
     }
   }
 
@@ -509,13 +513,14 @@ export class PortalOverlayController {
         rec.button.classList.toggle('occluded', occluded);
         rec.button.classList.toggle('in-range', inRange && !occluded);
       }
+      const inRangeVerb = occ.actionVerb === 'confront' ? 'Confront' : 'Talk';
       rec.lastDistText = this.applyProjectedPin(
         rec.button,
         rec.distSpan,
         proj,
         cssBox,
         occluded,
-        inRange && !occluded ? 'Talk' : `${proj.distanceMeters.toFixed(1)}m`,
+        inRange && !occluded ? inRangeVerb : `${proj.distanceMeters.toFixed(1)}m`,
         rec.lastDistText,
       );
     }

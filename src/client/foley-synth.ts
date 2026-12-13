@@ -27,7 +27,7 @@ export class LocalFoleySynth {
   private ambientSource: AudioBufferSourceNode | null = null;
   private activeProfile: RoomAcousticProfile = 'stone-hall';
   private muted = true;
-  private ambientDucked = false;
+  private ambientDuckLevel = 1.0;
 
   private ensureContext(): AudioContext | null {
     if (typeof globalThis === 'undefined' || typeof globalThis.AudioContext === 'undefined') {
@@ -48,7 +48,7 @@ export class LocalFoleySynth {
       this.masterGain = master;
 
       const duck = ctx.createGain();
-      duck.gain.value = this.ambientDucked ? DUCK_GAIN_ACTIVE : 1.0;
+      duck.gain.value = this.ambientDuckLevel;
       duck.connect(master);
       this.duckGain = duck;
     }
@@ -70,19 +70,32 @@ export class LocalFoleySynth {
     return { ctx, output: this.outputMuteGain };
   }
 
-  /** Smoothly ducks ambient room bed (`1.0 <-> 0.28` over `180 ms`, zero `cancelAndHoldAtTime`). */
-  setAmbientDuck(ducked: boolean): void {
-    this.ambientDucked = ducked;
+  /**
+   * Smoothly ducks ambient room bed (`1.0 <-> 0.28` for boolean, or explicit `[0.1, 1.0]` gain level)
+   * over `180 ms` without Firefox-incompatible `cancelAndHoldAtTime`.
+   */
+  setAmbientDuck(duckedOrLevel: boolean | number): void {
+    const target =
+      typeof duckedOrLevel === 'number'
+        ? Math.max(0.1, Math.min(1.0, Number.isFinite(duckedOrLevel) ? duckedOrLevel : 1.0))
+        : duckedOrLevel
+          ? DUCK_GAIN_ACTIVE
+          : 1.0;
+    this.ambientDuckLevel = target;
     if (!this.ctx || !this.duckGain) return;
     const now = this.ctx.currentTime;
     const g = this.duckGain.gain;
     g.cancelScheduledValues(now);
     g.setValueAtTime(g.value, now);
-    g.linearRampToValueAtTime(ducked ? DUCK_GAIN_ACTIVE : 1.0, now + DUCK_RAMP_SEC);
+    g.linearRampToValueAtTime(target, now + DUCK_RAMP_SEC);
   }
 
   isAmbientDucked(): boolean {
-    return this.ambientDucked;
+    return this.ambientDuckLevel < 0.99;
+  }
+
+  getAmbientDuckLevel(): number {
+    return this.ambientDuckLevel;
   }
 
   getAcousticProfile(): RoomAcousticProfile {

@@ -1075,7 +1075,7 @@ describe('PR 12A — Combat Cluster, Faction-Safe Cognition, 5-Slot Equipment & 
     );
   });
 
-  it('keeps dist/player/assets/index-*.js <= 30,450 B gz9 (0 B RPG bloat) and lazy rpg-engine-*.js <= 115 KiB gz9', () => {
+  it('keeps dist/player/assets/index-*.js <= 30,450 B gz9 (0 B RPG bloat) and lazy rpg-engine-*.js <= 125.0 KiB gz9', () => {
     const assetsDir = join(process.cwd(), 'dist', 'player', 'assets');
     const files = readdirSync(assetsDir);
     const mainJs = files.find((f) => /^index-.*\.js$/.test(f));
@@ -1088,7 +1088,7 @@ describe('PR 12A — Combat Cluster, Faction-Safe Cognition, 5-Slot Equipment & 
     const rpgGz = gzipSync(rpgBuf, { level: 9 }).byteLength;
 
     expect(mainGz).toBeLessThanOrEqual(30_450);
-    expect(rpgGz).toBeLessThanOrEqual(115 * 1024);
+    expect(rpgGz).toBeLessThanOrEqual(128_000);
     expect(rpgBuf.toString('utf8')).not.toMatch(/["']node:[a-z0-9_/-]+["']/i);
   });
 

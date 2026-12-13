@@ -4,13 +4,31 @@
 // XSS-safe (`textContent`-only, zero `innerHTML`, zero inline `style="..."`) WCAG 2.1 AA
 // keyboard-accessible Dialogue Drawer for the lazy `rpg-engine` Web Player chunk.
 
-import type { ActiveDialogueView } from '../shared/rpg-types.js';
+import type { ActiveDialogueView, NpcAttitudeView } from '../shared/rpg-types.js';
 
 export interface DialogueDrawerCallbacks {
   onChoose(choiceId: string): void;
   onContinue(): void;
   onClose(): void;
   onReplayVoice?(): void;
+  onConfrontHostile?(): void;
+}
+
+export interface DialogueDrawerMeta {
+  attitude?: NpcAttitudeView | null;
+  canConfrontHostile?: boolean;
+}
+
+export function resolveDispositionPillLabel(attitude: NpcAttitudeView): {
+  label: 'Trusted' | 'Friendly' | 'Neutral' | 'Wary' | 'Feared';
+  tone: 'emerald' | 'sky' | 'neutral' | 'warn' | 'danger';
+} {
+  if (attitude.fear >= 0.5) return { label: 'Feared', tone: 'danger' };
+  if (attitude.trust >= 0.5) return { label: 'Trusted', tone: 'emerald' };
+  if (attitude.disposition === 'Friendly') return { label: 'Friendly', tone: 'sky' };
+  if (attitude.disposition === 'Wary') return { label: 'Wary', tone: 'warn' };
+  if (attitude.disposition === 'Feared') return { label: 'Feared', tone: 'danger' };
+  return { label: 'Neutral', tone: 'neutral' };
 }
 
 /**
@@ -24,6 +42,8 @@ export class DialogueDrawerController {
   private readonly backdropEl: HTMLDivElement;
   private readonly cardEl: HTMLDivElement;
   private readonly speakerEl: HTMLHeadingElement;
+  private readonly dispositionEl: HTMLSpanElement;
+  private readonly confrontBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly voiceBarEl: HTMLDivElement;
   private readonly speakingIndicatorEl: HTMLSpanElement;
@@ -65,14 +85,32 @@ export class DialogueDrawerController {
     this.speakerEl.id = 'cw-dialogue-speaker';
     this.speakerEl.className = 'cw-dialogue-speaker';
 
+    this.dispositionEl = document.createElement('span');
+    this.dispositionEl.className = 'cw-disposition-pill neutral';
+    this.dispositionEl.hidden = true;
+
+    const headerActions = document.createElement('div');
+    headerActions.className = 'cw-dialogue-header-actions';
+
+    this.confrontBtn = document.createElement('button');
+    this.confrontBtn.type = 'button';
+    this.confrontBtn.className = 'player-btn sm cw-dialogue-confront';
+    this.confrontBtn.textContent = 'Confront';
+    this.confrontBtn.hidden = true;
+    this.confrontBtn.addEventListener('click', () => this.callbacks.onConfrontHostile?.());
+
     this.closeBtn = document.createElement('button');
     this.closeBtn.type = 'button';
     this.closeBtn.className = 'player-btn sm cw-dialogue-close';
     this.closeBtn.textContent = 'Close (Esc)';
     this.closeBtn.addEventListener('click', () => this.callbacks.onClose());
 
+    headerActions.appendChild(this.confrontBtn);
+    headerActions.appendChild(this.closeBtn);
+
     headerEl.appendChild(this.speakerEl);
-    headerEl.appendChild(this.closeBtn);
+    headerEl.appendChild(this.dispositionEl);
+    headerEl.appendChild(headerActions);
 
     // Inline voice status row (strictly zero aria-live duplication — linesEl already announces stripped text)
     this.voiceBarEl = document.createElement('div');
@@ -148,7 +186,7 @@ export class DialogueDrawerController {
     this.replayBtn.setAttribute('aria-pressed', String(state.speaking));
   }
 
-  render(view: ActiveDialogueView | null): void {
+  render(view: ActiveDialogueView | null, meta?: DialogueDrawerMeta): void {
     if (!view) {
       this.close();
       return;
@@ -171,6 +209,22 @@ export class DialogueDrawerController {
     this.currentView = view;
     this.backdropEl.hidden = false;
     this.speakerEl.textContent = view.speakerName;
+
+    if (meta?.attitude) {
+      const disp = resolveDispositionPillLabel(meta.attitude);
+      this.dispositionEl.hidden = false;
+      this.dispositionEl.className = `cw-disposition-pill ${disp.tone}`;
+      this.dispositionEl.textContent = `Disposition: ${disp.label}`;
+    } else {
+      this.dispositionEl.hidden = true;
+      this.dispositionEl.textContent = '';
+    }
+
+    const showConfront = Boolean(meta?.canConfrontHostile && this.callbacks.onConfrontHostile);
+    this.confrontBtn.hidden = !showConfront;
+    if (showConfront) {
+      this.confrontBtn.setAttribute('aria-label', `Confront ${view.speakerName}`);
+    }
 
     // Render condition-filtered lines using strict textContent only
     this.linesEl.textContent = '';
@@ -222,7 +276,9 @@ export class DialogueDrawerController {
         btn.dataset.choiceId = ch.id;
         btn.dataset.choiceIndex = String(ch.index);
         const disabled = Boolean(
-          ch.soldOut || (ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable),
+          ch.soldOut ||
+            ch.blockedEquippedOnly ||
+            (ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable),
         );
         btn.disabled = disabled;
 
@@ -236,7 +292,12 @@ export class DialogueDrawerController {
         label.textContent = ch.text;
         btn.appendChild(label);
 
-        if (ch.soldOut) {
+        if (ch.blockedEquippedOnly) {
+          const eqPill = document.createElement('span');
+          eqPill.className = 'cw-dialogue-skill spent';
+          eqPill.textContent = ch.blockedReason || '(Equipped — unequip in Bag [I] first)';
+          btn.appendChild(eqPill);
+        } else if (ch.soldOut) {
           const stockPill = document.createElement('span');
           stockPill.className = 'cw-dialogue-skill spent';
           stockPill.textContent = '[Sold out]';
@@ -363,6 +424,7 @@ export class DialogueDrawerController {
       if (
         choice &&
         !choice.soldOut &&
+        !choice.blockedEquippedOnly &&
         !(choice.skillCheck?.alreadyFailed && !choice.skillCheck.retryable)
       ) {
         ev.preventDefault();
@@ -391,7 +453,9 @@ export class DialogueDrawerController {
   }
 
   private getFocusableButtons(): HTMLButtonElement[] {
-    return Array.from(this.cardEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+    return Array.from(
+      this.cardEl.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'),
+    ).filter((btn) => !btn.hidden && (!btn.closest || !btn.closest('[hidden]')));
   }
 
   dispose(): void {

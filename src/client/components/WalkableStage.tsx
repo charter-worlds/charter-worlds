@@ -33,6 +33,7 @@ import {
 } from './stage/RpgHudPanel.js';
 import { StageToolbar } from './stage/StageToolbar.js';
 import { StudioDialogueDrawer } from './stage/StudioDialogueDrawer.js';
+import { StudioEncounterHud } from './stage/StudioEncounterHud.js';
 import { StudioRpgDrawers, type StudioRpgDrawerKind } from './stage/StudioRpgDrawers.js';
 
 function formatLicenseBadge(prov: {
@@ -237,6 +238,39 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
   const activeDialogueView = rpgState?.active ? (rpgState.activeDialogue ?? null) : null;
   dialogueOpenRef.current = Boolean(activeDialogueView);
+
+  const [dismissedEncounterKey, setDismissedEncounterKey] = useState<string | null>(null);
+  const rawEncounter = rpgState?.active ? (rpgState.activeEncounter ?? null) : null;
+  const encounterKey = rawEncounter
+    ? `${rawEncounter.roomId}:${rawEncounter.round}:${rawEncounter.outcome}:${rawEncounter.active ? '1' : '0'}`
+    : null;
+  const visibleEncounter =
+    rawEncounter &&
+    (rawEncounter.active ||
+      rawEncounter.outcome === 'defeat' ||
+      ((rawEncounter.outcome === 'victory' || rawEncounter.outcome === 'pacified') &&
+        encounterKey !== dismissedEncounterKey))
+      ? rawEncounter
+      : null;
+
+  const activeSpeakerAttitude =
+    activeDialogueView?.speakerId && rpgState?.npcAttitudes
+      ? (rpgState.npcAttitudes[activeDialogueView.speakerId] ?? null)
+      : null;
+  const canConfrontActiveSpeaker = Boolean(
+    activeDialogueView?.speakerId &&
+      rpgState?.presentEntities.some(
+        (e) =>
+          e.id === activeDialogueView.speakerId &&
+          !e.defeated &&
+          !e.pacified &&
+          (e.tags.includes('hostile') || e.tags.includes('enemy')),
+      ),
+  );
+  const studioEncounterConsumables = useMemo(
+    () => (rpgState?.inventoryView ?? []).filter((item) => Boolean(item.usable?.canUseHere)),
+    [rpgState?.inventoryView],
+  );
 
   useEffect(() => {
     const vp = voicePlayerRef.current;
@@ -1061,6 +1095,8 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
           <StudioDialogueDrawer
             dialogue={rpgActive ? (rpgState?.activeDialogue ?? null) : null}
+            attitude={activeSpeakerAttitude}
+            canConfrontHostile={canConfrontActiveSpeaker}
             busy={rpgBusy}
             hasVoice={Boolean(
               activeDialogueView?.voiceCueId &&
@@ -1068,6 +1104,16 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             )}
             voiceSpeaking={voiceSpeaking}
             onReplayVoice={() => void voicePlayerRef.current?.replayCurrent()}
+            onConfrontHostile={() => {
+              const speakerId = activeDialogueView?.speakerId;
+              void handleRpgChipClick({
+                verb: 'confront',
+                label: 'Confront',
+                group: 'combat',
+                ...(speakerId ? { targetIds: [speakerId] } : {}),
+                available: true,
+              });
+            }}
             onChoose={(choiceId) =>
               void handleRpgChipClick({
                 verb: 'choose',
@@ -1095,12 +1141,53 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             }
           />
 
-          {rpgActive && !rpgState?.activeDialogue && (
+          <StudioEncounterHud
+            encounter={visibleEncounter}
+            loadout={rpgState?.equipmentLoadout ?? null}
+            consumables={studioEncounterConsumables}
+            busy={rpgBusy}
+            onAction={(verb, opts) =>
+              void handleRpgChipClick({
+                verb: verb === 'use' ? 'encounter-use' : verb,
+                label: verb,
+                group: 'combat',
+                ...(opts?.targetId ? { targetIds: [opts.targetId] } : {}),
+                ...(opts?.itemId ? { toolId: opts.itemId } : {}),
+                available: true,
+              })
+            }
+            onRewind={() =>
+              void handleRpgChipClick({
+                verb: 'rewind-encounter',
+                label: 'Rewind Before Encounter',
+                group: 'combat',
+                available: true,
+              })
+            }
+            onPressOnWounded={() =>
+              void handleRpgChipClick({
+                verb: 'press-on-wounded',
+                label: 'Press On Wounded',
+                group: 'combat',
+                available: true,
+              })
+            }
+            onOpenLoadSave={() => {
+              if (encounterKey) setDismissedEncounterKey(encounterKey);
+              setStudioRpgDrawer('saves');
+            }}
+            onDismiss={() => {
+              if (encounterKey) setDismissedEncounterKey(encounterKey);
+            }}
+          />
+
+          {rpgActive && !rpgState?.activeDialogue && !visibleEncounter && (
             <StudioRpgDrawers
               projectId={project.id}
               activeDrawer={studioRpgDrawer}
               busy={rpgBusy}
               inventory={rpgState?.inventoryView ?? []}
+              loadout={rpgState?.equipmentLoadout ?? null}
               quests={rpgState?.questJournal ?? []}
               itemNamesById={itemNamesById}
               activeHotspotPrompt={rpgState?.activeHotspotPrompt ?? null}
@@ -1112,6 +1199,24 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                   label: itemId,
                   group: 'interact',
                   toolId: itemId,
+                  available: true,
+                })
+              }
+              onEquipItem={(itemId) =>
+                void handleRpgChipClick({
+                  verb: 'equip',
+                  label: itemId,
+                  group: 'interact',
+                  toolId: itemId,
+                  available: true,
+                })
+              }
+              onUnequipSlot={(slot) =>
+                void handleRpgChipClick({
+                  verb: 'unequip',
+                  label: slot,
+                  group: 'interact',
+                  toolId: slot,
                   available: true,
                 })
               }

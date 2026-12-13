@@ -6,21 +6,16 @@
 // and 4-Tier Sandboxed Saves (`IndexedDB` / `localStorage` / `.cwsave.json` / `CW1.`).
 
 import type {
+  EquipmentLoadoutView,
   HotspotActionView,
   InventoryItemView,
   QuestJournalEntryView,
   SkillCheckOutcome,
 } from '../shared/rpg-types.js';
-import { ModalDrawerShell } from './drawer-a11y.js';
+import { mkPill, ModalDrawerShell } from './drawer-a11y.js';
 import type { SaveSlotId, SaveSlotSummary, StorageTierKind } from './save-slot-manager.js';
 
-function appendPill(parent: HTMLElement, text: string, extraClass = ''): HTMLSpanElement {
-  const span = document.createElement('span');
-  span.className = extraClass ? `cw-drawer-pill ${extraClass}` : 'cw-drawer-pill';
-  span.textContent = text;
-  parent.appendChild(span);
-  return span;
-}
+const appendPill = mkPill;
 
 function formatIsoShort(iso?: string): string {
   if (!iso) return '';
@@ -38,18 +33,48 @@ function formatIsoShort(iso?: string): string {
   }
 }
 
+const SLOT_DISPLAY_NAMES: Readonly<Record<string, string>> = {
+  weapon: 'Weapon',
+  armor: 'Armor',
+  accessory: 'Accessory',
+  tool: 'Tool',
+  trinket: 'Trinket',
+};
+
+function formatEquipmentModifiers(
+  statModifiers?: Partial<Record<'might' | 'agility' | 'will', number>>,
+  resourceModifiers?: Partial<Record<'maxHp' | 'maxStamina', number>>,
+): string {
+  const parts: string[] = [];
+  if (statModifiers) {
+    if (statModifiers.might) parts.push(`${statModifiers.might > 0 ? '+' : ''}${statModifiers.might} Might`);
+    if (statModifiers.agility) parts.push(`${statModifiers.agility > 0 ? '+' : ''}${statModifiers.agility} Agility`);
+    if (statModifiers.will) parts.push(`${statModifiers.will > 0 ? '+' : ''}${statModifiers.will} Will`);
+  }
+  if (resourceModifiers) {
+    if (resourceModifiers.maxHp) parts.push(`${resourceModifiers.maxHp > 0 ? '+' : ''}${resourceModifiers.maxHp} Max HP`);
+    if (resourceModifiers.maxStamina) {
+      parts.push(`${resourceModifiers.maxStamina > 0 ? '+' : ''}${resourceModifiers.maxStamina} Max Stamina`);
+    }
+  }
+  return parts.join(', ');
+}
+
 // ---------------------------------------------------------------------------
 // 1. Inventory Drawer (`Bag`, hotkey `KeyI`)
 // ---------------------------------------------------------------------------
 
 export interface InventoryDrawerCallbacks {
   onUseItem(itemId: string): void;
+  onEquipItem?(itemId: string): void;
+  onUnequipSlot?(slotOrItemId: string): void;
   onClose(): void;
 }
 
 export class InventoryDrawerController {
   private readonly shell: ModalDrawerShell;
   private readonly statusEl: HTMLDivElement;
+  private readonly loadoutEl: HTMLElement;
   private readonly listEl: HTMLDivElement;
   private readonly callbacks: InventoryDrawerCallbacks;
 
@@ -75,10 +100,16 @@ export class InventoryDrawerController {
     this.statusEl.setAttribute('aria-live', 'polite');
     this.statusEl.hidden = true;
 
+    this.loadoutEl = document.createElement('section');
+    this.loadoutEl.className = 'cw-loadout-section';
+    this.loadoutEl.setAttribute('aria-label', 'Equipment Loadout');
+    this.loadoutEl.hidden = true;
+
     this.listEl = document.createElement('div');
     this.listEl.className = 'cw-drawer-list';
 
     this.shell.bodyEl.appendChild(this.statusEl);
+    this.shell.bodyEl.appendChild(this.loadoutEl);
     this.shell.bodyEl.appendChild(this.listEl);
   }
 
@@ -90,8 +121,14 @@ export class InventoryDrawerController {
     return this.shell.backdropEl;
   }
 
-  render(items: readonly InventoryItemView[], statusMessage?: string): void {
-    const totalCount = items.reduce((sum, it) => sum + it.count, 0);
+  render(
+    items: readonly InventoryItemView[],
+    statusMessage?: string,
+    loadout?: EquipmentLoadoutView | null,
+    playerTags?: readonly string[],
+  ): void {
+    const equippedCount = loadout ? loadout.slots.filter((s) => s.itemId !== null).length : 0;
+    const totalCount = items.reduce((sum, it) => sum + it.count, 0) + equippedCount;
     this.shell.titleEl.textContent = totalCount > 0 ? `Inventory (${totalCount})` : 'Inventory';
 
     if (statusMessage) {
@@ -102,13 +139,87 @@ export class InventoryDrawerController {
       this.statusEl.textContent = '';
     }
 
-    this.listEl.textContent = '';
     let firstFocus: HTMLElement | null = null;
+
+    // 5-Slot Equipment Loadout & Effective Stat Preview
+    this.loadoutEl.textContent = '';
+    if (loadout) {
+      this.loadoutEl.hidden = false;
+      const headRow = document.createElement('div');
+      headRow.className = 'cw-loadout-head';
+
+      const h3 = document.createElement('h3');
+      h3.className = 'cw-drawer-section-title';
+      h3.textContent = 'Equipped Loadout (5 Slots)';
+      headRow.appendChild(h3);
+
+      const statsBar = document.createElement('div');
+      statsBar.className = 'cw-loadout-stats';
+      statsBar.setAttribute('aria-label', 'Effective combat stats');
+      const fmtStat = (label: string, eff: number, base: number) =>
+        eff !== base ? `${label} ${eff} (${base}${eff > base ? `+${eff - base}` : eff - base})` : `${label} ${eff}`;
+      appendPill(statsBar, `${loadout.vitals.hp} / ${loadout.vitals.maxHp} HP`, 'emerald');
+      appendPill(statsBar, `${loadout.vitals.stamina} / ${loadout.vitals.maxStamina} Stamina`, 'sky');
+      appendPill(statsBar, fmtStat('Might', loadout.effectiveStats.might, loadout.baseStats.might), 'accent');
+      appendPill(statsBar, fmtStat('Agility', loadout.effectiveStats.agility, loadout.baseStats.agility));
+      appendPill(statsBar, fmtStat('Will', loadout.effectiveStats.will, loadout.baseStats.will));
+      headRow.appendChild(statsBar);
+      this.loadoutEl.appendChild(headRow);
+
+      const grid = document.createElement('div');
+      grid.className = 'cw-loadout-grid';
+
+      for (const slot of loadout.slots) {
+        const slotCard = document.createElement('div');
+        slotCard.className = slot.itemId ? 'cw-loadout-slot filled' : 'cw-loadout-slot empty';
+        slotCard.dataset.slot = slot.slot;
+
+        const info = document.createElement('div');
+        info.className = 'cw-loadout-slot-info';
+
+        const slotLbl = document.createElement('span');
+        slotLbl.className = 'cw-loadout-slot-label';
+        slotLbl.textContent = SLOT_DISPLAY_NAMES[slot.slot] ?? slot.slot;
+        info.appendChild(slotLbl);
+
+        const itemLbl = document.createElement('span');
+        itemLbl.className = 'cw-loadout-slot-item';
+        itemLbl.textContent = slot.itemId ? (slot.itemName ?? slot.itemId) : 'Empty';
+        info.appendChild(itemLbl);
+
+        const modText = formatEquipmentModifiers(slot.statModifiers, slot.resourceModifiers);
+        if (modText) {
+          appendPill(info, modText, 'sky');
+        }
+        slotCard.appendChild(info);
+
+        if (slot.itemId && this.callbacks.onUnequipSlot) {
+          const unBtn = document.createElement('button');
+          unBtn.type = 'button';
+          unBtn.className = 'player-btn sm cw-loadout-btn';
+          unBtn.textContent = 'Unequip';
+          unBtn.setAttribute('aria-label', `Unequip ${slot.itemName ?? slot.itemId} from ${slot.slot}`);
+          unBtn.addEventListener('click', () => this.callbacks.onUnequipSlot?.(slot.slot));
+          slotCard.appendChild(unBtn);
+          if (!firstFocus) firstFocus = unBtn;
+        }
+
+        grid.appendChild(slotCard);
+      }
+
+      this.loadoutEl.appendChild(grid);
+    } else {
+      this.loadoutEl.hidden = true;
+    }
+
+    const tagSet = new Set(playerTags ?? []);
+    this.listEl.textContent = '';
 
     if (items.length === 0) {
       const empty = document.createElement('p');
       empty.className = 'cw-drawer-empty';
-      empty.textContent = 'Your bag is empty.';
+      empty.textContent =
+        equippedCount > 0 ? 'No unequipped items carried in your bag.' : 'Your bag is empty.';
       this.listEl.appendChild(empty);
     } else {
       for (const item of items) {
@@ -131,15 +242,42 @@ export class InventoryDrawerController {
         if (item.usable) {
           appendPill(nameRow, item.usable.consumeOnUse ? 'Consumable' : 'Reusable', 'sky');
         }
-        if (item.slot) appendPill(nameRow, item.slot);
-        if (item.rarity) appendPill(nameRow, item.rarity);
+        const slotTag = item.equipment?.slot ?? item.slot;
+        if (slotTag) appendPill(nameRow, SLOT_DISPLAY_NAMES[slotTag] ?? slotTag);
+        const rarityTag = item.equipment?.rarity ?? item.rarity;
+        if (rarityTag) appendPill(nameRow, rarityTag);
+
+        const modText = item.equipment
+          ? formatEquipmentModifiers(item.equipment.statModifiers, item.equipment.resourceModifiers)
+          : '';
+        if (modText) appendPill(nameRow, modText, 'emerald');
 
         top.appendChild(nameRow);
 
-        if (item.usable) {
-          const actionWrap = document.createElement('div');
-          actionWrap.className = 'cw-drawer-item-actions';
+        const actionWrap = document.createElement('div');
+        actionWrap.className = 'cw-drawer-item-actions';
 
+        if (item.equipment && this.callbacks.onEquipItem) {
+          const reqTags = item.equipment.requiredTags ?? [];
+          const missingTags =
+            playerTags !== undefined ? reqTags.filter((t) => !tagSet.has(t)) : [];
+          const eqBtn = document.createElement('button');
+          eqBtn.type = 'button';
+          eqBtn.className = 'player-btn sm cw-drawer-action-btn';
+          eqBtn.textContent = 'Equip';
+          eqBtn.setAttribute('aria-label', `Equip ${item.name}`);
+          eqBtn.disabled = missingTags.length > 0;
+          eqBtn.addEventListener('click', () => {
+            if (!eqBtn.disabled) this.callbacks.onEquipItem?.(item.id);
+          });
+          actionWrap.appendChild(eqBtn);
+          if (!firstFocus && !eqBtn.disabled) firstFocus = eqBtn;
+          if (missingTags.length > 0) {
+            appendPill(actionWrap, `Requires: ${missingTags.join(', ')}`, 'warn');
+          }
+        }
+
+        if (item.usable) {
           const useBtn = document.createElement('button');
           useBtn.type = 'button';
           useBtn.className = 'player-btn sm cw-drawer-action-btn';
@@ -155,6 +293,9 @@ export class InventoryDrawerController {
           if (!item.usable.canUseHere && item.usable.blockedReason) {
             appendPill(actionWrap, item.usable.blockedReason, 'warn');
           }
+        }
+
+        if (actionWrap.children.length > 0) {
           top.appendChild(actionWrap);
         }
 
@@ -464,7 +605,12 @@ export class PropChoiceDrawerController {
         !tr.available && tr.lockedReason ? `${tr.label} (${tr.lockedReason})` : tr.label;
       btn.appendChild(label);
 
-      if (tr.consumesItems.length > 0) {
+      if (tr.blockedEquippedOnly) {
+        const eqPill = document.createElement('span');
+        eqPill.className = 'cw-drawer-pill warn';
+        eqPill.textContent = 'Equipped — unequip in Bag [I] first';
+        btn.appendChild(eqPill);
+      } else if (tr.consumesItems.length > 0) {
         const names = tr.consumesItems.map((id) => this.callbacks.resolveItemName?.(id) ?? id);
         const costPill = document.createElement('span');
         costPill.className = 'cw-drawer-pill warn';

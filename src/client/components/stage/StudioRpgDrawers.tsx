@@ -6,6 +6,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import type {
+  EquipmentLoadoutView,
   HotspotActionView,
   InventoryItemView,
   QuestJournalEntryView,
@@ -20,12 +21,15 @@ export interface StudioRpgDrawersProps {
   activeDrawer: StudioRpgDrawerKind;
   busy: boolean;
   inventory: readonly InventoryItemView[];
+  loadout?: EquipmentLoadoutView | null;
   quests: readonly QuestJournalEntryView[];
   itemNamesById: Readonly<Record<string, string>>;
   activeHotspotPrompt: HotspotActionView | null;
   lastSkillCheck: SkillCheckOutcome | null;
   onCloseDrawer(): void;
   onUseItem(itemId: string): void;
+  onEquipItem?(itemId: string): void;
+  onUnequipSlot?(slot: string): void;
   onPropTransition(interactableId: string, transitionId: string): void;
   onClosePropPrompt(): void;
   onRequestSaveCheckpoint(): Promise<{ serialized: string; clipboardCode?: string; tick: number } | null>;
@@ -34,6 +38,29 @@ export interface StudioRpgDrawersProps {
     clipboardCode?: string;
     migrate?: boolean;
   }): Promise<{ ok: boolean; mismatch?: StudioRpgLoadMismatch; message?: string }>;
+}
+
+const SLOT_LABELS: Readonly<Record<string, string>> = {
+  weapon: 'Weapon',
+  armor: 'Armor',
+  accessory: 'Accessory',
+  tool: 'Tool',
+  trinket: 'Trinket',
+};
+
+function fmtEquipMods(
+  statModifiers?: Partial<Record<'might' | 'agility' | 'will', number>>,
+  resourceModifiers?: Partial<Record<'maxHp' | 'maxStamina', number>>,
+): string {
+  const parts: string[] = [];
+  if (statModifiers?.might) parts.push(`${statModifiers.might > 0 ? '+' : ''}${statModifiers.might} Might`);
+  if (statModifiers?.agility) parts.push(`${statModifiers.agility > 0 ? '+' : ''}${statModifiers.agility} Agility`);
+  if (statModifiers?.will) parts.push(`${statModifiers.will > 0 ? '+' : ''}${statModifiers.will} Will`);
+  if (resourceModifiers?.maxHp) parts.push(`${resourceModifiers.maxHp > 0 ? '+' : ''}${resourceModifiers.maxHp} Max HP`);
+  if (resourceModifiers?.maxStamina) {
+    parts.push(`${resourceModifiers.maxStamina > 0 ? '+' : ''}${resourceModifiers.maxStamina} Max Stamina`);
+  }
+  return parts.join(', ');
 }
 
 function downloadRawJson(rawJson: string, filename: string): void {
@@ -51,12 +78,15 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
   activeDrawer,
   busy,
   inventory,
+  loadout,
   quests,
   itemNamesById,
   activeHotspotPrompt,
   lastSkillCheck,
   onCloseDrawer,
   onUseItem,
+  onEquipItem,
+  onUnequipSlot,
   onPropTransition,
   onClosePropPrompt,
   onRequestSaveCheckpoint,
@@ -182,12 +212,16 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
                       ? `${tr.label} (${tr.lockedReason})`
                       : tr.label}
                   </span>
-                  {tr.consumesItems.length > 0 && (
+                  {tr.blockedEquippedOnly ? (
+                    <span className="cw-drawer-pill warn">
+                      Equipped — unequip in Bag [I] first
+                    </span>
+                  ) : tr.consumesItems.length > 0 ? (
                     <span className="cw-drawer-pill warn">
                       Consumes:{' '}
                       {tr.consumesItems.map((id) => itemNamesById[id] ?? id).join(', ')}
                     </span>
-                  )}
+                  ) : null}
                   {tr.skillCheck && (
                     <span
                       className={`cw-dialogue-skill ${
@@ -217,7 +251,8 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
   }
 
   if (visibleKind === 'bag') {
-    const totalCount = inventory.reduce((sum, it) => sum + it.count, 0);
+    const equippedCount = loadout ? loadout.slots.filter((s) => s.itemId !== null).length : 0;
+    const totalCount = inventory.reduce((sum, it) => sum + it.count, 0) + equippedCount;
     return (
       <div
         id="studio-bag-drawer"
@@ -239,46 +274,135 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
             </button>
           </div>
           <div className="cw-drawer-body">
-            {inventory.length === 0 ? (
-              <p className="cw-drawer-empty">Your bag is empty.</p>
-            ) : (
-              <div className="cw-drawer-list">
-                {inventory.map((item) => (
-                  <article key={item.id} className="cw-drawer-item">
-                    <div className="cw-drawer-item-top">
-                      <div className="cw-drawer-item-title-row">
-                        <h3 className="cw-drawer-item-name">
-                          {item.count > 1 ? `${item.name} ×${item.count}` : item.name}
-                        </h3>
-                        {item.unique && <span className="cw-drawer-pill accent">Unique</span>}
-                        {item.usable && (
-                          <span className="cw-drawer-pill sky">
-                            {item.usable.consumeOnUse ? 'Consumable' : 'Reusable'}
+            {loadout && (
+              <section className="cw-loadout-section" aria-label="Equipment Loadout">
+                <div className="cw-loadout-head">
+                  <h3 className="cw-drawer-section-title">Equipped Loadout (5 Slots)</h3>
+                  <div className="cw-loadout-stats" aria-label="Effective combat stats">
+                    <span className="cw-drawer-pill emerald">
+                      {loadout.vitals.hp} / {loadout.vitals.maxHp} HP
+                    </span>
+                    <span className="cw-drawer-pill sky">
+                      {loadout.vitals.stamina} / {loadout.vitals.maxStamina} Stamina
+                    </span>
+                    <span className="cw-drawer-pill accent">
+                      Might {loadout.effectiveStats.might}
+                    </span>
+                    <span className="cw-drawer-pill">Agility {loadout.effectiveStats.agility}</span>
+                    <span className="cw-drawer-pill">Will {loadout.effectiveStats.will}</span>
+                  </div>
+                </div>
+                <div className="cw-loadout-grid">
+                  {loadout.slots.map((slot) => {
+                    const mods = fmtEquipMods(slot.statModifiers, slot.resourceModifiers);
+                    return (
+                      <div
+                        key={slot.slot}
+                        className={`cw-loadout-slot ${slot.itemId ? 'filled' : 'empty'}`}
+                        data-slot={slot.slot}
+                      >
+                        <div className="cw-loadout-slot-info">
+                          <span className="cw-loadout-slot-label">
+                            {SLOT_LABELS[slot.slot] ?? slot.slot}
                           </span>
-                        )}
-                        {item.slot && <span className="cw-drawer-pill">{item.slot}</span>}
-                        {item.rarity && <span className="cw-drawer-pill">{item.rarity}</span>}
-                      </div>
-                      {item.usable && (
-                        <div className="cw-drawer-item-actions">
+                          <span className="cw-loadout-slot-item">
+                            {slot.itemId ? (slot.itemName ?? slot.itemId) : 'Empty'}
+                          </span>
+                          {mods && <span className="cw-drawer-pill sky">{mods}</span>}
+                        </div>
+                        {slot.itemId && onUnequipSlot && (
                           <button
                             type="button"
-                            className="sm cw-drawer-action-btn"
-                            disabled={busy || !item.usable.canUseHere}
-                            aria-label={`Use ${item.name}`}
-                            onClick={() => onUseItem(item.id)}
+                            className="sm cw-loadout-btn"
+                            disabled={busy}
+                            aria-label={`Unequip ${slot.itemName ?? slot.itemId} from ${slot.slot}`}
+                            onClick={() => onUnequipSlot(slot.slot)}
                           >
-                            Use
+                            Unequip
                           </button>
-                          {!item.usable.canUseHere && item.usable.blockedReason && (
-                            <span className="cw-drawer-pill warn">{item.usable.blockedReason}</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {inventory.length === 0 ? (
+              <p className="cw-drawer-empty">
+                {equippedCount > 0 ? 'No unequipped items carried in your bag.' : 'Your bag is empty.'}
+              </p>
+            ) : (
+              <div className="cw-drawer-list">
+                {inventory.map((item) => {
+                  const mods = item.equipment
+                    ? fmtEquipMods(item.equipment.statModifiers, item.equipment.resourceModifiers)
+                    : '';
+                  return (
+                    <article key={item.id} className="cw-drawer-item">
+                      <div className="cw-drawer-item-top">
+                        <div className="cw-drawer-item-title-row">
+                          <h3 className="cw-drawer-item-name">
+                            {item.count > 1 ? `${item.name} ×${item.count}` : item.name}
+                          </h3>
+                          {item.unique && <span className="cw-drawer-pill accent">Unique</span>}
+                          {item.usable && (
+                            <span className="cw-drawer-pill sky">
+                              {item.usable.consumeOnUse ? 'Consumable' : 'Reusable'}
+                            </span>
                           )}
+                          {(item.equipment?.slot ?? item.slot) && (
+                            <span className="cw-drawer-pill">
+                              {SLOT_LABELS[item.equipment?.slot ?? item.slot ?? ''] ??
+                                item.equipment?.slot ??
+                                item.slot}
+                            </span>
+                          )}
+                          {(item.equipment?.rarity ?? item.rarity) && (
+                            <span className="cw-drawer-pill">
+                              {item.equipment?.rarity ?? item.rarity}
+                            </span>
+                          )}
+                          {mods && <span className="cw-drawer-pill emerald">{mods}</span>}
                         </div>
-                      )}
-                    </div>
-                    {item.description && <p className="cw-drawer-item-desc">{item.description}</p>}
-                  </article>
-                ))}
+                        {(item.usable || (item.equipment && onEquipItem)) && (
+                          <div className="cw-drawer-item-actions">
+                            {item.equipment && onEquipItem && (
+                              <button
+                                type="button"
+                                className="sm cw-drawer-action-btn"
+                                disabled={busy}
+                                aria-label={`Equip ${item.name}`}
+                                onClick={() => onEquipItem(item.id)}
+                              >
+                                Equip
+                              </button>
+                            )}
+                            {item.usable && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="sm cw-drawer-action-btn"
+                                  disabled={busy || !item.usable.canUseHere}
+                                  aria-label={`Use ${item.name}`}
+                                  onClick={() => onUseItem(item.id)}
+                                >
+                                  Use
+                                </button>
+                                {!item.usable.canUseHere && item.usable.blockedReason && (
+                                  <span className="cw-drawer-pill warn">
+                                    {item.usable.blockedReason}
+                                  </span>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                      {item.description && <p className="cw-drawer-item-desc">{item.description}</p>}
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
