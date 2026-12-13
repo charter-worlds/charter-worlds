@@ -41,11 +41,28 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 - **COLMAP Pose-Health Gate & CLI-Only Apache-2.0 Room Baker (`PR 8C`, `#28`):** Pure-TS `charter-worlds inspect colmap` (`OPPOSITE_VIEW_COLLAPSE`, parallax baseline, focal sanity), `charter-worlds doctor --bake`, and CLI-only `charter-worlds bake` (`facebook/map-anything-apache` + `Brush v0.3.0 --sh-degree 0`, strictly isolated from `studio-server.ts`, stripped child env, sub-60 s on RTX 5090).
 - **Playable Engine Runtime Trigger Glue & Local Baking Handbook (`PR 8D`):** Zero-plugin-dependency runtime triggers for Godot 4 (`CharterRoomController.gd`), Unity 6 (`Scripts/CharterRoomTriggers.cs`), and UE5 (`import_charter_world.py` spawning `PlayerStart` + `cw:portal:*` / `cw:hotspot:*` `TriggerBox` actors + 3-step `IMPORT.md` Blueprint overlap wiring), plus `/handbook/local-baking/`.
 
+### `v0.8.0` — Live Dual-360° Showcase, Lean 3-Dep Runtime, HiDPI WebGL2 Player & 3-Browser CI
+- **Lean Runtime, Pure `src/shared/` & OSPS Baseline L1/L2 `100%` (`PR 9A`, `#30`):** Moved React to `devDependencies`, made `@google/genai` an optional lazy peer (`GENIE_SDK_NOT_INSTALLED`), moved Node-only codecs out of `src/shared/`, added offline lockfile-pinned CycloneDX SBOM (`scripts/generate-prod-sbom.mjs`), `THIRD_PARTY_NOTICES.md`, `OSPS-BR-07.02`/`OSPS-VM-05`, and SHA-pinned `dependency-review.yml`.
+- **Modular Decomposition & 3-Browser WebGL2 CI (`PR 9B/9C`, `#31`–`#32`):** Split `engine-templates/`, `RoomInspector`, and `WalkableStage`, expanded unified zero-`jsdom` V8 coverage (`39` suites / `221` tests / `92.9%` stmts / `82.6%` branches), added Chromium + Firefox (`ubuntu-24.04`) + WebKit (`macos-15`) Playwright WebGL2 CI, and verified native **Blender 5.3.0** `.splat.glb` / `.collision.glb` import.
+- **HiDPI `ResizeObserver` Web Player, `bake --max-splats` & Dual-360° Pages Showcase (`#34`–`#36`):** Scaled HiDPI EWA clamping + CSS-px Retina pin alignment (`preserveDrawingBuffer: false` in `26.85 KiB` gz Player), `20.4k–21.8k` thin-surfel offline `init --demo`, 3-step `bake --max-splats <N>` + optional BSD-3 `pycolmap` global BA (`1.74–2.56 cm` ATE), and fail-closed SHA-256 build-time HF overlay (`scripts/overlay-pages-demo.mjs` @ `f2b1fdbc`, `0 B` git/npm bloat).
+
+### `v0.9.0` — Google Colab Compute Units Room & Town Baking
+- **CLI-Only Colab Baking (`charter-worlds bake --colab`, `#37`–`#38`):** Powered by `@mcptoolshop/colab-compute` (`0 B` in `dist/player/`, never imported by `studio-server.ts`) with T4 `fp16` auto-detection, non-billing `doctor --bake --colab`, `--colab-cap <cu>` spend ceilings, `2× T4` horizontal multi-room town sharding (`--batch <room=dir>`), `HTTP 412`/`503` auto-degrade, and guaranteed VM teardown in `finally`.
+
 ---
 
-## Upcoming & Intentionally Deferred (`v0.8.0+`)
+## Active Roadmap — Living Worlds (`v0.10.0` → `v1.0.0`)
 
-- **Higher-Order SH1–3 Rotation & Baking:** `v0.7.0` ships honest SH0 baking (`shDegreeIn`, `shDegreeOut: 0`, `higherOrderShStripped`) to match WebGL2 WYSIWYG parity and `14x` `.spz` v3 compaction; Wigner-D rotation of SH bands `1..3` remains deferred to `v0.8.0+`.
-- **SPZ v4 (Zstandard) Inline Decoding:** Deferred until browser `DecompressionStream("zstd")` and Node native Zstandard APIs stabilize across LTS runtimes; `v0.7.0` emits an explicit actionable hint to re-export as SPZ v3 or `.ply`.
+- **Phase 10 (`v0.10.0`) — In-World Characters, Branching Dialogue & Embedded Browser `@ai-rpg-engine`:** Additive `schemaVersion: '1.0.0'` `occupantAnchors`, `propMachine`, and `project.rpg` AST, 5-pass polynomial `town-audit.ts`, hardened zero-Zod deterministic snapshot serializer, bucket-interleaved `TEXTURE_2D_ARRAY` 1/4/8-direction WebGL2/Canvas2D standees, lazy `dist/player/assets/rpg-engine-*.js` runtime (`0 B` on non-RPG walkthrough exports), Studio in-process Play Mode, and frozen `cw_schema_version: "1.0"` `CW_Occupant_*` / `CW_Hotspot_*` multi-engine markers.
+- **Phase 11 (`v0.11.0`) — Inventory, Multi-State Props, Quests, Seeded Skill Checks & Pre-Baked Kokoro Voices:** `inventory-core` + `quest-core` + `zone-state`, deterministic `@mcptoolshop/roll` skill checks bound to `engine.rng`, optional CLI/Studio `voice bake` via `@mcptoolshop/voice-soundboard-core` (mono `.mp3`, `-18 LUFS`, WebAudio `GainNode` ducking + WCAG captions), and 4-tier sandboxed save/load (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.<base64url>`).
+- **Phase 12 (`v0.12.0`) — Encounters, Turn-Based Combat, NPC Cognition & *The Chapel Threshold* Living Showcase:** `combat-core` + `cognition-core` + `equipment` + `campaign-memory` + upgrading the live dual-360° `/demo/` showcase (build-time SHA-256 HF overlay, `connect-src 'self'`).
+- **Phase 13 (`v1.0.0-rc.1` → `v1.0.0`) — Zero-Feature Soak, Audit & Public `v1.0.0` Freeze.**
+
+---
+
+## Intentionally Deferred (`v1.x+`)
+
+- **Higher-Order SH1–3 Rotation & Baking:** Ships honest SH0 baking (`shDegreeIn`, `shDegreeOut: 0`, `higherOrderShStripped`) to match WebGL2 WYSIWYG parity and `14x` `.spz` v3 compaction; Wigner-D rotation of SH bands `1..3` remains deferred.
+- **SPZ v4 (Zstandard) Inline Decoding:** Deferred until browser `DecompressionStream("zstd")` and Node native Zstandard APIs stabilize across LTS runtimes; emits an explicit actionable hint to re-export as SPZ v3 or `.ply`.
 - **Optional MCP Server (`charter-worlds mcp`):** Deferred until an external agent consumer requires direct MCP control over Charter Worlds projects, keeping the CLI dependency tree minimal.
 - **Multi-Maintainer OpenSSF Gold Governance:** Welcoming external co-maintainers to reach `bus factor >= 2` and two-person PR review (see [GOVERNANCE.md](GOVERNANCE.md)).

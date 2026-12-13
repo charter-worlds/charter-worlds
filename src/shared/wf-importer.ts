@@ -5,6 +5,18 @@
 
 import { selectDefaultArtPreset } from './art-presets.js';
 import {
+  type ProjectRpgConfig,
+  type RpgConditionSpec,
+  type RpgDialogueChoice,
+  type RpgDialogueDefinition,
+  type RpgDialogueNode,
+  type RpgEffectDefinition,
+  type RpgItemDefinition,
+  type RpgQuestDefinition,
+  type RpgRecordProvenance,
+  type RpgScalarValue,
+} from './living-schema.js';
+import {
   type AmbientSpec,
   type BuildingSpec,
   type CausalRuleSpec,
@@ -18,6 +30,7 @@ import {
   type WalkWorldProject,
   WalkWorldProjectSchema,
 } from './schema.js';
+import { canonicalizeForStateHash, sha256Utf8 } from './sha256.js';
 
 export interface FidelityReport {
   kept: string[];
@@ -103,16 +116,56 @@ interface WfEntityPlacement {
   custom?: Record<string, string>;
 }
 
+interface WfConditionSpec {
+  type: string;
+  params?: Record<string, unknown>;
+}
+
+interface WfEffectDefinition {
+  type: string;
+  target?: 'actor' | 'target' | 'zone';
+  params?: Record<string, unknown>;
+}
+
+interface WfDialogueChoice {
+  id?: string;
+  text: string;
+  nextNodeId: string;
+  condition?: WfConditionSpec;
+  effects?: WfEffectDefinition[];
+}
+
 interface WfDialogueNode {
-  id: string;
+  id?: string;
   speaker?: string;
-  text?: string;
+  text?: string | Array<{ text: string; condition?: WfConditionSpec }>;
+  choices?: WfDialogueChoice[];
+  effects?: WfEffectDefinition[];
+  nextNodeId?: string;
 }
 
 interface WfDialogue {
   id: string;
+  speakers?: string[];
   entryNodeId?: string;
   nodes?: Record<string, WfDialogueNode>;
+}
+
+interface WfItemPlacement {
+  itemId: string;
+  name?: string;
+  zoneId: string;
+  container?: string;
+  description?: string;
+  hidden?: boolean;
+  slot?: string;
+  rarity?: string;
+  stackable?: boolean;
+  statModifiers?: Record<string, number>;
+  resourceModifiers?: Record<string, number>;
+  grantedTags?: string[];
+  grantedVerbs?: string[];
+  requiredTags?: string[];
 }
 
 interface WfAmbientLayer {
@@ -164,9 +217,14 @@ interface WfRawProject {
   districts?: WfDistrict[];
   landmarks?: WfLandmark[];
   entityPlacements?: WfEntityPlacement[];
-  itemPlacements?: Array<{ itemId: string; name?: string; zoneId: string; description?: string; hidden?: boolean }>;
+  itemPlacements?: WfItemPlacement[];
   dialogues?: WfDialogue[];
-  playerTemplate?: { spawnPointId?: string };
+  playerTemplate?: {
+    name?: string;
+    spawnPointId?: string;
+    baseStats?: Record<string, number>;
+    startingInventory?: string[];
+  };
   spawnPoints?: WfSpawnPoint[];
   ambientLayers?: WfAmbientLayer[];
   buildings?: WfBuilding[];
@@ -389,6 +447,15 @@ function buildAppearancePrompt(entity: WfEntityPlacement): string {
   return `a weathered dark-fantasy traveler in layered cloak and leather travel gear (${name})`;
 }
 
+function extractNodePlainText(text: WfDialogueNode['text']): string | undefined {
+  if (typeof text === 'string') return text.trim() || undefined;
+  if (Array.isArray(text)) {
+    const first = text.find((b) => typeof b?.text === 'string' && b.text.trim().length > 0);
+    return first?.text.trim() || undefined;
+  }
+  return undefined;
+}
+
 function resolveDialogueGreeting(
   dialogueId: string | undefined,
   dialogues: WfDialogue[],
@@ -397,7 +464,179 @@ function resolveDialogueGreeting(
   const dlg = dialogues.find((d) => d.id === dialogueId);
   if (!dlg?.nodes) return undefined;
   const entry = (dlg.entryNodeId ? dlg.nodes[dlg.entryNodeId] : undefined) ?? Object.values(dlg.nodes)[0];
-  return entry?.text?.trim() || undefined;
+  return extractNodePlainText(entry?.text);
+}
+
+function sanitizeScalarParams(raw: Record<string, unknown> | undefined): Record<string, RpgScalarValue> {
+  const out: Record<string, RpgScalarValue> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string' || typeof v === 'boolean' || (typeof v === 'number' && Number.isFinite(v))) {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function sanitizeCondition(raw: WfConditionSpec | undefined): RpgConditionSpec | undefined {
+  if (!raw || typeof raw.type !== 'string' || !raw.type.trim()) return undefined;
+  return {
+    type: raw.type.trim(),
+    params: sanitizeScalarParams(raw.params),
+  };
+}
+
+function sanitizeEffects(raw: WfEffectDefinition[] | undefined): RpgEffectDefinition[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const effects: RpgEffectDefinition[] = [];
+  for (const ef of raw) {
+    if (!ef || typeof ef.type !== 'string' || !ef.type.trim()) continue;
+    effects.push({
+      type: ef.type.trim(),
+      ...(ef.target === 'actor' || ef.target === 'target' || ef.target === 'zone'
+        ? { target: ef.target }
+        : {}),
+      params: sanitizeScalarParams(ef.params),
+    });
+  }
+  return effects.length > 0 ? effects : undefined;
+}
+
+function sanitizeNumberRecord(raw: Record<string, number> | undefined): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[k] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Deterministic SHA-256 hash over a canonicalized RPG record for 3-way merge provenance tracking. */
+export function computeRpgRecordSha256(record: unknown): string {
+  return sha256Utf8(JSON.stringify(canonicalizeForStateHash(record)));
+}
+
+function convertWfDialogues(
+  rawDialogues: WfDialogue[],
+  entities: WfEntityPlacement[],
+): RpgDialogueDefinition[] {
+  const result: RpgDialogueDefinition[] = [];
+  const seenIds = new Set<string>();
+
+  for (const dlg of rawDialogues) {
+    const id = dlg.id?.trim();
+    if (!id || seenIds.has(id) || !dlg.nodes || typeof dlg.nodes !== 'object') continue;
+    const nodeKeys = Object.keys(dlg.nodes);
+    if (nodeKeys.length === 0) continue;
+    seenIds.add(id);
+
+    const nodes: Record<string, RpgDialogueNode> = {};
+    const inferredSpeakers = new Set<string>();
+
+    for (const key of nodeKeys) {
+      const rawNode = dlg.nodes[key];
+      if (!rawNode || typeof rawNode !== 'object') continue;
+      const nodeId = rawNode.id?.trim() || key;
+      const speaker = rawNode.speaker?.trim() || undefined;
+      if (speaker) inferredSpeakers.add(speaker);
+
+      const text: RpgDialogueNode['text'] = Array.isArray(rawNode.text)
+        ? rawNode.text
+            .filter((b) => typeof b?.text === 'string')
+            .map((b) => ({
+              text: b.text,
+              ...(sanitizeCondition(b.condition) ? { condition: sanitizeCondition(b.condition) } : {}),
+            }))
+        : typeof rawNode.text === 'string'
+          ? rawNode.text
+          : '';
+
+      const choices: RpgDialogueChoice[] | undefined =
+        Array.isArray(rawNode.choices) && rawNode.choices.length > 0
+          ? rawNode.choices
+              .filter(
+                (c) =>
+                  typeof c?.text === 'string' &&
+                  c.text.trim().length > 0 &&
+                  typeof c?.nextNodeId === 'string' &&
+                  c.nextNodeId.trim().length > 0,
+              )
+              .map((c, idx) => ({
+                id: c.id?.trim() || `${nodeId}-choice-${idx + 1}`,
+                text: c.text.trim(),
+                nextNodeId: c.nextNodeId.trim(),
+                ...(sanitizeCondition(c.condition) ? { condition: sanitizeCondition(c.condition) } : {}),
+                ...(sanitizeEffects(c.effects) ? { effects: sanitizeEffects(c.effects) } : {}),
+              }))
+          : undefined;
+
+      const effects = sanitizeEffects(rawNode.effects);
+      nodes[key] = {
+        id: nodeId,
+        ...(speaker ? { speaker } : {}),
+        text,
+        ...(choices && choices.length > 0 ? { choices } : {}),
+        ...(effects ? { effects } : {}),
+        ...(rawNode.nextNodeId?.trim() ? { nextNodeId: rawNode.nextNodeId.trim() } : {}),
+      };
+    }
+
+    const finalKeys = Object.keys(nodes);
+    if (finalKeys.length === 0) continue;
+    const entryNodeId =
+      dlg.entryNodeId && nodes[dlg.entryNodeId] ? dlg.entryNodeId : finalKeys[0]!;
+
+    const entitySpeakers = entities
+      .filter((e) => e.dialogueId === id)
+      .map((e) => e.entityId.trim())
+      .filter(Boolean);
+    const speakers =
+      Array.isArray(dlg.speakers) && dlg.speakers.length > 0
+        ? dlg.speakers.map((s) => s.trim()).filter(Boolean)
+        : entitySpeakers.length > 0
+          ? entitySpeakers
+          : Array.from(inferredSpeakers);
+
+    result.push({
+      id,
+      speakers,
+      entryNodeId,
+      nodes,
+    });
+  }
+
+  return result;
+}
+
+function convertWfItems(rawItems: WfItemPlacement[]): RpgItemDefinition[] {
+  const result: RpgItemDefinition[] = [];
+  const seenIds = new Set<string>();
+
+  for (const item of rawItems) {
+    const id = item.itemId?.trim();
+    if (!id || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const statModifiers = sanitizeNumberRecord(item.statModifiers);
+    const resourceModifiers = sanitizeNumberRecord(item.resourceModifiers);
+    result.push({
+      id,
+      name: item.name?.trim() || humanizeSlug(id),
+      ...(item.description?.trim() ? { description: item.description.trim() } : {}),
+      ...(item.slot?.trim() ? { slot: item.slot.trim() } : {}),
+      ...(item.rarity?.trim() ? { rarity: item.rarity.trim() } : {}),
+      ...(typeof item.stackable === 'boolean' ? { stackable: item.stackable } : {}),
+      ...(statModifiers ? { statModifiers } : {}),
+      ...(resourceModifiers ? { resourceModifiers } : {}),
+      ...(item.grantedTags?.length ? { grantedTags: [...item.grantedTags] } : {}),
+      ...(item.grantedVerbs?.length ? { grantedVerbs: [...item.grantedVerbs] } : {}),
+      ...(item.requiredTags?.length ? { requiredTags: [...item.requiredTags] } : {}),
+    });
+  }
+
+  return result;
 }
 
 function mapDistrictSafety(safetyMetric: number | undefined): DistrictSpec['safety'] {
@@ -529,6 +768,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
         appearancePrompt: buildAppearancePrompt(e),
         waitForTrigger: true,
         greetingDialogue: resolveDialogueGreeting(e.dialogueId, dialogues),
+        ...(e.dialogueId?.trim() ? { dialogueId: e.dialogueId.trim() } : {}),
         engineEntityId: e.entityId,
       }));
 
@@ -610,13 +850,58 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     };
   });
 
+  const rpgDialogues = convertWfDialogues(dialogues, entities);
+  const rpgItems = convertWfItems(items);
+  let rpgConfig: ProjectRpgConfig | undefined;
+  if (rpgDialogues.length > 0 || rpgItems.length > 0) {
+    const dialogueProvenance: Record<string, RpgRecordProvenance> = {};
+    for (const d of rpgDialogues) {
+      dialogueProvenance[d.id] = {
+        source: 'world-forge',
+        baseSha256: computeRpgRecordSha256(d),
+        editedInStudio: false,
+      };
+    }
+    const itemProvenance: Record<string, RpgRecordProvenance> = {};
+    for (const it of rpgItems) {
+      itemProvenance[it.id] = {
+        source: 'world-forge',
+        baseSha256: computeRpgRecordSha256(it),
+        editedInStudio: false,
+      };
+    }
+    const playerStats = sanitizeNumberRecord(wf.playerTemplate?.baseStats);
+    const startingInventory = (wf.playerTemplate?.startingInventory ?? [])
+      .map((s) => s.trim())
+      .filter(Boolean);
+    rpgConfig = {
+      enabled: true,
+      seed: 1,
+      rulesetId: 'standard-v1',
+      playerName: wf.playerTemplate?.name?.trim() || 'Traveler',
+      ...(playerStats ? { playerStats } : {}),
+      ...(startingInventory.length > 0 ? { startingInventory } : {}),
+      savePersistence: 'opt-in-browser',
+      dialogues: rpgDialogues,
+      items: rpgItems,
+      quests: [],
+      provenance: {
+        dialogues: dialogueProvenance,
+        items: itemProvenance,
+      },
+    };
+  }
+
   if (landmarks.length > 0) kept.push(`landmarks (${landmarks.length})`);
   if (entities.length > 0) {
     simplified.push(`entityPlacements (${entities.length}) -> RoomOccupant[] (stats/AI deferred to Phase 2 sidecar)`);
   }
   if (ambientLayers.length > 0) kept.push(`ambientLayers (${ambientLayers.length}) -> AmbientSpec weather & Foley`);
-  if (dialogues.length > 0) {
-    simplified.push(`dialogues (${dialogues.length}) -> occupant greetingDialogue (full trees deferred to sidecar)`);
+  if (rpgDialogues.length > 0) {
+    kept.push(`dialogues (${rpgDialogues.length}) -> project.rpg.dialogues[] with baseSha256 provenance`);
+  }
+  if (rpgItems.length > 0) {
+    kept.push(`itemPlacements (${rpgItems.length}) -> project.rpg.items[] with baseSha256 provenance`);
   }
 
   // Buildings & Hubs
@@ -703,6 +988,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     exits,
     buildings,
     hubs,
+    ...(rpgConfig ? { rpg: rpgConfig } : {}),
     importedFrom: {
       format: 'world-forge',
       sourceProjectId: wf.id?.trim() || 'unknown',
@@ -730,15 +1016,150 @@ function computeDeterministicSourceHash(input: string): string {
   return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
 
+export interface RpgReimportConflict {
+  kind: 'dialogue' | 'item' | 'quest';
+  id: string;
+  reason: 'modified-in-both-studio-and-world-forge';
+  resolution: 'kept-studio';
+  baseSha256: string;
+  studioSha256: string;
+  incomingSha256: string;
+}
+
+export interface WfMergeResult extends WfImportResult {
+  preservedAnchors: number;
+  preservedOverrides: number;
+  preservedRpgRecords: number;
+  fastForwardedRpgRecords: number;
+  mergeConflicts: RpgReimportConflict[];
+}
+
+function mergeRpgRecordCollection<T extends { id: string }>(
+  kind: 'dialogue' | 'item' | 'quest',
+  existingList: readonly T[],
+  incomingList: readonly T[],
+  existingProvenance: Record<string, RpgRecordProvenance> | undefined,
+  conflicts: RpgReimportConflict[],
+): {
+  merged: T[];
+  provenance: Record<string, RpgRecordProvenance>;
+  preservedCount: number;
+  fastForwardedCount: number;
+} {
+  const existingById = new Map(existingList.map((r) => [r.id, r]));
+  const incomingById = new Map(incomingList.map((r) => [r.id, r]));
+  const merged: T[] = [];
+  const provenance: Record<string, RpgRecordProvenance> = {};
+  let preservedCount = 0;
+  let fastForwardedCount = 0;
+  const handled = new Set<string>();
+
+  // 1. Process incoming records in deterministic incoming order
+  for (const incomingRec of incomingList) {
+    const id = incomingRec.id;
+    handled.add(id);
+    const incomingHash = computeRpgRecordSha256(incomingRec);
+    const prevRec = existingById.get(id);
+    if (!prevRec) {
+      merged.push(incomingRec);
+      provenance[id] = {
+        source: 'world-forge',
+        baseSha256: incomingHash,
+        editedInStudio: false,
+      };
+      continue;
+    }
+
+    const prevHash = computeRpgRecordSha256(prevRec);
+    const prov = existingProvenance?.[id];
+
+    if (prevHash === incomingHash) {
+      merged.push(incomingRec);
+      provenance[id] = {
+        source: prov?.source ?? 'world-forge',
+        baseSha256: incomingHash,
+        editedInStudio: false,
+      };
+      continue;
+    }
+
+    const studioEdited = prov
+      ? prov.source === 'studio' || prov.editedInStudio || prevHash !== prov.baseSha256
+      : true;
+    const upstreamChanged = prov ? incomingHash !== prov.baseSha256 : true;
+
+    if (!studioEdited) {
+      // Unmodified in Studio -> fast-forward cleanly to new world-forge revision
+      merged.push(incomingRec);
+      provenance[id] = {
+        source: 'world-forge',
+        baseSha256: incomingHash,
+        editedInStudio: false,
+      };
+      if (upstreamChanged) fastForwardedCount += 1;
+    } else if (!upstreamChanged) {
+      // Only Studio modified it -> preserve Studio version silently
+      merged.push(prevRec);
+      provenance[id] = {
+        source: prov?.source ?? 'world-forge',
+        baseSha256: prov?.baseSha256 ?? incomingHash,
+        editedInStudio: true,
+      };
+      preservedCount += 1;
+    } else {
+      // 3-way conflict: both Studio and world-forge edited this record -> preserve Studio + log conflict
+      merged.push(prevRec);
+      const baseSha256 = prov?.baseSha256 ?? incomingHash;
+      provenance[id] = {
+        source: prov?.source ?? 'world-forge',
+        baseSha256,
+        editedInStudio: true,
+      };
+      preservedCount += 1;
+      conflicts.push({
+        kind,
+        id,
+        reason: 'modified-in-both-studio-and-world-forge',
+        resolution: 'kept-studio',
+        baseSha256,
+        studioSha256: prevHash,
+        incomingSha256: incomingHash,
+      });
+    }
+  }
+
+  // 2. Process existing-only records (Studio-authored or Studio-edited records survive upstream removal)
+  for (const prevRec of existingList) {
+    const id = prevRec.id;
+    if (handled.has(id) || incomingById.has(id)) continue;
+    const prevHash = computeRpgRecordSha256(prevRec);
+    const prov = existingProvenance?.[id];
+    const isUnmodifiedWf =
+      prov?.source === 'world-forge' && !prov.editedInStudio && prevHash === prov.baseSha256;
+    if (isUnmodifiedWf) {
+      // Upstream deleted an untouched world-forge record -> drop cleanly
+      continue;
+    }
+    merged.push(prevRec);
+    provenance[id] = prov
+      ? { ...prov, editedInStudio: prov.source === 'world-forge' ? true : prov.editedInStudio }
+      : { source: 'studio', baseSha256: prevHash, editedInStudio: true };
+    preservedCount += 1;
+  }
+
+  return { merged, provenance, preservedCount, fastForwardedCount };
+}
+
 /**
  * Non-destructive world-forge re-import: updates structural rooms/exits/districts from the new
  * .wfproject.json while preserving existing pinned anchors (canonical/architectural/entry/variant),
- * custom causal rules, and locked manualPromptOverrides (`lockOverride === true`).
+ * baked splats (including 3D occupant/hotspot/portal anchors), custom causal rules, locked
+ * manualPromptOverrides, and 3-way `baseSha256`-merged `project.rpg` dialogues/items/quests.
  */
 export function mergeWorldForgeReimport(
   existing: WalkWorldProject,
   wfRaw: unknown,
-): WfImportResult & { preservedAnchors: number; preservedOverrides: number } {
+): WfMergeResult {
   const { project: fresh, report } = importFromWorldForge(wfRaw);
   const existingById = new Map(existing.rooms.map((r) => [r.id, r]));
   let preservedAnchors = 0;
@@ -759,8 +1180,18 @@ export function mergeWorldForgeReimport(
     const keepOverride = Boolean(prev.neural.lockOverride && prev.neural.manualPromptOverride?.trim());
     if (keepOverride) preservedOverrides += 1;
 
+    const prevOccById = new Map(prev.occupants.map((o) => [o.id, o]));
+    const mergedOccupants = freshRoom.occupants.map((occ) => {
+      const prevOcc = prevOccById.get(occ.id);
+      if (!occ.dialogueId && prevOcc?.dialogueId) {
+        return { ...occ, dialogueId: prevOcc.dialogueId };
+      }
+      return occ;
+    });
+
     return {
       ...freshRoom,
+      occupants: mergedOccupants,
       neural: {
         ...freshRoom.neural,
         canonicalAnchor: prev.neural.canonicalAnchor,
@@ -780,11 +1211,72 @@ export function mergeWorldForgeReimport(
     };
   });
 
+  // 3-way baseSha256 merge for project.rpg (dialogues, items, quests)
+  const mergeConflicts: RpgReimportConflict[] = [];
+  let preservedRpgRecords = 0;
+  let fastForwardedRpgRecords = 0;
+  let mergedRpg: ProjectRpgConfig | undefined;
+
+  if (existing.rpg || fresh.rpg) {
+    const dlgRes = mergeRpgRecordCollection<RpgDialogueDefinition>(
+      'dialogue',
+      existing.rpg?.dialogues ?? [],
+      fresh.rpg?.dialogues ?? [],
+      existing.rpg?.provenance?.dialogues,
+      mergeConflicts,
+    );
+    const itemRes = mergeRpgRecordCollection<RpgItemDefinition>(
+      'item',
+      existing.rpg?.items ?? [],
+      fresh.rpg?.items ?? [],
+      existing.rpg?.provenance?.items,
+      mergeConflicts,
+    );
+    const questRes = mergeRpgRecordCollection<RpgQuestDefinition>(
+      'quest',
+      existing.rpg?.quests ?? [],
+      fresh.rpg?.quests ?? [],
+      existing.rpg?.provenance?.quests,
+      mergeConflicts,
+    );
+    preservedRpgRecords =
+      dlgRes.preservedCount + itemRes.preservedCount + questRes.preservedCount;
+    fastForwardedRpgRecords =
+      dlgRes.fastForwardedCount + itemRes.fastForwardedCount + questRes.fastForwardedCount;
+
+    mergedRpg = {
+      enabled: existing.rpg?.enabled ?? fresh.rpg?.enabled ?? true,
+      seed: existing.rpg?.seed ?? fresh.rpg?.seed ?? 1,
+      rulesetId: existing.rpg?.rulesetId ?? fresh.rpg?.rulesetId ?? 'standard-v1',
+      playerName: existing.rpg?.playerName ?? fresh.rpg?.playerName ?? 'Traveler',
+      ...(existing.rpg?.playerStats ?? fresh.rpg?.playerStats
+        ? { playerStats: existing.rpg?.playerStats ?? fresh.rpg?.playerStats }
+        : {}),
+      ...(existing.rpg?.startingInventory ?? fresh.rpg?.startingInventory
+        ? { startingInventory: existing.rpg?.startingInventory ?? fresh.rpg?.startingInventory }
+        : {}),
+      ...(existing.rpg?.startingFlags ?? fresh.rpg?.startingFlags
+        ? { startingFlags: existing.rpg?.startingFlags ?? fresh.rpg?.startingFlags }
+        : {}),
+      savePersistence: existing.rpg?.savePersistence ?? fresh.rpg?.savePersistence ?? 'opt-in-browser',
+      dialogues: dlgRes.merged,
+      items: itemRes.merged,
+      quests: questRes.merged,
+      ...(existing.rpg?.voiceStems ? { voiceStems: existing.rpg.voiceStems } : {}),
+      provenance: {
+        ...(Object.keys(dlgRes.provenance).length > 0 ? { dialogues: dlgRes.provenance } : {}),
+        ...(Object.keys(itemRes.provenance).length > 0 ? { items: itemRes.provenance } : {}),
+        ...(Object.keys(questRes.provenance).length > 0 ? { quests: questRes.provenance } : {}),
+      },
+    };
+  }
+
   const merged = WalkWorldProjectSchema.parse({
     ...fresh,
     id: existing.id,
     artDirectionPrompt: existing.artDirectionPrompt,
     rooms: mergedRooms,
+    ...(mergedRpg ? { rpg: mergedRpg } : {}),
   });
 
   return {
@@ -792,5 +1284,8 @@ export function mergeWorldForgeReimport(
     report,
     preservedAnchors,
     preservedOverrides,
+    preservedRpgRecords,
+    fastForwardedRpgRecords,
+    mergeConflicts,
   };
 }
