@@ -46,17 +46,26 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
             Hash {rpgState.stateHash.slice(0, 8)}
           </span>
           {rpgState.hostPackId && <span className="pill sky">Host: {rpgState.hostPackId}</span>}
-          {rpgState.globals && Object.keys(rpgState.globals).length > 0 && (
-            <span
-              className="pill emerald"
-              title={Object.entries(rpgState.globals)
-                .filter(([, v]) => Boolean(v))
-                .map(([k, v]) => `${k}=${String(v)}`)
-                .join(', ')}
-            >
-              Flags: {Object.values(rpgState.globals).filter((v) => Boolean(v)).length}
-            </span>
-          )}
+          {(() => {
+            if (!rpgState.globals) return null;
+            const storyFlags = Object.entries(rpgState.globals).filter(
+              ([k, v]) =>
+                Boolean(v) &&
+                !k.startsWith('has_item:') &&
+                !k.startsWith('item_count:') &&
+                !k.startsWith('prop:') &&
+                !k.startsWith('visited:'),
+            );
+            if (storyFlags.length === 0) return null;
+            return (
+              <span
+                className="pill emerald"
+                title={storyFlags.map(([k, v]) => `${k}=${String(v)}`).join(', ')}
+              >
+                Flags: {storyFlags.length}
+              </span>
+            );
+          })()}
           {rpgState.inventory && rpgState.inventory.length > 0 && (
             <span className="pill" title={rpgState.inventory.join(', ')}>
               Items: {rpgState.inventory.length}
