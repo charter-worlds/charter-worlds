@@ -5,7 +5,7 @@
 // with O(N) 16-bit counting depth sort, static RGBA32F texelFetch storage, WASD + mouse-look,
 // strict spawnPose.moveRadiusMeters clamping, live FPS telemetry, and safe Canvas2D fallback.
 
-import type { RoomNode } from '../shared/schema.js';
+import type { HotspotAnchor3D, RoomNode } from '../shared/schema.js';
 import type { DecodedSplatCloud } from '../shared/splat-codec.js';
 import {
   DEFAULT_SPLAT_FOV_Y_DEG,
@@ -29,6 +29,7 @@ import {
 } from '../shared/splat-math.js';
 import {
   resolveDynamicCircleSlide,
+  resolveObstaclePushOut,
   resolveWalkGridSlide,
   sampleWalkGridFloorY,
   type DecodedWalkGrid,
@@ -76,19 +77,38 @@ export interface StandeeRenderEntry {
   readonly worldWidthMeters: number;
   readonly collisionRadiusMeters: number;
   readonly solid: boolean;
-  readonly frameCount: 1 | 4 | 8;
+  readonly frameCount: number;
   readonly imageUrl?: string;
   readonly fixedLayerIndex?: number;
   readonly visible?: boolean;
+  readonly colliderOnly?: boolean;
+  readonly preloadImageUrls?: readonly string[];
 }
 
 /**
- * Extracts placed 3D occupant standees and standee-backed prop hotspots from a RoomNode
- * into `StandeeRenderEntry[]` for `BakedSplatRenderer.setStandees()`.
+ * Returns `true` when a prop hotspot is currently in a terminal hidden state (`visible: false`,
+ * zero outgoing transitions, and no state `inspectText`), suppressing ghost `[Inspect]`/`[E]` pins.
+ */
+export function isTerminalHiddenProp(
+  anchor: HotspotAnchor3D | undefined,
+  currentStateId?: string,
+): boolean {
+  const pm = anchor?.propMachine;
+  if (!pm) return false;
+  const sid = currentStateId ?? pm.initialState;
+  const def = pm.states.find((s) => s.id === sid);
+  if (!def || def.visible !== false) return false;
+  return !pm.transitions.some((tr) => tr.fromState === sid) && !def.inspectText?.trim();
+}
+
+/**
+ * Extracts placed 3D occupant standees and standee-backed/solid prop hotspots from a RoomNode
+ * into `StandeeRenderEntry[]` for `BakedSplatRenderer.setStandees()`, applying live `propStates`.
  */
 export function buildRoomStandeeEntries(
-  room: Pick<RoomNode, 'occupants' | 'interactables' | 'neural'>,
+  room: Pick<RoomNode, 'occupants' | 'interactables' | 'neural'> & Partial<Pick<RoomNode, 'id'>>,
   resolveAssetUrl?: (relativePath: string) => string,
+  propStates?: Readonly<Record<string, string>>,
 ): StandeeRenderEntry[] {
   const splat = room.neural.bakedSplat;
   if (!splat) return [];
@@ -120,21 +140,43 @@ export function buildRoomStandeeEntries(
   if (splat.hotspotAnchors) {
     for (const ia of room.interactables) {
       const anchor = splat.hotspotAnchors[ia.id];
-      const vis = anchor?.standeeVisual;
-      if (!anchor || !vis) continue;
+      if (!anchor) continue;
+      const pm = anchor.propMachine;
+      const propKey = room.id ? `${room.id}:${ia.id}` : ia.id;
+      const activeStateId = pm ? (propStates?.[propKey] ?? propStates?.[ia.id] ?? pm.initialState) : undefined;
+      const stateDef = pm ? pm.states.find((s) => s.id === activeStateId) : undefined;
+      const vis = stateDef?.standeeVisual ?? anchor.standeeVisual;
+      const visible = stateDef ? stateDef.visible !== false : true;
+      const collisionRadiusMeters = visible ? (stateDef?.collisionRadiusMeters ?? 0) : 0;
+      const solid = visible && collisionRadiusMeters > 0;
+      if (!vis && !solid) continue;
+
+      const preloadImageUrls =
+        pm && resolveAssetUrl
+          ? pm.states
+              .map((s) => s.standeeVisual?.relativePath)
+              .filter((p): p is string => Boolean(p))
+              .map(resolveAssetUrl)
+          : [];
+
       entries.push({
         id: `prop:${ia.id}`,
         kind: 'prop',
-        label: ia.name,
+        label: stateDef?.label?.trim() || ia.name,
         position: [anchor.position[0], anchor.position[1], anchor.position[2]],
         facingYawDeg: 0,
-        worldHeightMeters: vis.worldHeightMeters,
-        worldWidthMeters: vis.worldWidthMeters,
-        collisionRadiusMeters: 0,
-        solid: false,
-        frameCount: vis.frameCount,
-        imageUrl: resolveAssetUrl ? resolveAssetUrl(vis.relativePath) : undefined,
-        visible: true,
+        worldHeightMeters: vis?.worldHeightMeters ?? 1.0,
+        worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
+        collisionRadiusMeters,
+        solid,
+        frameCount: vis?.frameCount ?? 1,
+        imageUrl: vis && resolveAssetUrl ? resolveAssetUrl(vis.relativePath) : undefined,
+        ...(stateDef?.spriteLayerIndex !== undefined
+          ? { fixedLayerIndex: stateDef.spriteLayerIndex }
+          : {}),
+        visible,
+        ...(!vis ? { colliderOnly: true } : {}),
+        ...(preloadImageUrls.length > 0 ? { preloadImageUrls } : {}),
       });
     }
   }
@@ -220,7 +262,6 @@ void main() {
   }
 
   vec4 cam = uModelView * vec4(pos, 1.0);
-  // Camera looks along -Z in view space; cull behind or right on near plane (in post-transform meters)
   if (cam.z > -0.05 || col.a < 0.01) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     vLocal = vec2(0.0);
@@ -230,16 +271,13 @@ void main() {
   }
 
   vec3 rawScale = texelFetch(uScaleTex, tc, 0).xyz;
-  // Scale radii before squaring into V so 0.001x mm/cm scans retain float32 precision in det(cov2d)
   vec3 worldScale = max(vec3(1e-5), rawScale * uModelScale);
   vec4 rot = texelFetch(uRotTex, tc, 0);
 
-  // 3D world covariance V = R * S_world * S_world^T * R^T
   mat3 R = quatToMat3(rot);
   mat3 M = mat3(R[0] * worldScale.x, R[1] * worldScale.y, R[2] * worldScale.z);
   mat3 V = M * transpose(M);
 
-  // Perspective EWA Jacobian at clamped camera coordinates
   float tz = cam.z;
   float invZ = 1.0 / tz;
   float limX = 1.35 * uTanFov.x;
@@ -253,17 +291,14 @@ void main() {
     -uFocal.x * tx * invZ * invZ, -uFocal.y * ty * invZ * invZ, 0.0
   );
 
-  // uModelRotView = mat3(uView) * R_model (orthonormal SO(3), det === +1)
   mat3 T = J * uModelRotView;
   mat3 cov = T * V * transpose(T);
 
-  // Niantic SPZ FLAG_ANTIALIASED (Mip-Splatting) alpha compensation before 0.30 px^2 low-pass dilation
   float aRaw = cov[0][0];
   float b = cov[0][1];
   float cRaw = cov[1][1];
   float detRaw = max(0.0, aRaw * cRaw - b * b);
 
-  // Low-pass filter (0.30 px^2) prevents sub-pixel aliasing on high-density splats
   float a = aRaw + 0.30;
   float c = cRaw + 0.30;
   float detFilt = max(1e-6, a * c - b * b);
@@ -293,7 +328,6 @@ void main() {
   vec2 axis1 = e1 * min(maxRadiusPx, sigmaLimit * sqrt(lambda1));
   vec2 axis2 = e2 * min(maxRadiusPx, sigmaLimit * sqrt(lambda2));
 
-  // Standard OpenGL perspective NDC from view-space point (cam.z < 0)
   vec2 ndcCenter = vec2(
     (cam.x * uFocal.x) / (-cam.z * 0.5 * uViewport.x),
     (cam.y * uFocal.y) / (-cam.z * 0.5 * uViewport.y)
@@ -323,7 +357,6 @@ void main() {
   if (r2 > 7.84) discard;
   float alpha = vColor.a * exp(-0.5 * r2);
   if (alpha < 0.008) discard;
-  // Apply exposure/tint grading and exponential depth fog strictly BEFORE premultiplying by alpha
   vec3 graded = clamp(vColor.rgb * uColorTintExposure.rgb * uColorTintExposure.w, 0.0, 1.0);
   float fogFactor = exp(-max(0.0, vDepth) * uFogColorDensity.w);
   vec3 fogged = mix(uFogColorDensity.rgb, graded, fogFactor);
@@ -518,26 +551,27 @@ export class BakedSplatRenderer {
     }
     this.program = prog;
 
-    this.uModelLoc = gl.getUniformLocation(prog, 'uModel');
-    this.uModelViewLoc = gl.getUniformLocation(prog, 'uModelView');
-    this.uModelRotViewLoc = gl.getUniformLocation(prog, 'uModelRotView');
-    this.uModelScaleLoc = gl.getUniformLocation(prog, 'uModelScale');
-    this.uAntialiasedLoc = gl.getUniformLocation(prog, 'uAntialiased');
-    this.uCropEnabledLoc = gl.getUniformLocation(prog, 'uCropEnabled');
-    this.uCropMinLoc = gl.getUniformLocation(prog, 'uCropMin');
-    this.uCropMaxLoc = gl.getUniformLocation(prog, 'uCropMax');
-    this.uColorTintExposureLoc = gl.getUniformLocation(prog, 'uColorTintExposure');
-    this.uFogColorDensityLoc = gl.getUniformLocation(prog, 'uFogColorDensity');
-    this.uViewportLoc = gl.getUniformLocation(prog, 'uViewport');
-    this.uFocalLoc = gl.getUniformLocation(prog, 'uFocal');
-    this.uTanFovLoc = gl.getUniformLocation(prog, 'uTanFov');
-    this.uTexWidthLoc = gl.getUniformLocation(prog, 'uTexWidth');
+    const uLoc = (name: string) => gl.getUniformLocation(prog, name);
+    this.uModelLoc = uLoc('uModel');
+    this.uModelViewLoc = uLoc('uModelView');
+    this.uModelRotViewLoc = uLoc('uModelRotView');
+    this.uModelScaleLoc = uLoc('uModelScale');
+    this.uAntialiasedLoc = uLoc('uAntialiased');
+    this.uCropEnabledLoc = uLoc('uCropEnabled');
+    this.uCropMinLoc = uLoc('uCropMin');
+    this.uCropMaxLoc = uLoc('uCropMax');
+    this.uColorTintExposureLoc = uLoc('uColorTintExposure');
+    this.uFogColorDensityLoc = uLoc('uFogColorDensity');
+    this.uViewportLoc = uLoc('uViewport');
+    this.uFocalLoc = uLoc('uFocal');
+    this.uTanFovLoc = uLoc('uTanFov');
+    this.uTexWidthLoc = uLoc('uTexWidth');
 
     gl.useProgram(prog);
-    gl.uniform1i(gl.getUniformLocation(prog, 'uPosTex'), 0);
-    gl.uniform1i(gl.getUniformLocation(prog, 'uScaleTex'), 1);
-    gl.uniform1i(gl.getUniformLocation(prog, 'uRotTex'), 2);
-    gl.uniform1i(gl.getUniformLocation(prog, 'uColorTex'), 3);
+    gl.uniform1i(uLoc('uPosTex'), 0);
+    gl.uniform1i(uLoc('uScaleTex'), 1);
+    gl.uniform1i(uLoc('uRotTex'), 2);
+    gl.uniform1i(uLoc('uColorTex'), 3);
 
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('WebGL2 failed to create VAO');
@@ -634,6 +668,37 @@ export class BakedSplatRenderer {
       }
     }
     this.solidObstacles = obs;
+
+    // Smoothly push camera radially out if a dynamic prop just materialized over the player
+    if (obs.length > 0) {
+      const push = resolveObstaclePushOut(
+        this.camera.x,
+        this.camera.z,
+        obs,
+        this.walkGrid,
+        0.22,
+        0.02,
+      );
+      if (push.pushed) {
+        if (this.walkGrid) {
+          this.camera.x = push.x;
+          this.camera.z = push.z;
+          const fy = sampleWalkGridFloorY(this.walkGrid, push.x, push.z);
+          if (fy !== null) this.targetCameraY = fy + this.targetEyeHeight;
+        } else {
+          const clamped = clampPositionToSpawnRadius(
+            this.spawnPose,
+            push.x,
+            this.camera.y,
+            push.z,
+          );
+          this.camera.x = clamped.x;
+          this.camera.z = clamped.z;
+          this.distanceFromSpawn = clamped.distanceFromSpawn;
+        }
+        this.lastSortKey = '';
+      }
+    }
 
     if (this.standeePass) {
       this.standeePass.setEntries(entries);
@@ -1257,20 +1322,21 @@ export class BakedSplatRenderer {
     this.indexVbo = null;
     this.vao = null;
     this.program = null;
-    this.uModelLoc = null;
-    this.uModelViewLoc = null;
-    this.uModelRotViewLoc = null;
-    this.uModelScaleLoc = null;
-    this.uAntialiasedLoc = null;
-    this.uCropEnabledLoc = null;
-    this.uCropMinLoc = null;
-    this.uCropMaxLoc = null;
-    this.uColorTintExposureLoc = null;
-    this.uFogColorDensityLoc = null;
-    this.uViewportLoc = null;
-    this.uFocalLoc = null;
-    this.uTanFovLoc = null;
-    this.uTexWidthLoc = null;
+    this.uModelLoc =
+      this.uModelViewLoc =
+      this.uModelRotViewLoc =
+      this.uModelScaleLoc =
+      this.uAntialiasedLoc =
+      this.uCropEnabledLoc =
+      this.uCropMinLoc =
+      this.uCropMaxLoc =
+      this.uColorTintExposureLoc =
+      this.uFogColorDensityLoc =
+      this.uViewportLoc =
+      this.uFocalLoc =
+      this.uTanFovLoc =
+      this.uTexWidthLoc =
+        null;
   }
 
   dispose(): void {

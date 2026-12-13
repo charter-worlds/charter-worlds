@@ -74,19 +74,41 @@ export const StandeeProvenanceSchema = z.object({
 });
 export type StandeeProvenance = z.infer<typeof StandeeProvenanceSchema>;
 
-export const StandeeVisualSchema = z.object({
-  kind: z.enum(['cutout-1dir', 'turnaround-4dir', 'turnaround-8dir']),
-  relativePath: SafeRelativeAssetPathSchema,
-  widthPx: z.number().int().positive().max(4096),
-  heightPx: z.number().int().positive().max(4096),
-  byteLength: z.number().int().positive().max(2_097_152),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  frameCount: z.union([z.literal(1), z.literal(4), z.literal(8)]).default(1),
-  worldHeightMeters: z.number().finite().min(0.25).max(4.0).default(1.72),
-  worldWidthMeters: z.number().finite().min(0.15).max(1.6).default(0.72),
-  premultipliedAlpha: z.boolean().default(true),
-  provenance: StandeeProvenanceSchema.optional(),
-});
+export const StandeeVisualSchema = z
+  .object({
+    kind: z.enum(['cutout-1dir', 'turnaround-4dir', 'turnaround-8dir', 'prop-strip']),
+    relativePath: SafeRelativeAssetPathSchema,
+    widthPx: z.number().int().positive().max(4096),
+    heightPx: z.number().int().positive().max(4096),
+    byteLength: z.number().int().positive().max(2_097_152),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    frameCount: z.number().int().min(1).max(8).default(1),
+    worldHeightMeters: z.number().finite().min(0.25).max(4.0).default(1.72),
+    worldWidthMeters: z.number().finite().min(0.15).max(1.6).default(0.72),
+    premultipliedAlpha: z.boolean().default(true),
+    provenance: StandeeProvenanceSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === 'cutout-1dir' && v.frameCount !== 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['frameCount'],
+        message: `StandeeVisual kind "cutout-1dir" requires frameCount 1 (got ${v.frameCount})`,
+      });
+    } else if (v.kind === 'turnaround-4dir' && v.frameCount !== 4) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['frameCount'],
+        message: `StandeeVisual kind "turnaround-4dir" requires frameCount 4 (got ${v.frameCount})`,
+      });
+    } else if (v.kind === 'turnaround-8dir' && v.frameCount !== 8) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['frameCount'],
+        message: `StandeeVisual kind "turnaround-8dir" requires frameCount 8 (got ${v.frameCount})`,
+      });
+    }
+  });
 export type StandeeVisual = z.infer<typeof StandeeVisualSchema>;
 
 export const OccupantAnchor3DSchema = z.object({
@@ -117,6 +139,7 @@ export const SkillCheckSpecSchema = z.object({
   dc: z.number().int().min(1).max(100),
   retryable: z.boolean().default(false),
   failState: z.string().min(1).max(64).optional(),
+  toStateOnFail: z.string().min(1).max(64).optional(),
   failNextNodeId: z.string().min(1).max(80).optional(),
   failSetsFlags: z.array(LivingSafeFlagIdSchema).max(8).optional(),
 });
@@ -129,6 +152,8 @@ export const PropStateDefinitionSchema = z.object({
   visible: z.boolean().default(true),
   standeeVisual: StandeeVisualSchema.optional(),
   spriteLayerIndex: z.number().int().nonnegative().max(63).optional(),
+  /** Optional dynamic obstacle collision radius in meters when in this state (0 / omitted = non-blocking). */
+  collisionRadiusMeters: z.number().finite().min(0).max(0.8).optional(),
 });
 export type PropStateDefinition = z.infer<typeof PropStateDefinitionSchema>;
 
@@ -136,6 +161,7 @@ export const PropStateTransitionSchema = z.object({
   id: z.string().min(1).max(64),
   fromState: z.string().min(1).max(64),
   toState: z.string().min(1).max(64),
+  toStateOnFail: z.string().min(1).max(64).optional(),
   actionLabel: z.string().min(1).max(80).optional(),
   requiresFlags: z.array(LivingSafeFlagIdSchema).max(16).optional(),
   requiresItems: z.array(z.string().min(1).max(64)).max(16).optional(),
@@ -176,6 +202,14 @@ export const PropStateMachineSchema = z
           code: z.ZodIssueCode.custom,
           path: ['transitions', i, 'toState'],
           message: `Transition "${tr.id}" references unknown toState "${tr.toState}"`,
+        });
+      }
+      const failTarget = tr.toStateOnFail ?? tr.skillCheck?.toStateOnFail ?? tr.skillCheck?.failState;
+      if (failTarget && !ids.has(failTarget)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['transitions', i, 'toStateOnFail'],
+          message: `Transition "${tr.id}" references unknown fail target state "${failTarget}"`,
         });
       }
     }
@@ -225,6 +259,8 @@ export const RpgDialogueChoiceSchema = z.object({
   condition: RpgConditionSpecSchema.optional(),
   effects: z.array(RpgEffectDefinitionSchema).max(32).optional(),
   skillCheck: SkillCheckSpecSchema.optional(),
+  /** Optional merchant/barter stock cap for this dialogue choice (defaults to 1 for unique granted items). */
+  maxPurchases: z.number().int().positive().max(999).optional(),
 });
 export type RpgDialogueChoice = z.infer<typeof RpgDialogueChoiceSchema>;
 
@@ -247,6 +283,22 @@ export const RpgDialogueDefinitionSchema = z.object({
 });
 export type RpgDialogueDefinition = z.infer<typeof RpgDialogueDefinitionSchema>;
 
+export const RpgItemUsableSpecSchema = z.object({
+  consumeOnUse: z.boolean().default(true),
+  setsFlag: LivingSafeFlagIdSchema.optional(),
+  addGlobal: z
+    .object({
+      key: LivingSafeFlagIdSchema,
+      delta: z.number().finite(),
+      max: z.number().finite().optional(),
+    })
+    .optional(),
+  resourceDeltas: z.record(z.string(), z.number().finite()).optional(),
+  requiresRoomId: z.string().min(1).max(80).optional(),
+  useText: z.string().min(1).max(600),
+});
+export type RpgItemUsableSpec = z.infer<typeof RpgItemUsableSpecSchema>;
+
 export const RpgItemDefinitionSchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().min(1).max(120),
@@ -254,6 +306,10 @@ export const RpgItemDefinitionSchema = z.object({
   slot: z.string().max(64).optional(),
   rarity: z.string().max(64).optional(),
   stackable: z.boolean().optional(),
+  /** Marks a one-of-a-kind item (defaults merchant barter `maxPurchases` to 1). */
+  unique: z.boolean().optional(),
+  /** Declarative `inventory-core` consumable/use effect compiled into a registered `ItemEffect`. */
+  usable: RpgItemUsableSpecSchema.optional(),
   /** Optional bounded supply hint for town-audit item lattice ('inf' for renewable/merchant sources). */
   initialSupply: z.union([z.number().int().nonnegative().max(9999), z.literal('inf')]).optional(),
   statModifiers: z.record(z.string(), z.number().finite()).optional(),
@@ -267,7 +323,9 @@ export type RpgItemDefinition = z.infer<typeof RpgItemDefinitionSchema>;
 export const RpgTriggerDefinitionSchema = z.object({
   event: z.string().min(1).max(80),
   condition: RpgConditionSpecSchema.optional(),
-  effect: RpgEffectDefinitionSchema,
+  effect: RpgEffectDefinitionSchema.default({ type: 'advance', params: {} }),
+  /** Optional shorthand parameters for `flag-set`, `item-acquired`, `zone-entered`, `prop-state-changed`. */
+  params: z.record(z.string(), RpgScalarValueSchema).optional(),
 });
 export type RpgTriggerDefinition = z.infer<typeof RpgTriggerDefinitionSchema>;
 
@@ -291,6 +349,9 @@ export type RpgRewardDefinition = z.infer<typeof RpgRewardDefinitionSchema>;
 export const RpgQuestDefinitionSchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().min(1).max(120),
+  description: z.string().max(1200).optional(),
+  /** When true, compiler synthesizes a `charter.session.boot` offer trigger so the quest starts active on new game boot. */
+  activeFromStart: z.boolean().optional(),
   stages: z.array(RpgQuestStageSchema).min(1).max(32),
   triggers: z.array(RpgTriggerDefinitionSchema).max(32).optional(),
   rewards: z.array(RpgRewardDefinitionSchema).max(16).optional(),

@@ -185,6 +185,54 @@ export function resolveDynamicCircleSlide(
 }
 
 /**
+ * Radially pushes a player standing inside a newly materialized dynamic circle obstacle
+ * (such as a closing door or solid prop state with `collisionRadiusMeters > 0`) outside
+ * `R_prop + R_player + clearanceMeters` (default `+0.02 m`), clamped onto walkable `WalkGrid` cells.
+ */
+export function resolveObstaclePushOut(
+  x: number,
+  z: number,
+  obstacles: readonly DynamicCircleObstacle[] | undefined,
+  walkGrid?: DecodedWalkGrid | null,
+  playerRadiusMeters = 0.22,
+  clearanceMeters = 0.02,
+): { readonly x: number; readonly z: number; readonly pushed: boolean } {
+  const hit = resolveDynamicCircleSlide(x, z, obstacles, playerRadiusMeters);
+  if (!hit.collided) return { x, z, pushed: false };
+  const rPlayer = Math.max(0.05, Math.min(0.6, playerRadiusMeters));
+  const extra = Math.max(0, Math.min(0.25, clearanceMeters));
+  const out = resolveDynamicCircleSlide(x, z, obstacles, rPlayer + extra);
+  if (!walkGrid || sampleWalkGridFloorY(walkGrid, out.x, out.z) !== null) {
+    return { x: out.x, z: out.z, pushed: true };
+  }
+  const blocker = obstacles?.find(
+    (o) => o.radiusMeters > 0 && Math.hypot(x - o.x, z - o.z) < rPlayer + o.radiusMeters,
+  );
+  if (blocker) {
+    const td = rPlayer + blocker.radiusMeters + extra;
+    let bx = out.x;
+    let bz = out.z;
+    let bd2 = Infinity;
+    for (let k = 0; k < 8; k++) {
+      const a = (k * Math.PI) / 4;
+      const cx = blocker.x + Math.cos(a) * td;
+      const cz = blocker.z + Math.sin(a) * td;
+      if (sampleWalkGridFloorY(walkGrid, cx, cz) === null) continue;
+      if (resolveDynamicCircleSlide(cx, cz, obstacles, rPlayer - 1e-4).collided) continue;
+      const d2 = (cx - x) * (cx - x) + (cz - z) * (cz - z);
+      if (d2 < bd2) {
+        bd2 = d2;
+        bx = cx;
+        bz = cz;
+      }
+    }
+    if (bd2 < Infinity) return { x: bx, z: bz, pushed: true };
+  }
+  const nearest = findNearestWalkableCenter(walkGrid, out.x, out.z);
+  return nearest ? { x: nearest[0], z: nearest[2], pushed: true } : { x: out.x, z: out.z, pushed: true };
+}
+
+/**
  * 2D grid DDA raycast over a `DecodedWalkGrid` to determine whether unobstructed line-of-sight
  * exists between camera `(fromX, fromZ)` and target `(toX, toZ)`.
  * Excludes the starting cell and the final target cell (so wall-mounted plaques flush on a

@@ -32,6 +32,12 @@ export type TownAuditFindingCode =
   | 'INSUFFICIENT_ITEM_SUPPLY'
   | 'SHARED_CONSUMABLE_CONTENTION'
   | 'UNREACHABLE_QUEST_STAGE'
+  | 'QUEST_INVALID_REF'
+  | 'QUEST_UNOFFERABLE'
+  | 'QUEST_UNCOMPLETABLE'
+  | 'PROP_INVALID_REF'
+  | 'PROP_STATE_UNREACHABLE'
+  | 'PROP_IRREVERSIBLE_CRITICAL_SINK'
   | 'HARD_RNG_GATED_PROGRESSION'
   | 'CONJUNCTIVE_MUTEX_SOFTLOCK'
   | 'DEAD_END_CHOICE_BRANCH'
@@ -161,7 +167,7 @@ function extractStringParam(
 function extractPositiveCount(
   params: Record<string, string | number | boolean> | undefined,
 ): number {
-  const raw = params?.count ?? params?.amount ?? params?.quantity;
+  const raw = params?.minCount ?? params?.count ?? params?.amount ?? params?.quantity;
   if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
     return Math.max(1, Math.floor(raw));
   }
@@ -228,7 +234,26 @@ function extractEffectsDelta(effects: readonly RpgEffectDefinition[] | undefined
         const flag = extractStringParam(p, ['key', 'flag', 'flagId', 'id']);
         if (flag) setsFlags.push(flag);
       }
-    } else if (t === 'give-item' || t === 'grant-item' || t === 'add-item') {
+    } else if (t === 'barter-swap') {
+      const takeItemId = extractStringParam(p, ['takeItemId', 'costItemId', 'fromItemId', 'take']);
+      const giveItemId = extractStringParam(p, ['giveItemId', 'rewardItemId', 'toItemId', 'give']);
+      const rawTake = p?.takeCount ?? p?.costCount ?? p?.costQty ?? p?.count;
+      const takeCount =
+        typeof rawTake === 'number' && Number.isFinite(rawTake) && rawTake > 0
+          ? Math.max(1, Math.floor(rawTake))
+          : 1;
+      const rawGive = p?.giveCount ?? p?.rewardCount ?? p?.giveQty;
+      const giveCount =
+        typeof rawGive === 'number' && Number.isFinite(rawGive) && rawGive > 0
+          ? Math.max(1, Math.floor(rawGive))
+          : 1;
+      if (takeItemId) {
+        consumesItems.set(takeItemId, (consumesItems.get(takeItemId) ?? 0) + takeCount);
+      }
+      if (giveItemId) {
+        grantsItems.push({ itemId: giveItemId, amount: giveCount });
+      }
+    } else if (t === 'give-item' || t === 'grant-item' || t === 'add-item' || t === 'item') {
       const itemId = extractStringParam(p, ['itemId', 'item', 'id']);
       if (itemId) {
         const amount: ItemSupplyValue = p?.infinite === true ? 'inf' : extractPositiveCount(p);
@@ -479,7 +504,8 @@ function runReachabilityFixpoint(
                 }
               }
             } else if (tr.skillCheck) {
-              if (tr.skillCheck.failState && addPropState(propKey, tr.skillCheck.failState)) {
+              const failTarget = tr.toStateOnFail ?? tr.skillCheck.toStateOnFail ?? tr.skillCheck.failState;
+              if (failTarget && addPropState(propKey, failTarget)) {
                 changed = true;
               }
               for (const fl of tr.skillCheck.failSetsFlags ?? []) {
@@ -590,22 +616,59 @@ function runReachabilityFixpoint(
       }
     }
 
-    // D. Quests
+    // D. Quests (supports activeFromStart, canonical triggers & flag-set/item-acquired/zone-entered/prop-state-changed)
+    const isQuestTriggerSatisfied = (
+      tr: NonNullable<RpgQuestDefinition['triggers']>[number],
+    ): boolean => {
+      if (!checkConditionSatisfied(tr.condition)) return false;
+      const ev = tr.event.trim().toLowerCase();
+      const p = tr.params;
+      if (ev === 'flag-set' || ev === 'charter.flag.set') {
+        const fl = extractStringParam(p, ['flag', 'key', 'id']);
+        if (fl && !obtainableFlags.has(fl)) return false;
+      } else if (ev === 'item-acquired' || ev === 'item.acquired') {
+        const itemId = extractStringParam(p, ['itemId', 'id', 'item']);
+        const reqCount =
+          tr.effect?.type.trim().toLowerCase() === 'progress'
+            ? extractPositiveCount(tr.effect.params)
+            : 1;
+        if (itemId && !hasSufficientSupply(itemSupply, itemId, reqCount)) return false;
+      } else if (ev === 'zone-entered' || ev === 'charter.zone.entered' || ev === 'world.zone.entered') {
+        const roomId = extractStringParam(p, ['roomId', 'zoneId', 'id']);
+        if (roomId && !reachableRooms.has(roomId)) return false;
+      } else if (ev === 'prop-state-changed' || ev === 'charter.prop.changed') {
+        const explicitKey = extractStringParam(p, ['propKey']);
+        const rId = extractStringParam(p, ['roomId']);
+        const hId = extractStringParam(p, ['hotspotId', 'interactableId', 'propId']);
+        const propKey = explicitKey ?? (rId && hId ? `${rId}:${hId}` : undefined);
+        const stId = extractStringParam(p, ['stateId', 'toState', 'state', 'value']);
+        if (propKey && stId && !reachablePropStates.get(propKey)?.has(stId)) return false;
+      }
+      if (tr.effect) {
+        const d = extractEffectsDelta([tr.effect]);
+        if (!checkItemMapSatisfied(d.consumesItems)) return false;
+      }
+      return true;
+    };
+
     for (const quest of quests) {
       if (quest.stages.length === 0) continue;
       const stageById = new Map(quest.stages.map((s) => [s.id, s]));
       const firstStage = quest.stages[0]!;
 
       const questStartOpen =
-        !quest.triggers ||
-        quest.triggers.length === 0 ||
-        quest.triggers.some((t) => checkConditionSatisfied(t.condition));
+        quest.activeFromStart === true ||
+        (Boolean(quest.triggers && quest.triggers.length > 0) &&
+          quest.triggers!.some((t) => isQuestTriggerSatisfied(t)));
       if (questStartOpen) {
         if (addQuestStage(quest.id, firstStage.id)) changed = true;
         for (let ti = 0; ti < (quest.triggers?.length ?? 0); ti++) {
           const tr = quest.triggers![ti]!;
-          if (!checkConditionSatisfied(tr.condition)) continue;
+          if (!isQuestTriggerSatisfied(tr)) continue;
           const d = extractEffectsDelta([tr.effect]);
+          for (const [itemId, count] of d.consumesItems) {
+            recordConsumptionSite(`quest-tr:${quest.id}:${ti}`, itemId, count);
+          }
           for (const fl of d.setsFlags) {
             if (!obtainableFlags.has(fl)) {
               obtainableFlags.add(fl);
@@ -630,9 +693,19 @@ function runReachabilityFixpoint(
         let stageSatisfied = !stage.triggers || stage.triggers.length === 0;
         for (let ti = 0; ti < (stage.triggers?.length ?? 0); ti++) {
           const tr = stage.triggers![ti]!;
-          if (!checkConditionSatisfied(tr.condition)) continue;
+          if (!isQuestTriggerSatisfied(tr)) continue;
+          const effType = tr.effect?.type?.trim().toLowerCase() ?? 'advance';
+          if (effType === 'fail') {
+            if (stage.failStage && stageById.has(stage.failStage)) {
+              if (addQuestStage(quest.id, stage.failStage)) changed = true;
+            }
+            continue;
+          }
           stageSatisfied = true;
           const d = extractEffectsDelta([tr.effect]);
+          for (const [itemId, count] of d.consumesItems) {
+            recordConsumptionSite(`quest-stage:${quest.id}:${stageId}:${ti}`, itemId, count);
+          }
           for (const fl of d.setsFlags) {
             if (!obtainableFlags.has(fl)) {
               obtainableFlags.add(fl);
@@ -719,6 +792,8 @@ function auditPropMachineTarjanSccs(
   room: RoomNode,
   ia: RoomInteractable,
   machine: PropStateMachine,
+  criticalFlags: ReadonlySet<string>,
+  criticalItems: ReadonlySet<string>,
   findings: TownAuditFinding[],
 ): void {
   if (machine.states.length < 2 || machine.transitions.length === 0) return;
@@ -823,19 +898,38 @@ function auditPropMachineTarjanSccs(
     }
 
     // Check if there exists a reachable alternative transition NOT entering this sink that produces
-    // a distinct flag/item (meaning locking into this terminal sink forfeits that progression reward).
+    // a distinct flag/item — and whether any forfeited reward is progression-critical.
     let forfeitsAlternativeReward = false;
+    let forfeitsCriticalReward = false;
     for (const tr of machine.transitions) {
       if (!reachable.has(tr.fromState) || compSet.has(tr.toState)) continue;
       for (const f of tr.setsFlags ?? []) {
-        if (!sinkRewards.has(`flag:${f.trim()}`)) forfeitsAlternativeReward = true;
+        const clean = f.trim();
+        if (clean && !sinkRewards.has(`flag:${clean}`)) {
+          forfeitsAlternativeReward = true;
+          if (criticalFlags.has(clean)) forfeitsCriticalReward = true;
+        }
       }
       for (const it of tr.grantsItems ?? []) {
-        if (!sinkRewards.has(`item:${it.trim()}`)) forfeitsAlternativeReward = true;
+        const clean = it.trim();
+        if (clean && !sinkRewards.has(`item:${clean}`)) {
+          forfeitsAlternativeReward = true;
+          if (criticalItems.has(clean)) forfeitsCriticalReward = true;
+        }
       }
     }
 
-    if (forfeitsAlternativeReward) {
+    if (forfeitsCriticalReward) {
+      const repState = [...comp].sort()[0]!;
+      findings.push({
+        code: 'PROP_IRREVERSIBLE_CRITICAL_SINK',
+        severity: 'error',
+        roomId: room.id,
+        interactableId: ia.id,
+        stateId: repState,
+        message: `Prop "${ia.name}" in "${room.name}" has irreversible terminal sink state "${repState}" that permanently locks out a progression-critical flag or item.`,
+      });
+    } else if (forfeitsAlternativeReward) {
       const repState = [...comp].sort()[0]!;
       findings.push({
         code: 'IRREVERSIBLE_PROP_SINK_WARNING',
@@ -967,14 +1061,61 @@ function hasReachableCellNear(
   return false;
 }
 
-function auditRoomWalkGridOccupants(room: RoomNode, findings: TownAuditFinding[]): void {
+function auditRoomWalkGridOccupants(
+  room: RoomNode,
+  reachablePropStates: ReadonlyMap<string, ReadonlySet<string>>,
+  findings: TownAuditFinding[],
+): void {
   const splat = room.neural.bakedSplat;
-  if (!splat?.walkGrid || !splat.occupantAnchors) return;
+  if (!splat?.walkGrid) return;
 
-  const solidEntries = Object.entries(splat.occupantAnchors)
-    .filter(([, anchor]) => anchor.solid !== false && (anchor.collisionRadiusMeters ?? 0.3) > 0)
-    .sort(([a], [b]) => a.localeCompare(b));
-  if (solidEntries.length === 0) return;
+  const solidDiscs: Array<{ id: string; kind: 'occupant' | 'prop'; x: number; z: number; radiusMeters: number }> = [];
+
+  if (splat.occupantAnchors) {
+    for (const [id, anchor] of Object.entries(splat.occupantAnchors).sort(([a], [b]) => a.localeCompare(b))) {
+      if (anchor.solid !== false && (anchor.collisionRadiusMeters ?? 0.3) > 0) {
+        solidDiscs.push({
+          id,
+          kind: 'occupant',
+          x: anchor.position[0],
+          z: anchor.position[2],
+          radiusMeters: anchor.collisionRadiusMeters ?? 0.3,
+        });
+      }
+    }
+  }
+
+  // Only stamp a dynamic prop obstacle in chokepoint BFS when EVERY reachable state of that prop blocks!
+  if (splat.hotspotAnchors) {
+    for (const [iaId, anchor] of Object.entries(splat.hotspotAnchors).sort(([a], [b]) => a.localeCompare(b))) {
+      const pm = anchor.propMachine;
+      if (!pm || pm.states.length === 0) continue;
+      const reached = reachablePropStates.get(`${room.id}:${iaId}`) ?? new Set<string>([pm.initialState]);
+      if (reached.size === 0) continue;
+      let allBlocking = true;
+      let minRadius = Infinity;
+      for (const sid of reached) {
+        const st = pm.states.find((s) => s.id === sid);
+        const r = st && st.visible !== false ? (st.collisionRadiusMeters ?? 0) : 0;
+        if (!(r > 0)) {
+          allBlocking = false;
+          break;
+        }
+        if (r < minRadius) minRadius = r;
+      }
+      if (allBlocking && Number.isFinite(minRadius) && minRadius > 0) {
+        solidDiscs.push({
+          id: iaId,
+          kind: 'prop',
+          x: anchor.position[0],
+          z: anchor.position[2],
+          radiusMeters: minRadius,
+        });
+      }
+    }
+  }
+
+  if (solidDiscs.length === 0) return;
 
   let decoded: DecodedWalkGrid;
   try {
@@ -988,16 +1129,16 @@ function auditRoomWalkGridOccupants(room: RoomNode, findings: TownAuditFinding[]
   const baseStart = findNearestUnblockedCell(decoded, decoded.cells, spawnX, spawnZ, 1.5);
   if (!baseStart) return;
 
-  // Baseline reachability BEFORE stamping solid occupants
+  // Baseline reachability BEFORE stamping solid occupants/props
   const baselineVisited = runWalkGridBfsFromCell(decoded, decoded.cells, baseStart[0], baseStart[1]);
 
-  // Stamp blocked discs (occupant collisionRadiusMeters + player 0.22 m capsule) on a scratch copy
+  // Stamp blocked discs (obstacle collisionRadiusMeters + player 0.22 m capsule) on a scratch copy
   const scratchCells = new Uint16Array(decoded.cells);
   const cs = decoded.cellSizeMeters;
-  for (const [, anchor] of solidEntries) {
-    const ox = anchor.position[0];
-    const oz = anchor.position[2];
-    const blockRadius = (anchor.collisionRadiusMeters ?? 0.3) + PLAYER_CAPSULE_RADIUS_METERS;
+  for (const disc of solidDiscs) {
+    const ox = disc.x;
+    const oz = disc.z;
+    const blockRadius = disc.radiusMeters + PLAYER_CAPSULE_RADIUS_METERS;
     const r2 = blockRadius * blockRadius;
     const gx0 = Math.max(0, Math.floor((ox - blockRadius - decoded.originX) / cs));
     const gx1 = Math.min(decoded.width - 1, Math.floor((ox + blockRadius - decoded.originX) / cs));
@@ -1018,16 +1159,16 @@ function auditRoomWalkGridOccupants(room: RoomNode, findings: TownAuditFinding[]
     }
   }
 
-  // If the spawn point itself was buried inside an occupant's collision footprint, flag immediately
+  // If the spawn point itself was buried inside a solid obstacle's collision footprint, flag immediately
   const spawnStartIdx = baseStart[1] * decoded.width + baseStart[0];
   if (scratchCells[spawnStartIdx] === WALK_CELL_BLOCKED) {
-    const blockerId = solidEntries[0]![0];
+    const first = solidDiscs[0]!;
     findings.push({
       code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
       severity: 'error',
       roomId: room.id,
-      occupantId: blockerId,
-      message: `Solid occupant in "${room.name}" overlaps the room spawnPose on the WalkGrid, trapping the player on entry.`,
+      ...(first.kind === 'occupant' ? { occupantId: first.id } : { interactableId: first.id }),
+      message: `Solid ${first.kind} in "${room.name}" overlaps the room spawnPose on the WalkGrid, trapping the player on entry.`,
     });
     return;
   }
@@ -1125,6 +1266,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
   // 1. Global producer/consumer indices + structural anchor/dialogue reference checks
   const allProducedFlags = new Set<string>();
   const allConsumedFlags = new Set<string>();
+  const allConsumedItems = new Set<string>();
   const globalItemSupply = new Map<string, ItemSupplyValue>();
   let hasNonRetryableSkillCheck = false;
 
@@ -1211,11 +1353,102 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           const id = gItem.trim();
           if (id) globalItemSupply.set(id, addSupplyValue(globalItemSupply.get(id), 1));
         }
+        for (const rItem of [...(trig.requiresItems ?? []), ...(trig.consumesItems ?? [])]) {
+          const id = rItem.trim();
+          if (id) allConsumedItems.add(id);
+        }
+      }
+
+      // PROP_INVALID_REF: spriteLayerIndex >= frameCount, non-divisible strip width, broken state refs
+      if (anchor?.standeeVisual && anchor.standeeVisual.widthPx % anchor.standeeVisual.frameCount !== 0) {
+        findings.push({
+          code: 'PROP_INVALID_REF',
+          severity: 'error',
+          roomId: room.id,
+          interactableId: ia.id,
+          message: `Hotspot "${ia.name}" in "${room.name}" has standeeVisual widthPx (${anchor.standeeVisual.widthPx}) not divisible by frameCount (${anchor.standeeVisual.frameCount}).`,
+        });
       }
 
       const pm = anchor?.propMachine;
       if (pm) {
+        const pmStateIds = new Set(pm.states.map((s) => s.id));
+        if (!pmStateIds.has(pm.initialState)) {
+          findings.push({
+            code: 'PROP_INVALID_REF',
+            severity: 'error',
+            roomId: room.id,
+            interactableId: ia.id,
+            stateId: pm.initialState,
+            message: `Prop "${ia.name}" in "${room.name}" references missing initialState "${pm.initialState}".`,
+          });
+        }
+        for (const st of pm.states) {
+          const effVis = st.standeeVisual ?? anchor?.standeeVisual;
+          if (st.standeeVisual && st.standeeVisual.widthPx % st.standeeVisual.frameCount !== 0) {
+            findings.push({
+              code: 'PROP_INVALID_REF',
+              severity: 'error',
+              roomId: room.id,
+              interactableId: ia.id,
+              stateId: st.id,
+              message: `Prop "${ia.name}" state "${st.id}" has standeeVisual widthPx (${st.standeeVisual.widthPx}) not divisible by frameCount (${st.standeeVisual.frameCount}).`,
+            });
+          }
+          if (st.spriteLayerIndex !== undefined) {
+            if (!effVis) {
+              findings.push({
+                code: 'PROP_INVALID_REF',
+                severity: 'error',
+                roomId: room.id,
+                interactableId: ia.id,
+                stateId: st.id,
+                message: `Prop "${ia.name}" state "${st.id}" specifies spriteLayerIndex ${st.spriteLayerIndex} without any standeeVisual.`,
+              });
+            } else if (st.spriteLayerIndex >= effVis.frameCount) {
+              findings.push({
+                code: 'PROP_INVALID_REF',
+                severity: 'error',
+                roomId: room.id,
+                interactableId: ia.id,
+                stateId: st.id,
+                message: `Prop "${ia.name}" state "${st.id}" specifies spriteLayerIndex ${st.spriteLayerIndex} >= frameCount (${effVis.frameCount}).`,
+              });
+            }
+          }
+        }
         for (const tr of pm.transitions) {
+          if (!pmStateIds.has(tr.fromState)) {
+            findings.push({
+              code: 'PROP_INVALID_REF',
+              severity: 'error',
+              roomId: room.id,
+              interactableId: ia.id,
+              stateId: tr.fromState,
+              message: `Prop "${ia.name}" transition "${tr.id}" references missing fromState "${tr.fromState}".`,
+            });
+          }
+          if (!pmStateIds.has(tr.toState)) {
+            findings.push({
+              code: 'PROP_INVALID_REF',
+              severity: 'error',
+              roomId: room.id,
+              interactableId: ia.id,
+              stateId: tr.toState,
+              message: `Prop "${ia.name}" transition "${tr.id}" references missing toState "${tr.toState}".`,
+            });
+          }
+          const failTarget = tr.toStateOnFail ?? tr.skillCheck?.toStateOnFail ?? tr.skillCheck?.failState;
+          if (failTarget && !pmStateIds.has(failTarget)) {
+            findings.push({
+              code: 'PROP_INVALID_REF',
+              severity: 'error',
+              roomId: room.id,
+              interactableId: ia.id,
+              stateId: failTarget,
+              message: `Prop "${ia.name}" transition "${tr.id}" references missing fail state "${failTarget}".`,
+            });
+          }
           for (const f of tr.requiresFlags ?? []) {
             if (f.trim()) allConsumedFlags.add(f.trim());
           }
@@ -1228,6 +1461,10 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           for (const gItem of tr.grantsItems ?? []) {
             const id = gItem.trim();
             if (id) globalItemSupply.set(id, addSupplyValue(globalItemSupply.get(id), 1));
+          }
+          for (const rItem of [...(tr.requiresItems ?? []), ...(tr.consumesItems ?? [])]) {
+            const id = rItem.trim();
+            if (id) allConsumedItems.add(id);
           }
           if (tr.skillCheck && !tr.skillCheck.retryable) {
             hasNonRetryableSkillCheck = true;
@@ -1266,8 +1503,10 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       for (const choice of node.choices ?? []) {
         const cr = extractConditionRequirements(choice.condition);
         for (const f of cr.flags) allConsumedFlags.add(f);
+        for (const itemId of cr.items.keys()) allConsumedItems.add(itemId);
         const cd = extractEffectsDelta(choice.effects);
         for (const f of cd.setsFlags) allProducedFlags.add(f);
+        for (const itemId of cd.consumesItems.keys()) allConsumedItems.add(itemId);
         for (const g of cd.grantsItems) {
           globalItemSupply.set(g.itemId, addSupplyValue(globalItemSupply.get(g.itemId), g.amount));
         }
@@ -1281,25 +1520,173 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
-  for (const quest of project.rpg?.quests ?? []) {
-    for (const tr of quest.triggers ?? []) {
-      const cr = extractConditionRequirements(tr.condition);
-      for (const f of cr.flags) allConsumedFlags.add(f);
-      const ed = extractEffectsDelta([tr.effect]);
-      for (const f of ed.setsFlags) allProducedFlags.add(f);
-      for (const g of ed.grantsItems) {
-        globalItemSupply.set(g.itemId, addSupplyValue(globalItemSupply.get(g.itemId), g.amount));
+  const KNOWN_QUEST_COND_TYPES = new Set([
+    'has-flag',
+    'flag-set',
+    'has-global',
+    'zone-flag',
+    'zone-state',
+    'global-equals',
+    'global-set',
+    'has-item',
+    'inventory-has',
+    'requires-item',
+    'item-acquired',
+    'zone-entered',
+    'in-zone',
+    'visited-room',
+    'prop-state',
+    'prop-state-equals',
+    'prop-state-changed',
+    'payload-equals',
+    'payload-entity-has-tag',
+  ]);
+
+  const validateQuestTriggerRefs = (
+    questId: string,
+    stageId: string | undefined,
+    tr: NonNullable<RpgQuestDefinition['triggers']>[number],
+    hasFailStage: boolean,
+  ): void => {
+    const cr = extractConditionRequirements(tr.condition);
+    for (const f of cr.flags) allConsumedFlags.add(f);
+    for (const itemId of cr.items.keys()) allConsumedItems.add(itemId);
+    const ed = extractEffectsDelta([tr.effect]);
+    for (const f of ed.setsFlags) allProducedFlags.add(f);
+    for (const itemId of ed.consumesItems.keys()) allConsumedItems.add(itemId);
+    for (const g of ed.grantsItems) {
+      globalItemSupply.set(g.itemId, addSupplyValue(globalItemSupply.get(g.itemId), g.amount));
+    }
+
+    if (tr.condition && !KNOWN_QUEST_COND_TYPES.has(tr.condition.type.trim().toLowerCase())) {
+      findings.push({
+        code: 'QUEST_INVALID_REF',
+        severity: 'error',
+        questId,
+        ...(stageId ? { stageId } : {}),
+        message: `Quest "${questId}" trigger on "${tr.event}" uses unsupported condition type "${tr.condition.type}".`,
+      });
+    }
+    const ev = tr.event.trim().toLowerCase();
+    const p = tr.params;
+    if (ev === 'flag-set' || ev === 'charter.flag.set') {
+      const fl = extractStringParam(p, ['flag', 'key', 'id']);
+      if (fl) allConsumedFlags.add(fl);
+    } else if (ev === 'item-acquired' || ev === 'item.acquired') {
+      const itemId = extractStringParam(p, ['itemId', 'id', 'item']);
+      if (itemId) allConsumedItems.add(itemId);
+    } else if (ev === 'zone-entered' || ev === 'charter.zone.entered' || ev === 'world.zone.entered') {
+      const rId = extractStringParam(p, ['roomId', 'zoneId', 'id']);
+      if (rId && !roomById.has(rId)) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId,
+          ...(stageId ? { stageId } : {}),
+          roomId: rId,
+          message: `Quest "${questId}" references missing room "${rId}" in "${tr.event}" trigger.`,
+        });
+      }
+    } else if (ev === 'prop-state-changed' || ev === 'charter.prop.changed') {
+      const explicitKey = extractStringParam(p, ['propKey']);
+      let rId = extractStringParam(p, ['roomId']);
+      let hId = extractStringParam(p, ['hotspotId', 'interactableId', 'propId']);
+      if (explicitKey && (!rId || !hId)) {
+        const colon = explicitKey.indexOf(':');
+        if (colon > 0) {
+          rId = rId ?? explicitKey.slice(0, colon);
+          hId = hId ?? explicitKey.slice(colon + 1);
+        }
+      }
+      const stId = extractStringParam(p, ['stateId', 'toState', 'state', 'value']);
+      const roomObj = rId ? roomById.get(rId) : undefined;
+      const pm = hId ? roomObj?.neural.bakedSplat?.hotspotAnchors?.[hId]?.propMachine : undefined;
+      if ((rId && !roomObj) || (hId && !pm) || (stId && pm && !pm.states.some((s) => s.id === stId))) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId,
+          ...(stageId ? { stageId } : {}),
+          ...(rId ? { roomId: rId } : {}),
+          ...(hId ? { interactableId: hId } : {}),
+          ...(stId ? { stateId: stId } : {}),
+          message: `Quest "${questId}" references missing prop/state "${rId ?? '?'}:${hId ?? '?'}=${stId ?? '?'}" in "${tr.event}" trigger.`,
+        });
       }
     }
-    for (const st of quest.stages) {
-      for (const tr of st.triggers ?? []) {
-        const cr = extractConditionRequirements(tr.condition);
-        for (const f of cr.flags) allConsumedFlags.add(f);
-        const ed = extractEffectsDelta([tr.effect]);
-        for (const f of ed.setsFlags) allProducedFlags.add(f);
-        for (const g of ed.grantsItems) {
-          globalItemSupply.set(g.itemId, addSupplyValue(globalItemSupply.get(g.itemId), g.amount));
+
+    if (stageId) {
+      const effType = tr.effect?.type?.trim().toLowerCase() ?? 'advance';
+      if (effType === 'fail' && !hasFailStage) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId,
+          stageId,
+          message: `Quest "${questId}" stage "${stageId}" has a "fail" trigger but no failStage defined.`,
+        });
+      }
+      if (effType === 'progress') {
+        const rawCount = tr.effect?.params?.count;
+        if (typeof rawCount !== 'number' || !Number.isInteger(rawCount) || rawCount < 1) {
+          findings.push({
+            code: 'QUEST_INVALID_REF',
+            severity: 'error',
+            questId,
+            stageId,
+            message: `Quest "${questId}" stage "${stageId}" progress trigger requires integer params.count >= 1.`,
+          });
         }
+      }
+    }
+  };
+
+  for (const quest of project.rpg?.quests ?? []) {
+    const stageIds = new Set<string>();
+    for (const st of quest.stages) {
+      if (stageIds.has(st.id)) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId: quest.id,
+          stageId: st.id,
+          message: `Quest "${quest.name}" (${quest.id}) has duplicate stage ID "${st.id}".`,
+        });
+      }
+      stageIds.add(st.id);
+    }
+    if (!quest.activeFromStart && (!quest.triggers || quest.triggers.length === 0)) {
+      findings.push({
+        code: 'QUEST_UNOFFERABLE',
+        severity: 'error',
+        questId: quest.id,
+        message: `Quest "${quest.name}" (${quest.id}) has no offer trigger and activeFromStart is not true — it can never start.`,
+      });
+    }
+    for (const tr of quest.triggers ?? []) {
+      validateQuestTriggerRefs(quest.id, undefined, tr, false);
+    }
+    for (const st of quest.stages) {
+      if (st.nextStage && !stageIds.has(st.nextStage)) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId: quest.id,
+          stageId: st.id,
+          message: `Quest "${quest.name}" (${quest.id}) stage "${st.id}" references missing nextStage "${st.nextStage}".`,
+        });
+      }
+      if (st.failStage && !stageIds.has(st.failStage)) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId: quest.id,
+          stageId: st.id,
+          message: `Quest "${quest.name}" (${quest.id}) stage "${st.id}" references missing failStage "${st.failStage}".`,
+        });
+      }
+      for (const tr of st.triggers ?? []) {
+        validateQuestTriggerRefs(quest.id, st.id, tr, Boolean(st.failStage && stageIds.has(st.failStage)));
       }
     }
     for (const rw of quest.rewards ?? []) {
@@ -1498,9 +1885,67 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
+  // Check quest trigger item consumption / item-acquired requirements against supply
+  for (const quest of project.rpg?.quests ?? []) {
+    const checkQuestTriggerItems = (
+      tr: NonNullable<RpgQuestDefinition['triggers']>[number],
+      stageId?: string,
+    ): void => {
+      const cr = extractConditionRequirements(tr.condition);
+      const ed = extractEffectsDelta([tr.effect]);
+      const merged = new Map<string, number>(cr.items);
+      for (const [k, v] of ed.consumesItems) merged.set(k, Math.max(merged.get(k) ?? 0, v));
+      const ev = tr.event.trim().toLowerCase();
+      if (ev === 'item-acquired' || ev === 'item.acquired') {
+        const itemId = extractStringParam(tr.params, ['itemId', 'id', 'item']);
+        const needed =
+          tr.effect?.type?.trim().toLowerCase() === 'progress'
+            ? extractPositiveCount(tr.effect.params)
+            : 1;
+        if (itemId) merged.set(itemId, Math.max(merged.get(itemId) ?? 0, needed));
+      }
+      for (const [itemId, needed] of merged) {
+        const maxGlobal = globalItemSupply.get(itemId);
+        if (maxGlobal === undefined || (maxGlobal !== 'inf' && maxGlobal <= 0)) {
+          findings.push({
+            code: 'MISSING_ITEM_PRODUCER',
+            severity: 'error',
+            questId: quest.id,
+            ...(stageId ? { stageId } : {}),
+            itemId,
+            message: `Quest "${quest.name}" (${quest.id}) requires item "${itemId}", but nothing produces it.`,
+          });
+        } else if (!hasSufficientSupply(pass1.itemSupply, itemId, needed)) {
+          const avail = pass1.itemSupply.get(itemId) ?? 0;
+          findings.push({
+            code: 'INSUFFICIENT_ITEM_SUPPLY',
+            severity: 'error',
+            questId: quest.id,
+            ...(stageId ? { stageId } : {}),
+            itemId,
+            message: `Quest "${quest.name}" (${quest.id}) requires ${needed}x "${itemId}", but only ${avail} can be obtained.`,
+          });
+        }
+      }
+    };
+    for (const tr of quest.triggers ?? []) checkQuestTriggerItems(tr);
+    for (const st of quest.stages) {
+      for (const tr of st.triggers ?? []) checkQuestTriggerItems(tr, st.id);
+    }
+  }
+
   for (const quest of project.rpg?.quests ?? []) {
     const reached = pass1.reachableQuestStages.get(quest.id) ?? new Set<string>();
+    const failOnlyStageIds = new Set<string>();
+    const normalStageIds = new Set<string>();
+    if (quest.stages[0]) normalStageIds.add(quest.stages[0].id);
+    for (const st of quest.stages) {
+      if (st.nextStage) normalStageIds.add(st.nextStage);
+      if (st.failStage) failOnlyStageIds.add(st.failStage);
+    }
     for (const stage of quest.stages) {
+      const isPureFailBranch = failOnlyStageIds.has(stage.id) && !normalStageIds.has(stage.id);
+      if (isPureFailBranch) continue; // Never false-positive on unreachable optional 'fail' stages!
       if (!reached.has(stage.id)) {
         findings.push({
           code: 'UNREACHABLE_QUEST_STAGE',
@@ -1509,6 +1954,46 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           stageId: stage.id,
           message: `Quest "${quest.name}" (${quest.id}) stage "${stage.id}" cannot be reached.`,
         });
+      }
+    }
+    const isOfferable =
+      quest.activeFromStart === true || Boolean(quest.triggers && quest.triggers.length > 0);
+    if (isOfferable && !pass1.completableQuests.has(quest.id)) {
+      findings.push({
+        code: 'QUEST_UNCOMPLETABLE',
+        severity: 'error',
+        questId: quest.id,
+        message: `Quest "${quest.name}" (${quest.id}) cannot be completed along any reachable path.`,
+      });
+    }
+  }
+
+  // Unreachable prop states (in reachable rooms, ignoring fail-target states reachable via failed checks)
+  for (const room of project.rooms) {
+    if (!pass1.reachableRooms.has(room.id)) continue;
+    const hotspotAnchors = room.neural.bakedSplat?.hotspotAnchors;
+    if (!hotspotAnchors) continue;
+    for (const ia of room.interactables) {
+      const pm = hotspotAnchors[ia.id]?.propMachine;
+      if (!pm) continue;
+      const reached = pass1.reachablePropStates.get(`${room.id}:${ia.id}`) ?? new Set<string>();
+      const reachableFailStates = new Set<string>();
+      for (const tr of pm.transitions) {
+        if (!reached.has(tr.fromState)) continue;
+        const failTarget = tr.toStateOnFail ?? tr.skillCheck?.toStateOnFail ?? tr.skillCheck?.failState;
+        if (failTarget) reachableFailStates.add(failTarget);
+      }
+      for (const st of pm.states) {
+        if (!reached.has(st.id) && !reachableFailStates.has(st.id)) {
+          findings.push({
+            code: 'PROP_STATE_UNREACHABLE',
+            severity: 'warning',
+            roomId: room.id,
+            interactableId: ia.id,
+            stateId: st.id,
+            message: `Prop "${ia.name}" in "${room.name}" has unreachable state "${st.id}".`,
+          });
+        }
       }
     }
   }
@@ -1669,21 +2154,21 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
-  // Pass 4: Tarjan SCC analysis on every PropStateMachine
+  // Pass 4: Tarjan SCC analysis on every PropStateMachine (distinguishing critical vs flavor sinks)
   for (const room of project.rooms) {
     const hotspotAnchors = room.neural.bakedSplat?.hotspotAnchors;
     if (!hotspotAnchors) continue;
     for (const ia of room.interactables) {
       const pm = hotspotAnchors[ia.id]?.propMachine;
       if (pm) {
-        auditPropMachineTarjanSccs(room, ia, pm, findings);
+        auditPropMachineTarjanSccs(room, ia, pm, allConsumedFlags, allConsumedItems, findings);
       }
     }
   }
 
-  // Pass 5: Scratch 10 cm WalkGrid flood-fill with solid occupant collision discs
+  // Pass 5: Scratch 10 cm WalkGrid flood-fill with solid occupant + permanently solid prop collision discs
   for (const room of project.rooms) {
-    auditRoomWalkGridOccupants(room, findings);
+    auditRoomWalkGridOccupants(room, pass1.reachablePropStates, findings);
   }
 
   // 6. Non-blocking info note for pure discovery/lore flags (produced, never gating anything)

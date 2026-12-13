@@ -264,6 +264,7 @@ export class StandeeRenderPass {
   private uShOpacity: WebGLUniformLocation | null = null;
   private uShFog: WebGLUniformLocation | null = null;
   private records: StandeeRuntimeRecord[] = [];
+  private readonly preloadedImages = new Map<string, HTMLImageElement>();
   private genSeq = 0;
 
   initGl(gl: WebGL2RenderingContext): void {
@@ -330,10 +331,24 @@ export class StandeeRenderPass {
             layerCount: 1,
             canvas2dImg: null,
           };
-      if (this.gl && !rec.texture) {
+      if (this.gl && !rec.texture && !entry.colliderOnly) {
         this.uploadProcedural(rec);
       }
-      if (entry.imageUrl && entry.imageUrl !== rec.loadedUrl && typeof Image === 'function') {
+      if (entry.preloadImageUrls && typeof Image === 'function') {
+        for (const pUrl of entry.preloadImageUrls) {
+          if (pUrl && !this.preloadedImages.has(pUrl)) {
+            const pre = new Image();
+            pre.decoding = 'async';
+            pre.src = pUrl;
+            this.preloadedImages.set(pUrl, pre);
+          }
+        }
+      }
+      if (
+        entry.imageUrl &&
+        (entry.imageUrl !== rec.loadedUrl || rec.layerCount !== Math.max(1, entry.frameCount)) &&
+        typeof Image === 'function'
+      ) {
         this.loadImageArray(rec, entry.imageUrl, seq);
       }
       next.push(rec);
@@ -397,32 +412,42 @@ export class StandeeRenderPass {
     }
   }
 
+  private applyLoadedImage(rec: StandeeRuntimeRecord, img: HTMLImageElement, url: string): void {
+    const frames = Math.max(1, rec.entry.frameCount);
+    rec.canvas2dImg = img;
+    rec.loadedUrl = url;
+    rec.layerCount = frames;
+    const gl = this.gl;
+    if (!gl) return;
+    const fw = Math.max(1, Math.floor(img.naturalWidth / frames));
+    const fh = Math.max(1, img.naturalHeight);
+    const scratch = document.createElement('canvas');
+    scratch.width = fw;
+    scratch.height = fh;
+    const ctx = scratch.getContext('2d');
+    if (!ctx) return;
+    const layers: Uint8Array[] = [];
+    for (let f = 0; f < frames; f++) {
+      ctx.clearRect(0, 0, fw, fh);
+      ctx.drawImage(img, f * fw, 0, fw, fh, 0, 0, fw, fh);
+      layers.push(premultiplyAndDilateRgba(ctx.getImageData(0, 0, fw, fh).data, fw, fh));
+    }
+    if (rec.texture) gl.deleteTexture(rec.texture);
+    rec.texture = this.createTextureArray(gl, fw, fh, frames, layers);
+  }
+
   private loadImageArray(rec: StandeeRuntimeRecord, url: string, seq: number): void {
+    const cached = this.preloadedImages.get(url);
+    if (cached && cached.complete && cached.naturalWidth > 0) {
+      this.applyLoadedImage(rec, cached, url);
+      return;
+    }
     const img = new Image();
     img.decoding = 'async';
     img.onload = () => {
+      this.preloadedImages.set(url, img);
       if (seq !== this.genSeq) return;
-      rec.canvas2dImg = img;
-      rec.loadedUrl = url;
-      const gl = this.gl;
-      if (!gl) return;
-      const frames = Math.max(1, rec.entry.frameCount);
-      const fw = Math.max(1, Math.floor(img.naturalWidth / frames));
-      const fh = Math.max(1, img.naturalHeight);
-      const scratch = document.createElement('canvas');
-      scratch.width = fw;
-      scratch.height = fh;
-      const ctx = scratch.getContext('2d');
-      if (!ctx) return;
-      const layers: Uint8Array[] = [];
-      for (let f = 0; f < frames; f++) {
-        ctx.clearRect(0, 0, fw, fh);
-        ctx.drawImage(img, f * fw, 0, fw, fh, 0, 0, fw, fh);
-        layers.push(premultiplyAndDilateRgba(ctx.getImageData(0, 0, fw, fh).data, fw, fh));
-      }
-      if (rec.texture) gl.deleteTexture(rec.texture);
-      rec.texture = this.createTextureArray(gl, fw, fh, frames, layers);
-      rec.layerCount = frames;
+      this.applyLoadedImage(rec, img, url);
     };
     img.src = url;
   }
@@ -446,7 +471,7 @@ export class StandeeRenderPass {
 
     for (let i = 0; i < this.records.length; i++) {
       const rec = this.records[i]!;
-      if (rec.entry.visible === false) continue;
+      if (rec.entry.visible === false || rec.entry.colliderOnly) continue;
       const [fx, fy, fz] = rec.entry.position;
       const footDepth = -(v2 * fx + v6 * fy + v10 * fz + v14);
       if (footDepth <= 0.12) continue;

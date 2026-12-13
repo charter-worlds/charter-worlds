@@ -113,7 +113,7 @@ export interface EngineWorldRoomManifest {
     readonly solid: boolean;
     readonly dialogueId?: string;
     readonly spriteFile?: string;
-    readonly frameCount: 1 | 4 | 8;
+    readonly frameCount: number;
     readonly worldWidthMeters: number;
     readonly worldHeightMeters: number;
   }>;

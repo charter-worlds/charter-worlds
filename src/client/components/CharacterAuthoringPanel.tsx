@@ -155,7 +155,9 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
     if (!file) return;
     setUploadingOccId(occupantId);
     try {
-      const existingKind = occupantAnchors[occupantId]?.standeeVisual?.kind;
+      const rawKind = occupantAnchors[occupantId]?.standeeVisual?.kind;
+      const existingKind: StandeeKindOption | undefined =
+        rawKind && rawKind !== 'prop-strip' ? rawKind : undefined;
       const existingLicense = occupantAnchors[occupantId]?.standeeVisual?.provenance?.license;
       await onUploadOccupantSprite({
         roomId: room.id,
@@ -201,8 +203,10 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
         room.occupants.map((occ) => {
           const anchor = occupantAnchors[occ.id];
           const vis = anchor?.standeeVisual;
+          const visKind: StandeeKindOption | undefined =
+            vis?.kind && vis.kind !== 'prop-strip' ? vis.kind : undefined;
           const selectedKind: StandeeKindOption =
-            kindByOcc[occ.id] ?? vis?.kind ?? 'cutout-1dir';
+            kindByOcc[occ.id] ?? visKind ?? 'cutout-1dir';
           const selectedLicense: SpdxAssetLicense =
             licenseByOcc[occ.id] ?? vis?.provenance?.license ?? 'CC0-1.0';
           const spriteUrl = vis

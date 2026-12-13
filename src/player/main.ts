@@ -41,7 +41,11 @@ import {
   decodeSplatOffThread,
   scheduleNeighborPrefetch,
 } from '../client/splat-worker-cache.js';
-import { BakedSplatRenderer, buildRoomStandeeEntries } from '../client/splat-renderer.js';
+import {
+  BakedSplatRenderer,
+  buildRoomStandeeEntries,
+  isTerminalHiddenProp,
+} from '../client/splat-renderer.js';
 import type { LazyPlayerRpgController } from './rpg-engine.js';
 import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
 
@@ -66,42 +70,44 @@ function syncRoomHashSafe(roomId: string | null): void {
 }
 
 async function bootPlayer(): Promise<void> {
-  const titleEl = document.getElementById('world-title') as HTMLElement;
-  const roomBadgeEl = document.getElementById('room-badge') as HTMLElement;
-  const clueBadgeEl = document.getElementById('clue-badge') as HTMLElement;
-  const statusEl = document.getElementById('stage-status') as HTMLElement;
-  const canvasEl = document.getElementById('splat-canvas') as HTMLCanvasElement;
-  const anchorFallbackEl = document.getElementById('anchor-fallback') as HTMLElement;
-  const anchorImgEl = document.getElementById('anchor-img') as HTMLImageElement;
-  const anchorRoomNameEl = document.getElementById('anchor-room-name') as HTMLElement;
-  const anchorRoomDescEl = document.getElementById('anchor-room-desc') as HTMLElement;
-  const portalHostEl = document.getElementById('portal-host') as HTMLElement;
-  const reticleEl = document.getElementById('reticle') as HTMLElement;
-  const reticleHintEl = document.getElementById('reticle-hint') as HTMLElement;
-  const loreCardEl = document.getElementById('lore-card') as HTMLElement;
-  const loreTitleEl = document.getElementById('lore-title') as HTMLElement;
-  const loreBodyEl = document.getElementById('lore-body') as HTMLElement;
-  const loreFlagNoteEl = document.getElementById('lore-flag-note') as HTMLElement;
-  const loreCloseBtn = document.getElementById('lore-close-btn') as HTMLButtonElement;
-  const mapDrawerEl = document.getElementById('map-drawer') as HTMLElement;
-  const mapSvgHostEl = document.getElementById('map-svg-host') as HTMLElement;
-  const mapToggleBtn = document.getElementById('map-toggle-btn') as HTMLButtonElement;
-  const mapCloseBtn = document.getElementById('map-close-btn') as HTMLButtonElement;
-  const bootOverlayEl = document.getElementById('boot-overlay') as HTMLElement;
-  const bootTitleEl = document.getElementById('boot-title') as HTMLElement;
-  const bootSubtitleEl = document.getElementById('boot-subtitle') as HTMLElement;
-  const bootEnterBtn = document.getElementById('boot-enter-btn') as HTMLButtonElement;
-  const inspectBarEl = document.getElementById('inspect-bar') as HTMLElement;
-  const exitBarEl = document.getElementById('exit-bar') as HTMLElement;
-  const narrationBarEl = document.getElementById('narration-bar') as HTMLElement;
-  const qualitySelectEl = document.getElementById('quality-select') as HTMLSelectElement;
-  const fpsLookBtn = document.getElementById('fps-look-btn') as HTMLButtonElement;
-  const audioToggleBtn = document.getElementById('audio-toggle-btn') as HTMLButtonElement;
-  const resetPoseBtn = document.getElementById('reset-pose-btn') as HTMLButtonElement;
-  const resetWorldBtn = document.getElementById('reset-world-btn') as HTMLButtonElement;
-  const fullscreenBtn = document.getElementById('fullscreen-btn') as HTMLButtonElement;
-  const touchPadEl = document.getElementById('touch-pad') as HTMLElement;
-  const viewportFrameEl = document.getElementById('viewport-frame') as HTMLElement;
+  const byId = <T extends HTMLElement = HTMLElement>(id: string): T =>
+    document.getElementById(id) as T;
+  const titleEl = byId('world-title');
+  const roomBadgeEl = byId('room-badge');
+  const clueBadgeEl = byId('clue-badge');
+  const statusEl = byId('stage-status');
+  const canvasEl = byId<HTMLCanvasElement>('splat-canvas');
+  const anchorFallbackEl = byId('anchor-fallback');
+  const anchorImgEl = byId<HTMLImageElement>('anchor-img');
+  const anchorRoomNameEl = byId('anchor-room-name');
+  const anchorRoomDescEl = byId('anchor-room-desc');
+  const portalHostEl = byId('portal-host');
+  const reticleEl = byId('reticle');
+  const reticleHintEl = byId('reticle-hint');
+  const loreCardEl = byId('lore-card');
+  const loreTitleEl = byId('lore-title');
+  const loreBodyEl = byId('lore-body');
+  const loreFlagNoteEl = byId('lore-flag-note');
+  const loreCloseBtn = byId<HTMLButtonElement>('lore-close-btn');
+  const mapDrawerEl = byId('map-drawer');
+  const mapSvgHostEl = byId('map-svg-host');
+  const mapToggleBtn = byId<HTMLButtonElement>('map-toggle-btn');
+  const mapCloseBtn = byId<HTMLButtonElement>('map-close-btn');
+  const bootOverlayEl = byId('boot-overlay');
+  const bootTitleEl = byId('boot-title');
+  const bootSubtitleEl = byId('boot-subtitle');
+  const bootEnterBtn = byId<HTMLButtonElement>('boot-enter-btn');
+  const inspectBarEl = byId('inspect-bar');
+  const exitBarEl = byId('exit-bar');
+  const narrationBarEl = byId('narration-bar');
+  const qualitySelectEl = byId<HTMLSelectElement>('quality-select');
+  const fpsLookBtn = byId<HTMLButtonElement>('fps-look-btn');
+  const audioToggleBtn = byId<HTMLButtonElement>('audio-toggle-btn');
+  const resetPoseBtn = byId<HTMLButtonElement>('reset-pose-btn');
+  const resetWorldBtn = byId<HTMLButtonElement>('reset-world-btn');
+  const fullscreenBtn = byId<HTMLButtonElement>('fullscreen-btn');
+  const touchPadEl = byId('touch-pad');
+  const viewportFrameEl = byId('viewport-frame');
 
   let project: WalkWorldProject;
   try {
@@ -336,15 +342,21 @@ async function bootPlayer(): Promise<void> {
   function buildHotspotItems(room: RoomNode): HotspotOverlayItem[] {
     const splat = room.neural.bakedSplat;
     if (!splat?.hotspotAnchors) return [];
+    const propStates = rpg?.getPropStates();
     const items: HotspotOverlayItem[] = [];
     for (const ia of room.interactables) {
       // Never leak future gated clues before their required flag is obtained
       if (isInteractableLocked(ia, getActiveFlags())) continue;
       const pin = splat.hotspotAnchors[ia.id];
       if (!pin) continue;
+      const propStateId = propStates?.[`${room.id}:${ia.id}`];
+      if (isTerminalHiddenProp(pin, propStateId)) continue;
+      const stateLabel = pin.propMachine?.states
+        .find((s) => s.id === (propStateId ?? pin.propMachine?.initialState))
+        ?.label?.trim();
       items.push({
         interactableId: ia.id,
-        label: ia.actionLabel?.trim() || ia.name,
+        label: stateLabel || ia.actionLabel?.trim() || ia.name,
         iconKind: ia.iconKind,
         position: [pin.position[0], pin.position[1], pin.position[2]],
         inspected: inspectedInteractableIds.has(`${room.id}:${ia.id}`),
@@ -521,6 +533,9 @@ async function bootPlayer(): Promise<void> {
     renderExitBar(activeRoomObj);
     renderInspectBar(activeRoomObj);
     if (activeRoomIs3D) {
+      renderer?.setStandees(
+        buildRoomStandeeEntries(activeRoomObj, toRelativeAssetUrl, rpg?.getPropStates()),
+      );
       portalController.setPortals(buildPortalItems(activeRoomObj));
       portalController.setHotspots(buildHotspotItems(activeRoomObj));
       portalController.setOccupants(buildOccupantItems(activeRoomObj));
@@ -884,7 +899,9 @@ async function bootPlayer(): Promise<void> {
         cropBox: splat.cropBox,
         yawLock,
       });
-      activeRenderer.setStandees(buildRoomStandeeEntries(room, toRelativeAssetUrl));
+      activeRenderer.setStandees(
+        buildRoomStandeeEntries(room, toRelativeAssetUrl, rpg?.getPropStates()),
+      );
 
       portalController.resetOnRoomEntry(
         resolvedPose.pose.position,

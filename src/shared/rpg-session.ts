@@ -3,20 +3,35 @@
 // src/shared/rpg-session.ts
 // Zero-Node, zero-DOM, zero-Zod, zero-React browser+Node deterministic `@ai-rpg-engine` runtime.
 // Encapsulates `Engine`, `applyContentPack`, `traversalCore`, `createDialogueCore`,
-// `createEnvironmentCore`, `createDistrictCore`, `engine.store.rng`-bound `@mcptoolshop/roll`
-// skill checks, unified `world.globals` flag/prop state, and hardened snapshot save/load.
+// `createInventoryCore`, `createQuestCore`, `createEnvironmentCore`, `createDistrictCore`,
+// `engine.store.rng`-bound `@mcptoolshop/roll` skill checks, single-chokepoint `runDeterministicStep`,
+// bounded out-of-order `charter.quest.reconcile`, transactional `barter-swap`, and hardened snapshots.
 
 import { applyContentPack } from '@ai-rpg-engine/content-schema';
-import { Engine, stateHash, type EngineModule } from '@ai-rpg-engine/core';
+import {
+  Engine,
+  stateHash,
+  type EngineModule,
+} from '@ai-rpg-engine/core';
 import {
   KNOWN_CONDITION_TYPES,
   createDialogueCore,
   createDistrictCore,
   createEnvironmentCore,
+  createInventoryCore,
+  createQuestCore,
   evaluateCondition as evaluateModuleCondition,
+  getQuestDefinitions,
+  giveItem,
+  makeEvent,
+  questProgressCount,
+  questProgressRequired,
   traversalCore,
+  unregisterQuestContent,
+  type ItemEffect,
 } from '@ai-rpg-engine/modules';
 import { roll } from '@mcptoolshop/roll';
+import type { PropStateMachine, PropStateTransition } from './living-schema.js';
 import {
   compileContentPack,
   normalizeConditionForEngine,
@@ -26,10 +41,17 @@ import {
   type CompiledDialogueDefinition,
   type CompiledDialogueNode,
   type CompiledEffectDefinition,
+  type CompiledQuestDefinition,
 } from './rpg-compile.js';
 import type {
   ActiveDialogueView,
   DialogueChoiceView,
+  HotspotActionView,
+  HotspotTransitionOptionView,
+  InventoryItemView,
+  ItemUseResult,
+  QuestJournalEntryView,
+  QuestJournalStageView,
   RpgEntitySummary,
   SkillCheckOutcome,
 } from './rpg-types.js';
@@ -47,10 +69,53 @@ import {
 
 const KNOWN_CONDITION_TYPE_SET = new Set<string>(KNOWN_CONDITION_TYPES);
 const CHARTER_MOD_NS = 'charter-runtime';
+const MAX_QUEST_RECONCILE_CASCADE = 8;
+
+const INTERNAL_GLOBAL_PREFIXES = ['has_item:', 'item_count:', 'prop:', 'visited:'] as const;
+
+/** Ref-count of live sessions per `gameId` so `dispose()` calls `unregisterQuestContent` only when unused. */
+const activeQuestGameIdRefs = new Map<string, number>();
+
+function compareUtf16(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function isInternalGlobalKey(key: string): boolean {
+  for (const prefix of INTERNAL_GLOBAL_PREFIXES) {
+    if (key.startsWith(prefix)) return true;
+  }
+  return false;
+}
+
+function positiveInt(raw: unknown, fallback = 1): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
+}
+
+interface ParsedBarterSwap {
+  takeItemId: string;
+  takeCount: number;
+  giveItemId: string;
+  giveCount: number;
+}
+
+function parseBarterSwapParams(params: Record<string, unknown>): ParsedBarterSwap {
+  return {
+    takeItemId: String(
+      params.takeItemId ?? params.costItemId ?? params.fromItemId ?? params.take ?? '',
+    ).trim(),
+    takeCount: positiveInt(params.takeCount ?? params.costCount ?? params.costQty ?? params.count, 1),
+    giveItemId: String(
+      params.giveItemId ?? params.rewardItemId ?? params.toItemId ?? params.give ?? '',
+    ).trim(),
+    giveCount: positiveInt(params.giveCount ?? params.rewardCount ?? params.giveQty, 1),
+  };
+}
 
 interface CharterRuntimeModuleState {
   spentChecks: string[];
   propStates: Record<string, string>;
+  barterPurchases?: Record<string, number>;
 }
 
 export interface CharterRpgSessionOptions {
@@ -64,6 +129,7 @@ export interface DialogueStepResult {
   checkOutcome: SkillCheckOutcome | null;
   flagsChanged: string[];
   itemsGranted: string[];
+  itemsConsumed?: string[];
   ended: boolean;
   rejectedReason?: string;
 }
@@ -71,6 +137,7 @@ export interface DialogueStepResult {
 export interface HotspotInspectResult {
   blocked: boolean;
   blockedReason?: string;
+  lockedTransitionReason?: string;
   title: string;
   body: string;
   flagsChanged: string[];
@@ -88,6 +155,13 @@ export interface RoomMoveResult {
   reason?: string;
 }
 
+export interface GiveItemResult {
+  ok: boolean;
+  itemId: string;
+  recipientId: string;
+  reason?: string;
+}
+
 function getRuntimeNs(engine: Engine): CharterRuntimeModuleState {
   const raw = engine.store.state.modules[CHARTER_MOD_NS] as
     | Partial<CharterRuntimeModuleState>
@@ -100,6 +174,17 @@ function getRuntimeNs(engine: Engine): CharterRuntimeModuleState {
   return init;
 }
 
+function countList(items: readonly string[] | undefined): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!items) return out;
+  for (const raw of items) {
+    const id = raw.trim();
+    if (!id) continue;
+    out.set(id, (out.get(id) ?? 0) + 1);
+  }
+  return out;
+}
+
 export class CharterRpgSession {
   readonly project: WalkWorldProject;
   readonly compiled: CompiledCharterRpgPack;
@@ -110,6 +195,9 @@ export class CharterRpgSession {
   private lastSkillCheck: SkillCheckOutcome | null = null;
   private lastFlagsChanged: string[] = [];
   private lastItemsGranted: string[] = [];
+  private stepDepth = 0;
+  private disposed = false;
+  private readonly hasQuests: boolean;
 
   private constructor(
     project: WalkWorldProject,
@@ -118,40 +206,85 @@ export class CharterRpgSession {
   ) {
     this.project = project;
     this.compiled = compiled;
+    this.hasQuests = (compiled.contentPack.quests?.length ?? 0) > 0;
     const seed = Number.isInteger(options.seed) ? (options.seed as number) : compiled.seed;
     const startRoomId =
       options.startRoomId && project.rooms.some((r) => r.id === options.startRoomId)
         ? options.startRoomId
         : compiled.startingRoomId;
 
+    const moduleIds = [
+      'traversal-core',
+      'dialogue-core',
+      'inventory-core',
+      'environment-core',
+      'district-core',
+      ...(this.hasQuests ? ['quest-core'] : []),
+    ];
+
     this.engine = new Engine({
       manifest: {
-        id: compiled.worldId,
+        id: compiled.gameId,
         title: project.name,
         version: '1.0.0',
         engineVersion: '4.1.0',
         ruleset: compiled.rulesetId,
-        modules: ['traversal-core', 'dialogue-core', 'environment-core', 'district-core'],
+        modules: moduleIds,
         contentPacks: [compiled.worldId],
       },
       seed,
       modules: this.buildModules(),
     });
 
+    if (this.engine.store.state.meta.gameId !== compiled.gameId) {
+      throw new Error(
+        `Deterministic gameId mismatch on boot: expected "${compiled.gameId}", got "${this.engine.store.state.meta.gameId}"`,
+      );
+    }
+
+    if (this.hasQuests) {
+      activeQuestGameIdRefs.set(
+        compiled.gameId,
+        (activeQuestGameIdRefs.get(compiled.gameId) ?? 0) + 1,
+      );
+    }
+
     const intake = applyContentPack(this.engine, compiled.contentPack);
     if (!intake.ok && intake.errors.length > 0) {
+      this.dispose();
       throw new Error(`RPG ContentPack intake failed: ${intake.errors.join('; ')}`);
     }
 
     this.engine.store.state.playerId = compiled.playerId;
     this.engine.store.state.locationId = startRoomId;
     Object.assign(this.engine.store.state.globals, compiled.startingGlobals);
+    const playerEnt = this.engine.store.state.entities[compiled.playerId];
+    if (playerEnt && compiled.startingInventory.length > 0) {
+      playerEnt.inventory = [...compiled.startingInventory];
+    }
 
     const ns = getRuntimeNs(this.engine);
-    for (const [key, binding] of Object.entries(compiled.interactableBindings)) {
+    for (const key of Object.keys(compiled.interactableBindings).sort(compareUtf16)) {
+      const binding = compiled.interactableBindings[key]!;
       if (binding.propMachine) {
         ns.propStates[key] = binding.propMachine.initialState;
       }
+    }
+
+    // Seed canonical state invariants silently before initial boot event
+    this.syncInvariantGlobals();
+
+    // Emit fresh-boot event ONCE on new games (never on loadSnapshot) so `activeFromStart` quests activate
+    if (this.hasQuests) {
+      this.runDeterministicStep(() => {
+        this.engine.store.recordEvent({
+          id: '',
+          tick: this.engine.tick,
+          type: 'charter.session.boot',
+          actorId: this.playerId,
+          payload: { startRoomId },
+        });
+      });
     }
   }
 
@@ -168,13 +301,264 @@ export class CharterRpgSession {
     return new CharterRpgSession(project, compiled, options);
   }
 
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.closeDialogue();
+    if (this.hasQuests) {
+      const prev = activeQuestGameIdRefs.get(this.compiled.gameId) ?? 0;
+      if (prev <= 1) {
+        activeQuestGameIdRefs.delete(this.compiled.gameId);
+        unregisterQuestContent(this.compiled.gameId);
+      } else {
+        activeQuestGameIdRefs.set(this.compiled.gameId, prev - 1);
+      }
+    }
+  }
+
+  private buildConsumableItemEffects(): ItemEffect[] {
+    const effects: ItemEffect[] = [];
+    for (const itemId of Object.keys(this.compiled.itemCatalog).sort(compareUtf16)) {
+      const meta = this.compiled.itemCatalog[itemId]!;
+      const usable = meta.usable;
+      // Only register consumables (`consumeOnUse !== false`) on `inventory-core`'s destructive `use` verb.
+      if (!usable || usable.consumeOnUse === false) continue;
+      effects.push({
+        itemId,
+        use: (action, world) => {
+          const actor = world.entities[action.actorId];
+          if (!actor) return [];
+          if (usable.setsFlag) {
+            world.globals[usable.setsFlag] = true;
+          }
+          if (usable.addGlobal) {
+            const cur = Number(world.globals[usable.addGlobal.key] ?? 0);
+            const base = Number.isFinite(cur) ? cur : 0;
+            const rawNext = base + usable.addGlobal.delta;
+            world.globals[usable.addGlobal.key] =
+              usable.addGlobal.max !== undefined ? Math.min(usable.addGlobal.max, rawNext) : rawNext;
+          }
+          if (usable.resourceDeltas) {
+            for (const rk of Object.keys(usable.resourceDeltas).sort(compareUtf16)) {
+              const delta = usable.resourceDeltas[rk]!;
+              const cur = typeof actor.resources[rk] === 'number' ? actor.resources[rk]! : 0;
+              const maxKey = `max${rk.charAt(0).toUpperCase()}${rk.slice(1)}`;
+              const cap = typeof actor.resources[maxKey] === 'number' ? actor.resources[maxKey]! : undefined;
+              actor.resources[rk] = Math.max(
+                0,
+                cap !== undefined ? Math.min(cap, cur + delta) : cur + delta,
+              );
+            }
+          }
+          return [
+            makeEvent(action, 'charter.item.used', {
+              itemId,
+              consumed: true,
+              useText: usable.useText,
+            }),
+          ];
+        },
+      });
+    }
+    return effects;
+  }
+
   private buildModules(): EngineModule[] {
-    return [
+    const mods: EngineModule[] = [
       traversalCore,
       createDialogueCore(this.compiled.contentPack.dialogues ?? []),
+      createInventoryCore(this.buildConsumableItemEffects()),
       createEnvironmentCore(),
       createDistrictCore({ districts: [] }),
     ];
+    if (this.hasQuests) {
+      mods.push(
+        createQuestCore({
+          gameId: this.compiled.gameId,
+          quests: (this.compiled.contentPack.quests ?? []) as Parameters<
+            typeof createQuestCore
+          >[0]['quests'],
+        }),
+      );
+    }
+    return mods;
+  }
+
+  /**
+   * Synchronizes canonical state invariants (`has_item:*`, `item_count:*`, `prop:*`, `visited:*`)
+   * into `world.globals` in strictly sorted UTF-16 key order.
+   */
+  private syncInvariantGlobals(): void {
+    const world = this.engine.store.state;
+    const player = world.entities[this.playerId];
+    const counts = countList(player?.inventory);
+
+    const trackedItems = new Set<string>();
+    for (const id of counts.keys()) trackedItems.add(id);
+    for (const key of Object.keys(world.globals)) {
+      if (key.startsWith('has_item:')) trackedItems.add(key.slice('has_item:'.length));
+      else if (key.startsWith('item_count:')) trackedItems.add(key.slice('item_count:'.length));
+    }
+    for (const itemId of [...trackedItems].sort(compareUtf16)) {
+      const c = counts.get(itemId) ?? 0;
+      world.globals[`has_item:${itemId}`] = c > 0;
+      world.globals[`item_count:${itemId}`] = c;
+    }
+
+    const ns = getRuntimeNs(this.engine);
+    for (const propKey of Object.keys(ns.propStates).sort(compareUtf16)) {
+      world.globals[`prop:${propKey}`] = ns.propStates[propKey]!;
+    }
+
+    if (world.locationId) {
+      world.globals[`visited:${world.locationId}`] = true;
+    }
+  }
+
+  private snapshotQuestProgress(): Map<string, string> {
+    const out = new Map<string, string>();
+    const quests = this.engine.store.state.quests;
+    for (const qId of Object.keys(quests).sort(compareUtf16)) {
+      const st = quests[qId]!;
+      out.set(qId, `${st.status}:${st.currentStage}`);
+    }
+    return out;
+  }
+
+  /**
+   * Single deterministic mutation chokepoint: runs `fn()`, mirrors sorted invariants into
+   * `world.globals`, emits disjoint `charter.*` events in UTF-16 key order, applies quest
+   * completion flags, and drives bounded `charter.quest.reconcile` (`MAX_CASCADE = 8`)
+   * whenever a quest activates or advances stage.
+   */
+  private runDeterministicStep<T>(fn: () => T): T {
+    if (this.stepDepth > 0) {
+      return fn();
+    }
+
+    const world = this.engine.store.state;
+    const prevGlobals: Record<string, string | number | boolean> = { ...world.globals };
+    let prevQuestSnap = this.snapshotQuestProgress();
+    const prevCompleted = new Set<string>();
+    for (const [qId, inst] of Object.entries(world.quests)) {
+      if (inst.status === 'completed') prevCompleted.add(qId);
+    }
+
+    this.stepDepth += 1;
+    try {
+      const result = fn();
+
+      this.syncInvariantGlobals();
+
+      // Emit disjoint `charter.*` transition events in strictly sorted UTF-16 key order
+      const allKeys = Object.keys(world.globals).sort(compareUtf16);
+      for (const key of allKeys) {
+        const nextVal = world.globals[key];
+        const prevVal = prevGlobals[key];
+        if (nextVal === prevVal) continue;
+        if (key.startsWith('has_item:') || key.startsWith('item_count:')) {
+          // `inventory-core`'s `giveItem` already emits `item.acquired` once; never double-count.
+          continue;
+        }
+        if (key.startsWith('visited:')) {
+          if (nextVal === true) {
+            const zoneId = key.slice('visited:'.length);
+            this.engine.store.recordEvent({
+              id: '',
+              tick: this.engine.tick,
+              type: 'charter.zone.entered',
+              actorId: this.playerId,
+              payload: { zoneId },
+            });
+          }
+          continue;
+        }
+        if (key.startsWith('prop:')) {
+          const propKey = key.slice('prop:'.length);
+          const colon = propKey.indexOf(':');
+          const roomId = colon >= 0 ? propKey.slice(0, colon) : '';
+          const hotspotId = colon >= 0 ? propKey.slice(colon + 1) : propKey;
+          this.engine.store.recordEvent({
+            id: '',
+            tick: this.engine.tick,
+            type: 'charter.prop.changed',
+            actorId: this.playerId,
+            payload: {
+              propKey,
+              roomId,
+              hotspotId,
+              fromState: prevVal !== undefined ? String(prevVal) : '',
+              toState: String(nextVal),
+            },
+          });
+          continue;
+        }
+        if (!key.startsWith('reputation_') && Boolean(nextVal)) {
+          this.engine.store.recordEvent({
+            id: '',
+            tick: this.engine.tick,
+            type: 'charter.flag.set',
+            actorId: this.playerId,
+            payload: { flag: key, key, value: nextVal },
+          });
+        }
+      }
+
+      // Bounded out-of-order quest catch-up & completion-flag application (`MAX_CASCADE = 8`)
+      if (this.hasQuests) {
+        for (let pass = 0; pass < MAX_QUEST_RECONCILE_CASCADE; pass++) {
+          // Re-sync inventory mirrors in case a quest completion granted a reward item
+          this.syncInvariantGlobals();
+
+          // Apply any author-declared completion flags on newly completed quests
+          let completionFlagAdded = false;
+          for (const qId of Object.keys(world.quests).sort(compareUtf16)) {
+            const inst = world.quests[qId]!;
+            if (inst.status === 'completed' && !prevCompleted.has(qId)) {
+              prevCompleted.add(qId);
+              const flags = this.compiled.questCatalog[qId]?.completionFlags ?? [];
+              for (const fl of flags) {
+                if (world.globals[fl] !== true) {
+                  world.globals[fl] = true;
+                  completionFlagAdded = true;
+                  this.engine.store.recordEvent({
+                    id: '',
+                    tick: this.engine.tick,
+                    type: 'charter.flag.set',
+                    actorId: this.playerId,
+                    payload: { flag: fl, key: fl, value: true },
+                  });
+                }
+              }
+            }
+          }
+
+          const curQuestSnap = this.snapshotQuestProgress();
+          let activeQuestChanged = completionFlagAdded;
+          for (const [qId, sig] of curQuestSnap) {
+            if (prevQuestSnap.get(qId) !== sig && sig.startsWith('active:')) {
+              activeQuestChanged = true;
+              break;
+            }
+          }
+          if (!activeQuestChanged) break;
+
+          prevQuestSnap = curQuestSnap;
+          this.engine.store.recordEvent({
+            id: '',
+            tick: this.engine.tick,
+            type: 'charter.quest.reconcile',
+            actorId: this.playerId,
+            payload: { pass },
+          });
+        }
+        this.syncInvariantGlobals();
+      }
+
+      return result;
+    } finally {
+      this.stepDepth -= 1;
+    }
   }
 
   getEngine(): Engine {
@@ -216,15 +600,17 @@ export class CharterRpgSession {
   setFlag(flagId: string, value: string | number | boolean = true): boolean {
     const key = flagId.trim();
     if (!key) return false;
-    const prev = this.engine.store.state.globals[key];
-    this.engine.store.state.globals[key] = value;
-    return prev !== value;
+    return this.runDeterministicStep(() => {
+      const prev = this.engine.store.state.globals[key];
+      this.engine.store.state.globals[key] = value;
+      return prev !== value;
+    });
   }
 
   getActiveFlags(): Set<string> {
     const out = new Set<string>();
     for (const [key, val] of Object.entries(this.engine.store.state.globals)) {
-      if (val) out.add(key);
+      if (val && !isInternalGlobalKey(key)) out.add(key);
     }
     return out;
   }
@@ -238,8 +624,20 @@ export class CharterRpgSession {
     return Array.isArray(player?.inventory) ? [...player.inventory] : [];
   }
 
-  hasItem(itemId: string): boolean {
-    return this.getInventory().includes(itemId);
+  getItemCount(itemId: string): number {
+    const clean = itemId.trim();
+    if (!clean) return 0;
+    const player = this.engine.store.state.entities[this.playerId];
+    if (!Array.isArray(player?.inventory)) return 0;
+    let c = 0;
+    for (const id of player.inventory) {
+      if (id === clean) c += 1;
+    }
+    return c;
+  }
+
+  hasItem(itemId: string, minCount = 1): boolean {
+    return this.getItemCount(itemId) >= Math.max(1, Math.floor(minCount));
   }
 
   grantItem(itemId: string): boolean {
@@ -247,22 +645,277 @@ export class CharterRpgSession {
     if (!clean) return false;
     const player = this.engine.store.state.entities[this.playerId];
     if (!player) return false;
-    if (!Array.isArray(player.inventory)) {
-      player.inventory = [];
-    }
-    player.inventory.push(clean);
-    return true;
+    return this.runDeterministicStep(() => {
+      const evt = giveItem(player, clean, this.engine.tick);
+      this.engine.store.recordEvent(evt);
+      return true;
+    });
   }
 
   consumeItem(itemId: string): boolean {
     const clean = itemId.trim();
     if (!clean) return false;
     const player = this.engine.store.state.entities[this.playerId];
-    if (!player || !Array.isArray(player.inventory)) return false;
-    const idx = player.inventory.indexOf(clean);
+    const inv = player?.inventory;
+    if (!player || !Array.isArray(inv)) return false;
+    const idx = inv.indexOf(clean);
     if (idx < 0) return false;
-    player.inventory.splice(idx, 1);
-    return true;
+    return this.runDeterministicStep(() => {
+      inv.splice(idx, 1);
+      this.engine.store.recordEvent({
+        id: '',
+        tick: this.engine.tick,
+        type: 'item.lost',
+        actorId: this.playerId,
+        payload: { itemId: clean, entityId: this.playerId, reason: 'consumed' },
+      });
+      return true;
+    });
+  }
+
+  /** Atomic `inventory-core` `give` transfer from player to a co-located occupant. */
+  giveItemToOccupant(occupantId: string, itemId: string): GiveItemResult {
+    const cleanItem = itemId.trim();
+    const room = this.project.rooms.find((r) => r.id === this.locationId);
+    const occ = room?.occupants.find((o) => o.id === occupantId || o.engineEntityId === occupantId);
+    const recipientId = occ?.engineEntityId ?? occ?.id ?? occupantId.trim();
+    if (!cleanItem || !recipientId) {
+      return { ok: false, itemId: cleanItem, recipientId, reason: 'Missing item or recipient.' };
+    }
+    return this.runDeterministicStep(() => {
+      const events = this.engine.submitAction('give', {
+        targetIds: [recipientId],
+        toolId: cleanItem,
+      });
+      const rejected = events.find((e) => e.type === 'action.rejected');
+      if (rejected) {
+        const p = rejected.payload as { reason?: string } | undefined;
+        return {
+          ok: false,
+          itemId: cleanItem,
+          recipientId,
+          reason: p?.reason || 'Cannot give item.',
+        };
+      }
+      return { ok: true, itemId: cleanItem, recipientId };
+    });
+  }
+
+  /**
+   * Uses an inventory item declaratively via `inventory-core` (for `consumeOnUse !== false`)
+   * or reusable item execution (`consumeOnUse === false`), validating `requiresRoomId` first.
+   */
+  useInventoryItem(itemId: string): ItemUseResult {
+    const clean = itemId.trim();
+    const meta = this.compiled.itemCatalog[clean];
+    const displayName = meta?.name ?? clean;
+    if (!clean || !this.hasItem(clean)) {
+      return {
+        ok: false,
+        itemId: clean,
+        consumed: false,
+        message: `You do not have ${displayName}.`,
+        flagsChanged: [],
+        reason: `You do not have ${displayName}.`,
+      };
+    }
+    const usable = meta?.usable;
+    if (!usable) {
+      return {
+        ok: false,
+        itemId: clean,
+        consumed: false,
+        message: `${displayName} has no direct use.`,
+        flagsChanged: [],
+        reason: `${displayName} has no direct use.`,
+      };
+    }
+    if (usable.requiresRoomId && this.locationId !== usable.requiresRoomId) {
+      const targetRoom = this.project.rooms.find((r) => r.id === usable.requiresRoomId);
+      const roomLabel = targetRoom?.name ?? usable.requiresRoomId;
+      const reason = `Can only be used in ${roomLabel}.`;
+      return {
+        ok: false,
+        itemId: clean,
+        consumed: false,
+        message: reason,
+        flagsChanged: [],
+        reason,
+      };
+    }
+
+    return this.runDeterministicStep(() => {
+      const flagsChanged: string[] = [];
+      const hadFlagBefore = usable.setsFlag ? this.hasFlag(usable.setsFlag) : false;
+
+      if (usable.consumeOnUse !== false) {
+        const events = this.engine.submitAction('use', { toolId: clean });
+        const rejected = events.find((e) => e.type === 'action.rejected');
+        if (rejected) {
+          const p = rejected.payload as { reason?: string } | undefined;
+          const reason = p?.reason || `${displayName} could not be used.`;
+          return {
+            ok: false,
+            itemId: clean,
+            consumed: false,
+            message: reason,
+            flagsChanged: [],
+            reason,
+          };
+        }
+        if (usable.setsFlag && !hadFlagBefore && this.hasFlag(usable.setsFlag)) {
+          flagsChanged.push(usable.setsFlag);
+        }
+        return {
+          ok: true,
+          itemId: clean,
+          consumed: true,
+          message: usable.useText,
+          flagsChanged,
+        };
+      }
+
+      // Reusable (`consumeOnUse: false`): apply declarative effects & emit non-consuming `item.used`
+      const world = this.engine.store.state;
+      const player = world.entities[this.playerId];
+      if (usable.setsFlag) {
+        world.globals[usable.setsFlag] = true;
+        if (!hadFlagBefore) flagsChanged.push(usable.setsFlag);
+      }
+      if (usable.addGlobal) {
+        const cur = Number(world.globals[usable.addGlobal.key] ?? 0);
+        const base = Number.isFinite(cur) ? cur : 0;
+        const rawNext = base + usable.addGlobal.delta;
+        world.globals[usable.addGlobal.key] =
+          usable.addGlobal.max !== undefined ? Math.min(usable.addGlobal.max, rawNext) : rawNext;
+      }
+      if (player && usable.resourceDeltas) {
+        for (const rk of Object.keys(usable.resourceDeltas).sort(compareUtf16)) {
+          const delta = usable.resourceDeltas[rk]!;
+          const cur = typeof player.resources[rk] === 'number' ? player.resources[rk]! : 0;
+          const maxKey = `max${rk.charAt(0).toUpperCase()}${rk.slice(1)}`;
+          const cap = typeof player.resources[maxKey] === 'number' ? player.resources[maxKey]! : undefined;
+          player.resources[rk] = Math.max(
+            0,
+            cap !== undefined ? Math.min(cap, cur + delta) : cur + delta,
+          );
+        }
+      }
+      this.engine.store.recordEvent({
+        id: '',
+        tick: this.engine.tick,
+        type: 'item.used',
+        actorId: this.playerId,
+        payload: { entityId: this.playerId, itemId: clean, consumed: false },
+      });
+      this.engine.store.advanceTick();
+      return {
+        ok: true,
+        itemId: clean,
+        consumed: false,
+        message: usable.useText,
+        flagsChanged,
+      };
+    });
+  }
+
+  getInventoryView(): InventoryItemView[] {
+    const raw = this.getInventory();
+    const counts = new Map<string, number>();
+    const order: string[] = [];
+    for (const id of raw) {
+      if (!counts.has(id)) order.push(id);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+
+    return order.map((id) => {
+      const meta = this.compiled.itemCatalog[id];
+      const usable = meta?.usable;
+      let usableView: InventoryItemView['usable'];
+      if (usable) {
+        const canUseHere = !usable.requiresRoomId || this.locationId === usable.requiresRoomId;
+        const reqRoomName = usable.requiresRoomId
+          ? this.project.rooms.find((r) => r.id === usable.requiresRoomId)?.name ??
+            usable.requiresRoomId
+          : undefined;
+        usableView = {
+          consumeOnUse: usable.consumeOnUse !== false,
+          useText: usable.useText,
+          ...(usable.requiresRoomId ? { requiresRoomId: usable.requiresRoomId } : {}),
+          canUseHere,
+          ...(!canUseHere && reqRoomName ? { blockedReason: `Use in ${reqRoomName}` } : {}),
+        };
+      }
+      return {
+        id,
+        name: meta?.name ?? id,
+        count: counts.get(id) ?? 1,
+        ...(meta?.description ? { description: meta.description } : {}),
+        ...(meta?.slot ? { slot: meta.slot } : {}),
+        ...(meta?.rarity ? { rarity: meta.rarity } : {}),
+        ...(meta?.unique ? { unique: true } : {}),
+        ...(usableView ? { usable: usableView } : {}),
+      };
+    });
+  }
+
+  getQuestJournalView(): QuestJournalEntryView[] {
+    const world = this.engine.store.state;
+    const defs = getQuestDefinitions(world);
+    const defById = new Map<string, CompiledQuestDefinition>();
+    for (const d of defs) defById.set(d.id, d as unknown as CompiledQuestDefinition);
+    for (const d of this.compiled.contentPack.quests ?? []) {
+      if (!defById.has(d.id)) defById.set(d.id, d);
+    }
+
+    const orderedIds: string[] = [];
+    for (const d of this.compiled.contentPack.quests ?? []) {
+      if (world.quests[d.id]) orderedIds.push(d.id);
+    }
+    for (const qId of Object.keys(world.quests).sort(compareUtf16)) {
+      if (!orderedIds.includes(qId)) orderedIds.push(qId);
+    }
+
+    const entries: QuestJournalEntryView[] = [];
+    for (const qId of orderedIds) {
+      const inst = world.quests[qId]!;
+      const def = defById.get(qId);
+      const meta = this.compiled.questCatalog[qId];
+      const stages: QuestJournalStageView[] = (def?.stages ?? []).map((st) => {
+        const req = questProgressRequired(st as unknown as Parameters<typeof questProgressRequired>[0]);
+        const rawStatus = inst.stageStatuses?.[st.id];
+        const status: QuestJournalStageView['status'] =
+          rawStatus === 'active' ||
+          rawStatus === 'completed' ||
+          rawStatus === 'failed' ||
+          rawStatus === 'locked'
+            ? rawStatus
+            : st.id === inst.currentStage
+              ? 'active'
+              : 'locked';
+        return {
+          id: st.id,
+          name: st.name,
+          ...(st.description ? { description: st.description } : {}),
+          objectives: [...(st.objectives ?? [])],
+          status,
+          ...(req !== undefined
+            ? { progressCount: questProgressCount(inst, st.id), progressRequired: req }
+            : {}),
+        };
+      });
+      const status: QuestJournalEntryView['status'] =
+        inst.status === 'completed' || inst.status === 'failed' ? inst.status : 'active';
+      entries.push({
+        questId: qId,
+        name: meta?.name ?? def?.name ?? qId,
+        ...(meta?.description ? { description: meta.description } : {}),
+        status,
+        currentStageId: inst.currentStage,
+        stages,
+      });
+    }
+    return entries;
   }
 
   getPropStates(): Record<string, string> {
@@ -308,6 +961,11 @@ export class CharterRpgSession {
     const world = this.engine.store.state;
     const t = cond.type.trim().toLowerCase();
 
+    if (t === 'has-item') {
+      const id = String(cond.params.id ?? cond.params.itemId ?? cond.params.item ?? '').trim();
+      const minCount = positiveInt(cond.params.minCount ?? cond.params.count ?? cond.params.quantity, 1);
+      return Boolean(id) && this.hasItem(id, minCount);
+    }
     if (t === 'global-equals') {
       const key = String(cond.params.key ?? cond.params.id ?? '');
       return world.globals[key] === cond.params.value;
@@ -330,13 +988,66 @@ export class CharterRpgSession {
     return true;
   }
 
+  private validateChoiceBarterAndStock(
+    effects: readonly CompiledEffectDefinition[] | undefined,
+    choiceKey: string,
+  ): { ok: true; hasBarter: boolean; maxPurchases?: number } | { ok: false; reason: string } {
+    const ns = getRuntimeNs(this.engine);
+    const maxPurchases = this.compiled.dialogueChoiceMaxPurchases[choiceKey];
+    const used = ns.barterPurchases?.[choiceKey] ?? 0;
+    if (maxPurchases !== undefined && used >= maxPurchases) {
+      return { ok: false, reason: 'Out of stock.' };
+    }
+
+    if (!effects || effects.length === 0) {
+      return { ok: true, hasBarter: false, maxPurchases };
+    }
+
+    const totalRequired = new Map<string, number>();
+    let hasBarter = false;
+
+    for (const raw of effects) {
+      const ef = normalizeEffectForEngine(raw);
+      const t = ef.type.trim().toLowerCase();
+      if (t === 'barter-swap') {
+        hasBarter = true;
+        const swap = parseBarterSwapParams(ef.params);
+        if (!swap.takeItemId || !swap.giveItemId) {
+          return { ok: false, reason: 'Invalid barter offer.' };
+        }
+        totalRequired.set(
+          swap.takeItemId,
+          (totalRequired.get(swap.takeItemId) ?? 0) + swap.takeCount,
+        );
+        if (this.compiled.itemCatalog[swap.giveItemId]?.unique && this.hasItem(swap.giveItemId)) {
+          const itemLabel = this.compiled.itemCatalog[swap.giveItemId]?.name ?? swap.giveItemId;
+          return { ok: false, reason: `You already carry unique item ${itemLabel}.` };
+        }
+      }
+    }
+
+    for (const [itemId, needed] of totalRequired) {
+      const have = this.getItemCount(itemId);
+      if (have < needed) {
+        const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
+        return {
+          ok: false,
+          reason: `Requires ${needed}x ${label} (have ${have}).`,
+        };
+      }
+    }
+
+    return { ok: true, hasBarter, maxPurchases };
+  }
+
   private applyExtraEffects(
     effects: readonly CompiledEffectDefinition[] | undefined,
     skipCoreHandled: boolean,
-  ): { flagsChanged: string[]; itemsGranted: string[] } {
+  ): { flagsChanged: string[]; itemsGranted: string[]; itemsConsumed: string[] } {
     const flagsChanged: string[] = [];
     const itemsGranted: string[] = [];
-    if (!effects || effects.length === 0) return { flagsChanged, itemsGranted };
+    const itemsConsumed: string[] = [];
+    if (!effects || effects.length === 0) return { flagsChanged, itemsGranted, itemsConsumed };
 
     for (const raw of effects) {
       const ef = normalizeEffectForEngine(raw);
@@ -361,16 +1072,34 @@ export class CharterRpgSession {
         }
         continue;
       }
+      if (t === 'barter-swap') {
+        const swap = parseBarterSwapParams(ef.params);
+        for (let i = 0; i < swap.takeCount; i++) {
+          if (this.consumeItem(swap.takeItemId)) itemsConsumed.push(swap.takeItemId);
+        }
+        for (let i = 0; i < swap.giveCount; i++) {
+          if (this.grantItem(swap.giveItemId)) itemsGranted.push(swap.giveItemId);
+        }
+        continue;
+      }
       if (t === 'give-item' || t === 'grant-item' || t === 'add-item') {
         const itemId = String(ef.params.itemId ?? ef.params.id ?? ef.params.item ?? '').trim();
-        if (itemId && this.grantItem(itemId)) {
-          itemsGranted.push(itemId);
+        const count = positiveInt(ef.params.count ?? ef.params.quantity ?? ef.params.amount, 1);
+        if (itemId) {
+          for (let i = 0; i < count; i++) {
+            if (this.grantItem(itemId)) itemsGranted.push(itemId);
+          }
         }
         continue;
       }
       if (t === 'remove-item' || t === 'consume-item') {
         const itemId = String(ef.params.itemId ?? ef.params.id ?? ef.params.item ?? '').trim();
-        if (itemId) this.consumeItem(itemId);
+        const count = positiveInt(ef.params.count ?? ef.params.quantity ?? ef.params.amount, 1);
+        if (itemId) {
+          for (let i = 0; i < count; i++) {
+            if (this.consumeItem(itemId)) itemsConsumed.push(itemId);
+          }
+        }
         continue;
       }
       if (t === 'reputation-adjust' && !skipCoreHandled) {
@@ -395,7 +1124,7 @@ export class CharterRpgSession {
       }
     }
 
-    return { flagsChanged, itemsGranted };
+    return { flagsChanged, itemsGranted, itemsConsumed };
   }
 
   // --- Deterministic `@mcptoolshop/roll` Skill Checks Bound to `engine.store.rng` ---
@@ -449,12 +1178,16 @@ export class CharterRpgSession {
     node: CompiledDialogueNode,
   ): DialogueChoiceView[] {
     if (!node.choices || node.choices.length === 0) return [];
-    const spent = new Set(getRuntimeNs(this.engine).spentChecks);
+    const ns = getRuntimeNs(this.engine);
+    const spent = new Set(ns.spentChecks);
     const visible: DialogueChoiceView[] = [];
     for (const ch of node.choices) {
       if (ch.condition && !this.evaluateCondition(ch.condition)) continue;
       const checkKey = `${dialogueId}:${node.id}:${ch.id}`;
       const spec = this.compiled.dialogueChoiceSkillChecks[checkKey];
+      const maxP = this.compiled.dialogueChoiceMaxPurchases[checkKey];
+      const used = ns.barterPurchases?.[checkKey] ?? 0;
+      const remainingStock = maxP !== undefined ? Math.max(0, maxP - used) : undefined;
       visible.push({
         id: ch.id,
         index: visible.length,
@@ -468,6 +1201,9 @@ export class CharterRpgSession {
                 alreadyFailed: !spec.retryable && spent.has(checkKey),
               },
             }
+          : {}),
+        ...(remainingStock !== undefined
+          ? { remainingStock, soldOut: remainingStock <= 0 }
           : {}),
       });
     }
@@ -538,30 +1274,32 @@ export class CharterRpgSession {
     const entryNode = dlg.nodes[dlg.entryNodeId];
     if (!entryNode) return null;
 
-    const resolvedSpeaker = speakerEntityId ?? dlg.speakers[0] ?? '';
-    this.lastSkillCheck = null;
-    this.lastFlagsChanged = [];
-    this.lastItemsGranted = [];
+    return this.runDeterministicStep(() => {
+      const resolvedSpeaker = speakerEntityId ?? dlg.speakers[0] ?? '';
+      this.lastSkillCheck = null;
+      this.lastFlagsChanged = [];
+      this.lastItemsGranted = [];
 
-    let usedCore = false;
-    if (resolvedSpeaker && this.engine.store.state.entities[resolvedSpeaker]) {
-      const events = this.engine.submitAction('speak', {
-        targetIds: [resolvedSpeaker],
-        parameters: { dialogueId: dlg.id },
-      });
-      usedCore = events.some((e) => e.type === 'dialogue.started');
-    } else {
-      this.engine.store.advanceTick();
-    }
+      let usedCore = false;
+      if (resolvedSpeaker && this.engine.store.state.entities[resolvedSpeaker]) {
+        const events = this.engine.submitAction('speak', {
+          targetIds: [resolvedSpeaker],
+          parameters: { dialogueId: dlg.id },
+        });
+        usedCore = events.some((e) => e.type === 'dialogue.started');
+      } else {
+        this.engine.store.advanceTick();
+      }
 
-    const extra = this.applyExtraEffects(entryNode.effects, usedCore);
-    this.lastFlagsChanged = extra.flagsChanged;
-    this.lastItemsGranted = extra.itemsGranted;
+      const extra = this.applyExtraEffects(entryNode.effects, usedCore);
+      this.lastFlagsChanged = extra.flagsChanged;
+      this.lastItemsGranted = extra.itemsGranted;
 
-    this.activeDialogueId = dlg.id;
-    this.activeNodeId = entryNode.id;
-    this.activeSpeakerId = resolvedSpeaker;
-    return this.getActiveDialogue();
+      this.activeDialogueId = dlg.id;
+      this.activeNodeId = entryNode.id;
+      this.activeSpeakerId = resolvedSpeaker;
+      return this.getActiveDialogue();
+    });
   }
 
   chooseDialogueOption(choiceIdOrIndex: string | number): DialogueStepResult {
@@ -621,112 +1359,136 @@ export class CharterRpgSession {
 
     const checkKey = `${dlg.id}:${currentNode.id}:${compiledChoice.id}`;
     const skillSpec = this.compiled.dialogueChoiceSkillChecks[checkKey];
-    let checkOutcome: SkillCheckOutcome | null = null;
     const ns = getRuntimeNs(this.engine);
 
-    if (skillSpec) {
-      if (!skillSpec.retryable && ns.spentChecks.includes(checkKey)) {
-        return {
-          dialogue: this.getActiveDialogue(),
-          checkOutcome: this.lastSkillCheck,
-          flagsChanged: [],
-          itemsGranted: [],
-          ended: false,
-          rejectedReason: 'This one-shot check has already been attempted.',
-        };
-      }
-      checkOutcome = this.performSkillCheck(skillSpec.expression, skillSpec.dc);
-      if (!checkOutcome.passed) {
-        if (!skillSpec.retryable && !ns.spentChecks.includes(checkKey)) {
-          ns.spentChecks.push(checkKey);
-        }
-        const failFlags: string[] = [];
-        for (const fl of skillSpec.failSetsFlags ?? []) {
-          if (this.setFlag(fl, true)) {
-            failFlags.push(fl);
-          }
-        }
-        this.engine.store.advanceTick();
-
-        let nextFlags = [...failFlags];
-        let nextItems: string[] = [];
-        if (skillSpec.failNextNodeId && dlg.nodes[skillSpec.failNextNodeId]) {
-          this.activeNodeId = skillSpec.failNextNodeId;
-          const failNode = dlg.nodes[skillSpec.failNextNodeId]!;
-          const extra = this.applyExtraEffects(failNode.effects, false);
-          nextFlags = [...nextFlags, ...extra.flagsChanged];
-          nextItems = extra.itemsGranted;
-          // Keep dialogue-core synced with fail branch if choices exist there
-          const dState = this.engine.store.state.modules['dialogue-core'] as
-            | Record<string, unknown>
-            | undefined;
-          if (dState) {
-            dState.activeDialogue = dlg.id;
-            dState.activeNodeId = failNode.id;
-            dState.speakerId = this.activeSpeakerId;
-          }
-        }
-        this.lastFlagsChanged = nextFlags;
-        this.lastItemsGranted = nextItems;
-        return {
-          dialogue: this.getActiveDialogue(),
-          checkOutcome,
-          flagsChanged: nextFlags,
-          itemsGranted: nextItems,
-          ended: false,
-        };
-      }
-    }
-
-    // Choice passed (or had no skillCheck): submit through dialogue-core when aligned
-    const dState = this.engine.store.state.modules['dialogue-core'] as
-      | { activeDialogue?: string | null; activeNodeId?: string | null }
-      | undefined;
-    let usedCore = false;
-    if (dState?.activeDialogue === dlg.id && dState.activeNodeId === currentNode.id) {
-      const events = this.engine.submitAction('choose', {
-        parameters: { choiceId: compiledChoice.id },
-      });
-      usedCore = events.some((e) => e.type === 'dialogue.choice.selected');
-    } else {
-      this.engine.store.advanceTick();
-    }
-
-    const choiceExtra = this.applyExtraEffects(compiledChoice.effects, usedCore);
-    const nextNode = dlg.nodes[compiledChoice.nextNodeId];
-
-    if (!nextNode) {
-      this.activeDialogueId = null;
-      this.activeNodeId = null;
-      this.activeSpeakerId = null;
-      this.lastFlagsChanged = choiceExtra.flagsChanged;
-      this.lastItemsGranted = choiceExtra.itemsGranted;
+    // Pre-validate atomic barter costs, unique grants & merchant stock BEFORE mutating any state
+    const barterCheck = this.validateChoiceBarterAndStock(compiledChoice.effects, checkKey);
+    if (!barterCheck.ok) {
       return {
-        dialogue: null,
-        checkOutcome,
-        flagsChanged: choiceExtra.flagsChanged,
-        itemsGranted: choiceExtra.itemsGranted,
-        ended: true,
+        dialogue: this.getActiveDialogue(),
+        checkOutcome: null,
+        flagsChanged: [],
+        itemsGranted: [],
+        ended: false,
+        rejectedReason: barterCheck.reason,
       };
     }
 
-    const nodeExtra = this.applyExtraEffects(nextNode.effects, usedCore);
-    const flagsChanged = Array.from(
-      new Set([...choiceExtra.flagsChanged, ...nodeExtra.flagsChanged]),
-    );
-    const itemsGranted = [...choiceExtra.itemsGranted, ...nodeExtra.itemsGranted];
+    if (skillSpec && !skillSpec.retryable && ns.spentChecks.includes(checkKey)) {
+      return {
+        dialogue: this.getActiveDialogue(),
+        checkOutcome: this.lastSkillCheck,
+        flagsChanged: [],
+        itemsGranted: [],
+        ended: false,
+        rejectedReason: 'This one-shot check has already been attempted.',
+      };
+    }
 
-    this.activeNodeId = nextNode.id;
-    this.lastFlagsChanged = flagsChanged;
-    this.lastItemsGranted = itemsGranted;
+    return this.runDeterministicStep(() => {
+      let checkOutcome: SkillCheckOutcome | null = null;
 
-    return {
-      dialogue: this.getActiveDialogue(),
-      checkOutcome,
-      flagsChanged,
-      itemsGranted,
-      ended: false,
-    };
+      if (skillSpec) {
+        checkOutcome = this.performSkillCheck(skillSpec.expression, skillSpec.dc);
+        if (!checkOutcome.passed) {
+          if (!skillSpec.retryable && !ns.spentChecks.includes(checkKey)) {
+            ns.spentChecks.push(checkKey);
+          }
+          const failFlags: string[] = [];
+          for (const fl of skillSpec.failSetsFlags ?? []) {
+            if (this.setFlag(fl, true)) {
+              failFlags.push(fl);
+            }
+          }
+          this.engine.store.advanceTick();
+
+          let nextFlags = [...failFlags];
+          let nextItems: string[] = [];
+          if (skillSpec.failNextNodeId && dlg.nodes[skillSpec.failNextNodeId]) {
+            this.activeNodeId = skillSpec.failNextNodeId;
+            const failNode = dlg.nodes[skillSpec.failNextNodeId]!;
+            const extra = this.applyExtraEffects(failNode.effects, false);
+            nextFlags = [...nextFlags, ...extra.flagsChanged];
+            nextItems = extra.itemsGranted;
+            const dState = this.engine.store.state.modules['dialogue-core'] as
+              | Record<string, unknown>
+              | undefined;
+            if (dState) {
+              dState.activeDialogue = dlg.id;
+              dState.activeNodeId = failNode.id;
+              dState.speakerId = this.activeSpeakerId;
+            }
+          }
+          this.lastFlagsChanged = nextFlags;
+          this.lastItemsGranted = nextItems;
+          return {
+            dialogue: this.getActiveDialogue(),
+            checkOutcome,
+            flagsChanged: nextFlags,
+            itemsGranted: nextItems,
+            ended: false,
+          };
+        }
+      }
+
+      // Choice passed (or had no skillCheck): submit through dialogue-core when aligned
+      const dState = this.engine.store.state.modules['dialogue-core'] as
+        | { activeDialogue?: string | null; activeNodeId?: string | null }
+        | undefined;
+      let usedCore = false;
+      if (dState?.activeDialogue === dlg.id && dState.activeNodeId === currentNode.id) {
+        const events = this.engine.submitAction('choose', {
+          parameters: { choiceId: compiledChoice.id },
+        });
+        usedCore = events.some((e) => e.type === 'dialogue.choice.selected');
+      } else {
+        this.engine.store.advanceTick();
+      }
+
+      if (barterCheck.maxPurchases !== undefined) {
+        if (!ns.barterPurchases) ns.barterPurchases = {};
+        ns.barterPurchases[checkKey] = (ns.barterPurchases[checkKey] ?? 0) + 1;
+      }
+
+      const choiceExtra = this.applyExtraEffects(compiledChoice.effects, usedCore);
+      const nextNode = dlg.nodes[compiledChoice.nextNodeId];
+
+      if (!nextNode) {
+        this.activeDialogueId = null;
+        this.activeNodeId = null;
+        this.activeSpeakerId = null;
+        this.lastFlagsChanged = choiceExtra.flagsChanged;
+        this.lastItemsGranted = choiceExtra.itemsGranted;
+        return {
+          dialogue: null,
+          checkOutcome,
+          flagsChanged: choiceExtra.flagsChanged,
+          itemsGranted: choiceExtra.itemsGranted,
+          ...(choiceExtra.itemsConsumed.length > 0 ? { itemsConsumed: choiceExtra.itemsConsumed } : {}),
+          ended: true,
+        };
+      }
+
+      const nodeExtra = this.applyExtraEffects(nextNode.effects, usedCore);
+      const flagsChanged = Array.from(
+        new Set([...choiceExtra.flagsChanged, ...nodeExtra.flagsChanged]),
+      );
+      const itemsGranted = [...choiceExtra.itemsGranted, ...nodeExtra.itemsGranted];
+      const itemsConsumed = [...choiceExtra.itemsConsumed, ...nodeExtra.itemsConsumed];
+
+      this.activeNodeId = nextNode.id;
+      this.lastFlagsChanged = flagsChanged;
+      this.lastItemsGranted = itemsGranted;
+
+      return {
+        dialogue: this.getActiveDialogue(),
+        checkOutcome,
+        flagsChanged,
+        itemsGranted,
+        ...(itemsConsumed.length > 0 ? { itemsConsumed } : {}),
+        ended: false,
+      };
+    });
   }
 
   continueDialogue(): DialogueStepResult {
@@ -752,31 +1514,32 @@ export class CharterRpgSession {
       };
     }
 
-    const nextNode = dlg.nodes[currentNode.nextNodeId]!;
-    this.engine.store.advanceTick();
-    const extra = this.applyExtraEffects(nextNode.effects, false);
-    this.activeNodeId = nextNode.id;
-    this.lastSkillCheck = null;
-    this.lastFlagsChanged = extra.flagsChanged;
-    this.lastItemsGranted = extra.itemsGranted;
+    return this.runDeterministicStep(() => {
+      const nextNode = dlg.nodes[currentNode.nextNodeId!]!;
+      this.engine.store.advanceTick();
+      const extra = this.applyExtraEffects(nextNode.effects, false);
+      this.activeNodeId = nextNode.id;
+      this.lastSkillCheck = null;
+      this.lastFlagsChanged = extra.flagsChanged;
+      this.lastItemsGranted = extra.itemsGranted;
 
-    // Sync dialogue-core namespace so subsequent choices on nextNode submit cleanly via choose
-    const dState = this.engine.store.state.modules['dialogue-core'] as
-      | Record<string, unknown>
-      | undefined;
-    if (dState) {
-      dState.activeDialogue = dlg.id;
-      dState.activeNodeId = nextNode.id;
-      dState.speakerId = this.activeSpeakerId;
-    }
+      const dState = this.engine.store.state.modules['dialogue-core'] as
+        | Record<string, unknown>
+        | undefined;
+      if (dState) {
+        dState.activeDialogue = dlg.id;
+        dState.activeNodeId = nextNode.id;
+        dState.speakerId = this.activeSpeakerId;
+      }
 
-    return {
-      dialogue: this.getActiveDialogue(),
-      checkOutcome: null,
-      flagsChanged: extra.flagsChanged,
-      itemsGranted: extra.itemsGranted,
-      ended: false,
-    };
+      return {
+        dialogue: this.getActiveDialogue(),
+        checkOutcome: null,
+        flagsChanged: extra.flagsChanged,
+        itemsGranted: extra.itemsGranted,
+        ended: false,
+      };
+    });
   }
 
   closeDialogue(): void {
@@ -795,7 +1558,298 @@ export class CharterRpgSession {
     }
   }
 
-  // --- Hotspot Inspection, `rpgTrigger` & `propMachine` ---
+  // --- Hotspot Inspection, Multi-Transition `propMachine` & `rpgTrigger` ---
+
+  private evaluatePropTransition(
+    key: string,
+    tr: PropStateTransition,
+    ns: CharterRuntimeModuleState,
+  ): HotspotTransitionOptionView {
+    const missingReqs: string[] = [];
+    for (const fl of tr.requiresFlags ?? []) {
+      const clean = fl.trim();
+      if (clean && !this.hasFlag(clean)) {
+        missingReqs.push(clean);
+      }
+    }
+
+    const reqMap = countList(tr.requiresItems);
+    const consMap = countList(tr.consumesItems);
+    const mergedItems = new Map<string, number>(reqMap);
+    for (const [id, c] of consMap) {
+      mergedItems.set(id, Math.max(mergedItems.get(id) ?? 0, c));
+    }
+    for (const [itemId, needed] of mergedItems) {
+      if (!this.hasItem(itemId, needed)) {
+        const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
+        missingReqs.push(needed > 1 ? `${needed}x ${label}` : label);
+      }
+    }
+
+    const propCheckKey = `prop:${key}:${tr.id}`;
+    const alreadyFailed = Boolean(
+      tr.skillCheck && !tr.skillCheck.retryable && ns.spentChecks.includes(propCheckKey),
+    );
+
+    let lockedReason: string | undefined;
+    if (alreadyFailed) {
+      lockedReason = 'Already attempted.';
+    } else if (missingReqs.length > 0) {
+      lockedReason = `Requires: ${missingReqs.join(', ')}`;
+    }
+
+    return {
+      id: tr.id,
+      label: tr.actionLabel?.trim() || tr.id,
+      toState: tr.toState,
+      available: !lockedReason,
+      ...(lockedReason ? { lockedReason } : {}),
+      requiresItems: [...(tr.requiresItems ?? [])],
+      consumesItems: [...(tr.consumesItems ?? [])],
+      requiresFlags: [...(tr.requiresFlags ?? [])],
+      ...(tr.skillCheck
+        ? {
+            skillCheck: {
+              expression: tr.skillCheck.expression,
+              dc: tr.skillCheck.dc,
+              retryable: tr.skillCheck.retryable,
+              alreadyFailed,
+            },
+          }
+        : {}),
+    };
+  }
+
+  /**
+   * Returns current prop state, visibility, ghost-chip suppression, and ALL outgoing transitions
+   * (including locked transitions surfaced with `"Requires: ..."` instead of silent no-ops).
+   */
+  getHotspotActionView(roomId: string, ia: RoomInteractable): HotspotActionView {
+    const key = `${roomId}:${ia.id}`;
+    const binding = this.compiled.interactableBindings[key];
+    const machine = binding?.propMachine;
+    const ns = getRuntimeNs(this.engine);
+
+    if (!machine) {
+      return {
+        roomId,
+        interactableId: ia.id,
+        title: ia.name,
+        inspectText: ia.inspectText?.trim() || ia.visualPrompt,
+        visible: true,
+        suppressPin: false,
+        transitions: [],
+        requiresChoiceModal: false,
+      };
+    }
+
+    const curStateId = ns.propStates[key] ?? machine.initialState;
+    const curStateDef = machine.states.find((s) => s.id === curStateId);
+    const visible = curStateDef ? curStateDef.visible !== false : true;
+    const rawOutgoing = machine.transitions.filter((tr) => tr.fromState === curStateId);
+    const transitions = rawOutgoing.map((tr) => this.evaluatePropTransition(key, tr, ns));
+    const inspectText = curStateDef?.inspectText?.trim() || ia.inspectText?.trim() || ia.visualPrompt;
+    const suppressPin = !visible && rawOutgoing.length === 0 && !curStateDef?.inspectText?.trim();
+
+    let requiresChoiceModal = false;
+    let autoTransitionId: string | undefined;
+
+    if (rawOutgoing.length === 1) {
+      const onlyRaw = rawOutgoing[0]!;
+      const onlyView = transitions[0]!;
+      if (
+        onlyView.available &&
+        !onlyRaw.skillCheck &&
+        (onlyRaw.consumesItems?.length ?? 0) === 0
+      ) {
+        autoTransitionId = onlyRaw.id;
+      } else {
+        // Single locked transition OR costed/skill-checked transition opens modal so player sees why/odds
+        requiresChoiceModal = true;
+      }
+    } else if (rawOutgoing.length >= 2) {
+      requiresChoiceModal = true;
+    }
+
+    return {
+      roomId,
+      interactableId: ia.id,
+      title: curStateDef?.label?.trim() || ia.name,
+      currentStateId: curStateId,
+      ...(curStateDef?.label ? { currentStateLabel: curStateDef.label } : {}),
+      inspectText,
+      visible,
+      suppressPin,
+      transitions,
+      requiresChoiceModal,
+      ...(autoTransitionId ? { autoTransitionId } : {}),
+    };
+  }
+
+  private applyPropTransition(
+    key: string,
+    machine: PropStateMachine,
+    tr: PropStateTransition,
+    ns: CharterRuntimeModuleState,
+    defaultBody: string,
+    flagsChanged: string[],
+    itemsGranted: string[],
+    itemsConsumed: string[],
+  ): {
+    body: string;
+    checkOutcome: SkillCheckOutcome | null;
+    propStateChanged?: { from: string; to: string };
+  } {
+    const curStateId = ns.propStates[key] ?? machine.initialState;
+    let body = defaultBody;
+    let checkOutcome: SkillCheckOutcome | null = null;
+    let propStateChanged: { from: string; to: string } | undefined;
+    let passed = true;
+
+    if (tr.skillCheck) {
+      checkOutcome = this.performSkillCheck(tr.skillCheck.expression, tr.skillCheck.dc);
+      passed = checkOutcome.passed;
+      if (!passed) {
+        if (!tr.skillCheck.retryable) {
+          const propCheckKey = `prop:${key}:${tr.id}`;
+          if (!ns.spentChecks.includes(propCheckKey)) ns.spentChecks.push(propCheckKey);
+        }
+        for (const fl of tr.skillCheck.failSetsFlags ?? []) {
+          if (this.setFlag(fl, true) && !flagsChanged.includes(fl)) {
+            flagsChanged.push(fl);
+          }
+        }
+        const failTarget = tr.toStateOnFail ?? tr.skillCheck.toStateOnFail ?? tr.skillCheck.failState;
+        if (failTarget && machine.states.some((s) => s.id === failTarget)) {
+          ns.propStates[key] = failTarget;
+          propStateChanged = { from: curStateId, to: failTarget };
+          const failStateDef = machine.states.find((s) => s.id === failTarget);
+          if (failStateDef?.inspectText?.trim()) body = failStateDef.inspectText.trim();
+        }
+        body = `${checkOutcome.summary}. ${body}`;
+      }
+    }
+
+    if (passed) {
+      for (const it of tr.consumesItems ?? []) {
+        if (this.consumeItem(it)) itemsConsumed.push(it);
+      }
+      for (const it of tr.grantsItems ?? []) {
+        if (this.grantItem(it)) itemsGranted.push(it);
+      }
+      for (const fl of tr.setsFlags ?? []) {
+        if (this.setFlag(fl, true) && !flagsChanged.includes(fl)) {
+          flagsChanged.push(fl);
+        }
+      }
+      ns.propStates[key] = tr.toState;
+      propStateChanged = { from: curStateId, to: tr.toState };
+      const nextStateDef = machine.states.find((s) => s.id === tr.toState);
+      body = tr.narration?.trim() || nextStateDef?.inspectText?.trim() || body;
+    }
+
+    return { body, checkOutcome, propStateChanged };
+  }
+
+  /** Explicitly executes a chosen `propMachine` transition by ID, honoring flags, item counts & spent checks. */
+  executeHotspotTransition(
+    roomId: string,
+    ia: RoomInteractable,
+    transitionId: string,
+  ): HotspotInspectResult {
+    const key = `${roomId}:${ia.id}`;
+    const binding = this.compiled.interactableBindings[key];
+
+    const reqFlag = (binding?.requiresFlag ?? ia.requiresFlag)?.trim();
+    if (reqFlag && !this.hasFlag(reqFlag)) {
+      return {
+        blocked: true,
+        blockedReason: `Requires discovery (${reqFlag}).`,
+        title: ia.name,
+        body: `You cannot interact with ${ia.name} yet.`,
+        flagsChanged: [],
+        itemsGranted: [],
+        itemsConsumed: [],
+        checkOutcome: null,
+      };
+    }
+
+    const machine = binding?.propMachine;
+    if (!machine) {
+      return {
+        blocked: true,
+        blockedReason: `${ia.name} has no state transitions.`,
+        title: ia.name,
+        body: ia.inspectText?.trim() || ia.visualPrompt,
+        flagsChanged: [],
+        itemsGranted: [],
+        itemsConsumed: [],
+        checkOutcome: null,
+      };
+    }
+
+    const ns = getRuntimeNs(this.engine);
+    const curStateId = ns.propStates[key] ?? machine.initialState;
+    const curStateDef = machine.states.find((s) => s.id === curStateId);
+    const tr = machine.transitions.find(
+      (candidate) => candidate.id === transitionId && candidate.fromState === curStateId,
+    );
+    if (!tr) {
+      return {
+        blocked: true,
+        blockedReason: `Action "${transitionId}" is not available in state "${curStateId}".`,
+        title: ia.name,
+        body: curStateDef?.inspectText?.trim() || ia.inspectText?.trim() || ia.visualPrompt,
+        flagsChanged: [],
+        itemsGranted: [],
+        itemsConsumed: [],
+        checkOutcome: null,
+      };
+    }
+
+    const evalView = this.evaluatePropTransition(key, tr, ns);
+    if (!evalView.available) {
+      return {
+        blocked: true,
+        blockedReason: evalView.lockedReason ?? 'Requirements not met.',
+        lockedTransitionReason: evalView.lockedReason,
+        title: ia.name,
+        body: curStateDef?.inspectText?.trim() || ia.inspectText?.trim() || ia.visualPrompt,
+        flagsChanged: [],
+        itemsGranted: [],
+        itemsConsumed: [],
+        checkOutcome: null,
+      };
+    }
+
+    return this.runDeterministicStep(() => {
+      const flagsChanged: string[] = [];
+      const itemsGranted: string[] = [];
+      const itemsConsumed: string[] = [];
+      const defaultBody = curStateDef?.inspectText?.trim() || ia.inspectText?.trim() || ia.visualPrompt;
+      const applied = this.applyPropTransition(
+        key,
+        machine,
+        tr,
+        ns,
+        defaultBody,
+        flagsChanged,
+        itemsGranted,
+        itemsConsumed,
+      );
+      this.engine.store.advanceTick();
+      return {
+        blocked: false,
+        title: ia.name,
+        body: applied.body,
+        flagsChanged,
+        itemsGranted,
+        itemsConsumed,
+        ...(applied.propStateChanged ? { propStateChanged: applied.propStateChanged } : {}),
+        checkOutcome: applied.checkOutcome,
+      };
+    });
+  }
 
   inspectHotspot(roomId: string, ia: RoomInteractable): HotspotInspectResult {
     const key = `${roomId}:${ia.id}`;
@@ -816,116 +1870,106 @@ export class CharterRpgSession {
     }
 
     const trigger = binding?.rpgTrigger;
-    if (trigger?.requiresItems) {
-      const missing = trigger.requiresItems.find((item) => !this.hasItem(item));
-      if (missing) {
-        return {
-          blocked: true,
-          blockedReason: `Requires item: ${missing}.`,
-          title: ia.name,
-          body: `${ia.name} requires ${missing}.`,
-          flagsChanged: [],
-          itemsGranted: [],
-          itemsConsumed: [],
-          checkOutcome: null,
-        };
-      }
-    }
-
-    const flagsChanged: string[] = [];
-    const itemsGranted: string[] = [];
-    const itemsConsumed: string[] = [];
-    let checkOutcome: SkillCheckOutcome | null = null;
-    let propStateChanged: { from: string; to: string } | undefined;
-    let body = ia.inspectText?.trim() || ia.visualPrompt;
-
-    const setsFlag = (binding?.setsFlag ?? ia.setsFlag)?.trim();
-    if (setsFlag && this.setFlag(setsFlag, true)) {
-      flagsChanged.push(setsFlag);
-    }
-
-    if (trigger) {
-      for (const item of trigger.consumesItems ?? []) {
-        if (this.consumeItem(item)) itemsConsumed.push(item);
-      }
-      for (const item of trigger.grantsItems ?? []) {
-        if (this.grantItem(item)) itemsGranted.push(item);
-      }
-    }
-
-    const machine = binding?.propMachine;
-    if (machine) {
-      const ns = getRuntimeNs(this.engine);
-      const curStateId = ns.propStates[key] ?? machine.initialState;
-      const curStateDef = machine.states.find((s) => s.id === curStateId);
-      if (curStateDef?.inspectText) body = curStateDef.inspectText;
-
-      const eligible = machine.transitions.find((tr) => {
-        if (tr.fromState !== curStateId) return false;
-        if (tr.requiresFlags?.some((fl) => !this.hasFlag(fl))) return false;
-        if (tr.requiresItems?.some((it) => !this.hasItem(it))) return false;
-        if (tr.skillCheck && !tr.skillCheck.retryable) {
-          const propCheckKey = `prop:${key}:${tr.id}`;
-          if (ns.spentChecks.includes(propCheckKey)) return false;
+    if (trigger?.requiresItems || trigger?.consumesItems) {
+      const reqMap = countList(trigger.requiresItems);
+      const consMap = countList(trigger.consumesItems);
+      for (const [id, c] of consMap) reqMap.set(id, Math.max(reqMap.get(id) ?? 0, c));
+      for (const [itemId, needed] of reqMap) {
+        if (!this.hasItem(itemId, needed)) {
+          const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
+          const desc = needed > 1 ? `${needed}x ${label}` : label;
+          return {
+            blocked: true,
+            blockedReason: `Requires: ${desc}`,
+            title: ia.name,
+            body: `${ia.name} requires ${desc}.`,
+            flagsChanged: [],
+            itemsGranted: [],
+            itemsConsumed: [],
+            checkOutcome: null,
+          };
         }
-        return true;
-      });
+      }
+    }
 
-      if (eligible) {
-        let passed = true;
-        if (eligible.skillCheck) {
-          checkOutcome = this.performSkillCheck(
-            eligible.skillCheck.expression,
-            eligible.skillCheck.dc,
+    return this.runDeterministicStep(() => {
+      const flagsChanged: string[] = [];
+      const itemsGranted: string[] = [];
+      const itemsConsumed: string[] = [];
+      let checkOutcome: SkillCheckOutcome | null = null;
+      let propStateChanged: { from: string; to: string } | undefined;
+      let lockedTransitionReason: string | undefined;
+      let body = ia.inspectText?.trim() || ia.visualPrompt;
+
+      const setsFlag = (binding?.setsFlag ?? ia.setsFlag)?.trim();
+      if (setsFlag && this.setFlag(setsFlag, true)) {
+        flagsChanged.push(setsFlag);
+      }
+
+      if (trigger) {
+        for (const item of trigger.consumesItems ?? []) {
+          if (this.consumeItem(item)) itemsConsumed.push(item);
+        }
+        for (const item of trigger.grantsItems ?? []) {
+          if (this.grantItem(item)) itemsGranted.push(item);
+        }
+      }
+
+      const machine = binding?.propMachine;
+      if (machine) {
+        const ns = getRuntimeNs(this.engine);
+        const curStateId = ns.propStates[key] ?? machine.initialState;
+        const curStateDef = machine.states.find((s) => s.id === curStateId);
+        if (curStateDef?.inspectText) body = curStateDef.inspectText;
+
+        const outgoing = machine.transitions.filter((tr) => tr.fromState === curStateId);
+        let eligible: PropStateTransition | undefined;
+        let firstLockedReason: string | undefined;
+        for (const tr of outgoing) {
+          const ev = this.evaluatePropTransition(key, tr, ns);
+          if (ev.available) {
+            eligible = tr;
+            break;
+          } else if (!firstLockedReason && ev.lockedReason) {
+            firstLockedReason = ev.lockedReason;
+          }
+        }
+
+        if (eligible) {
+          const applied = this.applyPropTransition(
+            key,
+            machine,
+            eligible,
+            ns,
+            body,
+            flagsChanged,
+            itemsGranted,
+            itemsConsumed,
           );
-          passed = checkOutcome.passed;
-          if (!passed) {
-            if (!eligible.skillCheck.retryable) {
-              const propCheckKey = `prop:${key}:${eligible.id}`;
-              if (!ns.spentChecks.includes(propCheckKey)) ns.spentChecks.push(propCheckKey);
-            }
-            for (const fl of eligible.skillCheck.failSetsFlags ?? []) {
-              if (this.setFlag(fl, true)) flagsChanged.push(fl);
-            }
-            if (eligible.skillCheck.failState) {
-              ns.propStates[key] = eligible.skillCheck.failState;
-              propStateChanged = { from: curStateId, to: eligible.skillCheck.failState };
-            }
-            body = `${checkOutcome.summary}. ${body}`;
-          }
-        }
-
-        if (passed) {
-          for (const it of eligible.consumesItems ?? []) {
-            if (this.consumeItem(it)) itemsConsumed.push(it);
-          }
-          for (const it of eligible.grantsItems ?? []) {
-            if (this.grantItem(it)) itemsGranted.push(it);
-          }
-          for (const fl of eligible.setsFlags ?? []) {
-            if (this.setFlag(fl, true)) flagsChanged.push(fl);
-          }
-          ns.propStates[key] = eligible.toState;
-          propStateChanged = { from: curStateId, to: eligible.toState };
-          const nextStateDef = machine.states.find((s) => s.id === eligible.toState);
-          body = eligible.narration?.trim() || nextStateDef?.inspectText?.trim() || body;
+          body = applied.body;
+          checkOutcome = applied.checkOutcome;
+          propStateChanged = applied.propStateChanged;
+        } else if (firstLockedReason) {
+          lockedTransitionReason = firstLockedReason;
+          body = body ? `${body} (${firstLockedReason})` : firstLockedReason;
         }
       }
-    }
 
-    this.engine.store.advanceTick();
+      this.engine.store.advanceTick();
 
-    return {
-      blocked: false,
-      title: ia.name,
-      body,
-      flagsChanged,
-      itemsGranted,
-      itemsConsumed,
-      ...(propStateChanged ? { propStateChanged } : {}),
-      checkOutcome,
-      ...(trigger?.dialogueId ? { openDialogueId: trigger.dialogueId } : {}),
-    };
+      return {
+        blocked: false,
+        title: ia.name,
+        body,
+        flagsChanged,
+        itemsGranted,
+        itemsConsumed,
+        ...(lockedTransitionReason ? { lockedTransitionReason } : {}),
+        ...(propStateChanged ? { propStateChanged } : {}),
+        checkOutcome,
+        ...(trigger?.dialogueId ? { openDialogueId: trigger.dialogueId } : {}),
+      };
+    });
   }
 
   // --- Room Traversal Sync (`traversalCore` + Unified Exit Locks) ---
@@ -946,41 +1990,43 @@ export class CharterRpgSession {
       };
     }
 
-    this.closeDialogue();
-    const curZone = this.engine.store.state.zones[fromRoomId];
-    const isNeighbor = Boolean(curZone?.neighbors?.includes(targetRoomId));
-    if (isNeighbor) {
-      const events = this.engine.submitAction('move', { targetIds: [targetRoomId] });
-      const refused = events.find((e) => e.type === 'world.zone.gate.refused');
-      if (refused) {
-        const payload = refused.payload as { reason?: string } | undefined;
-        return {
-          allowed: false,
-          fromRoomId,
-          toRoomId: targetRoomId,
-          reason: payload?.reason || directedLock?.lockedMessage || 'The way is barred.',
-        };
+    return this.runDeterministicStep(() => {
+      this.closeDialogue();
+      const curZone = this.engine.store.state.zones[fromRoomId];
+      const isNeighbor = Boolean(curZone?.neighbors?.includes(targetRoomId));
+      if (isNeighbor) {
+        const events = this.engine.submitAction('move', { targetIds: [targetRoomId] });
+        const refused = events.find((e) => e.type === 'world.zone.gate.refused');
+        if (refused) {
+          const payload = refused.payload as { reason?: string } | undefined;
+          return {
+            allowed: false,
+            fromRoomId,
+            toRoomId: targetRoomId,
+            reason: payload?.reason || directedLock?.lockedMessage || 'The way is barred.',
+          };
+        }
+        if (this.engine.store.state.locationId === targetRoomId) {
+          return { allowed: true, fromRoomId, toRoomId: targetRoomId };
+        }
       }
-      if (this.engine.store.state.locationId === targetRoomId) {
+
+      // Non-adjacent jump (e.g. deep-link #room= or Studio graph click)
+      if (this.engine.store.state.zones[targetRoomId]) {
+        this.engine.store.state.locationId = targetRoomId;
+        const player = this.engine.store.state.entities[this.playerId];
+        if (player) player.zoneId = targetRoomId;
+        this.engine.store.advanceTick();
         return { allowed: true, fromRoomId, toRoomId: targetRoomId };
       }
-    }
 
-    // Non-adjacent jump (e.g. deep-link #room= or Studio graph click)
-    if (this.engine.store.state.zones[targetRoomId]) {
-      this.engine.store.state.locationId = targetRoomId;
-      const player = this.engine.store.state.entities[this.playerId];
-      if (player) player.zoneId = targetRoomId;
-      this.engine.store.advanceTick();
-      return { allowed: true, fromRoomId, toRoomId: targetRoomId };
-    }
-
-    return {
-      allowed: false,
-      fromRoomId,
-      toRoomId: targetRoomId,
-      reason: `Unknown room "${targetRoomId}".`,
-    };
+      return {
+        allowed: false,
+        fromRoomId,
+        toRoomId: targetRoomId,
+        reason: `Unknown room "${targetRoomId}".`,
+      };
+    });
   }
 
   advanceTurn(rounds = 1): void {
@@ -1053,6 +2099,15 @@ export class CharterRpgSession {
     const restored = Engine.deserialize(JSON.stringify(snapshot.engineState), {
       modules: this.buildModules(),
     });
+    // Upgrade legacy v0.10.0 snapshots whose meta.gameId was bare worldId, and assert exact match
+    if (restored.store.state.meta.gameId === this.compiled.worldId) {
+      restored.store.state.meta.gameId = this.compiled.gameId;
+    }
+    if (restored.store.state.meta.gameId !== this.compiled.gameId) {
+      throw new Error(
+        `Snapshot meta.gameId "${restored.store.state.meta.gameId}" does not match pack "${this.compiled.gameId}".`,
+      );
+    }
     this.engine = restored;
     if (snapshot.propStates) {
       const ns = getRuntimeNs(this.engine);

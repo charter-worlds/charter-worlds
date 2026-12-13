@@ -30,6 +30,7 @@ export interface LazyPlayerRpgController {
   readonly savePersistence: 'ephemeral' | 'opt-in-browser';
   isDialogueOpen(): boolean;
   getActiveFlags(): Set<string>;
+  getPropStates(): Record<string, string>;
   getStateHash(): string;
   openOccupantDialogue(roomId: string, occupantId: string): boolean;
   openDialogueById(dialogueId: string, speakerId?: string): boolean;
@@ -129,6 +130,7 @@ export async function createLazyPlayerRpgController(params: {
     },
     isDialogueOpen: () => drawer.isOpen(),
     getActiveFlags: () => session.getActiveFlags(),
+    getPropStates: () => session.getPropStates(),
     getStateHash: () => session.getStateHash(),
     openOccupantDialogue: (roomId, occupantId) => {
       const view = session.startDialogueForOccupant(occupantId, roomId);
@@ -170,6 +172,7 @@ export async function createLazyPlayerRpgController(params: {
     handleKeyDown: (ev) => drawer.handleKeyDown(ev),
     resetWorld: () => {
       drawer.close();
+      session.dispose();
       const fresh = CharterRpgSession.create(params.project, {
         compiledPack: session.compiled,
       });
@@ -221,6 +224,7 @@ export async function createLazyPlayerRpgController(params: {
     },
     dispose: () => {
       drawer.dispose();
+      session.dispose();
     },
   };
 

@@ -24,6 +24,7 @@ import {
 import {
   BakedSplatRenderer,
   buildRoomStandeeEntries,
+  isTerminalHiddenProp,
   type SplatTelemetry,
 } from '../splat-renderer.js';
 import {
@@ -131,12 +132,25 @@ export function useBakedSplatViewport({
     return items;
   }, [bakedSplat?.portalAnchors, connectedExits, isBakedSplatActive, rpgActive, rpgGlobals]);
 
+  const livePropStates = useMemo<Record<string, string> | undefined>(() => {
+    if (!rpgActive || !rpgGlobals) return undefined;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(rpgGlobals)) {
+      if (k.startsWith('prop:') && typeof v === 'string') {
+        out[k.slice('prop:'.length)] = v;
+      }
+    }
+    return out;
+  }, [rpgActive, rpgGlobals]);
+
   const hotspotOverlayItems = useMemo<HotspotOverlayItem[]>(() => {
     if (!isBakedSplatActive || !bakedSplat?.hotspotAnchors) return [];
     const items: HotspotOverlayItem[] = [];
     for (const ia of room.interactables) {
       const pin = bakedSplat.hotspotAnchors[ia.id];
       if (!pin) continue;
+      const stateId = livePropStates?.[`${room.id}:${ia.id}`];
+      if (rpgActive && isTerminalHiddenProp(pin, stateId)) continue;
       items.push({
         interactableId: ia.id,
         label: ia.actionLabel?.trim() || ia.name,
@@ -146,7 +160,7 @@ export function useBakedSplatViewport({
       });
     }
     return items;
-  }, [bakedSplat?.hotspotAnchors, isBakedSplatActive, room.interactables, rpgActive, rpgGlobals]);
+  }, [bakedSplat?.hotspotAnchors, isBakedSplatActive, livePropStates, room.id, room.interactables, rpgActive, rpgGlobals]);
 
   const occupantOverlayItems = useMemo<OccupantOverlayItem[]>(() => {
     if (!isBakedSplatActive || !bakedSplat?.occupantAnchors) return [];
@@ -172,12 +186,14 @@ export function useBakedSplatViewport({
     return buildRoomStandeeEntries(
       room,
       (relPath) => spriteAssetUrl(project.id, relPath) ?? relPath,
+      livePropStates,
     );
   }, [
     bakedSplat,
     bakedSplat?.occupantAnchors,
     bakedSplat?.hotspotAnchors,
     isBakedSplatActive,
+    livePropStates,
     project.id,
     room,
   ]);

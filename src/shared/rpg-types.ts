@@ -82,6 +82,79 @@ export interface DialogueChoiceView {
   index: number;
   text: string;
   skillCheck?: DialogueChoiceSkillCheckHint;
+  remainingStock?: number;
+  soldOut?: boolean;
+}
+
+export interface InventoryItemView {
+  id: string;
+  name: string;
+  count: number;
+  description?: string;
+  slot?: string;
+  rarity?: string;
+  unique?: boolean;
+  usable?: {
+    consumeOnUse: boolean;
+    useText: string;
+    requiresRoomId?: string;
+    canUseHere: boolean;
+    blockedReason?: string;
+  };
+}
+
+export interface ItemUseResult {
+  ok: boolean;
+  itemId: string;
+  consumed: boolean;
+  message: string;
+  flagsChanged: string[];
+  reason?: string;
+}
+
+export interface QuestJournalStageView {
+  id: string;
+  name: string;
+  description?: string;
+  objectives: string[];
+  status: 'locked' | 'active' | 'completed' | 'failed';
+  progressCount?: number;
+  progressRequired?: number;
+}
+
+export interface QuestJournalEntryView {
+  questId: string;
+  name: string;
+  description?: string;
+  status: 'active' | 'completed' | 'failed';
+  currentStageId: string;
+  stages: QuestJournalStageView[];
+}
+
+export interface HotspotTransitionOptionView {
+  id: string;
+  label: string;
+  toState: string;
+  available: boolean;
+  lockedReason?: string;
+  requiresItems: string[];
+  consumesItems: string[];
+  requiresFlags: string[];
+  skillCheck?: DialogueChoiceSkillCheckHint;
+}
+
+export interface HotspotActionView {
+  roomId: string;
+  interactableId: string;
+  title: string;
+  currentStateId?: string;
+  currentStateLabel?: string;
+  inspectText: string;
+  visible: boolean;
+  suppressPin: boolean;
+  transitions: HotspotTransitionOptionView[];
+  requiresChoiceModal: boolean;
+  autoTransitionId?: string;
 }
 
 export interface SkillCheckOutcome {

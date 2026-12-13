@@ -125,7 +125,7 @@ function normalizeSignedDeg(deg: number): number {
  * with `±3°` hysteresis around sector boundaries to prevent rapid flickering when strafing.
  */
 export function selectStandeeDirectionLayer(
-  frameCount: 1 | 4 | 8,
+  frameCount: number,
   standeeX: number,
   standeeZ: number,
   facingYawDeg: number,
