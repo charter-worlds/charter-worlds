@@ -33,42 +33,97 @@ function walkFiles(dir, filterFn, acc = []) {
   return acc;
 }
 
-function stripScriptAndStyleBodies(html) {
-  return html
-    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, (m) => {
-      const openEnd = m.indexOf('>');
-      return openEnd >= 0 ? `${m.slice(0, openEnd + 1)}</script>` : '';
-    })
-    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '<style></style>');
+/**
+ * Linear O(n) HTML tag scanner that skips text inside <script>/<style> blocks without
+ * HTML-filtering regexes (zero CodeQL js/bad-tag-filter or incomplete-sanitization alerts).
+ */
+function scanHtmlTags(html) {
+  const tags = [];
+  const lower = html.toLowerCase();
+  const len = html.length;
+  let i = 0;
+  let rawEndTag = null;
+
+  while (i < len) {
+    if (rawEndTag) {
+      const closeIdx = lower.indexOf(rawEndTag, i);
+      if (closeIdx < 0) break;
+      const gtIdx = html.indexOf('>', closeIdx + rawEndTag.length);
+      if (gtIdx < 0) break;
+      i = gtIdx + 1;
+      rawEndTag = null;
+      continue;
+    }
+
+    const lt = html.indexOf('<', i);
+    if (lt < 0) break;
+    if (html.startsWith('<!--', lt)) {
+      const commentEnd = html.indexOf('-->', lt + 4);
+      i = commentEnd < 0 ? len : commentEnd + 3;
+      continue;
+    }
+
+    // Find matching '>' outside quoted attribute values
+    let quote = '';
+    let gt = -1;
+    for (let j = lt + 1; j < len; j++) {
+      const ch = html[j];
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '>') {
+        gt = j;
+        break;
+      }
+    }
+    if (gt < 0) break;
+
+    const rawTag = html.slice(lt + 1, gt);
+    const trimmed = rawTag.trim();
+    i = gt + 1;
+    if (!trimmed || trimmed.startsWith('/') || trimmed.startsWith('!')) continue;
+
+    const nameMatch = /^([a-zA-Z][a-zA-Z0-9:-]*)/.exec(trimmed);
+    if (!nameMatch) continue;
+    const name = nameMatch[1].toLowerCase();
+    const attrText = trimmed.slice(nameMatch[0].length);
+    const attrs = new Map();
+    const attrRe = /\b([a-zA-Z_:][a-zA-Z0-9_.:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+    for (const m of attrRe[Symbol.matchAll](attrText)) {
+      attrs.set(m[1].toLowerCase(), (m[2] ?? m[3] ?? '').trim());
+    }
+    tags.push({ name, attrs });
+
+    if ((name === 'script' || name === 'style') && !trimmed.endsWith('/')) {
+      rawEndTag = `</${name}`;
+    }
+  }
+  return tags;
 }
 
 function extractElementIds(html) {
-  const cleaned = stripScriptAndStyleBodies(html);
   const ids = new Set();
-  const re = /\bid\s*=\s*(?:"([^"]+)"|'([^']+)')/gi;
-  for (const m of cleaned.matchAll(re)) {
-    const id = (m[1] ?? m[2] ?? '').trim();
+  for (const tag of scanHtmlTags(html)) {
+    const id = tag.attrs.get('id');
     if (id) ids.add(id);
   }
   return ids;
 }
 
 function extractInternalRefs(html) {
-  const cleaned = stripScriptAndStyleBodies(html);
   const refs = [];
-  const tagRe = /<(a|link|img|script|source)\b([^>]*)>/gi;
-  const attrRe = /\b(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi;
-  for (const tagMatch of cleaned.matchAll(tagRe)) {
-    const tag = tagMatch[1].toLowerCase();
-    const attrs = tagMatch[2];
-    for (const attrMatch of attrs.matchAll(attrRe)) {
-      const attr = attrMatch[1].toLowerCase();
-      const raw = (attrMatch[2] ?? attrMatch[3] ?? '').trim();
-      if (!raw) continue;
-      if (tag === 'link' && /\brel\s*=\s*["'](?:canonical|alternate|dns-prefetch|preconnect)["']/i.test(attrs)) {
-        continue;
-      }
-      refs.push({ tag, attr, raw });
+  const REF_TAGS = new Set(['a', 'link', 'img', 'script', 'source']);
+  const SKIP_LINK_RELS = new Set(['canonical', 'alternate', 'dns-prefetch', 'preconnect']);
+  for (const tag of scanHtmlTags(html)) {
+    if (!REF_TAGS.has(tag.name)) continue;
+    if (tag.name === 'link') {
+      const rel = (tag.attrs.get('rel') ?? '').toLowerCase();
+      if (SKIP_LINK_RELS.has(rel)) continue;
+    }
+    for (const attr of ['href', 'src']) {
+      const raw = tag.attrs.get(attr);
+      if (raw) refs.push({ tag: tag.name, attr, raw });
     }
   }
   return refs;

@@ -1020,8 +1020,8 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
             portalAnchors: navePortalAnchors,
             occupantAnchors: {
               'hollow-acolyte': {
-                position: [-1.05, 0, 0.35],
-                facingYawDeg: 45,
+                position: [1.05, 0, 0.35],
+                facingYawDeg: -45,
                 collisionRadiusMeters: 0.3,
                 interactRadiusMeters: 2.2,
                 standeeVisual: acolyteSprite.visual,
