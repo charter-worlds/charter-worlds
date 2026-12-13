@@ -687,8 +687,8 @@ describe('Phase 8B — POST /api/projects/:id/rooms/:roomId/import-poses HTTP In
   });
 });
 
-describe('Phase 8B — Automated Standalone Web Player Bundle Budget Guard (< 28 KiB gz)', () => {
-  it('keeps dist/player/assets/index-*.js strictly below 28 KiB (28,672 B) gzipped', () => {
+describe('Phase 8B / PR 10B — Automated Standalone Web Player Bundle Budget Guard (<= 30 KiB gz)', () => {
+  it('keeps dist/player/assets/index-*.js at or below 30 KiB (30,720 B) gzipped', () => {
     const assetsDir = resolve(REPO_ROOT, 'dist/player/assets');
     if (!existsSync(assetsDir)) {
       return; // Built during `npm run build` / `npm run verify`
@@ -697,6 +697,6 @@ describe('Phase 8B — Automated Standalone Web Player Bundle Budget Guard (< 28
     expect(mainJs, 'Expected built dist/player/assets/index-*.js').toBeTruthy();
     const raw = readFileSync(join(assetsDir, mainJs!));
     const gzBytes = gzipSync(raw, { level: 9 }).byteLength;
-    expect(gzBytes).toBeLessThan(28 * 1024);
+    expect(gzBytes).toBeLessThanOrEqual(30 * 1024);
   });
 });

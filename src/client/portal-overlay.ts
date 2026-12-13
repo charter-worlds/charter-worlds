@@ -19,6 +19,7 @@ import {
   projectWorldToScreen,
   type PortalTriggerCandidate,
 } from '../shared/splat-math.js';
+import { hasWalkGridLineOfSight, type DecodedWalkGrid } from '../shared/walk-grid-runtime.js';
 
 export interface PortalOverlayItem {
   exitId: string;
@@ -42,6 +43,15 @@ export interface HotspotOverlayItem {
   locked?: boolean;
 }
 
+export interface OccupantOverlayItem {
+  occupantId: string;
+  label: string;
+  role?: 'npc' | 'merchant' | 'guard' | 'hostile' | 'companion';
+  position: [number, number, number];
+  interactRadiusMeters: number;
+  dialogueId?: string;
+}
+
 export interface PortalFrameSnapshot {
   viewMatrix: Float32Array;
   cameraPos: readonly [number, number, number];
@@ -49,16 +59,20 @@ export interface PortalFrameSnapshot {
   fovYDeg?: number;
   /** CSS pixel dimensions of the overlay host (keeps Retina dpr=2 and portrait mobile pins pixel-locked). */
   viewportCss?: { readonly width: number; readonly height: number };
+  /** Optional room WalkGrid for 2D grid-raycast line-of-sight dimming of occluded pins behind walls. */
+  walkGrid?: DecodedWalkGrid | null;
 }
 
 export type ActiveReticleTarget =
   | { kind: 'hotspot'; item: HotspotOverlayItem }
-  | { kind: 'portal'; item: PortalOverlayItem };
+  | { kind: 'portal'; item: PortalOverlayItem }
+  | { kind: 'occupant'; item: OccupantOverlayItem };
 
 export interface PortalOverlayCallbacks {
   onActivatePortal(portal: PortalOverlayItem): void;
   onLockedPortalAttempt?(portal: PortalOverlayItem): void;
   onActivateHotspot?(hotspot: HotspotOverlayItem): void;
+  onActivateOccupant?(occupant: OccupantOverlayItem): void;
   onSetFovYDeg?(fovYDeg: number): void;
   onThresholdStep?(): void;
 }
@@ -74,6 +88,15 @@ interface PooledPortalRecord {
 
 interface PooledHotspotRecord {
   hotspot: HotspotOverlayItem;
+  button: HTMLButtonElement;
+  iconSpan: HTMLSpanElement;
+  titleSpan: HTMLSpanElement;
+  distSpan: HTMLSpanElement;
+  lastDistText: string;
+}
+
+interface PooledOccupantRecord {
+  occupant: OccupantOverlayItem;
   button: HTMLButtonElement;
   iconSpan: HTMLSpanElement;
   titleSpan: HTMLSpanElement;
@@ -100,9 +123,11 @@ export class PortalOverlayController {
   private readonly guard = new PortalTriggerGuard();
   private readonly portalPool = new Map<string, PooledPortalRecord>();
   private readonly hotspotPool = new Map<string, PooledHotspotRecord>();
+  private readonly occupantPool = new Map<string, PooledOccupantRecord>();
 
   private portals: PortalOverlayItem[] = [];
   private hotspots: HotspotOverlayItem[] = [];
+  private occupants: OccupantOverlayItem[] = [];
   private lastReticleCandidates: ReticleCandidate[] = [];
   private prevCamPos: [number, number, number] | null = null;
   private transitionRafId = 0;
@@ -260,17 +285,77 @@ export class PortalOverlayController {
     }
   }
 
+  setOccupants(occupants: readonly OccupantOverlayItem[]): void {
+    this.occupants = occupants.map((o) => ({
+      ...o,
+      position: [o.position[0], o.position[1], o.position[2]],
+    }));
+
+    const activeIds = new Set(this.occupants.map((o) => o.occupantId));
+    for (const [id, rec] of this.occupantPool.entries()) {
+      if (!activeIds.has(id)) {
+        rec.button.remove();
+        this.occupantPool.delete(id);
+      }
+    }
+
+    for (const occ of this.occupants) {
+      let rec = this.occupantPool.get(occ.occupantId);
+      if (!rec) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'occupant-pin';
+        button.hidden = true;
+        button.dataset.occupantId = occ.occupantId;
+
+        const iconSpan = document.createElement('span');
+        iconSpan.className = 'occupant-pin-icon';
+        iconSpan.setAttribute('aria-hidden', 'true');
+        iconSpan.textContent = '💬';
+        const titleSpan = document.createElement('span');
+        titleSpan.className = 'occupant-pin-title';
+        const distSpan = document.createElement('span');
+        distSpan.className = 'occupant-pin-dist';
+        distSpan.setAttribute('aria-hidden', 'true');
+        button.appendChild(iconSpan);
+        button.appendChild(titleSpan);
+        button.appendChild(distSpan);
+
+        const idCaptured = occ.occupantId;
+        button.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const current = this.occupantPool.get(idCaptured)?.occupant;
+          if (current) {
+            this.callbacks.onActivateOccupant?.(current);
+          }
+        });
+
+        this.layerEl.appendChild(button);
+        rec = { occupant: occ, button, iconSpan, titleSpan, distSpan, lastDistText: '' };
+        this.occupantPool.set(occ.occupantId, rec);
+      }
+
+      rec.occupant = occ;
+      rec.titleSpan.textContent = occ.label;
+      rec.button.title = `Talk to ${occ.label}`;
+    }
+  }
+
   /** Resets spatial + movement latch hysteresis upon arriving in a room (prevents doorway ping-pong loops). */
   resetOnRoomEntry(
     arrivalPos: readonly [number, number, number],
     portals?: readonly PortalOverlayItem[],
     hotspots?: readonly HotspotOverlayItem[],
+    occupants?: readonly OccupantOverlayItem[],
   ): void {
     if (portals) {
       this.setPortals(portals);
     }
     if (hotspots) {
       this.setHotspots(hotspots);
+    }
+    if (occupants) {
+      this.setOccupants(occupants);
     }
     this.prevCamPos = [arrivalPos[0], arrivalPos[1], arrivalPos[2]];
     const candidates: PortalTriggerCandidate[] = this.portals.map((p) => ({
@@ -281,6 +366,35 @@ export class PortalOverlayController {
       locked: p.locked,
     }));
     this.guard.resetOnEntry(arrivalPos, candidates);
+  }
+
+  private applyProjectedPin(
+    button: HTMLButtonElement,
+    distSpan: HTMLSpanElement,
+    proj: ReturnType<typeof projectWorldToScreen>,
+    cssBox: { readonly width: number; readonly height: number } | null,
+    occluded: boolean,
+    distText: string,
+    prevDistText: string,
+  ): string {
+    if (!proj.visible) {
+      if (!button.hidden) button.hidden = true;
+      return prevDistText;
+    }
+    if (button.hidden) button.hidden = false;
+    button.style.left = cssBox ? `${((proj.uPct / 100) * cssBox.width).toFixed(2)}px` : `${proj.uPct}%`;
+    button.style.top = cssBox ? `${((proj.vPct / 100) * cssBox.height).toFixed(2)}px` : `${proj.vPct}%`;
+    button.style.transform = `translate(-50%, -50%) scale(${proj.scale})`;
+    button.style.zIndex = String(computePinZIndex(proj.distanceMeters));
+    button.style.setProperty(
+      '--portal-opacity',
+      String(occluded ? Number((proj.opacity * 0.28).toFixed(3)) : proj.opacity),
+    );
+    if (distText !== prevDistText) {
+      distSpan.textContent = distText;
+      return distText;
+    }
+    return prevDistText;
   }
 
   /** Frame-locked 60 FPS projection + focus-safe numeric zIndex + walk-through/locked-bump guard (zero React re-renders). */
@@ -309,31 +423,15 @@ export class PortalOverlayController {
         locked: portal.locked,
       });
 
-      if (!proj.visible) {
-        if (!rec.button.hidden) {
-          rec.button.hidden = true;
-        }
-        continue;
-      }
-
-      if (rec.button.hidden) {
-        rec.button.hidden = false;
-      }
-      rec.button.style.left = cssBox
-        ? `${((proj.uPct / 100) * cssBox.width).toFixed(2)}px`
-        : `${proj.uPct}%`;
-      rec.button.style.top = cssBox
-        ? `${((proj.vPct / 100) * cssBox.height).toFixed(2)}px`
-        : `${proj.vPct}%`;
-      rec.button.style.transform = `translate(-50%, -50%) scale(${proj.scale})`;
-      rec.button.style.zIndex = String(computePinZIndex(proj.distanceMeters));
-      rec.button.style.setProperty('--portal-opacity', String(proj.opacity));
-
-      const distText = `${proj.distanceMeters.toFixed(1)}m`;
-      if (distText !== rec.lastDistText) {
-        rec.lastDistText = distText;
-        rec.distSpan.textContent = distText;
-      }
+      rec.lastDistText = this.applyProjectedPin(
+        rec.button,
+        rec.distSpan,
+        proj,
+        cssBox,
+        false,
+        `${proj.distanceMeters.toFixed(1)}m`,
+        rec.lastDistText,
+      );
     }
 
     for (const hotspot of this.hotspots) {
@@ -341,42 +439,81 @@ export class PortalOverlayController {
       if (!rec) continue;
 
       const proj = projectWorldToScreen(hotspot.position, frame.viewMatrix, aspect, fov);
+      const occluded =
+        proj.visible &&
+        Boolean(
+          frame.walkGrid &&
+            !hasWalkGridLineOfSight(
+              frame.walkGrid,
+              frame.cameraPos[0],
+              frame.cameraPos[2],
+              hotspot.position[0],
+              hotspot.position[2],
+            ),
+        );
       reticleList.push({
         kind: 'hotspot',
         id: hotspot.interactableId,
         ndcX: proj.ndcX,
         ndcY: proj.ndcY,
         distanceMeters: proj.distanceMeters,
-        visible: proj.visible,
+        visible: proj.visible && !occluded,
         locked: hotspot.locked,
         inspected: hotspot.inspected,
       });
 
-      if (!proj.visible) {
-        if (!rec.button.hidden) {
-          rec.button.hidden = true;
-        }
-        continue;
-      }
+      if (proj.visible) rec.button.classList.toggle('occluded', occluded);
+      rec.lastDistText = this.applyProjectedPin(
+        rec.button,
+        rec.distSpan,
+        proj,
+        cssBox,
+        occluded,
+        `${proj.distanceMeters.toFixed(1)}m`,
+        rec.lastDistText,
+      );
+    }
 
-      if (rec.button.hidden) {
-        rec.button.hidden = false;
-      }
-      rec.button.style.left = cssBox
-        ? `${((proj.uPct / 100) * cssBox.width).toFixed(2)}px`
-        : `${proj.uPct}%`;
-      rec.button.style.top = cssBox
-        ? `${((proj.vPct / 100) * cssBox.height).toFixed(2)}px`
-        : `${proj.vPct}%`;
-      rec.button.style.transform = `translate(-50%, -50%) scale(${proj.scale})`;
-      rec.button.style.zIndex = String(computePinZIndex(proj.distanceMeters));
-      rec.button.style.setProperty('--portal-opacity', String(proj.opacity));
+    for (const occ of this.occupants) {
+      const rec = this.occupantPool.get(occ.occupantId);
+      if (!rec) continue;
 
-      const distText = `${proj.distanceMeters.toFixed(1)}m`;
-      if (distText !== rec.lastDistText) {
-        rec.lastDistText = distText;
-        rec.distSpan.textContent = distText;
+      const proj = projectWorldToScreen(occ.position, frame.viewMatrix, aspect, fov);
+      const occluded =
+        proj.visible &&
+        Boolean(
+          frame.walkGrid &&
+            !hasWalkGridLineOfSight(
+              frame.walkGrid,
+              frame.cameraPos[0],
+              frame.cameraPos[2],
+              occ.position[0],
+              occ.position[2],
+            ),
+        );
+      const inRange = proj.distanceMeters <= Math.max(0.4, occ.interactRadiusMeters);
+      reticleList.push({
+        kind: 'occupant',
+        id: occ.occupantId,
+        ndcX: proj.ndcX,
+        ndcY: proj.ndcY,
+        distanceMeters: proj.distanceMeters,
+        visible: proj.visible && !occluded && inRange,
+      });
+
+      if (proj.visible) {
+        rec.button.classList.toggle('occluded', occluded);
+        rec.button.classList.toggle('in-range', inRange && !occluded);
       }
+      rec.lastDistText = this.applyProjectedPin(
+        rec.button,
+        rec.distSpan,
+        proj,
+        cssBox,
+        occluded,
+        inRange && !occluded ? 'Talk' : `${proj.distanceMeters.toFixed(1)}m`,
+        rec.lastDistText,
+      );
     }
 
     this.lastReticleCandidates = reticleList;
@@ -404,6 +541,10 @@ export class PortalOverlayController {
   getReticleTarget(maxNdcRadius: number = DEFAULT_RETICLE_CONE_NDC): ActiveReticleTarget | null {
     const picked = pickReticleTarget(this.lastReticleCandidates, maxNdcRadius);
     if (!picked) return null;
+    if (picked.kind === 'occupant') {
+      const item = this.occupantPool.get(picked.id)?.occupant;
+      return item ? { kind: 'occupant', item } : null;
+    }
     if (picked.kind === 'hotspot') {
       const item = this.hotspotPool.get(picked.id)?.hotspot;
       return item ? { kind: 'hotspot', item } : null;
@@ -412,10 +553,14 @@ export class PortalOverlayController {
     return item ? { kind: 'portal', item } : null;
   }
 
-  /** Activates whichever hotspot or doorway sits inside the screen-center reticle cone. */
+  /** Activates whichever occupant, hotspot, or doorway sits inside the screen-center reticle cone. */
   activateReticleTarget(maxNdcRadius: number = DEFAULT_RETICLE_CONE_NDC): boolean {
     const target = this.getReticleTarget(maxNdcRadius);
     if (!target) return false;
+    if (target.kind === 'occupant') {
+      this.callbacks.onActivateOccupant?.(target.item);
+      return true;
+    }
     if (target.kind === 'hotspot') {
       this.callbacks.onActivateHotspot?.(target.item);
       return true;
@@ -518,6 +663,10 @@ export class PortalOverlayController {
       rec.button.remove();
     }
     this.hotspotPool.clear();
+    for (const rec of this.occupantPool.values()) {
+      rec.button.remove();
+    }
+    this.occupantPool.clear();
     this.lastReticleCandidates = [];
     this.layerEl.remove();
     this.curtainEl.remove();

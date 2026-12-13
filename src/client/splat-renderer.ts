@@ -5,6 +5,7 @@
 // with O(N) 16-bit counting depth sort, static RGBA32F texelFetch storage, WASD + mouse-look,
 // strict spawnPose.moveRadiusMeters clamping, live FPS telemetry, and safe Canvas2D fallback.
 
+import type { RoomNode } from '../shared/schema.js';
 import type { DecodedSplatCloud } from '../shared/splat-codec.js';
 import {
   DEFAULT_SPLAT_FOV_Y_DEG,
@@ -27,10 +28,13 @@ import {
   type SplatTransform,
 } from '../shared/splat-math.js';
 import {
+  resolveDynamicCircleSlide,
   resolveWalkGridSlide,
   sampleWalkGridFloorY,
   type DecodedWalkGrid,
+  type DynamicCircleObstacle,
 } from '../shared/walk-grid-runtime.js';
+import type { StandeeRenderPass } from './standee-pass.js';
 
 export {
   clampPositionToSpawnRadius,
@@ -56,6 +60,86 @@ export interface SplatTelemetry {
   moveRadiusMeters: number;
   atClampBoundary: boolean;
   hasWalkGrid: boolean;
+  standeeCount: number;
+}
+
+export type StandeeRoleKind = 'npc' | 'merchant' | 'guard' | 'hostile' | 'companion';
+
+export interface StandeeRenderEntry {
+  readonly id: string;
+  readonly kind: 'occupant' | 'prop';
+  readonly label: string;
+  readonly role?: StandeeRoleKind;
+  readonly position: readonly [number, number, number];
+  readonly facingYawDeg: number;
+  readonly worldHeightMeters: number;
+  readonly worldWidthMeters: number;
+  readonly collisionRadiusMeters: number;
+  readonly solid: boolean;
+  readonly frameCount: 1 | 4 | 8;
+  readonly imageUrl?: string;
+  readonly fixedLayerIndex?: number;
+  readonly visible?: boolean;
+}
+
+/**
+ * Extracts placed 3D occupant standees and standee-backed prop hotspots from a RoomNode
+ * into `StandeeRenderEntry[]` for `BakedSplatRenderer.setStandees()`.
+ */
+export function buildRoomStandeeEntries(
+  room: Pick<RoomNode, 'occupants' | 'interactables' | 'neural'>,
+  resolveAssetUrl?: (relativePath: string) => string,
+): StandeeRenderEntry[] {
+  const splat = room.neural.bakedSplat;
+  if (!splat) return [];
+  const entries: StandeeRenderEntry[] = [];
+
+  if (splat.occupantAnchors) {
+    for (const occ of room.occupants) {
+      const anchor = splat.occupantAnchors[occ.id];
+      if (!anchor) continue;
+      const vis = anchor.standeeVisual;
+      entries.push({
+        id: `occ:${occ.id}`,
+        kind: 'occupant',
+        label: anchor.label?.trim() || occ.name,
+        role: occ.role,
+        position: [anchor.position[0], anchor.position[1], anchor.position[2]],
+        facingYawDeg: anchor.facingYawDeg ?? 0,
+        worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
+        worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
+        collisionRadiusMeters: anchor.collisionRadiusMeters ?? 0.3,
+        solid: anchor.solid !== false,
+        frameCount: vis?.frameCount ?? 1,
+        imageUrl: vis?.relativePath && resolveAssetUrl ? resolveAssetUrl(vis.relativePath) : undefined,
+        visible: true,
+      });
+    }
+  }
+
+  if (splat.hotspotAnchors) {
+    for (const ia of room.interactables) {
+      const anchor = splat.hotspotAnchors[ia.id];
+      const vis = anchor?.standeeVisual;
+      if (!anchor || !vis) continue;
+      entries.push({
+        id: `prop:${ia.id}`,
+        kind: 'prop',
+        label: ia.name,
+        position: [anchor.position[0], anchor.position[1], anchor.position[2]],
+        facingYawDeg: 0,
+        worldHeightMeters: vis.worldHeightMeters,
+        worldWidthMeters: vis.worldWidthMeters,
+        collisionRadiusMeters: 0,
+        solid: false,
+        frameCount: vis.frameCount,
+        imageUrl: resolveAssetUrl ? resolveAssetUrl(vis.relativePath) : undefined,
+        visible: true,
+      });
+    }
+  }
+
+  return entries;
 }
 
 export interface BakedSplatRendererOptions {
@@ -335,6 +419,13 @@ export class BakedSplatRenderer {
   private buckets: Uint32Array = new Uint32Array(SORT_BUCKETS);
   private sortedIndices: Uint32Array = new Uint32Array(0);
   private visibleCount = 0;
+  private lastMinD = 0.05;
+  private lastMaxD = 1.0;
+  private standeePass: StandeeRenderPass | null = null;
+  private standeePassPromise: Promise<void> | null = null;
+  private pendingStandees: readonly StandeeRenderEntry[] = [];
+  private solidObstacles: DynamicCircleObstacle[] = [];
+  private disposed = false;
   private readonly viewMat = new Float32Array(16);
   private readonly modelMat = new Float32Array(16);
   private readonly modelRotMat = new Float32Array(9);
@@ -372,6 +463,7 @@ export class BakedSplatRenderer {
         this.rendererKind = 'webgl2';
         if (this.cloud) {
           this.uploadCloudToGpu(this.cloud);
+          this.standeePass?.initGl(restoredGl);
           this.lastSortKey = '';
           this.render();
         }
@@ -527,6 +619,48 @@ export class BakedSplatRenderer {
   setWalkGrid(walkGrid: DecodedWalkGrid | null): void {
     this.walkGrid = walkGrid;
     this.recomputeTargetEyeHeight();
+  }
+
+  /**
+   * Attaches up to 32 bucket-interleaved 3D standees and synchronously updates dynamic 0.30 m
+   * solid-occupant circle collision obstacles. Lazily loads `standee-pass.js` ONLY when entries > 0.
+   */
+  setStandees(entries: readonly StandeeRenderEntry[]): void {
+    this.pendingStandees = entries;
+    const obs: DynamicCircleObstacle[] = [];
+    for (const e of entries) {
+      if (e.solid && e.visible !== false && e.collisionRadiusMeters > 0) {
+        obs.push({ x: e.position[0], z: e.position[2], radiusMeters: e.collisionRadiusMeters });
+      }
+    }
+    this.solidObstacles = obs;
+
+    if (this.standeePass) {
+      this.standeePass.setEntries(entries);
+      return;
+    }
+    if (entries.length === 0) return;
+    if (!this.standeePassPromise) {
+      this.standeePassPromise = import('./standee-pass.js')
+        .then(({ StandeeRenderPass: PassCtor }) => {
+          if (this.disposed) return;
+          const pass = new PassCtor();
+          if (this.gl && !this.contextLost) {
+            pass.initGl(this.gl);
+          }
+          pass.setEntries(this.pendingStandees);
+          this.standeePass = pass;
+          if (this.cloud) this.render();
+        })
+        .catch(() => {
+          this.standeePassPromise = null;
+        });
+    }
+  }
+
+  /** Resolves when any pending lazy standee pass finishes loading (instant no-op when empty). */
+  whenStandeesReady(): Promise<void> {
+    return this.standeePassPromise ?? Promise.resolve();
   }
 
   /** Soft-clamps camera yaw around a front-hemisphere capture cone center (null disables). */
@@ -737,6 +871,7 @@ export class BakedSplatRenderer {
         [this.camera.x + stepX, this.targetCameraY, this.camera.z + stepZ],
         0.22,
         0.3,
+        this.solidObstacles,
       );
       this.camera.x = slid.x;
       this.camera.z = slid.z;
@@ -753,18 +888,24 @@ export class BakedSplatRenderer {
       return;
     }
 
+    const obsSlid = resolveDynamicCircleSlide(
+      this.camera.x + stepX,
+      this.camera.z + stepZ,
+      this.solidObstacles,
+      0.22,
+    );
     const clamped = clampPositionToSpawnRadius(
       this.spawnPose,
-      this.camera.x + stepX,
+      obsSlid.x,
       this.camera.y,
-      this.camera.z + stepZ,
+      obsSlid.z,
     );
     this.camera.x = clamped.x;
     this.camera.y = clamped.y;
     this.camera.z = clamped.z;
     this.targetCameraY = clamped.y;
     this.distanceFromSpawn = clamped.distanceFromSpawn;
-    this.atClampBoundary = clamped.clamped;
+    this.atClampBoundary = clamped.clamped || obsSlid.collided;
   }
 
   private sortBackToFront(): void {
@@ -834,6 +975,8 @@ export class BakedSplatRenderer {
       out[dst] = i;
     }
     this.visibleCount = vis;
+    this.lastMinD = minD;
+    this.lastMaxD = maxD;
 
     if (this.gl && this.indexVbo) {
       this.gl.bindBuffer(this.gl.ARRAY_BUFFER, this.indexVbo);
@@ -928,8 +1071,50 @@ export class BakedSplatRenderer {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.colorTex);
 
+      const plan = this.standeePass?.planFrame(
+        this.viewMat,
+        this.camera.x,
+        this.camera.z,
+        this.camera.pitchRad,
+        this.visibleCount,
+        this.lastMinD,
+        this.lastMaxD,
+        this.buckets,
+      );
+      if (!plan) {
+        gl.bindVertexArray(this.vao);
+        gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.visibleCount);
+        gl.bindVertexArray(null);
+        this.onAfterRenderCb?.();
+        return;
+      }
+
+      for (const op of plan.ops) {
+        if (op.kind === 'splats') {
+          if (op.count <= 0) continue;
+          gl.useProgram(this.program);
+          gl.bindVertexArray(this.vao);
+          gl.bindBuffer(gl.ARRAY_BUFFER, this.indexVbo);
+          gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 0, op.start * 4);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, op.count);
+        } else {
+          this.standeePass!.drawGlItem(
+            gl,
+            plan.items[op.index]!,
+            this.viewMat,
+            this.atmosphere,
+            W,
+            H,
+            focalX,
+            focalY,
+          );
+        }
+      }
+
+      // Reset splatVao attribute 1 offset back to 0 at frame end
       gl.bindVertexArray(this.vao);
-      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.visibleCount);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.indexVbo);
+      gl.vertexAttribIPointer(1, 1, gl.UNSIGNED_INT, 0, 0);
       gl.bindVertexArray(null);
       this.onAfterRenderCb?.();
       return;
@@ -952,49 +1137,82 @@ export class BakedSplatRenderer {
       const m = this.modelViewMat;
       const mm = this.modelMat;
       const modelScale = this.transform.scale;
-      for (let k = 0; k < this.visibleCount; k++) {
-        const i = this.sortedIndices[k]!;
-        const px = pos[i * 3]!;
-        const py = pos[i * 3 + 1]!;
-        const pz = pos[i * 3 + 2]!;
-        if (crop) {
-          const wx = mm[0]! * px + mm[4]! * py + mm[8]! * pz + mm[12]!;
-          const wy = mm[1]! * px + mm[5]! * py + mm[9]! * pz + mm[13]!;
-          const wz = mm[2]! * px + mm[6]! * py + mm[10]! * pz + mm[14]!;
-          if (
-            wx < crop.min[0] ||
-            wx > crop.max[0] ||
-            wy < crop.min[1] ||
-            wy > crop.max[1] ||
-            wz < crop.min[2] ||
-            wz > crop.max[2]
-          ) {
-            continue;
+      const drawSplatRange = (start: number, end: number) => {
+        for (let k = start; k < end; k++) {
+          const i = this.sortedIndices[k]!;
+          const px = pos[i * 3]!;
+          const py = pos[i * 3 + 1]!;
+          const pz = pos[i * 3 + 2]!;
+          if (crop) {
+            const wx = mm[0]! * px + mm[4]! * py + mm[8]! * pz + mm[12]!;
+            const wy = mm[1]! * px + mm[5]! * py + mm[9]! * pz + mm[13]!;
+            const wz = mm[2]! * px + mm[6]! * py + mm[10]! * pz + mm[14]!;
+            if (
+              wx < crop.min[0] ||
+              wx > crop.max[0] ||
+              wy < crop.min[1] ||
+              wy > crop.max[1] ||
+              wz < crop.min[2] ||
+              wz > crop.max[2]
+            ) {
+              continue;
+            }
+          }
+          const vx = m[0]! * px + m[4]! * py + m[8]! * pz + m[12]!;
+          const vy = m[1]! * px + m[5]! * py + m[9]! * pz + m[13]!;
+          const vz = m[2]! * px + m[6]! * py + m[10]! * pz + m[14]!;
+          if (vz >= -0.15) continue;
+          const depth = -vz;
+          const sx = W * 0.5 + (vx * focalX) / depth;
+          const sy = H * 0.5 - (vy * focalY) / depth;
+          const rad = Math.min(
+            80,
+            Math.max(1.5, ((scales[i * 3]! + scales[i * 3 + 1]!) * 0.5 * modelScale * focalY) / depth),
+          );
+          if (sx + rad < 0 || sx - rad > W || sy + rad < 0 || sy - rad > H) continue;
+          const gr = Math.min(1, (cols[i * 4]! / 255) * atm.tint[0] * atm.exposure);
+          const gg = Math.min(1, (cols[i * 4 + 1]! / 255) * atm.tint[1] * atm.exposure);
+          const gb = Math.min(1, (cols[i * 4 + 2]! / 255) * atm.tint[2] * atm.exposure);
+          const fog = atm.fogDensity > 0 ? Math.exp(-depth * atm.fogDensity) : 1;
+          const r = Math.round((atm.fogColor[0] * (1 - fog) + gr * fog) * 255);
+          const g = Math.round((atm.fogColor[1] * (1 - fog) + gg * fog) * 255);
+          const b = Math.round((atm.fogColor[2] * (1 - fog) + gb * fog) * 255);
+          ctx.fillStyle = `rgba(${r},${g},${b},${((cols[i * 4 + 3]! / 255) * 0.72).toFixed(2)})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      };
+
+      const plan = this.standeePass?.planFrame(
+        this.viewMat,
+        this.camera.x,
+        this.camera.z,
+        this.camera.pitchRad,
+        this.visibleCount,
+        this.lastMinD,
+        this.lastMaxD,
+        this.buckets,
+      );
+      if (!plan) {
+        drawSplatRange(0, this.visibleCount);
+      } else {
+        for (const op of plan.ops) {
+          if (op.kind === 'splats') {
+            drawSplatRange(op.start, op.start + op.count);
+          } else {
+            this.standeePass!.drawCanvas2dItem(
+              ctx,
+              plan.items[op.index]!,
+              this.viewMat,
+              atm,
+              W,
+              H,
+              focalX,
+              focalY,
+            );
           }
         }
-        const vx = m[0]! * px + m[4]! * py + m[8]! * pz + m[12]!;
-        const vy = m[1]! * px + m[5]! * py + m[9]! * pz + m[13]!;
-        const vz = m[2]! * px + m[6]! * py + m[10]! * pz + m[14]!;
-        if (vz >= -0.15) continue;
-        const depth = -vz;
-        const sx = W * 0.5 + (vx * focalX) / depth;
-        const sy = H * 0.5 - (vy * focalY) / depth;
-        const rad = Math.min(
-          80,
-          Math.max(1.5, ((scales[i * 3]! + scales[i * 3 + 1]!) * 0.5 * modelScale * focalY) / depth),
-        );
-        if (sx + rad < 0 || sx - rad > W || sy + rad < 0 || sy - rad > H) continue;
-        const gr = Math.min(1, (cols[i * 4]! / 255) * atm.tint[0] * atm.exposure);
-        const gg = Math.min(1, (cols[i * 4 + 1]! / 255) * atm.tint[1] * atm.exposure);
-        const gb = Math.min(1, (cols[i * 4 + 2]! / 255) * atm.tint[2] * atm.exposure);
-        const fog = atm.fogDensity > 0 ? Math.exp(-depth * atm.fogDensity) : 1;
-        const r = Math.round((atm.fogColor[0] * (1 - fog) + gr * fog) * 255);
-        const g = Math.round((atm.fogColor[1] * (1 - fog) + gg * fog) * 255);
-        const b = Math.round((atm.fogColor[2] * (1 - fog) + gb * fog) * 255);
-        ctx.fillStyle = `rgba(${r},${g},${b},${((cols[i * 4 + 3]! / 255) * 0.72).toFixed(2)})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, rad, 0, Math.PI * 2);
-        ctx.fill();
       }
     }
     this.onAfterRenderCb?.();
@@ -1009,6 +1227,7 @@ export class BakedSplatRenderer {
       moveRadiusMeters: this.spawnPose.moveRadiusMeters,
       atClampBoundary: this.atClampBoundary,
       hasWalkGrid: this.walkGrid !== null,
+      standeeCount: this.pendingStandees.length,
     };
   }
 
@@ -1026,6 +1245,7 @@ export class BakedSplatRenderer {
 
   /** Releases all WebGL2 textures, VAOs, buffers, and programs cleanly (1-active-room GPU ceiling). */
   disposeGpuResources(): void {
+    this.standeePass?.disposeGpu();
     this.destroyTextures();
     if (this.gl) {
       if (this.quadVbo) this.gl.deleteBuffer(this.quadVbo);
@@ -1054,10 +1274,15 @@ export class BakedSplatRenderer {
   }
 
   dispose(): void {
+    this.disposed = true;
     this.onAfterRenderCb = null;
     this.canvas.removeEventListener('webglcontextlost', this.handleContextLost, false);
     this.canvas.removeEventListener('webglcontextrestored', this.handleContextRestored, false);
     this.disposeGpuResources();
+    this.standeePass = null;
+    this.standeePassPromise = null;
+    this.pendingStandees = [];
+    this.solidObstacles = [];
     this.gl = null;
     this.ctx2d = null;
     this.cloud = null;

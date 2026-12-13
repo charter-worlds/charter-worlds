@@ -18,9 +18,14 @@ import type { LocalFoleySynth } from '../foley-synth.js';
 import {
   PortalOverlayController,
   type HotspotOverlayItem,
+  type OccupantOverlayItem,
   type PortalOverlayItem,
 } from '../portal-overlay.js';
-import { BakedSplatRenderer, type SplatTelemetry } from '../splat-renderer.js';
+import {
+  BakedSplatRenderer,
+  buildRoomStandeeEntries,
+  type SplatTelemetry,
+} from '../splat-renderer.js';
 import {
   decodeSplatOffThread,
   scheduleNeighborPrefetch,
@@ -133,6 +138,36 @@ export function useBakedSplatViewport({
     return items;
   }, [bakedSplat?.hotspotAnchors, isBakedSplatActive, room.interactables]);
 
+  const occupantOverlayItems = useMemo<OccupantOverlayItem[]>(() => {
+    if (!isBakedSplatActive || !bakedSplat?.occupantAnchors) return [];
+    const items: OccupantOverlayItem[] = [];
+    for (const occ of room.occupants) {
+      const anchor = bakedSplat.occupantAnchors[occ.id];
+      if (!anchor) continue;
+      const headHeight = (anchor.standeeVisual?.worldHeightMeters ?? 1.72) + 0.14;
+      items.push({
+        occupantId: occ.id,
+        label: anchor.label?.trim() || occ.name,
+        role: occ.role,
+        position: [anchor.position[0], anchor.position[1] + headHeight, anchor.position[2]],
+        interactRadiusMeters: anchor.interactRadiusMeters ?? 1.8,
+        dialogueId: anchor.dialogueId ?? occ.dialogueId,
+      });
+    }
+    return items;
+  }, [bakedSplat?.occupantAnchors, isBakedSplatActive, room.occupants]);
+
+  const roomStandeeEntries = useMemo(() => {
+    if (!isBakedSplatActive || !bakedSplat) return [];
+    return buildRoomStandeeEntries(room);
+  }, [
+    bakedSplat,
+    bakedSplat?.occupantAnchors,
+    bakedSplat?.hotspotAnchors,
+    isBakedSplatActive,
+    room,
+  ]);
+
   const yawLock = useMemo(() => {
     const env = bakedSplat?.captureEnvelope;
     if (env?.mode === 'front-hemisphere' && env.lockYawToEnvelope !== false) {
@@ -165,6 +200,12 @@ export function useBakedSplatViewport({
   portalItemsRef.current = portalOverlayItems;
   const hotspotItemsRef = useRef(hotspotOverlayItems);
   hotspotItemsRef.current = hotspotOverlayItems;
+  const occupantItemsRef = useRef(occupantOverlayItems);
+  occupantItemsRef.current = occupantOverlayItems;
+  const standeeEntriesRef = useRef(roomStandeeEntries);
+  standeeEntriesRef.current = roomStandeeEntries;
+  const roomOccupantsRef = useRef(room.occupants);
+  roomOccupantsRef.current = room.occupants;
   const roomInteractablesRef = useRef(room.interactables);
   roomInteractablesRef.current = room.interactables;
   const resolvedPoseRef = useRef(resolvedSplatPose.pose);
@@ -216,6 +257,11 @@ export function useBakedSplatViewport({
         const flagNote = ia?.setsFlag ? ` [sets flag: ${ia.setsFlag}]` : '';
         latestCallbacksRef.current.onToast(`${hotspot.label}: ${body}${flagNote}`);
       },
+      onActivateOccupant: (occupant) => {
+        const occ = roomOccupantsRef.current.find((o) => o.id === occupant.occupantId);
+        const line = occ?.greetingDialogue?.trim() || `${occupant.label} stands nearby.`;
+        latestCallbacksRef.current.onToast(`${occupant.label}: ${line}`);
+      },
       onSetFovYDeg: (fov) => {
         splatRendererRef.current?.setFovYDeg(fov);
       },
@@ -226,6 +272,7 @@ export function useBakedSplatViewport({
     portalOverlayRef.current = ctrl;
     ctrl.setPortals(portalItemsRef.current);
     ctrl.setHotspots(hotspotItemsRef.current);
+    ctrl.setOccupants(occupantItemsRef.current);
     return () => {
       ctrl.dispose();
       if (portalOverlayRef.current === ctrl) {
@@ -242,6 +289,16 @@ export function useBakedSplatViewport({
   useEffect(() => {
     portalOverlayRef.current?.setHotspots(hotspotOverlayItems);
   }, [hotspotOverlayItems]);
+
+  useEffect(() => {
+    portalOverlayRef.current?.setOccupants(occupantOverlayItems);
+  }, [occupantOverlayItems]);
+
+  useEffect(() => {
+    if (isBakedSplatActive && splatRendererRef.current) {
+      splatRendererRef.current.setStandees(roomStandeeEntries);
+    }
+  }, [isBakedSplatActive, roomStandeeEntries]);
 
   // Heavy WebGL2 load & buffer upload keyed strictly on room/splat identity (NEVER slider/callback deps).
   // StrictMode-safe: cancels rAF first and deletes GL handles via renderer.dispose() without WEBGL_lose_context.
@@ -323,10 +380,12 @@ export function useBakedSplatViewport({
           cropBox: bakedCropBoxRef.current,
           yawLock: yawLockRef.current,
         });
+        renderer.setStandees(standeeEntriesRef.current);
         portalOverlayRef.current?.resetOnRoomEntry(
           resolvedPoseRef.current.position,
           portalItemsRef.current,
           hotspotItemsRef.current,
+          occupantItemsRef.current,
         );
         renderer.setOnAfterRender(() => {
           portalOverlayRef.current?.updateFrame({
@@ -335,6 +394,7 @@ export function useBakedSplatViewport({
             aspect: renderer.getAspect(),
             fovYDeg: renderer.getFovYDeg(),
             viewportCss: viewportCssRef.current,
+            walkGrid: decodedWalkGridRef.current,
           });
         });
         setSplatLoading(false);

@@ -773,13 +773,13 @@ describe('Phase 8C — CLI-Only Local Apache-2.0 Room Baker & Security Guards', 
       }
     }
 
-    // Standalone Web Player bundle stays strictly under 28 KiB gzipped (0 B delta from PR 8C)
+    // Standalone Web Player core entry stays <= 30 KiB gzipped (PR 10B Living Worlds ceiling; standee-pass is lazy-chunked)
     const assetsDir = resolve(REPO_ROOT, 'dist/player/assets');
     if (existsSync(assetsDir)) {
       const mainJs = readdirSync(assetsDir).find((f) => f.startsWith('index-') && f.endsWith('.js'));
       expect(mainJs).toBeTruthy();
       const gzBytes = gzipSync(readFileSync(join(assetsDir, mainJs!)), { level: 9 }).byteLength;
-      expect(gzBytes).toBeLessThan(28 * 1024);
+      expect(gzBytes).toBeLessThanOrEqual(30 * 1024);
     }
   });
 

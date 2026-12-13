@@ -9,7 +9,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
@@ -298,7 +298,7 @@ async function run(): Promise<void> {
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
 
-  // Hard size budget assertion on dist/player main JS (<= 27.5 kB gzipped)
+  // Hard size budget assertion on dist/player main JS (<= 30 KiB gzipped; standee-pass & RPG runtime lazy-loaded)
   const playerAssetsDir = resolve(REPO_ROOT, 'dist/player/assets');
   const playerMainJs = readdirSync(playerAssetsDir).find(
     (f) => f.startsWith('index-') && f.endsWith('.js'),
@@ -307,8 +307,8 @@ async function run(): Promise<void> {
   const playerMainRawBytes = readFileSync(join(playerAssetsDir, playerMainJs));
   const playerBundleGzipBytes = gzipSync(playerMainRawBytes, { level: 9 }).byteLength;
   assert.ok(
-    playerBundleGzipBytes <= 27.5 * 1024,
-    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 28,160 B ceiling`,
+    playerBundleGzipBytes <= 30 * 1024,
+    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 30,720 B ceiling`,
   );
 
   const browser = await launchBrowserEngine(browserEngine);
@@ -806,6 +806,33 @@ async function run(): Promise<void> {
       }
     }
 
+    // PR 10B: Inject a placed 3D occupantAnchor on baked Chapel Nave in the temp static export
+    // so Chromium/Firefox/WebKit E2E exercises real WebGL2 TEXTURE_2D_ARRAY standees, contact shadow,
+    // lazy standee-pass.js CSP loading, and [Talk] occupant pin!
+    const demoTownProjPath = join(subpathRoot, 'demo-town', 'project.charter.json');
+    const demoTownProj = JSON.parse(readFileSync(demoTownProjPath, 'utf8')) as {
+      rooms: Array<{
+        id: string;
+        occupants: Array<{ id: string }>;
+        neural: { bakedSplat?: { occupantAnchors?: Record<string, unknown> } };
+      }>;
+    };
+    const naveForStandee = demoTownProj.rooms.find((r) => r.id === 'chapel-nave');
+    if (naveForStandee?.neural.bakedSplat && naveForStandee.occupants.length > 0) {
+      const occId = naveForStandee.occupants[0]!.id;
+      naveForStandee.neural.bakedSplat.occupantAnchors = {
+        ...(naveForStandee.neural.bakedSplat.occupantAnchors ?? {}),
+        [occId]: {
+          position: [0.35, 0.0, 0.8],
+          facingYawDeg: 0,
+          collisionRadiusMeters: 0.3,
+          interactRadiusMeters: 3.0,
+          solid: true,
+        },
+      };
+      writeFileSync(demoTownProjPath, JSON.stringify(demoTownProj, null, 2), 'utf8');
+    }
+
     staticServer = await startPreloadedStaticServer(subpathRoot);
     const subpathUrl = `${staticServer.url}/demo-town/index.html`;
     const phase6DemoSubpathUrl = `${staticServer.url}/charter-worlds/demo/index.html`;
@@ -851,10 +878,18 @@ async function run(): Promise<void> {
       );
     }
 
-    // Projected 3D portal plaque visible over WebGL2 canvas in standalone player + WCAG audit
+    // Projected 3D portal plaque + PR 10B placed 3D occupant standee [Talk] pin visible over WebGL2 canvas
     const playerPortalPlaque = playerPage.locator('.portal-plaque:not([hidden])').first();
     await playerPortalPlaque.waitFor({ state: 'visible', timeout: 10_000 });
-    await runAxe(playerPage, 'non-root subpath static player live 3DGS + 3D portal');
+    const playerOccupantPin = playerPage.locator('.occupant-pin:not([hidden])').first();
+    await playerOccupantPin.waitFor({ state: 'visible', timeout: 10_000 });
+    await runAxe(playerPage, 'non-root subpath static player live 3DGS + 3D portal + standee');
+
+    // Click occupant [Talk] pin -> opens Lore/Talk card cleanly -> dismiss via E
+    await playerOccupantPin.click();
+    await playerPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await playerPage.keyboard.press('KeyE');
+    await playerPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
 
     // Click projected 3D portal plaque -> transitions into unbaked room -> verify 2D Anchor Vignette fallback
     await playerPortalPlaque.click();

@@ -18,5 +18,6 @@ export default defineConfig({
     outDir: resolve(__dirname, 'dist/player'),
     emptyOutDir: true,
     sourcemap: false,
+    modulePreload: false,
   },
 });
