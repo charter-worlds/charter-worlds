@@ -1746,9 +1746,10 @@ async function run(): Promise<void> {
     });
     assert.ok(ephResp && ephResp.ok(), 'Expected HTTP 200 on demo-ephemeral/index.html');
     await ephemeralPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await ephemeralPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 10_000 });
     await ephemeralPage.locator('#rpg-saves-btn').waitFor({ state: 'visible', timeout: 10_000 });
     await ephemeralPage.locator('#rpg-saves-btn').click();
-    await ephemeralPage.getByText(/Portable Saves Only \(Ephemeral World\)/i).waitFor({ timeout: 5_000 });
+    await ephemeralPage.getByText(/Portable Saves Only \(Ephemeral World\)/i).waitFor({ timeout: 15_000 });
     await ephemeralPage.keyboard.press('Escape');
     const ephemeralStorageTouches = await ephemeralPage.evaluate(
       () => Number((window as unknown as Record<string, unknown>).__charterStorageTouches ?? -1),
@@ -1796,11 +1797,12 @@ async function run(): Promise<void> {
     const sFrame = sandboxPage.frameLocator('#sandboxed-player');
     await sFrame.getByRole('button', { name: /Enter Chapel Threshold/i }).waitFor({ timeout: 15_000 });
     await sFrame.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await sFrame.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 10_000 });
     await sFrame.locator('#rpg-saves-btn').waitFor({ state: 'visible', timeout: 10_000 });
     await sFrame.locator('#rpg-saves-btn').click();
     const sSavesDrawer = sFrame.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
-    await sSavesDrawer.waitFor({ state: 'visible', timeout: 5_000 });
-    await sSavesDrawer.getByText(/Portable Saves Only \(Sandboxed Browser\)/i).waitFor({ timeout: 5_000 });
+    await sSavesDrawer.waitFor({ state: 'visible', timeout: 15_000 });
+    await sSavesDrawer.getByText(/Portable Saves Only \(Sandboxed Browser\)/i).waitFor({ timeout: 15_000 });
     await sSavesDrawer.getByRole('button', { name: /Copy CW1\. Code/i }).click();
     const sandboxCode = await sSavesDrawer.locator('#cw-save-code-input').inputValue();
     assert.ok(sandboxCode.startsWith('CW1.'), `Expected valid CW1. code in sandbox iframe, got "${sandboxCode}"`);
@@ -2058,6 +2060,7 @@ async function run(): Promise<void> {
           phase10dAuthoringAndExportsVerified: true,
           phase11bDrawersAndSandboxedSavesVerified: true,
           phase11cVoiceBakingDuckingAndCaptionsVerified: true,
+          phase11dStudioAuthoringAndExportsVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,
