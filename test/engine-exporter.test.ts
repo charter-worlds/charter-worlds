@@ -454,6 +454,6 @@ describe('PR 7C Studio Server Read-Only engine.zip Endpoint & Zero Player Bundle
     expect(builtText).not.toContain('CharterWorldSetup');
     expect(builtText).not.toContain('CharterRoomController');
     expect(builtText).not.toContain('CharterRoomTriggers');
-    expect(gzipSync(rawBuf, { level: 9 }).byteLength).toBeLessThanOrEqual(27.5 * 1024);
+    expect(gzipSync(rawBuf, { level: 9 }).byteLength).toBeLessThanOrEqual(30 * 1024);
   });
 });

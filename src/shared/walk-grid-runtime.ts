@@ -30,6 +30,12 @@ export interface WalkSlideResult {
   readonly escapedBlocked: boolean;
 }
 
+export interface DynamicCircleObstacle {
+  readonly x: number;
+  readonly z: number;
+  readonly radiusMeters: number;
+}
+
 function decodeBase64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
   const out = new Uint8Array(bin.length);
@@ -134,7 +140,127 @@ function findNearestWalkableCenter(
 }
 
 /**
- * 3-iteration 2D sliding-circle-vs-cell-AABB solver with smooth floor height stepping
+ * Pure 2D tangential circle-vs-circle pushout for dynamic solid occupants (default 0.30 m radius
+ * + 0.22 m player capsule = 0.52 m center standoff). Used both inside `resolveWalkGridSlide()`
+ * and in spawn-radius fallback rooms without a WalkGrid.
+ */
+export function resolveDynamicCircleSlide(
+  x: number,
+  z: number,
+  obstacles: readonly DynamicCircleObstacle[] | undefined,
+  playerRadiusMeters = 0.22,
+): { readonly x: number; readonly z: number; readonly collided: boolean } {
+  if (!obstacles || obstacles.length === 0) {
+    return { x, z, collided: false };
+  }
+  const rPlayer = Math.max(0.05, Math.min(0.6, playerRadiusMeters));
+  let cx = x;
+  let cz = z;
+  let collided = false;
+  for (let iter = 0; iter < 3; iter++) {
+    let pushed = false;
+    for (let i = 0; i < obstacles.length; i++) {
+      const obs = obstacles[i]!;
+      const rObs = obs.radiusMeters;
+      if (!(rObs > 0)) continue;
+      const minDist = rPlayer + rObs;
+      const dx = cx - obs.x;
+      const dz = cz - obs.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= minDist * minDist) continue;
+      collided = true;
+      pushed = true;
+      if (d2 > 1e-10) {
+        const d = Math.sqrt(d2);
+        const push = minDist - d;
+        cx += (dx / d) * push;
+        cz += (dz / d) * push;
+      } else {
+        cx += minDist;
+      }
+    }
+    if (!pushed) break;
+  }
+  return { x: cx, z: cz, collided };
+}
+
+/**
+ * 2D grid DDA raycast over a `DecodedWalkGrid` to determine whether unobstructed line-of-sight
+ * exists between camera `(fromX, fromZ)` and target `(toX, toZ)`.
+ * Excludes the starting cell and the final target cell (so wall-mounted plaques flush on a
+ * wall boundary stay visible while pins behind wall cells are dimmed).
+ */
+export function hasWalkGridLineOfSight(
+  grid: DecodedWalkGrid,
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+): boolean {
+  const cs = grid.cellSizeMeters;
+  const x0 = (fromX - grid.originX) / cs;
+  const z0 = (fromZ - grid.originZ) / cs;
+  const x1 = (toX - grid.originX) / cs;
+  const z1 = (toZ - grid.originZ) / cs;
+
+  let gx = Math.floor(x0);
+  let gz = Math.floor(z0);
+  const endGx = Math.floor(x1);
+  const endGz = Math.floor(z1);
+
+  if (gx === endGx && gz === endGz) return true;
+
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
+  const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
+  const tDeltaX = stepX !== 0 ? Math.abs(1 / dx) : Infinity;
+  const tDeltaZ = stepZ !== 0 ? Math.abs(1 / dz) : Infinity;
+  let tMaxX =
+    stepX > 0
+      ? (gx + 1 - x0) * tDeltaX
+      : stepX < 0
+        ? (x0 - gx) * tDeltaX
+        : Infinity;
+  let tMaxZ =
+    stepZ > 0
+      ? (gz + 1 - z0) * tDeltaZ
+      : stepZ < 0
+        ? (z0 - gz) * tDeltaZ
+        : Infinity;
+
+  const maxSteps = Math.min(512, Math.abs(endGx - gx) + Math.abs(endGz - gz) + 2);
+  for (let step = 0; step < maxSteps; step++) {
+    if (tMaxX < tMaxZ) {
+      gx += stepX;
+      tMaxX += tDeltaX;
+    } else {
+      gz += stepZ;
+      tMaxZ += tDeltaZ;
+    }
+    if (gx === endGx && gz === endGz) return true;
+    // Allow 1-cell border immediately adjacent to the destination when destination itself sits on a wall
+    const nearEnd = Math.abs(gx - endGx) <= 1 && Math.abs(gz - endGz) <= 1;
+    if (gx >= 0 && gz >= 0 && gx < grid.width && gz < grid.height) {
+      if (grid.cells[gz * grid.width + gx] === WALK_CELL_BLOCKED) {
+        if (!nearEnd) return false;
+        // If near destination, check if destination itself is blocked (front-of-wall plaque vs behind-wall pin)
+        const endBlocked =
+          endGx < 0 ||
+          endGz < 0 ||
+          endGx >= grid.width ||
+          endGz >= grid.height ||
+          grid.cells[endGz * grid.width + endGx] === WALK_CELL_BLOCKED;
+        if (!endBlocked) return false;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * 3-iteration 2D sliding-circle-vs-cell-AABB solver with smooth floor height stepping,
+ * dynamic solid-occupant circle pushout (default 0.30 m radius -> 0.52 m standoff),
  * and trapped-capsule clearance-gradient escape (never freezes a player starting in a blocked cell).
  */
 export function resolveWalkGridSlide(
@@ -143,6 +269,7 @@ export function resolveWalkGridSlide(
   toPos: readonly [number, number, number],
   radiusMeters = 0.22,
   maxStepMeters = 0.3,
+  obstacles?: readonly DynamicCircleObstacle[],
 ): WalkSlideResult {
   const cs = grid.cellSizeMeters;
   const r = Math.max(0.05, Math.min(0.6, radiusMeters));
@@ -293,6 +420,27 @@ export function resolveWalkGridSlide(
             else if (m === dr) x = cx1 + r;
             else if (m === dt) z = cz0 - r;
             else z = cz1 + r;
+          }
+        }
+      }
+
+      if (obstacles && obstacles.length > 0) {
+        for (let oi = 0; oi < obstacles.length; oi++) {
+          const obs = obstacles[oi]!;
+          if (!(obs.radiusMeters > 0)) continue;
+          const minDist = r + obs.radiusMeters;
+          const dx = x - obs.x;
+          const dz = z - obs.z;
+          const d2 = dx * dx + dz * dz;
+          if (d2 >= minDist * minDist) continue;
+          collided = true;
+          if (d2 > 1e-10) {
+            const d = Math.sqrt(d2);
+            const push = minDist - d;
+            x += (dx / d) * push;
+            z += (dz / d) * push;
+          } else {
+            x += minDist;
           }
         }
       }

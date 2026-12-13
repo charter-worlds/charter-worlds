@@ -33,6 +33,7 @@ import { LocalFoleySynth } from '../client/foley-synth.js';
 import {
   PortalOverlayController,
   type HotspotOverlayItem,
+  type OccupantOverlayItem,
   type PortalOverlayItem,
 } from '../client/portal-overlay.js';
 import {
@@ -40,7 +41,7 @@ import {
   decodeSplatOffThread,
   scheduleNeighborPrefetch,
 } from '../client/splat-worker-cache.js';
-import { BakedSplatRenderer } from '../client/splat-renderer.js';
+import { BakedSplatRenderer, buildRoomStandeeEntries } from '../client/splat-renderer.js';
 import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
 
 async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
@@ -326,6 +327,39 @@ async function bootPlayer(): Promise<void> {
     return items;
   }
 
+  function buildOccupantItems(room: RoomNode): OccupantOverlayItem[] {
+    const splat = room.neural.bakedSplat;
+    if (!splat?.occupantAnchors) return [];
+    const items: OccupantOverlayItem[] = [];
+    for (const occ of room.occupants) {
+      const anchor = splat.occupantAnchors[occ.id];
+      if (!anchor) continue;
+      const headHeight = (anchor.standeeVisual?.worldHeightMeters ?? 1.72) + 0.14;
+      items.push({
+        occupantId: occ.id,
+        label: anchor.label?.trim() || occ.name,
+        role: occ.role,
+        position: [anchor.position[0], anchor.position[1] + headHeight, anchor.position[2]],
+        interactRadiusMeters: anchor.interactRadiusMeters ?? 1.8,
+        dialogueId: anchor.dialogueId ?? occ.dialogueId,
+      });
+    }
+    return items;
+  }
+
+  function talkToOccupant(room: RoomNode, occupantId: string): void {
+    const occ = room.occupants.find((o) => o.id === occupantId);
+    if (!occ) return;
+    loreTitleEl.textContent = occ.name;
+    loreBodyEl.textContent =
+      occ.greetingDialogue?.trim() || `${occ.name} watches you quietly from nearby.`;
+    loreFlagNoteEl.textContent = '';
+    loreFlagNoteEl.hidden = true;
+    loreCardEl.hidden = false;
+    foley.playInspectChime();
+    narrationBarEl.textContent = `${occ.name}: ${loreBodyEl.textContent}`;
+  }
+
   function announceLockedDoor(label: string, lockedMessage?: string): void {
     foley.playLockedLatch();
     narrationBarEl.textContent = lockedMessage?.trim() || `${label} is locked.`;
@@ -432,6 +466,7 @@ async function bootPlayer(): Promise<void> {
     if (activeRoomIs3D) {
       portalController.setPortals(buildPortalItems(activeRoomObj));
       portalController.setHotspots(buildHotspotItems(activeRoomObj));
+      portalController.setOccupants(buildOccupantItems(activeRoomObj));
     }
     if (!mapDrawerEl.hidden) {
       renderTownMapSvg(
@@ -451,6 +486,9 @@ async function bootPlayer(): Promise<void> {
     onActivateHotspot: (hotspot) => {
       const ia = activeRoomObj.interactables.find((i) => i.id === hotspot.interactableId);
       if (ia) inspectInteractable(activeRoomObj, ia);
+    },
+    onActivateOccupant: (occupant) => {
+      talkToOccupant(activeRoomObj, occupant.occupantId);
     },
     onSetFovYDeg: (fov) => {
       renderer?.setFovYDeg(fov);
@@ -663,6 +701,7 @@ async function bootPlayer(): Promise<void> {
     anchorFallbackEl.hidden = false;
     portalController.setPortals([]);
     portalController.setHotspots([]);
+    portalController.setOccupants([]);
     if (document.pointerLockElement === canvasEl) {
       try {
         document.exitPointerLock?.();
@@ -775,11 +814,13 @@ async function bootPlayer(): Promise<void> {
         cropBox: splat.cropBox,
         yawLock,
       });
+      activeRenderer.setStandees(buildRoomStandeeEntries(room, toRelativeAssetUrl));
 
       portalController.resetOnRoomEntry(
         resolvedPose.pose.position,
         buildPortalItems(room),
         buildHotspotItems(room),
+        buildOccupantItems(room),
       );
       activeRenderer.setOnAfterRender(() => {
         portalController.updateFrame({
@@ -788,17 +829,20 @@ async function bootPlayer(): Promise<void> {
           aspect: activeRenderer.getAspect(),
           fovYDeg: activeRenderer.getFovYDeg(),
           viewportCss,
+          walkGrid: decodedWalkGrid,
         });
         if (isPointerLocked) {
           const aim = portalController.getReticleTarget();
           reticleEl.classList.toggle('aimed', Boolean(aim));
           if (aim) {
             reticleHintEl.textContent =
-              aim.kind === 'hotspot'
-                ? `[E] Inspect ${aim.item.label}`
-                : aim.item.locked
-                  ? `[E] ${aim.item.label} (Locked)`
-                  : `[E] ${aim.item.label}`;
+              aim.kind === 'occupant'
+                ? `[E] Talk to ${aim.item.label}`
+                : aim.kind === 'hotspot'
+                  ? `[E] Inspect ${aim.item.label}`
+                  : aim.item.locked
+                    ? `[E] ${aim.item.label} (Locked)`
+                    : `[E] ${aim.item.label}`;
             reticleHintEl.hidden = false;
           } else {
             reticleHintEl.hidden = true;

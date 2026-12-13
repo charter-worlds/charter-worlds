@@ -34,6 +34,37 @@ const LivingSafeFlagIdSchema = z
 export const DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS = 0.3;
 export const DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS = 1.8;
 
+const URL_SCHEME_OR_DRIVE_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/**
+ * Pure defense-in-depth relative asset path check: rejects leading slashes, backslashes,
+ * `..` / `.` traversal segments, Windows drive prefixes (`C:`), URL schemes (`http:`, `data:`,
+ * `javascript:`, `file:`), and ASCII control bytes.
+ */
+export function isSafeRelativeAssetPath(value: string): boolean {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 256) return false;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return false;
+  }
+  if (value.startsWith('/') || value.startsWith('\\') || value.includes('\\')) return false;
+  if (URL_SCHEME_OR_DRIVE_RE.test(value)) return false;
+  const segments = value.split('/');
+  for (const seg of segments) {
+    if (seg.length === 0 || seg === '.' || seg === '..') return false;
+  }
+  return true;
+}
+
+export const SafeRelativeAssetPathSchema = z
+  .string()
+  .min(1)
+  .max(256)
+  .refine(isSafeRelativeAssetPath, {
+    message:
+      'relativePath must be a clean relative POSIX path without leading slashes, backslashes, "..", drive letters, URL schemes, or control bytes',
+  });
+
 export const StandeeProvenanceSchema = z.object({
   license: LivingSpdxLicenseSchema.default('UNSPECIFIED'),
   commercialUseAllowed: z.boolean().default(true),
@@ -45,7 +76,7 @@ export type StandeeProvenance = z.infer<typeof StandeeProvenanceSchema>;
 
 export const StandeeVisualSchema = z.object({
   kind: z.enum(['cutout-1dir', 'turnaround-4dir', 'turnaround-8dir']),
-  relativePath: z.string().min(1).max(256),
+  relativePath: SafeRelativeAssetPathSchema,
   widthPx: z.number().int().positive().max(4096),
   heightPx: z.number().int().positive().max(4096),
   byteLength: z.number().int().positive().max(2_097_152),
@@ -272,7 +303,7 @@ export const RpgVoiceStemSchema = z.object({
   contentKeySha256: z.string().regex(/^[a-f0-9]{64}$/),
   voiceId: z.string().min(1).max(80),
   speed: z.number().finite().min(0.5).max(2.0).default(1.0),
-  relativePath: z.string().min(1).max(256),
+  relativePath: SafeRelativeAssetPathSchema,
   mimeType: z.enum(['audio/mpeg', 'audio/wav']),
   byteLength: z.number().int().positive().max(524_288),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),

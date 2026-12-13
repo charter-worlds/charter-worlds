@@ -147,7 +147,7 @@ export function getConnectedExits(
 }
 
 export interface ReticleCandidate {
-  kind: 'hotspot' | 'portal';
+  kind: 'hotspot' | 'portal' | 'occupant';
   id: string;
   ndcX: number;
   ndcY: number;
@@ -180,10 +180,11 @@ export function computeOverlayPinOpacity(
   return Math.round(distFade * gazeFade * 1000) / 1000;
 }
 
-/** Priority tier for screen-center reticle targeting: uninspected hotspot < open doorway < inspected/locked hotspot < locked doorway. */
+/** Priority tier for screen-center reticle targeting: uninspected hotspot / occupant < open doorway < inspected/locked hotspot < locked doorway. */
 export function scoreReticlePriorityTier(
   c: Pick<ReticleCandidate, 'kind' | 'inspected' | 'locked'>,
 ): number {
+  if (c.kind === 'occupant' && !c.locked) return 0;
   if (c.kind === 'hotspot' && !c.inspected && !c.locked) return 0;
   if (c.kind === 'portal' && !c.locked) return 1;
   if (c.kind === 'hotspot') return 2;
