@@ -15,12 +15,17 @@ import {
   type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../../shared/schema.js';
+import type { TownAuditFinding } from '../../shared/town-audit.js';
 import { auditTownReachability } from '../../shared/town-audit.js';
 import { voiceAssetUrl } from '../api.js';
 
 export interface DialogueAuthoringPanelProps {
   project: WalkWorldProject;
   onChangeProject(next: WalkWorldProject): void;
+  focusDialogueId?: string;
+  focusNodeId?: string;
+  focusNonce?: number;
+  onFocusAuditFinding?: (finding: TownAuditFinding) => void;
   onUploadNodeVoice?: (params: {
     dialogueId: string;
     nodeId: string;
@@ -55,14 +60,43 @@ function createDefaultRpgConfig(): ProjectRpgConfig {
   };
 }
 
-type ChoiceConditionKind = 'none' | 'has-flag' | 'has-item';
+type AttitudeConditionKind =
+  | 'min-trust'
+  | 'max-fear'
+  | 'min-admiration'
+  | 'min-familiarity'
+  | 'max-trust'
+  | 'min-fear'
+  | 'max-admiration'
+  | 'max-familiarity';
+
+type ChoiceConditionKind = 'none' | 'has-flag' | 'has-item' | AttitudeConditionKind;
+
+const ATTITUDE_CONDITION_KINDS = new Set<string>([
+  'min-trust',
+  'max-fear',
+  'min-admiration',
+  'min-familiarity',
+  'max-trust',
+  'min-fear',
+  'max-admiration',
+  'max-familiarity',
+]);
+
+function isAttitudeConditionKind(kind: ChoiceConditionKind): kind is AttitudeConditionKind {
+  return ATTITUDE_CONDITION_KINDS.has(kind);
+}
 
 function getChoiceConditionInfo(choice: RpgDialogueChoice): {
   kind: ChoiceConditionKind;
   targetId: string;
   minCount: number;
+  threshold: number;
+  entityId: string;
 } {
-  if (!choice.condition) return { kind: 'none', targetId: '', minCount: 1 };
+  if (!choice.condition) {
+    return { kind: 'none', targetId: '', minCount: 1, threshold: 0.25, entityId: '' };
+  }
   const t = choice.condition.type.trim().toLowerCase();
   if (t === 'has-item' || t === 'inventory-has' || t === 'requires-item') {
     const id = String(
@@ -78,14 +112,89 @@ function getChoiceConditionInfo(choice: RpgDialogueChoice): {
         1,
     );
     const minCount = Number.isFinite(rawMin) && rawMin >= 1 ? Math.floor(rawMin) : 1;
-    return { kind: 'has-item', targetId: id, minCount };
+    return { kind: 'has-item', targetId: id, minCount, threshold: 0.25, entityId: '' };
   }
   if (t === 'has-flag' || t === 'flag-set' || t === 'has-global') {
     const val =
       choice.condition.params.id ?? choice.condition.params.flag ?? choice.condition.params.key;
-    return { kind: 'has-flag', targetId: typeof val === 'string' ? val : '', minCount: 1 };
+    return {
+      kind: 'has-flag',
+      targetId: typeof val === 'string' ? val : '',
+      minCount: 1,
+      threshold: 0.25,
+      entityId: '',
+    };
   }
-  return { kind: 'none', targetId: '', minCount: 1 };
+  if (ATTITUDE_CONDITION_KINDS.has(t)) {
+    const rawVal = Number(
+      choice.condition.params.value ??
+        choice.condition.params.threshold ??
+        choice.condition.params.min ??
+        choice.condition.params.max ??
+        0,
+    );
+    const threshold = Number.isFinite(rawVal) ? rawVal : 0;
+    const rawNpc =
+      choice.condition.params.entityId ??
+      choice.condition.params.npcId ??
+      choice.condition.params.speakerId ??
+      choice.condition.params.targetId;
+    return {
+      kind: t as AttitudeConditionKind,
+      targetId: '',
+      minCount: 1,
+      threshold,
+      entityId: typeof rawNpc === 'string' ? rawNpc : '',
+    };
+  }
+  return { kind: 'none', targetId: '', minCount: 1, threshold: 0.25, entityId: '' };
+}
+
+interface AttitudeEffectInfo {
+  entityId: string;
+  trust: number;
+  fear: number;
+  admiration: number;
+  familiarity: number;
+}
+
+function getChoiceAttitudeEffect(choice: RpgDialogueChoice): AttitudeEffectInfo | null {
+  const eff = choice.effects?.find((e) => e.type.trim().toLowerCase() === 'adjust-attitude');
+  if (!eff) return null;
+  const rawNpc =
+    eff.params.entityId ?? eff.params.npcId ?? eff.params.speakerId ?? eff.params.targetId;
+  const readNum = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  return {
+    entityId: typeof rawNpc === 'string' ? rawNpc : '',
+    trust: readNum(eff.params.trust),
+    fear: readNum(eff.params.fear),
+    admiration: readNum(eff.params.admiration),
+    familiarity: readNum(eff.params.familiarity),
+  };
+}
+
+function getChoiceStartEncounterEffect(choice: RpgDialogueChoice): { targetId: string } | null {
+  const eff = choice.effects?.find((e) => e.type.trim().toLowerCase() === 'start-encounter');
+  if (!eff) return null;
+  const raw = eff.params.targetId ?? eff.params.entityId ?? eff.params.hostileId;
+  return { targetId: typeof raw === 'string' ? raw : '' };
+}
+
+function getChoicePacifyHostileEffect(choice: RpgDialogueChoice): { entityId: string } | null {
+  const eff = choice.effects?.find((e) => e.type.trim().toLowerCase() === 'pacify-hostile');
+  if (!eff) return null;
+  const raw = eff.params.entityId ?? eff.params.npcId ?? eff.params.targetId;
+  return { entityId: typeof raw === 'string' ? raw : '' };
+}
+
+function buildAttitudeEffectParams(info: AttitudeEffectInfo): Record<string, string | number | boolean> {
+  const params: Record<string, string | number | boolean> = {};
+  if (info.entityId.trim()) params.entityId = info.entityId.trim();
+  if (info.trust !== 0) params.trust = Math.round(info.trust * 100) / 100;
+  if (info.fear !== 0) params.fear = Math.round(info.fear * 100) / 100;
+  if (info.admiration !== 0) params.admiration = Math.round(info.admiration * 100) / 100;
+  if (info.familiarity !== 0) params.familiarity = Math.round(info.familiarity * 100) / 100;
+  return params;
 }
 
 function getChoiceSetFlag(choice: RpgDialogueChoice): string {
@@ -129,11 +238,31 @@ function getNodeTextString(node: RpgDialogueNode): string {
 export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
   project,
   onChangeProject,
+  focusDialogueId,
+  focusNodeId,
+  focusNonce,
+  onFocusAuditFinding,
   onUploadNodeVoice,
 }) => {
   const dialogues = useMemo(() => project.rpg?.dialogues ?? [], [project.rpg?.dialogues]);
   const items = useMemo(() => project.rpg?.items ?? [], [project.rpg?.items]);
   const voiceStems = useMemo(() => project.rpg?.voiceStems ?? [], [project.rpg?.voiceStems]);
+  const allNpcOptions = useMemo(() => {
+    const seen = new Map<string, { id: string; label: string; role: string }>();
+    for (const room of project.rooms) {
+      for (const occ of room.occupants) {
+        const eid = occ.engineEntityId ?? occ.id;
+        if (!seen.has(eid)) {
+          seen.set(eid, {
+            id: eid,
+            label: `${occ.name} (${occ.role}, ${room.name})`,
+            role: occ.role,
+          });
+        }
+      }
+    }
+    return [...seen.values()];
+  }, [project.rooms]);
   const voiceStemById = useMemo(
     () => new Map(voiceStems.map((s) => [s.id, s])),
     [voiceStems],
@@ -150,6 +279,24 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
   const voiceInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
   const previewCtxRef = useRef<AudioContext | null>(null);
   const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
+
+  useEffect(() => {
+    if (!focusDialogueId || !focusNonce) return;
+    if (dialogues.some((d) => d.id === focusDialogueId)) {
+      setSelectedDialogueId(focusDialogueId);
+    }
+    const targetDomId = focusNodeId
+      ? `dlg-node-card-${focusDialogueId}-${focusNodeId}`
+      : `dlg-panel-root`;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(targetDomId) ?? document.getElementById('dlg-panel-root');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [dialogues, focusDialogueId, focusNodeId, focusNonce]);
 
   useEffect(() => {
     return () => {
@@ -398,7 +545,7 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
   const bakeVoicesCommand = `npx charter-worlds bake-voices ${project.id} --voice af_heart`;
 
   return (
-    <div className="subcard" style={{ marginTop: 12 }}>
+    <div id="dlg-panel-root" tabIndex={-1} className="subcard" style={{ marginTop: 12 }}>
       <div className="subcard-header">
         <span>Living Worlds RPG &amp; Dialogues ({dialogues.length})</span>
         <span
@@ -510,9 +657,16 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
             const selectedVoiceLic =
               voiceLicByNode[nodeKey] ?? linkedStem?.provenance?.license ?? 'Apache-2.0';
 
+            const isFocusedNode =
+              Boolean(focusDialogueId && focusDialogueId === activeDialogue.id) &&
+              (!focusNodeId || focusNodeId === nid);
+
             return (
               <div
                 key={nid}
+                id={`dlg-node-card-${activeDialogue.id}-${nid}`}
+                tabIndex={-1}
+                className={isFocusedNode ? 'audit-focus-highlight' : undefined}
                 style={{
                   padding: 6,
                   marginBottom: 6,
@@ -775,6 +929,9 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                   const condInfo = getChoiceConditionInfo(ch);
                   const setFlag = getChoiceSetFlag(ch);
                   const barter = getChoiceBarter(ch);
+                  const attitudeEff = getChoiceAttitudeEffect(ch);
+                  const startEncounterEff = getChoiceStartEncounterEffect(ch);
+                  const pacifyEff = getChoicePacifyHostileEffect(ch);
                   const hasSkill = Boolean(ch.skillCheck);
                   const grantedItemMeta = barter
                     ? items.find((it) => it.id === barter.giveItemId)
@@ -863,11 +1020,11 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                         </select>
                       </div>
 
-                      {/* Condition (None / has-flag / quantity has-item) + Sets Flag */}
+                      {/* Condition (None / has-flag / quantity has-item / Phase 12 attitude gates) + Sets Flag */}
                       <div
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: '0.8fr 1.2fr',
+                          gridTemplateColumns: '0.9fr 1.1fr',
                           gap: 5,
                           marginBottom: 4,
                         }}
@@ -877,22 +1034,35 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                           value={condInfo.kind}
                           onChange={(e) => {
                             const nextKind = e.target.value as ChoiceConditionKind;
-                            updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                            updateChoice(activeDialogue.id, nid, cIdx, (prev): RpgDialogueChoice => {
                               if (nextKind === 'none') {
                                 return { ...prev, condition: undefined };
                               }
                               if (nextKind === 'has-item') {
+                                const params: Record<string, string | number | boolean> = {
+                                  id: items[0]?.id ?? 'item_id',
+                                };
                                 return {
                                   ...prev,
-                                  condition: {
-                                    type: 'has-item',
-                                    params: { id: items[0]?.id ?? 'item_id' },
-                                  },
+                                  condition: { type: 'has-item', params },
                                 };
                               }
+                              if (isAttitudeConditionKind(nextKind)) {
+                                const defaultVal = nextKind === 'max-fear' ? 0.5 : 0.25;
+                                const params: Record<string, string | number | boolean> = {
+                                  value: defaultVal,
+                                };
+                                return {
+                                  ...prev,
+                                  condition: { type: nextKind, params },
+                                };
+                              }
+                              const params: Record<string, string | number | boolean> = {
+                                id: 'required_flag',
+                              };
                               return {
                                 ...prev,
-                                condition: { type: 'has-flag', params: { id: 'required_flag' } },
+                                condition: { type: 'has-flag', params },
                               };
                             });
                           }}
@@ -900,6 +1070,22 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                           <option value="none">No Condition</option>
                           <option value="has-flag">Requires Flag</option>
                           <option value="has-item">Requires Item</option>
+                          <option value="min-trust">Min Trust (&ge;)</option>
+                          <option value="max-fear">Max Fear (&le;)</option>
+                          <option value="min-admiration">Min Admiration (&ge;)</option>
+                          <option value="min-familiarity">Min Familiarity (&ge;)</option>
+                          {condInfo.kind === 'max-trust' && (
+                            <option value="max-trust">Max Trust (&le;)</option>
+                          )}
+                          {condInfo.kind === 'min-fear' && (
+                            <option value="min-fear">Min Fear (&ge;)</option>
+                          )}
+                          {condInfo.kind === 'max-admiration' && (
+                            <option value="max-admiration">Max Admiration (&le;)</option>
+                          )}
+                          {condInfo.kind === 'max-familiarity' && (
+                            <option value="max-familiarity">Max Familiarity (&le;)</option>
+                          )}
                         </select>
 
                         {condInfo.kind === 'has-flag' ? (
@@ -969,6 +1155,69 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                               }}
                             />
                           </div>
+                        ) : isAttitudeConditionKind(condInfo.kind) ? (
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <select
+                              aria-label={`Choice ${cIdx + 1} attitude target NPC on ${nid}`}
+                              style={{ flex: 1 }}
+                              value={condInfo.entityId}
+                              onChange={(e) => {
+                                const npcId = e.target.value.trim();
+                                const params: Record<string, string | number | boolean> = {
+                                  value: condInfo.threshold,
+                                  ...(npcId ? { entityId: npcId } : {}),
+                                };
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                  ...prev,
+                                  condition: { type: condInfo.kind, params },
+                                }));
+                              }}
+                            >
+                              <option value="">Current Speaker</option>
+                              {condInfo.entityId &&
+                                !allNpcOptions.some((n) => n.id === condInfo.entityId) && (
+                                  <option value={condInfo.entityId}>{condInfo.entityId}</option>
+                                )}
+                              {allNpcOptions.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.label}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              aria-label={`Choice ${cIdx + 1} attitude threshold on ${nid}`}
+                              step={0.05}
+                              min={
+                                condInfo.kind.endsWith('fear') ||
+                                condInfo.kind.endsWith('familiarity')
+                                  ? 0
+                                  : -1
+                              }
+                              max={1}
+                              style={{ width: 64 }}
+                              value={condInfo.threshold}
+                              onChange={(e) => {
+                                const parsed = Number(e.target.value);
+                                if (!Number.isFinite(parsed)) return;
+                                const minBound =
+                                  condInfo.kind.endsWith('fear') ||
+                                  condInfo.kind.endsWith('familiarity')
+                                    ? 0
+                                    : -1;
+                                const clamped =
+                                  Math.round(Math.max(minBound, Math.min(1, parsed)) * 100) / 100;
+                                const params: Record<string, string | number | boolean> = {
+                                  value: clamped,
+                                  ...(condInfo.entityId ? { entityId: condInfo.entityId } : {}),
+                                };
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                  ...prev,
+                                  condition: { type: condInfo.kind, params },
+                                }));
+                              }}
+                            />
+                          </div>
                         ) : (
                           <input
                             type="text"
@@ -1020,15 +1269,14 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                         </div>
                       )}
 
-                      {/* Merchant Barter-Swap Builder */}
-                      <div style={{ marginBottom: 4 }}>
+                      {/* Merchant Barter-Swap, Attitude, Encounter, Pacify & Dice Check Toggles */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 4 }}>
                         <label
                           style={{
                             display: 'inline-flex',
                             alignItems: 'center',
                             gap: 4,
                             fontSize: 10.5,
-                            marginRight: 10,
                           }}
                         >
                           <input
@@ -1079,6 +1327,105 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                         >
                           <input
                             type="checkbox"
+                            checked={Boolean(attitudeEff)}
+                            onChange={(e) =>
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type.trim().toLowerCase() !== 'adjust-attitude',
+                                );
+                                if (!e.target.checked) {
+                                  return {
+                                    ...prev,
+                                    effects: others.length > 0 ? others : undefined,
+                                  };
+                                }
+                                return {
+                                  ...prev,
+                                  effects: [
+                                    ...others,
+                                    { type: 'adjust-attitude', params: { trust: 0.2 } },
+                                  ],
+                                };
+                              })
+                            }
+                          />
+                          Adjust Attitude
+                        </label>
+
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: 10.5,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(startEncounterEff)}
+                            onChange={(e) =>
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type.trim().toLowerCase() !== 'start-encounter',
+                                );
+                                if (!e.target.checked) {
+                                  return {
+                                    ...prev,
+                                    effects: others.length > 0 ? others : undefined,
+                                  };
+                                }
+                                return {
+                                  ...prev,
+                                  effects: [...others, { type: 'start-encounter', params: {} }],
+                                };
+                              })
+                            }
+                          />
+                          Start Encounter
+                        </label>
+
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: 10.5,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(pacifyEff)}
+                            onChange={(e) =>
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type.trim().toLowerCase() !== 'pacify-hostile',
+                                );
+                                if (!e.target.checked) {
+                                  return {
+                                    ...prev,
+                                    effects: others.length > 0 ? others : undefined,
+                                  };
+                                }
+                                return {
+                                  ...prev,
+                                  effects: [...others, { type: 'pacify-hostile', params: {} }],
+                                };
+                              })
+                            }
+                          />
+                          Pacify Hostile
+                        </label>
+
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: 10.5,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
                             checked={hasSkill}
                             onChange={(e) =>
                               updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
@@ -1092,6 +1439,218 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                           Dice check
                         </label>
                       </div>
+
+                      {attitudeEff && (
+                        <div
+                          style={{
+                            padding: 5,
+                            marginBottom: 4,
+                            borderRadius: 4,
+                            border: '1px solid var(--border)',
+                            background: 'rgba(11, 15, 22, 0.45)',
+                          }}
+                        >
+                          <div className="field-group" style={{ marginBottom: 4 }}>
+                            <label
+                              className="field-label"
+                              htmlFor={`dlg-att-npc-${activeDialogue.id}-${nid}-${cIdx}`}
+                            >
+                              Attitude Target NPC
+                            </label>
+                            <select
+                              id={`dlg-att-npc-${activeDialogue.id}-${nid}-${cIdx}`}
+                              value={attitudeEff.entityId}
+                              onChange={(e) => {
+                                const nextInfo = { ...attitudeEff, entityId: e.target.value };
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                  const others = (prev.effects ?? []).filter(
+                                    (ef) => ef.type.trim().toLowerCase() !== 'adjust-attitude',
+                                  );
+                                  return {
+                                    ...prev,
+                                    effects: [
+                                      ...others,
+                                      {
+                                        type: 'adjust-attitude',
+                                        params: buildAttitudeEffectParams(nextInfo),
+                                      },
+                                    ],
+                                  };
+                                });
+                              }}
+                            >
+                              <option value="">Current Speaker</option>
+                              {attitudeEff.entityId &&
+                                !allNpcOptions.some((n) => n.id === attitudeEff.entityId) && (
+                                  <option value={attitudeEff.entityId}>
+                                    {attitudeEff.entityId}
+                                  </option>
+                                )}
+                              {allNpcOptions.map((n) => (
+                                <option key={n.id} value={n.id}>
+                                  {n.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                              gap: 4,
+                            }}
+                          >
+                            {(['trust', 'fear', 'admiration', 'familiarity'] as const).map(
+                              (axis) => (
+                                <div key={axis}>
+                                  <label
+                                    className="field-label"
+                                    htmlFor={`dlg-att-${axis}-${activeDialogue.id}-${nid}-${cIdx}`}
+                                  >
+                                    {axis[0]!.toUpperCase() + axis.slice(1)} &Delta;
+                                  </label>
+                                  <input
+                                    id={`dlg-att-${axis}-${activeDialogue.id}-${nid}-${cIdx}`}
+                                    type="number"
+                                    step={0.05}
+                                    min={-1}
+                                    max={1}
+                                    value={attitudeEff[axis]}
+                                    onChange={(e) => {
+                                      const parsed = Number(e.target.value);
+                                      if (!Number.isFinite(parsed)) return;
+                                      const clamped = Math.max(-1, Math.min(1, parsed));
+                                      const nextInfo = { ...attitudeEff, [axis]: clamped };
+                                      updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                        const others = (prev.effects ?? []).filter(
+                                          (ef) =>
+                                            ef.type.trim().toLowerCase() !== 'adjust-attitude',
+                                        );
+                                        return {
+                                          ...prev,
+                                          effects: [
+                                            ...others,
+                                            {
+                                              type: 'adjust-attitude',
+                                              params: buildAttitudeEffectParams(nextInfo),
+                                            },
+                                          ],
+                                        };
+                                      });
+                                    }}
+                                  />
+                                </div>
+                              ),
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {startEncounterEff && (
+                        <div
+                          style={{
+                            padding: 5,
+                            marginBottom: 4,
+                            borderRadius: 4,
+                            border: '1px solid var(--border)',
+                            background: 'rgba(11, 15, 22, 0.45)',
+                          }}
+                        >
+                          <label
+                            className="field-label"
+                            htmlFor={`dlg-enc-target-${activeDialogue.id}-${nid}-${cIdx}`}
+                          >
+                            Encounter Target (start-encounter)
+                          </label>
+                          <select
+                            id={`dlg-enc-target-${activeDialogue.id}-${nid}-${cIdx}`}
+                            value={startEncounterEff.targetId}
+                            onChange={(e) => {
+                              const targetId = e.target.value.trim();
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type.trim().toLowerCase() !== 'start-encounter',
+                                );
+                                return {
+                                  ...prev,
+                                  effects: [
+                                    ...others,
+                                    {
+                                      type: 'start-encounter',
+                                      params: targetId ? { targetId } : {},
+                                    },
+                                  ],
+                                };
+                              });
+                            }}
+                          >
+                            <option value="">Current Speaker / Room Hostiles</option>
+                            {startEncounterEff.targetId &&
+                              !allNpcOptions.some((n) => n.id === startEncounterEff.targetId) && (
+                                <option value={startEncounterEff.targetId}>
+                                  {startEncounterEff.targetId}
+                                </option>
+                              )}
+                            {allNpcOptions.map((n) => (
+                              <option key={n.id} value={n.id}>
+                                {n.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+
+                      {pacifyEff && (
+                        <div
+                          style={{
+                            padding: 5,
+                            marginBottom: 4,
+                            borderRadius: 4,
+                            border: '1px solid var(--border)',
+                            background: 'rgba(11, 15, 22, 0.45)',
+                          }}
+                        >
+                          <label
+                            className="field-label"
+                            htmlFor={`dlg-pacify-target-${activeDialogue.id}-${nid}-${cIdx}`}
+                          >
+                            Pacify Target Hostile (pacify-hostile)
+                          </label>
+                          <select
+                            id={`dlg-pacify-target-${activeDialogue.id}-${nid}-${cIdx}`}
+                            value={pacifyEff.entityId}
+                            onChange={(e) => {
+                              const entityId = e.target.value.trim();
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type.trim().toLowerCase() !== 'pacify-hostile',
+                                );
+                                return {
+                                  ...prev,
+                                  effects: [
+                                    ...others,
+                                    {
+                                      type: 'pacify-hostile',
+                                      params: entityId ? { entityId } : {},
+                                    },
+                                  ],
+                                };
+                              });
+                            }}
+                          >
+                            <option value="">Current Speaker</option>
+                            {pacifyEff.entityId &&
+                              !allNpcOptions.some((n) => n.id === pacifyEff.entityId) && (
+                                <option value={pacifyEff.entityId}>{pacifyEff.entityId}</option>
+                              )}
+                            {allNpcOptions.map((n) => (
+                              <option key={n.id} value={n.id}>
+                                {n.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
 
                       {barter && (
                         <div
@@ -1381,12 +1940,24 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
 
       {(errorFindings.length > 0 || warningFindings.length > 0) && (
         <div style={{ marginTop: 8 }}>
-          {[...errorFindings, ...warningFindings].slice(0, 5).map((f, idx) => (
+          {[...errorFindings, ...warningFindings].slice(0, 6).map((f, idx) => (
             <div
               key={`${f.code}-${idx}`}
-              className={`lint-item ${f.severity === 'error' ? 'error' : 'warning'}`}
+              className={`lint-item lint-item-row ${f.severity === 'error' ? 'error' : 'warning'}`}
             >
-              <strong>{f.code}:</strong> {f.message}
+              <span>
+                <strong>{f.code}:</strong> {f.message}
+              </span>
+              {onFocusAuditFinding && (
+                <button
+                  type="button"
+                  className="sm lint-item-focus-btn"
+                  aria-label={`Focus ${f.code} finding`}
+                  onClick={() => onFocusAuditFinding(f)}
+                >
+                  Focus
+                </button>
+              )}
             </div>
           ))}
         </div>

@@ -461,6 +461,7 @@ export const ProjectRpgConfigSchema = z.object({
       dialogues: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
       items: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
       quests: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+      occupants: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
     })
     .optional(),
 });

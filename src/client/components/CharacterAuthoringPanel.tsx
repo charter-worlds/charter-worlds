@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
 // src/client/components/CharacterAuthoringPanel.tsx
-// Strictly prop-driven 3D Character placement ([Place Character Ahead] with WalkGrid floor snap)
-// and straight-RGBA dilated <= 128 KiB WebP standee sprite uploader.
+// Strictly prop-driven 3D Character placement ([Place Character Ahead] with WalkGrid floor snap),
+// Phase 12 Encounter/Cognition authoring (role, combatStats, aiProfile, faction, opt-in [Confront]
+// vs engageOnEntry / aggroRadiusMeters, defeatSetsFlag, lootItemIds), and straight-RGBA dilated
+// <= 128 KiB WebP standee sprite uploader.
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
   DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
+  type OccupantAiProfile,
   type OccupantAnchor3D,
+  type OccupantCombatStats,
   type RoomNode,
+  type RoomOccupant,
+  type RpgItemDefinition,
   type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../../shared/schema.js';
@@ -23,9 +29,501 @@ import { spriteAssetUrl } from '../api.js';
 
 export type StandeeKindOption = 'cutout-1dir' | 'turnaround-4dir' | 'turnaround-8dir';
 
+export const AUTHORING_OCCUPANT_ROLES: readonly RoomOccupant['role'][] = [
+  'npc',
+  'merchant',
+  'guard',
+  'companion',
+  'hostile',
+] as const;
+
+export const AUTHORING_AI_PROFILES: readonly OccupantAiProfile[] = [
+  'passive',
+  'aggressive',
+  'territorial',
+  'calculating',
+  'cowardly',
+  'follower',
+] as const;
+
+export function getDefaultCombatStatsForRole(role: RoomOccupant['role']): OccupantCombatStats {
+  if (role === 'hostile') {
+    return { maxHp: 18, maxStamina: 6, might: 4, agility: 3, will: 3 };
+  }
+  return { maxHp: 12, maxStamina: 6, might: 3, agility: 3, will: 3 };
+}
+
+export function getDefaultAiProfileForRole(role: RoomOccupant['role']): OccupantAiProfile {
+  if (role === 'hostile') return 'territorial';
+  if (role === 'companion') return 'follower';
+  return 'passive';
+}
+
+export interface OccupantCombatConfigSectionProps {
+  occ: RoomOccupant;
+  items: readonly RpgItemDefinition[];
+  idPrefix: string;
+  showRoleSelector?: boolean;
+  onPatchOccupant: (updater: (cur: RoomOccupant) => RoomOccupant) => void;
+}
+
+export const OccupantCombatConfigSection: React.FC<OccupantCombatConfigSectionProps> = ({
+  occ,
+  items,
+  idPrefix,
+  showRoleSelector = false,
+  onPatchOccupant,
+}) => {
+  const [selectedLootId, setSelectedLootId] = useState<string>('');
+  const [customLootId, setCustomLootId] = useState<string>('');
+
+  const isCombatRole = occ.role === 'hostile' || occ.role === 'companion';
+  const hasExplicitCombat = Boolean(
+    occ.combatStats ||
+      occ.engageOnEntry ||
+      occ.aggroRadiusMeters !== undefined ||
+      occ.defeatSetsFlag ||
+      (occ.lootItemIds && occ.lootItemIds.length > 0),
+  );
+  const showCombatFields = isCombatRole || hasExplicitCombat;
+  const effectiveStats = occ.combatStats ?? getDefaultCombatStatsForRole(occ.role);
+  const effectiveAiProfile = occ.aiProfile ?? getDefaultAiProfileForRole(occ.role);
+  const lootIds = occ.lootItemIds ?? [];
+  const availableItems = items.filter((it) => !lootIds.includes(it.id));
+  const nextLootChoice = selectedLootId && availableItems.some((it) => it.id === selectedLootId)
+    ? selectedLootId
+    : availableItems[0]?.id ?? '';
+
+  const patchCombatStat = (
+    field: keyof OccupantCombatStats,
+    rawValue: string,
+    minVal: number,
+    maxVal: number,
+  ) => {
+    const parsed = Number(rawValue);
+    if (!Number.isFinite(parsed)) return;
+    const clamped = Math.max(minVal, Math.min(maxVal, Math.round(parsed)));
+    onPatchOccupant((cur) => {
+      const base = cur.combatStats ?? getDefaultCombatStatsForRole(cur.role);
+      return {
+        ...cur,
+        combatStats: {
+          ...base,
+          [field]: clamped,
+        },
+      };
+    });
+  };
+
+  const addLootItemId = (itemId: string) => {
+    const clean = itemId.trim();
+    if (!clean) return;
+    onPatchOccupant((cur) => {
+      const existing = cur.lootItemIds ?? [];
+      if (existing.includes(clean) || existing.length >= 16) return cur;
+      return { ...cur, lootItemIds: [...existing, clean] };
+    });
+  };
+
+  const removeLootItemId = (itemId: string) => {
+    onPatchOccupant((cur) => {
+      const next = (cur.lootItemIds ?? []).filter((id) => id !== itemId);
+      return { ...cur, lootItemIds: next.length > 0 ? next : undefined };
+    });
+  };
+
+  return (
+    <div
+      style={{
+        padding: 6,
+        marginTop: 6,
+        marginBottom: 6,
+        borderRadius: 4,
+        border: '1px solid var(--border)',
+        background: 'rgba(255, 255, 255, 0.02)',
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 6,
+          marginBottom: 5,
+          flexWrap: 'wrap',
+        }}
+      >
+        <span style={{ fontSize: 11, fontWeight: 600 }}>
+          Encounter, Cognition &amp; Faction
+        </span>
+        {!isCombatRole && (
+          <label
+            htmlFor={`${idPrefix}-combat-enable-${occ.id}`}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}
+          >
+            <input
+              id={`${idPrefix}-combat-enable-${occ.id}`}
+              type="checkbox"
+              checked={Boolean(occ.combatStats)}
+              onChange={(e) =>
+                onPatchOccupant((cur) => ({
+                  ...cur,
+                  combatStats: e.target.checked
+                    ? cur.combatStats ?? getDefaultCombatStatsForRole(cur.role)
+                    : undefined,
+                }))
+              }
+            />
+            Custom Combat Stats
+          </label>
+        )}
+      </div>
+
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: showRoleSelector ? 'repeat(3, minmax(0, 1fr))' : '1fr 1fr',
+          gap: 5,
+          marginBottom: 6,
+        }}
+      >
+        {showRoleSelector && (
+          <div>
+            <label className="field-label" htmlFor={`${idPrefix}-role-${occ.id}`}>
+              Role
+            </label>
+            <select
+              id={`${idPrefix}-role-${occ.id}`}
+              value={occ.role}
+              onChange={(e) => {
+                const nextRole = e.target.value as RoomOccupant['role'];
+                onPatchOccupant((cur) => ({
+                  ...cur,
+                  role: nextRole,
+                  aiProfile: cur.aiProfile ?? getDefaultAiProfileForRole(nextRole),
+                }));
+              }}
+            >
+              {AUTHORING_OCCUPANT_ROLES.map((r) => (
+                <option key={r} value={r}>
+                  {r}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+        <div>
+          <label className="field-label" htmlFor={`${idPrefix}-ai-${occ.id}`}>
+            AI Profile
+          </label>
+          <select
+            id={`${idPrefix}-ai-${occ.id}`}
+            value={effectiveAiProfile}
+            onChange={(e) =>
+              onPatchOccupant((cur) => ({
+                ...cur,
+                aiProfile: e.target.value as OccupantAiProfile,
+              }))
+            }
+          >
+            {!AUTHORING_AI_PROFILES.includes(effectiveAiProfile) && (
+              <option value={effectiveAiProfile}>{effectiveAiProfile}</option>
+            )}
+            {AUTHORING_AI_PROFILES.map((prof) => (
+              <option key={prof} value={prof}>
+                {prof}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="field-label" htmlFor={`${idPrefix}-faction-${occ.id}`}>
+            Faction
+          </label>
+          <input
+            id={`${idPrefix}-faction-${occ.id}`}
+            type="text"
+            placeholder={
+              occ.role === 'companion'
+                ? 'player-party'
+                : occ.role === 'hostile'
+                  ? 'hostile'
+                  : 'neutral'
+            }
+            value={occ.faction ?? ''}
+            onChange={(e) =>
+              onPatchOccupant((cur) => ({
+                ...cur,
+                faction: e.target.value.trim() || undefined,
+              }))
+            }
+          />
+        </div>
+      </div>
+
+      {showCombatFields && (
+        <>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: 'repeat(5, minmax(0, 1fr))',
+              gap: 4,
+              marginBottom: 6,
+            }}
+          >
+            <div>
+              <label className="field-label" htmlFor={`${idPrefix}-hp-${occ.id}`}>
+                Max HP
+              </label>
+              <input
+                id={`${idPrefix}-hp-${occ.id}`}
+                type="number"
+                min={1}
+                max={9999}
+                step={1}
+                value={effectiveStats.maxHp}
+                onChange={(e) => patchCombatStat('maxHp', e.target.value, 1, 9999)}
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor={`${idPrefix}-stam-${occ.id}`}>
+                Stamina
+              </label>
+              <input
+                id={`${idPrefix}-stam-${occ.id}`}
+                type="number"
+                min={0}
+                max={999}
+                step={1}
+                value={effectiveStats.maxStamina}
+                onChange={(e) => patchCombatStat('maxStamina', e.target.value, 0, 999)}
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor={`${idPrefix}-might-${occ.id}`}>
+                Might
+              </label>
+              <input
+                id={`${idPrefix}-might-${occ.id}`}
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                value={effectiveStats.might}
+                onChange={(e) => patchCombatStat('might', e.target.value, 0, 100)}
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor={`${idPrefix}-agil-${occ.id}`}>
+                Agility
+              </label>
+              <input
+                id={`${idPrefix}-agil-${occ.id}`}
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                value={effectiveStats.agility}
+                onChange={(e) => patchCombatStat('agility', e.target.value, 0, 100)}
+              />
+            </div>
+            <div>
+              <label className="field-label" htmlFor={`${idPrefix}-will-${occ.id}`}>
+                Will
+              </label>
+              <input
+                id={`${idPrefix}-will-${occ.id}`}
+                type="number"
+                min={0}
+                max={100}
+                step={1}
+                value={effectiveStats.will}
+                onChange={(e) => patchCombatStat('will', e.target.value, 0, 100)}
+              />
+            </div>
+          </div>
+
+          {(occ.role === 'hostile' ||
+            occ.engageOnEntry ||
+            occ.aggroRadiusMeters !== undefined ||
+            occ.defeatSetsFlag ||
+            lootIds.length > 0) && (
+            <>
+              <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', marginBottom: 5 }}>
+                Engagement mode:{' '}
+                <strong>
+                  {occ.engageOnEntry
+                    ? 'Engage on Room Entry'
+                    : occ.aggroRadiusMeters !== undefined
+                      ? `WalkGrid LOS Proximity (${occ.aggroRadiusMeters} m)`
+                      : 'Opt-in [Confront] / [E] (default)'}
+                </strong>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr 1fr',
+                  gap: 5,
+                  alignItems: 'end',
+                  marginBottom: 6,
+                }}
+              >
+                <label
+                  htmlFor={`${idPrefix}-engage-${occ.id}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: 11,
+                    paddingBottom: 6,
+                  }}
+                >
+                  <input
+                    id={`${idPrefix}-engage-${occ.id}`}
+                    type="checkbox"
+                    checked={Boolean(occ.engageOnEntry)}
+                    onChange={(e) =>
+                      onPatchOccupant((cur) => ({
+                        ...cur,
+                        engageOnEntry: e.target.checked || undefined,
+                      }))
+                    }
+                  />
+                  Engage on Entry
+                </label>
+                <div>
+                  <label className="field-label" htmlFor={`${idPrefix}-aggro-${occ.id}`}>
+                    Aggro Radius (m, blank = [Confront])
+                  </label>
+                  <input
+                    id={`${idPrefix}-aggro-${occ.id}`}
+                    type="number"
+                    min={0.5}
+                    max={20}
+                    step={0.5}
+                    placeholder="Opt-in [Confront]"
+                    value={occ.aggroRadiusMeters ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim();
+                      if (!raw) {
+                        onPatchOccupant((cur) => ({ ...cur, aggroRadiusMeters: undefined }));
+                        return;
+                      }
+                      const v = Number(raw);
+                      if (!Number.isFinite(v)) return;
+                      onPatchOccupant((cur) => ({
+                        ...cur,
+                        aggroRadiusMeters: Math.max(0.5, Math.min(20, v)),
+                      }));
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="field-group" style={{ marginBottom: 6 }}>
+                <label className="field-label" htmlFor={`${idPrefix}-defflag-${occ.id}`}>
+                  Defeat Sets Flag (optional)
+                </label>
+                <input
+                  id={`${idPrefix}-defflag-${occ.id}`}
+                  type="text"
+                  placeholder="e.g. crypt_guardian_cleared"
+                  value={occ.defeatSetsFlag ?? ''}
+                  onChange={(e) =>
+                    onPatchOccupant((cur) => ({
+                      ...cur,
+                      defeatSetsFlag: e.target.value.trim() || undefined,
+                    }))
+                  }
+                />
+              </div>
+
+              <div>
+                <div className="field-label">Defeat Loot Items ({lootIds.length})</div>
+                {lootIds.length > 0 && (
+                  <div className="loot-chip-list">
+                    {lootIds.map((itemId) => {
+                      const matched = items.find((it) => it.id === itemId);
+                      return (
+                        <span key={itemId} className="loot-chip">
+                          <span>{matched ? `${matched.name} (${itemId})` : itemId}</span>
+                          <button
+                            type="button"
+                            aria-label={`Remove loot item ${itemId} from ${occ.name}`}
+                            onClick={() => removeLootItemId(itemId)}
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+                {availableItems.length > 0 ? (
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <select
+                      aria-label={`Select loot item to add to ${occ.name}`}
+                      style={{ flex: 1 }}
+                      value={nextLootChoice}
+                      onChange={(e) => setSelectedLootId(e.target.value)}
+                    >
+                      {availableItems.map((it) => (
+                        <option key={it.id} value={it.id}>
+                          {it.name} ({it.id})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="sm"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={!nextLootChoice}
+                      onClick={() => addLootItemId(nextLootChoice)}
+                    >
+                      + Add Loot
+                    </button>
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <input
+                      type="text"
+                      aria-label={`Custom loot item ID for ${occ.name}`}
+                      placeholder={
+                        items.length === 0
+                          ? 'Add RPG items or enter item ID...'
+                          : 'All catalog items added'
+                      }
+                      value={customLootId}
+                      onChange={(e) => setCustomLootId(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="sm"
+                      style={{ whiteSpace: 'nowrap' }}
+                      disabled={!customLootId.trim()}
+                      onClick={() => {
+                        addLootItemId(customLootId);
+                        setCustomLootId('');
+                      }}
+                    >
+                      + Add Loot
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
+
 export interface CharacterAuthoringPanelProps {
   project: WalkWorldProject;
   room: RoomNode;
+  focusedOccupantId?: string;
+  focusNonce?: number;
   getCurrentSplatPose?: () => SplatSpawnPose | null;
   onPatchRoom: (updater: (room: RoomNode) => RoomNode) => void;
   onAddOccupant: () => void;
@@ -47,6 +545,8 @@ function wrapYawDeg(deg: number): number {
 export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = ({
   project,
   room,
+  focusedOccupantId,
+  focusNonce,
   getCurrentSplatPose,
   onPatchRoom,
   onAddOccupant,
@@ -55,11 +555,21 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
   const bakedSplat = room.neural.bakedSplat;
   const occupantAnchors = bakedSplat?.occupantAnchors ?? {};
   const dialogues = project.rpg?.dialogues ?? [];
+  const items = project.rpg?.items ?? [];
 
   const [uploadingOccId, setUploadingOccId] = useState<string | null>(null);
   const [kindByOcc, setKindByOcc] = useState<Record<string, StandeeKindOption>>({});
   const [licenseByOcc, setLicenseByOcc] = useState<Record<string, SpdxAssetLicense>>({});
   const fileInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
+
+  useEffect(() => {
+    if (!focusedOccupantId || !focusNonce) return;
+    const el = document.getElementById(`char-occ-card-${focusedOccupantId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus();
+    }
+  }, [focusedOccupantId, focusNonce]);
 
   const decodedWalkGrid = useMemo(() => {
     if (!bakedSplat?.walkGrid) return null;
@@ -71,6 +581,13 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
   }, [bakedSplat?.walkGrid]);
 
   const placedCount = room.occupants.filter((occ) => Boolean(occupantAnchors[occ.id])).length;
+
+  const patchOccupant = (occupantId: string, updater: (cur: RoomOccupant) => RoomOccupant) => {
+    onPatchRoom((r) => ({
+      ...r,
+      occupants: r.occupants.map((o) => (o.id === occupantId ? updater(o) : o)),
+    }));
+  };
 
   const setOccupantAnchor = (
     occupantId: string,
@@ -191,13 +708,14 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
       </div>
       <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginBottom: 8 }}>
         Place room occupants into the 3DGS stage with floor-snapped feet, solid{' '}
-        <code>0.30 m</code> collision, and optional straight-RGBA dilated WebP standee art (
-        <code>&le; 128 KiB</code>).
+        <code>0.30 m</code> collision, encounter stats/cognition, and optional straight-RGBA dilated
+        WebP standee art (<code>&le; 128 KiB</code>).
       </div>
 
       {room.occupants.length === 0 ? (
         <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-          No occupants in this room yet. Click “+ Character” to add an NPC, merchant, or companion.
+          No occupants in this room yet. Click “+ Character” to add an NPC, merchant, hostile, or
+          companion.
         </div>
       ) : (
         room.occupants.map((occ) => {
@@ -213,10 +731,14 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
             ? spriteAssetUrl(project.id, vis.relativePath, vis.sha256)
             : null;
           const activeDialogueId = anchor?.dialogueId ?? occ.dialogueId ?? '';
+          const isFocused = focusedOccupantId === occ.id;
 
           return (
             <div
               key={occ.id}
+              id={`char-occ-card-${occ.id}`}
+              tabIndex={-1}
+              className={isFocused ? 'audit-focus-highlight' : undefined}
               style={{
                 padding: 6,
                 marginBottom: 6,
@@ -237,7 +759,16 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
               >
                 <span style={{ fontSize: 11.5, fontWeight: 600 }}>
                   {occ.name}{' '}
-                  <span className="pill" style={{ marginLeft: 4 }}>
+                  <span
+                    className={`pill ${
+                      occ.role === 'hostile'
+                        ? 'warn'
+                        : occ.role === 'companion'
+                          ? 'emerald'
+                          : ''
+                    }`}
+                    style={{ marginLeft: 4 }}
+                  >
                     {occ.role}
                   </span>
                 </span>
@@ -266,6 +797,14 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
                   )}
                 </div>
               </div>
+
+              <OccupantCombatConfigSection
+                occ={occ}
+                items={items}
+                idPrefix="char"
+                showRoleSelector
+                onPatchOccupant={(updater) => patchOccupant(occ.id, updater)}
+              />
 
               {anchor && (
                 <>

@@ -3,7 +3,7 @@
 // src/client/components/RoomInspector.tsx
 // Right Pane shell: Space / Cast & Rules / <=44 KB Anchors / Live Prompt Compiler & Linter / World Settings.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   compileRoomSeed,
   lintWorldSeed,
@@ -19,14 +19,16 @@ import type {
 } from '../../shared/schema.js';
 import type { SplatFormat } from '../../shared/splat-codec.js';
 import type { SplatSpawnPose } from '../../shared/splat-math.js';
+import type { TownAuditFinding } from '../../shared/town-audit.js';
 import type { ClientAnchorSlot, RoomCompiledDiagnostic } from '../api.js';
+import type { InspectorTabKey, StudioAuditFocusTarget } from '../audit-navigation.js';
 import type { StandeeKindOption } from './CharacterAuthoringPanel.js';
 import { AnchorsTab } from './inspector/AnchorsTab.js';
 import { CastRulesTab } from './inspector/CastRulesTab.js';
 import { PromptTab, WorldTab } from './inspector/PromptWorldTab.js';
 import { SpaceTab } from './inspector/SpaceTab.js';
 
-type InspectorTab = 'space' | 'cast' | 'anchors' | 'prompt' | 'world';
+type InspectorTab = InspectorTabKey;
 
 interface RoomInspectorProps {
   project: WalkWorldProject;
@@ -35,6 +37,8 @@ interface RoomInspectorProps {
   fromRoomId?: string;
   activeRoomVisualKey?: string;
   presentEntityIds?: string[];
+  auditFocusTarget?: StudioAuditFocusTarget | null;
+  onFocusAuditFinding?: (finding: TownAuditFinding) => void;
   onChangeProject(next: WalkWorldProject): void;
   onUploadAnchor(
     roomId: string,
@@ -84,6 +88,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   fromRoomId,
   activeRoomVisualKey,
   presentEntityIds,
+  auditFocusTarget,
+  onFocusAuditFinding,
   onChangeProject,
   onUploadAnchor,
   onDeleteAnchor,
@@ -97,6 +103,11 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
 }) => {
   const [tab, setTab] = useState<InspectorTab>('space');
   const [previewArchOnly, setPreviewArchOnly] = useState(false);
+
+  useEffect(() => {
+    if (!auditFocusTarget?.nonce) return;
+    setTab(auditFocusTarget.tab);
+  }, [auditFocusTarget?.nonce, auditFocusTarget?.tab]);
 
   const updateRoom = (updater: (r: RoomNode) => RoomNode) => {
     onChangeProject({
@@ -245,6 +256,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             project={project}
             room={room}
             roomExits={roomExits}
+            auditFocusTarget={auditFocusTarget}
+            onFocusAuditFinding={onFocusAuditFinding}
             onChangeProject={onChangeProject}
             onUpdateRoom={updateRoom}
             onAddInteractable={addInteractable}
@@ -261,6 +274,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             fromRoomId={fromRoomId}
             activeRoomVisualKey={activeRoomVisualKey}
             presentEntityIds={presentEntityIds}
+            focusedOccupantId={auditFocusTarget?.occupantId}
+            focusNonce={auditFocusTarget?.nonce}
             onUpdateRoom={updateRoom}
             onUpdateExit={updateExit}
             onAddInteractable={addInteractable}

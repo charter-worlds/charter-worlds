@@ -1905,3 +1905,61 @@ textarea {
   color: #c2cfe2;
   cursor: not-allowed;
 }
+
+.lint-item-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.lint-item-focus-btn {
+  flex-shrink: 0;
+  background: #152132;
+  border: 1px solid #4c7bb0;
+  color: #e4f0ff;
+  font-weight: 600;
+}
+
+.lint-item-focus-btn:hover:not(:disabled) {
+  background: #1f3149;
+  border-color: #7ab3f2;
+}
+
+.audit-focus-highlight {
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 2px rgba(234, 176, 84, 0.38);
+}
+
+.loot-chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+
+.loot-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: #172233;
+  border: 1px solid #3c5375;
+  color: #e4ebf7;
+}
+
+.loot-chip button {
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 1.3;
+  border: none;
+  background: transparent;
+  color: #c5d4ea;
+}
+
+.loot-chip button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}

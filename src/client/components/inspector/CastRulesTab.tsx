@@ -3,7 +3,7 @@
 // src/client/components/inspector/CastRulesTab.tsx
 // Room Inspector Tab 2: Occupants, Causal Rules, Interactables, Landmarks, and Connected Exits.
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import type {
   CausalRuleSpec,
   ExitEdge,
@@ -14,6 +14,9 @@ import type {
   SpdxAssetLicense,
   WalkWorldProject,
 } from '../../../shared/schema.js';
+import type { TownAuditFinding } from '../../../shared/town-audit.js';
+import type { StudioAuditFocusTarget } from '../../audit-navigation.js';
+import { OccupantCombatConfigSection } from '../CharacterAuthoringPanel.js';
 import { DialogueAuthoringPanel } from '../DialogueAuthoringPanel.js';
 import { ItemsAndQuestsPanel } from '../ItemsAndQuestsPanel.js';
 
@@ -21,6 +24,8 @@ export interface CastRulesTabProps {
   project: WalkWorldProject;
   room: RoomNode;
   roomExits: ExitEdge[];
+  auditFocusTarget?: StudioAuditFocusTarget | null;
+  onFocusAuditFinding?: (finding: TownAuditFinding) => void;
   onChangeProject(next: WalkWorldProject): void;
   onUpdateRoom(updater: (r: RoomNode) => RoomNode): void;
   onAddInteractable(): void;
@@ -39,6 +44,8 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
   project,
   room,
   roomExits,
+  auditFocusTarget,
+  onFocusAuditFinding,
   onChangeProject,
   onUpdateRoom,
   onAddInteractable,
@@ -46,6 +53,16 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
   onUploadNodeVoice,
 }) => {
   const dialogues = project.rpg?.dialogues ?? [];
+  const items = project.rpg?.items ?? [];
+
+  useEffect(() => {
+    if (!auditFocusTarget?.nonce || !auditFocusTarget.occupantId) return;
+    const el = document.getElementById(`cast-occ-card-${auditFocusTarget.occupantId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus();
+    }
+  }, [auditFocusTarget?.nonce, auditFocusTarget?.occupantId]);
   const addLandmark = () => {
     const lm: RoomLandmark = {
       id: `lm-${Date.now().toString(36)}`,
@@ -79,7 +96,12 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
         </button>
       </div>
       {room.occupants.map((occ, idx) => (
-        <div key={occ.id} className="subcard">
+        <div
+          key={occ.id}
+          id={`cast-occ-card-${occ.id}`}
+          tabIndex={-1}
+          className={`subcard${auditFocusTarget?.occupantId === occ.id ? ' audit-focus-highlight' : ''}`}
+        >
           <div className="subcard-header">
             <span>{occ.name}</span>
             <button
@@ -242,16 +264,38 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
             />
             Append “who waits until a rule is triggered”
           </label>
+          <OccupantCombatConfigSection
+            occ={occ}
+            items={items}
+            idPrefix="cast"
+            onPatchOccupant={(updater) =>
+              onUpdateRoom((r) => ({
+                ...r,
+                occupants: r.occupants.map((o, i) => (i === idx ? updater(o) : o)),
+              }))
+            }
+          />
         </div>
       ))}
 
       <DialogueAuthoringPanel
         project={project}
         onChangeProject={onChangeProject}
+        focusDialogueId={auditFocusTarget?.dialogueId}
+        focusNodeId={auditFocusTarget?.nodeId}
+        focusNonce={auditFocusTarget?.nonce}
+        onFocusAuditFinding={onFocusAuditFinding}
         onUploadNodeVoice={onUploadNodeVoice}
       />
 
-      <ItemsAndQuestsPanel project={project} onChangeProject={onChangeProject} />
+      <ItemsAndQuestsPanel
+        project={project}
+        onChangeProject={onChangeProject}
+        focusItemId={auditFocusTarget?.itemId}
+        focusQuestId={auditFocusTarget?.questId}
+        focusNonce={auditFocusTarget?.nonce}
+        onFocusAuditFinding={onFocusAuditFinding}
+      />
 
       <div className="subcard-header" style={{ marginTop: 12 }}>
         <span>Causal Rules ({room.neural.causalRules.length})</span>
