@@ -1,7 +1,35 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
 // src/player/drawer-a11y.ts
-// Shared zero-innerHTML, zero-inline-style WCAG 2.1 AA modal drawer shell for lazy RPG player drawers.
+// Shared zero-innerHTML, zero-inline-style WCAG 2.1 AA modal drawer shell & DOM helpers for lazy RPG player drawers.
+
+export function mkEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className?: string,
+  text?: string,
+): HTMLElementTagNameMap[K] {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+export function mkBtn(
+  className: string,
+  text: string,
+  onClick?: () => void,
+): HTMLButtonElement {
+  const b = mkEl('button', className, text);
+  b.type = 'button';
+  if (onClick) b.addEventListener('click', onClick);
+  return b;
+}
+
+export function mkPill(parent: HTMLElement, text: string, extraClass = ''): HTMLSpanElement {
+  const s = mkEl('span', extraClass ? `cw-drawer-pill ${extraClass}` : 'cw-drawer-pill', text);
+  parent.appendChild(s);
+  return s;
+}
 
 export interface ModalDrawerShellOptions {
   id: string;

@@ -4,14 +4,18 @@
 // XSS-safe WCAG 2.1 AA keyboard-accessible Dialogue Drawer for Studio In-Process Play Mode.
 
 import React, { useEffect, useRef } from 'react';
-import type { ActiveDialogueView } from '../../../shared/rpg-types.js';
+import type { ActiveDialogueView, NpcAttitudeView } from '../../../shared/rpg-types.js';
+import { resolveDispositionPillLabel } from '../../../player/dialogue-drawer.js';
 
 export interface StudioDialogueDrawerProps {
   dialogue: ActiveDialogueView | null;
+  attitude?: NpcAttitudeView | null;
+  canConfrontHostile?: boolean;
   busy: boolean;
   hasVoice?: boolean;
   voiceSpeaking?: boolean;
   onReplayVoice?: () => void;
+  onConfrontHostile?: () => void;
   onChoose(choiceId: string): void;
   onContinue(): void;
   onClose(): void;
@@ -19,10 +23,13 @@ export interface StudioDialogueDrawerProps {
 
 export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
   dialogue,
+  attitude,
+  canConfrontHostile = false,
   busy,
   hasVoice = false,
   voiceSpeaking = false,
   onReplayVoice,
+  onConfrontHostile,
   onChoose,
   onContinue,
   onClose,
@@ -111,7 +118,12 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
       }
       if (!busy && digitIdx >= 0 && digitIdx < 9 && dialogue.choices.length > 0) {
         const ch = dialogue.choices[digitIdx];
-        if (ch && !(ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable)) {
+        if (
+          ch &&
+          !ch.soldOut &&
+          !ch.blockedEquippedOnly &&
+          !(ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable)
+        ) {
           ev.preventDefault();
           onChoose(ch.id);
         }
@@ -144,17 +156,40 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
     >
       <div className="cw-dialogue-card" ref={cardRef}>
         <div className="cw-dialogue-header">
-          <h2 id="studio-dialogue-speaker" className="cw-dialogue-speaker">
-            {dialogue.speakerName}
-          </h2>
-          <button
-            type="button"
-            className="sm cw-dialogue-close"
-            disabled={busy}
-            onClick={onClose}
-          >
-            Close (Esc)
-          </button>
+          <div className="cw-dialogue-speaker-wrap">
+            <h2 id="studio-dialogue-speaker" className="cw-dialogue-speaker">
+              {dialogue.speakerName}
+            </h2>
+            {attitude && (() => {
+              const disp = resolveDispositionPillLabel(attitude);
+              return (
+                <span className={`cw-disposition-pill ${disp.tone}`}>
+                  Disposition: {disp.label}
+                </span>
+              );
+            })()}
+          </div>
+          <div className="cw-dialogue-header-actions">
+            {canConfrontHostile && onConfrontHostile && (
+              <button
+                type="button"
+                className="sm cw-dialogue-confront"
+                disabled={busy}
+                aria-label={`Confront ${dialogue.speakerName}`}
+                onClick={onConfrontHostile}
+              >
+                Confront
+              </button>
+            )}
+            <button
+              type="button"
+              className="sm cw-dialogue-close"
+              disabled={busy}
+              onClick={onClose}
+            >
+              Close (Esc)
+            </button>
+          </div>
         </div>
 
         {hasVoice && (
@@ -204,7 +239,7 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
           {dialogue.choices.length > 0 ? (
             dialogue.choices.map((ch) => {
               const spent = Boolean(ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable);
-              const disabled = Boolean(busy || spent || ch.soldOut);
+              const disabled = Boolean(busy || spent || ch.soldOut || ch.blockedEquippedOnly);
               return (
                 <button
                   key={ch.id}
@@ -215,7 +250,11 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
                 >
                   <span className="cw-dialogue-kbd">{ch.index + 1}</span>
                   <span className="cw-dialogue-choice-label">{ch.text}</span>
-                  {ch.soldOut ? (
+                  {ch.blockedEquippedOnly ? (
+                    <span className="cw-dialogue-skill spent">
+                      {ch.blockedReason || '(Equipped — unequip in Bag [I] first)'}
+                    </span>
+                  ) : ch.soldOut ? (
                     <span className="cw-dialogue-skill spent">[Sold out]</span>
                   ) : ch.remainingStock !== undefined ? (
                     <span className="cw-dialogue-skill">[{ch.remainingStock} left]</span>

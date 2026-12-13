@@ -10,6 +10,7 @@ import { computeRoomVisualKey, resolveRoomAnchor } from '../shared/anchor-resolv
 import { getConnectedExits } from '../shared/player-state.js';
 import { CharterRpgSession, type MigratedRpgSnapshotResult } from '../shared/rpg-session.js';
 import type {
+  EncounterActionVerb,
   HotspotActionView,
   RpgAvailableActionChip,
   RpgNarrationEntry,
@@ -101,6 +102,7 @@ class ActiveInProcessRpgSession {
     const roomId = this.runtime.locationId;
     const room = this.getCurrentRoom();
     const flags = this.runtime.getActiveFlags();
+    const inEncounter = this.runtime.hasActiveEncounter();
 
     for (const { exit, targetId, targetName } of getConnectedExits(this.project, roomId)) {
       const locked = isExitLocked(exit, flags);
@@ -109,26 +111,46 @@ class ActiveInProcessRpgSession {
         label: locked ? `${targetName} (Locked)` : targetName,
         group: 'move',
         targetIds: [targetId],
-        available: !locked,
-        ...(locked
-          ? {
-              reason:
-                exit.lockedMessage?.trim() ||
-                `Locked — requires flag "${exit.requiresFlag ?? ''}"`,
-            }
-          : {}),
+        available: !locked && !inEncounter,
+        ...(inEncounter
+          ? { reason: 'Finish or disengage from the encounter first.' }
+          : locked
+            ? {
+                reason:
+                  exit.lockedMessage?.trim() ||
+                  `Locked — requires flag "${exit.requiresFlag ?? ''}"`,
+              }
+            : {}),
       });
     }
 
     if (room) {
       for (const occ of room.occupants) {
-        chips.push({
-          verb: 'speak',
-          label: `Speak: ${occ.name}`,
-          group: 'interact',
-          targetIds: [occ.id],
-          available: true,
-        });
+        const entityId = occ.engineEntityId ?? occ.id;
+        const isDefeated = flags.has(`defeated:${entityId}`) || flags.has(`defeated:${occ.id}`);
+        const isPacified = flags.has(`pacified:${entityId}`) || flags.has(`pacified:${occ.id}`);
+        if (isDefeated && !isPacified) continue;
+
+        const isActiveHostile = occ.role === 'hostile' && !isDefeated && !isPacified;
+        const { dialogueId } = this.runtime.resolveOccupantDialogueId(roomId, occ.id);
+        if (!isActiveHostile || dialogueId) {
+          chips.push({
+            verb: 'speak',
+            label: `Speak: ${occ.name}`,
+            group: 'interact',
+            targetIds: [occ.id],
+            available: !inEncounter,
+          });
+        }
+        if (isActiveHostile) {
+          chips.push({
+            verb: 'confront',
+            label: `Confront: ${occ.name}`,
+            group: 'combat',
+            targetIds: [entityId],
+            available: !inEncounter,
+          });
+        }
       }
       for (const ia of room.interactables) {
         const locked = isInteractableLocked(ia, flags);
@@ -138,7 +160,7 @@ class ActiveInProcessRpgSession {
           label: `Inspect: ${ia.actionLabel?.trim() || ia.name}`,
           group: 'interact',
           targetIds: [ia.id],
-          available: true,
+          available: !inEncounter,
         });
       }
     }
@@ -279,9 +301,27 @@ class ActiveInProcessRpgSession {
       } else {
         const room = this.getCurrentRoom();
         const occ = room?.occupants.find((o) => o.id === targetId || o.engineEntityId === targetId);
-        const fallback = occ?.greetingDialogue?.trim() || `${occ?.name ?? targetId ?? 'They'} remain silent.`;
-        entries.push(this.appendNarration('dialogue', fallback, occ?.name));
-        if (occ) subtitle = { speaker: occ.name, text: fallback };
+        const entityId = occ?.engineEntityId ?? occ?.id ?? targetId;
+        const flags = this.runtime.getActiveFlags();
+        const isActiveHostile = Boolean(
+          occ?.role === 'hostile' &&
+            entityId &&
+            !flags.has(`defeated:${entityId}`) &&
+            !flags.has(`pacified:${entityId}`),
+        );
+        if (isActiveHostile && entityId) {
+          const enc = this.runtime.startEncounter({ roomId: fromRoomId, primaryTargetId: entityId });
+          if (enc) {
+            entries.push(
+              this.appendNarration('combat', `Encounter started with ${occ?.name ?? entityId}.`),
+            );
+          }
+        } else {
+          const fallback =
+            occ?.greetingDialogue?.trim() || `${occ?.name ?? targetId ?? 'They'} remain silent.`;
+          entries.push(this.appendNarration('dialogue', fallback, occ?.name));
+          if (occ) subtitle = { speaker: occ.name, text: fallback };
+        }
       }
     } else if (verb === 'choose') {
       const choiceId =
@@ -332,6 +372,70 @@ class ActiveInProcessRpgSession {
           this.appendNarration('system', `Recorded flag(s): ${useRes.flagsChanged.join(', ')}.`),
         );
       }
+    } else if (verb === 'equip') {
+      const itemId = strict.toolId ?? strict.targetIds?.[0] ?? '';
+      const eqRes = this.runtime.equipItem(itemId);
+      entries.push(this.appendNarration(eqRes.ok ? 'narrative' : 'system', eqRes.message));
+    } else if (verb === 'unequip') {
+      const slotOrItem = strict.toolId ?? strict.targetIds?.[0] ?? '';
+      const unRes = this.runtime.unequipItem(slotOrItem);
+      entries.push(this.appendNarration(unRes.ok ? 'narrative' : 'system', unRes.message));
+    } else if (verb === 'confront' || verb === 'start-encounter') {
+      this.activeHotspotPrompt = null;
+      const targetId = strict.targetIds?.[0];
+      const enc = this.runtime.startEncounter({
+        roomId: fromRoomId,
+        ...(targetId ? { primaryTargetId: targetId } : {}),
+      });
+      if (enc) {
+        const msg = enc.recentLog[enc.recentLog.length - 1] ?? 'Encounter started.';
+        entries.push(this.appendNarration('combat', msg));
+      } else {
+        entries.push(this.appendNarration('system', 'No active hostiles to confront in this room.'));
+      }
+    } else if (
+      verb === 'attack' ||
+      verb === 'guard' ||
+      verb === 'brace' ||
+      verb === 'reposition' ||
+      verb === 'disengage' ||
+      verb === 'encounter-use'
+    ) {
+      const encVerb: EncounterActionVerb = verb === 'encounter-use' ? 'use' : verb;
+      const res = this.runtime.submitEncounterAction(encVerb, {
+        ...(strict.targetIds?.[0] ? { targetId: strict.targetIds[0] } : {}),
+        ...(strict.toolId ? { itemId: strict.toolId } : {}),
+      });
+      if (!res.ok) {
+        entries.push(this.appendNarration('system', res.reason ?? 'Encounter action rejected.'));
+      } else {
+        for (const ev of res.events) {
+          entries.push(this.appendNarration('combat', ev.summary));
+        }
+        if (res.lootGranted.length > 0) {
+          entries.push(this.appendNarration('system', `Loot: ${res.lootGranted.join(', ')}.`));
+        }
+        if (res.flagsChanged.length > 0) {
+          entries.push(
+            this.appendNarration('system', `Recorded flag(s): ${res.flagsChanged.join(', ')}.`),
+          );
+        }
+      }
+    } else if (verb === 'rewind-encounter') {
+      const res = this.runtime.rewindBeforeEncounter();
+      entries.push(
+        this.appendNarration(
+          res.ok ? 'system' : 'system',
+          res.ok
+            ? 'Rewound before the encounter with supplies restored.'
+            : (res.reason ?? 'No pre-encounter snapshot available.'),
+        ),
+      );
+    } else if (verb === 'press-on-wounded') {
+      const res = this.runtime.pressOnWounded();
+      entries.push(
+        this.appendNarration('system', `Pressed on wounded (${res.hp}/${res.maxHp} HP).`),
+      );
     } else if (verb === 'prop-transition') {
       const room = this.getCurrentRoom();
       const targetId = strict.targetIds?.[0];
