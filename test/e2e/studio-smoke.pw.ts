@@ -625,7 +625,76 @@ async function run(): Promise<void> {
       timeout: 10_000,
     });
     await runAxe(page, 'PR 11D dialogue, barter, voice, items & quests authoring panels');
+
+    // PR 12C: Author 5-slot equipment (zero dead grantedTags/grantedVerbs), attitude/encounter dialogue gates,
+    // character combat stats, and verify Studio Audit Phase 12 diagnostics click-to-focus navigation + axe-core
+    await page.getByLabel('New RPG item name').fill('Warden Blade');
+    await page.getByRole('button', { name: '+ Item' }).click();
+    await page.locator('#item-equip-toggle-warden-blade').check();
+    await page.locator('#item-eq-slot-warden-blade').selectOption('weapon');
+    await page.locator('#item-eq-rarity-warden-blade').selectOption('relic');
+    await page.locator('#item-eq-might-warden-blade').fill('3');
+    await page.locator('#item-eq-maxhp-warden-blade').fill('4');
+    await page.locator('#item-eq-reqtags-warden-blade').fill('impossible_oath_tag');
+    assert.equal(
+      await page
+        .locator('[id*="granted"], [aria-label*="grantedTags" i], [aria-label*="grantedVerbs" i]')
+        .count(),
+      0,
+      'ItemsAndQuestsPanel must not expose dead grantedTags/grantedVerbs inputs',
+    );
+
+    // Configure Phase 12 attitude condition + adjust-attitude + start-encounter + pacify-hostile on greet choice 1
+    await page.getByLabel('Choice 1 condition type on greet').selectOption('min-trust');
+    await page.getByLabel('Choice 1 attitude threshold on greet').fill('0.95');
+    await page.getByLabel('Adjust Attitude').first().check();
+    await page.getByLabel('Start Encounter').first().check();
+    await page.getByLabel('Pacify Hostile').first().check();
+
+    // Configure Brother Aldric combat/cognition metadata on Cast & Rules
+    await page.locator('#cast-faction-brother-aldric').fill('chapel-order');
+    await page.locator('#cast-hp-brother-aldric').fill('16');
+    assert.equal(await page.locator('#cast-ai-brother-aldric').inputValue(), 'follower');
+    await runAxe(page, 'PR 12C Studio encounter, attitude & 5-slot equipment authoring panels');
+
+    // Open Town Audit modal -> verify Phase 12 diagnostics surface with accessible click-to-focus navigation
+    await page.getByRole('button', { name: 'Town Audit' }).click();
+    const pr12cAuditDialog = page.getByRole('dialog', { name: /Town Readiness & License Audit/i });
+    await pr12cAuditDialog.waitFor({ timeout: 5_000 });
+    await pr12cAuditDialog.getByText(/UNREACHABLE_EQUIPMENT_REQUIREMENT/i).waitFor({ timeout: 5_000 });
+    await pr12cAuditDialog.getByText(/UNREACHABLE_ATTITUDE_GATE/i).waitFor({ timeout: 5_000 });
+    await runAxe(page, 'PR 12C town audit modal with Phase 12 diagnostics and Focus buttons');
+
+    // Click-to-focus UNREACHABLE_EQUIPMENT_REQUIREMENT -> closes modal & highlights #item-card-warden-blade
+    await pr12cAuditDialog.getByRole('button', { name: /Focus Item warden-blade/i }).click();
+    await pr12cAuditDialog.waitFor({ state: 'detached', timeout: 5_000 });
+    await page.locator('#item-card-warden-blade.audit-focus-highlight').waitFor({
+      state: 'visible',
+      timeout: 5_000,
+    });
+
+    // Re-open Town Audit -> click-to-focus UNREACHABLE_ATTITUDE_GATE -> highlights #dlg-node-card-aldric-oath-greet
+    await page.getByRole('button', { name: 'Town Audit' }).click();
+    await pr12cAuditDialog.waitFor({ timeout: 5_000 });
+    await pr12cAuditDialog.getByRole('button', { name: /Focus aldric-oath:greet/i }).click();
+    await pr12cAuditDialog.waitFor({ state: 'detached', timeout: 5_000 });
+    await page.locator('#dlg-node-card-aldric-oath-greet.audit-focus-highlight').waitFor({
+      state: 'visible',
+      timeout: 5_000,
+    });
+
+    // Resolve the two deliberate audit error triggers while keeping valid 5-slot equipment & Adjust Attitude authored
+    await page.locator('#item-eq-reqtags-warden-blade').fill('');
+    await page.getByLabel('Choice 1 condition type on greet').selectOption('none');
+    await page.getByLabel('Start Encounter').first().uncheck();
+    await page.getByLabel('Pacify Hostile').first().uncheck();
+
     await page.getByRole('tab', { name: 'Anchors' }).click();
+    // Verify CharacterAuthoringPanel on Anchors tab exposes synced role, AI profile, faction & combat stats
+    await page.locator('#char-role-brother-aldric').waitFor({ state: 'visible', timeout: 5_000 });
+    assert.equal(await page.locator('#char-faction-brother-aldric').inputValue(), 'chapel-order');
+    assert.equal(await page.locator('#char-hp-brother-aldric').inputValue(), '16');
+    await runAxe(page, 'PR 12C Anchors CharacterAuthoringPanel with combat & cognition controls');
 
     // PR 11D: Pin a 3D hotspot in Chapel Nave (offset +1.1 m on X so it does not overlap the doorway portal), enable PropStateMachine, and upload a 2-frame prop-strip WebP
     const placeHotspotBtn = page.getByRole('button', { name: /Place Hotspot Ahead/i }).first();

@@ -12,7 +12,14 @@ import { dirname, resolve } from 'node:path';
 import { CW_SCHEMA_VERSION, buildRoomCollisionGlb } from '../shared/glb-writer.js';
 import { inferRoomAcousticProfile, type RoomAcousticProfile } from '../shared/player-state.js';
 import { compileContentPack } from '../shared/rpg-compile.js';
-import type { BundleOmittedAsset, RoomNode } from '../shared/schema.js';
+import type {
+  BundleOmittedAsset,
+  EquipmentRarityKey,
+  EquipmentSlotKey,
+  OccupantAiProfile,
+  OccupantCombatStats,
+  RoomNode,
+} from '../shared/schema.js';
 import {
   DEFAULT_SPLAT_SPAWN_POSE,
   normalizeSplatAtmosphere,
@@ -143,6 +150,13 @@ export interface EngineWorldRoomManifest {
     readonly frameCount: number;
     readonly worldWidthMeters: number;
     readonly worldHeightMeters: number;
+    readonly faction?: string;
+    readonly aiProfile?: OccupantAiProfile;
+    readonly combatStats?: OccupantCombatStats;
+    readonly engageOnEntry?: boolean;
+    readonly aggroRadiusMeters?: number;
+    readonly defeatSetsFlag?: string;
+    readonly lootItemIds?: string[];
   }>;
   readonly exits: Array<{
     readonly id: string;
@@ -181,6 +195,22 @@ export interface EngineWorldManifest {
     readonly name: string;
     readonly activeFromStart: boolean;
     readonly stageCount: number;
+  }>;
+  readonly equipmentSummary?: Array<{
+    readonly id: string;
+    readonly name: string;
+    readonly slot: EquipmentSlotKey;
+    readonly rarity: EquipmentRarityKey;
+    readonly statModifiers?: {
+      readonly might?: number;
+      readonly agility?: number;
+      readonly will?: number;
+    };
+    readonly resourceModifiers?: {
+      readonly maxHp?: number;
+      readonly maxStamina?: number;
+    };
+    readonly requiredTags?: string[];
   }>;
   readonly rooms: EngineWorldRoomManifest[];
   readonly auditSummary: {
@@ -458,6 +488,27 @@ export function exportEnginePack(
           frameCount: vis?.frameCount ?? 1,
           worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
           worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
+          ...(occ?.faction ? { faction: occ.faction } : {}),
+          ...(occ?.aiProfile ? { aiProfile: occ.aiProfile } : {}),
+          ...(occ?.combatStats
+            ? {
+                combatStats: {
+                  maxHp: occ.combatStats.maxHp,
+                  maxStamina: occ.combatStats.maxStamina,
+                  might: occ.combatStats.might,
+                  agility: occ.combatStats.agility,
+                  will: occ.combatStats.will,
+                },
+              }
+            : {}),
+          ...(occ?.engageOnEntry ? { engageOnEntry: true } : {}),
+          ...(occ?.aggroRadiusMeters !== undefined
+            ? { aggroRadiusMeters: occ.aggroRadiusMeters }
+            : {}),
+          ...(occ?.defeatSetsFlag ? { defeatSetsFlag: occ.defeatSetsFlag } : {}),
+          ...(occ?.lootItemIds && occ.lootItemIds.length > 0
+            ? { lootItemIds: [...occ.lootItemIds] }
+            : {}),
         };
       });
 
@@ -541,6 +592,12 @@ export function exportEnginePack(
             rulesetId: compiledRpg.rulesetId,
             contentPackHash: compiledRpg.contentPackHash,
             contentPack: compiledRpg.contentPack,
+            ...(compiledRpg.equipmentCatalog.length > 0
+              ? { equipmentCatalog: compiledRpg.equipmentCatalog }
+              : {}),
+            ...(Object.keys(compiledRpg.occupantCombatMeta).length > 0
+              ? { occupantCombatMeta: compiledRpg.occupantCombatMeta }
+              : {}),
           },
           null,
           2,
@@ -560,6 +617,30 @@ export function exportEnginePack(
         }))
       : [];
 
+  const equipmentSummary =
+    compiledRpg
+      ? Object.values(compiledRpg.itemCatalog)
+          .filter((it) => Boolean(it.equipment))
+          .map((it) => {
+            const eq = it.equipment!;
+            return {
+              id: it.id,
+              name: it.name,
+              slot: eq.slot,
+              rarity: eq.rarity,
+              ...(eq.statModifiers && Object.keys(eq.statModifiers).length > 0
+                ? { statModifiers: { ...eq.statModifiers } }
+                : {}),
+              ...(eq.resourceModifiers && Object.keys(eq.resourceModifiers).length > 0
+                ? { resourceModifiers: { ...eq.resourceModifiers } }
+                : {}),
+              ...(eq.requiredTags && eq.requiredTags.length > 0
+                ? { requiredTags: [...eq.requiredTags] }
+                : {}),
+            };
+          })
+      : [];
+
   const manifest: EngineWorldManifest = {
     formatVersion: 1,
     cwSchemaVersion: CW_SCHEMA_VERSION,
@@ -576,6 +657,7 @@ export function exportEnginePack(
     ...(voiceFiles.length > 0 ? { voiceFiles } : {}),
     ...(exportedVoiceStems.length > 0 ? { voiceStems: exportedVoiceStems } : {}),
     ...(questsSummary.length > 0 ? { questsSummary } : {}),
+    ...(equipmentSummary.length > 0 ? { equipmentSummary } : {}),
     rooms: roomManifests,
     auditSummary: {
       solvable: audit.solvable,

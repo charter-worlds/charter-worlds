@@ -16,7 +16,13 @@ export function buildImportGuideMarkdown(
   rooms: readonly EngineWorldRoomManifest[],
   manifest?: Pick<
     EngineWorldManifest,
-    'cwSchemaVersion' | 'rpgPackFile' | 'spriteFiles' | 'voiceFiles' | 'voiceStems' | 'questsSummary'
+    | 'cwSchemaVersion'
+    | 'rpgPackFile'
+    | 'spriteFiles'
+    | 'voiceFiles'
+    | 'voiceStems'
+    | 'questsSummary'
+    | 'equipmentSummary'
   >,
 ): string {
   const schemaVer = manifest?.cwSchemaVersion ?? '1.0';
@@ -25,12 +31,26 @@ export function buildImportGuideMarkdown(
       sum + r.hotspots.filter((h) => h.standeeKind === 'prop-strip' || Boolean(h.propMachine)).length,
     0,
   );
+  const combatOccupantCount = rooms.reduce(
+    (sum, r) =>
+      sum +
+      r.occupants.filter((o) =>
+        Boolean(o.combatStats || o.aiProfile || o.faction || o.aggroRadiusMeters !== undefined),
+      ).length,
+    0,
+  );
   const extraLivingLines = [
     manifest?.rpgPackFile
-      ? `- \`${manifest.rpgPackFile}\` — Compiled \`@ai-rpg-engine/content-schema\` 4.5.0 RPG ContentPack (zones, entities, dialogues, items, quests).`
+      ? `- \`${manifest.rpgPackFile}\` — Compiled \`@ai-rpg-engine/content-schema\` 4.5.0 RPG ContentPack (zones, entities, dialogues, items, quests, plus additive \`equipmentCatalog\` and \`occupantCombatMeta\`).`
       : null,
     manifest?.questsSummary && manifest.questsSummary.length > 0
       ? `- \`world.cw.json\` \`questsSummary[]\` (${manifest.questsSummary.length} quest(s)) — Additive multi-stage quest metadata alongside \`rpg/content-pack.json\`.`
+      : null,
+    manifest?.equipmentSummary && manifest.equipmentSummary.length > 0
+      ? `- \`world.cw.json\` \`equipmentSummary[]\` (${manifest.equipmentSummary.length} item(s)) — Additive enforced 5-slot equipment metadata (\`slot\`, \`rarity\`, \`statModifiers\`, \`resourceModifiers\`, \`requiredTags\`).`
+      : null,
+    combatOccupantCount > 0
+      ? `- \`CW_Occupant_*\` additive combat/cognition extras (${combatOccupantCount} occupant(s)) — Optional \`faction\`, \`ai_profile\`, \`combat_stats\`, \`aggro_radius_m\`, and \`defeat_sets_flag\` stamped under frozen \`cw_schema_version: "${schemaVer}"\`.`
       : null,
     manifest?.spriteFiles && manifest.spriteFiles.length > 0
       ? `- \`sprites/*\` (${manifest.spriteFiles.length} file(s)) — Straight-RGBA border-dilated WebP standee sprites referenced by \`CW_Occupant_*\` and multi-state \`CW_Hotspot_*\` (\`prop-strip\` 1–8 frame sheets${propStripCount > 0 ? `, ${propStripCount} multi-state prop(s)` : ''}) in \`world.cw.json\`.`

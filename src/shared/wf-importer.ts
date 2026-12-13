@@ -5,6 +5,13 @@
 
 import { selectDefaultArtPreset } from './art-presets.js';
 import {
+  AI_PROFILE_VALUES,
+  EQUIPMENT_SLOT_VALUES,
+  type EquipmentRarityKey,
+  type EquipmentSlotKey,
+  type EquipmentSpec,
+  type OccupantAiProfile,
+  type OccupantCombatStats,
   type ProjectRpgConfig,
   type RpgConditionSpec,
   type RpgDialogueChoice,
@@ -17,6 +24,7 @@ import {
   type RpgScalarValue,
 } from './living-schema.js';
 import {
+  SAFE_FLAG_ID_RE,
   type AmbientSpec,
   type BuildingSpec,
   type CausalRuleSpec,
@@ -112,6 +120,27 @@ interface WfEntityPlacement {
   role?: string;
   dialogueId?: string;
   factionId?: string;
+  faction?: string;
+  aiProfile?: string;
+  ai?: {
+    profileId?: string;
+    goals?: string[];
+    fears?: string[];
+  };
+  stats?: Record<string, number>;
+  resources?: Record<string, number>;
+  combatStats?: {
+    maxHp?: number;
+    maxStamina?: number;
+    might?: number;
+    agility?: number;
+    will?: number;
+  };
+  engageOnEntry?: boolean;
+  aggroRadiusMeters?: number;
+  defeatSetsFlag?: string;
+  lootItemIds?: string[];
+  loot?: string[];
   tags?: string[];
   custom?: Record<string, string>;
 }
@@ -161,6 +190,14 @@ interface WfItemPlacement {
   slot?: string;
   rarity?: string;
   stackable?: boolean;
+  unique?: boolean;
+  equipment?: {
+    slot?: string;
+    rarity?: string;
+    statModifiers?: Record<string, number>;
+    resourceModifiers?: Record<string, number>;
+    requiredTags?: string[];
+  };
   statModifiers?: Record<string, number>;
   resourceModifiers?: Record<string, number>;
   grantedTags?: string[];
@@ -223,7 +260,9 @@ interface WfRawProject {
     name?: string;
     spawnPointId?: string;
     baseStats?: Record<string, number>;
+    baseResources?: Record<string, number>;
     startingInventory?: string[];
+    tags?: string[];
   };
   spawnPoints?: WfSpawnPoint[];
   ambientLayers?: WfAmbientLayer[];
@@ -418,12 +457,195 @@ function mapEntityRole(role: string | undefined): RoomOccupant['role'] {
       return 'guard';
     case 'enemy':
     case 'boss':
+    case 'hostile':
       return 'hostile';
     case 'npc':
     case 'quest-giver':
     default:
       return 'npc';
   }
+}
+
+const VALID_AI_PROFILE_SET = new Set<string>(AI_PROFILE_VALUES);
+const VALID_EQUIPMENT_SLOT_SET = new Set<string>(EQUIPMENT_SLOT_VALUES);
+
+function clampInt(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
+
+function finiteNum(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+}
+
+function mapEntityAiProfile(
+  entity: WfEntityPlacement,
+  mappedRole: RoomOccupant['role'],
+): OccupantAiProfile | undefined {
+  const raw = (entity.aiProfile ?? entity.ai?.profileId ?? entity.custom?.aiProfile ?? '')
+    .trim()
+    .toLowerCase();
+  if (raw && VALID_AI_PROFILE_SET.has(raw)) {
+    return raw as OccupantAiProfile;
+  }
+  if (mappedRole === 'hostile') return 'territorial';
+  if (mappedRole === 'companion') return 'follower';
+  return undefined;
+}
+
+function extractEntityCombatStats(
+  entity: WfEntityPlacement,
+  mappedRole: RoomOccupant['role'],
+): OccupantCombatStats | undefined {
+  const cs = entity.combatStats;
+  const stats = entity.stats;
+  const res = entity.resources;
+  if (!cs && !stats && !res) return undefined;
+
+  const rawMaxHp = finiteNum(cs?.maxHp ?? res?.maxHp ?? res?.hp);
+  const rawMaxStam = finiteNum(cs?.maxStamina ?? res?.maxStamina ?? res?.stamina);
+  const rawMight = finiteNum(cs?.might ?? stats?.might ?? stats?.vigor);
+  const rawAgility = finiteNum(cs?.agility ?? stats?.agility ?? stats?.instinct);
+  const rawWill = finiteNum(cs?.will ?? stats?.will);
+
+  if (
+    rawMaxHp === undefined &&
+    rawMaxStam === undefined &&
+    rawMight === undefined &&
+    rawAgility === undefined &&
+    rawWill === undefined
+  ) {
+    return undefined;
+  }
+
+  return {
+    maxHp: clampInt(rawMaxHp ?? (mappedRole === 'hostile' ? 18 : 12), 1, 9999),
+    maxStamina: clampInt(rawMaxStam ?? 6, 0, 999),
+    might: clampInt(rawMight ?? (mappedRole === 'hostile' ? 4 : 3), 0, 100),
+    agility: clampInt(rawAgility ?? 3, 0, 100),
+    will: clampInt(rawWill ?? 3, 0, 100),
+  };
+}
+
+function extractEntityEncounterMetadata(
+  entity: WfEntityPlacement,
+  mappedRole: RoomOccupant['role'],
+): Pick<
+  RoomOccupant,
+  'combatStats' | 'aiProfile' | 'faction' | 'engageOnEntry' | 'aggroRadiusMeters' | 'defeatSetsFlag' | 'lootItemIds'
+> {
+  const combatStats = extractEntityCombatStats(entity, mappedRole);
+  const aiProfile = mapEntityAiProfile(entity, mappedRole);
+  const rawFaction = (entity.faction ?? entity.factionId ?? '').trim().slice(0, 64);
+  const faction = rawFaction || undefined;
+
+  const engageOnEntry =
+    typeof entity.engageOnEntry === 'boolean'
+      ? entity.engageOnEntry || undefined
+      : entity.custom?.engageOnEntry?.trim().toLowerCase() === 'true'
+        ? true
+        : undefined;
+
+  const rawAggro =
+    finiteNum(entity.aggroRadiusMeters) ??
+    (entity.custom?.aggroRadiusMeters ? Number(entity.custom.aggroRadiusMeters) : undefined);
+  const aggroRadiusMeters =
+    rawAggro !== undefined && Number.isFinite(rawAggro) && rawAggro > 0
+      ? Math.max(0.5, Math.min(20, rawAggro))
+      : undefined;
+
+  const rawDefeatFlag = (entity.defeatSetsFlag ?? entity.custom?.defeatSetsFlag ?? '').trim();
+  const defeatSetsFlag =
+    rawDefeatFlag && SAFE_FLAG_ID_RE.test(rawDefeatFlag) ? rawDefeatFlag : undefined;
+
+  const rawLootList = Array.isArray(entity.lootItemIds)
+    ? entity.lootItemIds
+    : Array.isArray(entity.loot)
+      ? entity.loot
+      : entity.custom?.lootItemIds
+        ? entity.custom.lootItemIds.split(',')
+        : [];
+  const lootItemIds = Array.from(
+    new Set(
+      rawLootList
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => x.trim())
+        .filter((x) => x.length > 0 && x.length <= 80),
+    ),
+  ).slice(0, 16);
+
+  return {
+    ...(combatStats ? { combatStats } : {}),
+    ...(aiProfile ? { aiProfile } : {}),
+    ...(faction ? { faction } : {}),
+    ...(engageOnEntry ? { engageOnEntry } : {}),
+    ...(aggroRadiusMeters !== undefined ? { aggroRadiusMeters } : {}),
+    ...(defeatSetsFlag ? { defeatSetsFlag } : {}),
+    ...(lootItemIds.length > 0 ? { lootItemIds } : {}),
+  };
+}
+
+function toEnforcedEquipmentRarity(raw: string | undefined): EquipmentRarityKey {
+  const key = (raw ?? '').trim().toLowerCase();
+  if (key === 'uncommon' || key === 'rare' || key === 'relic') return key;
+  if (key === 'legendary') return 'relic';
+  return 'common';
+}
+
+function extractWfItemEquipment(item: WfItemPlacement): {
+  equipment?: EquipmentSpec;
+  strippedUnenforcedMeta: boolean;
+} {
+  const strippedUnenforcedMeta = Boolean(
+    (item.grantedTags && item.grantedTags.length > 0) ||
+      (item.grantedVerbs && item.grantedVerbs.length > 0),
+  );
+  const srcSlot = (item.equipment?.slot ?? item.slot ?? '').trim().toLowerCase();
+  if (!srcSlot || !VALID_EQUIPMENT_SLOT_SET.has(srcSlot)) {
+    return { strippedUnenforcedMeta: false };
+  }
+
+  const rawStats = item.equipment?.statModifiers ?? item.statModifiers;
+  const statModifiers: NonNullable<EquipmentSpec['statModifiers']> = {};
+  const might = finiteNum(rawStats?.might ?? rawStats?.vigor);
+  const agility = finiteNum(rawStats?.agility ?? rawStats?.instinct);
+  const will = finiteNum(rawStats?.will);
+  if (might !== undefined && might !== 0) statModifiers.might = Math.max(-50, Math.min(50, might));
+  if (agility !== undefined && agility !== 0) {
+    statModifiers.agility = Math.max(-50, Math.min(50, agility));
+  }
+  if (will !== undefined && will !== 0) statModifiers.will = Math.max(-50, Math.min(50, will));
+
+  const rawRes = item.equipment?.resourceModifiers ?? item.resourceModifiers;
+  const resourceModifiers: NonNullable<EquipmentSpec['resourceModifiers']> = {};
+  const maxHp = finiteNum(rawRes?.maxHp ?? rawRes?.hp);
+  const maxStamina = finiteNum(rawRes?.maxStamina ?? rawRes?.stamina);
+  if (maxHp !== undefined && maxHp !== 0) {
+    resourceModifiers.maxHp = Math.max(-500, Math.min(500, maxHp));
+  }
+  if (maxStamina !== undefined && maxStamina !== 0) {
+    resourceModifiers.maxStamina = Math.max(-100, Math.min(100, maxStamina));
+  }
+
+  const rawReqTags = item.equipment?.requiredTags ?? item.requiredTags ?? [];
+  const requiredTags = Array.from(
+    new Set(
+      rawReqTags
+        .filter((t): t is string => typeof t === 'string')
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0 && t.length <= 64),
+    ),
+  ).slice(0, 16);
+
+  return {
+    equipment: {
+      slot: srcSlot as EquipmentSlotKey,
+      rarity: toEnforcedEquipmentRarity(item.equipment?.rarity ?? item.rarity),
+      ...(Object.keys(statModifiers).length > 0 ? { statModifiers } : {}),
+      ...(Object.keys(resourceModifiers).length > 0 ? { resourceModifiers } : {}),
+      ...(requiredTags.length > 0 ? { requiredTags } : {}),
+    },
+    strippedUnenforcedMeta,
+  };
 }
 
 function buildAppearancePrompt(entity: WfEntityPlacement): string {
@@ -610,33 +832,47 @@ function convertWfDialogues(
   return result;
 }
 
-function convertWfItems(rawItems: WfItemPlacement[]): RpgItemDefinition[] {
+function convertWfItems(rawItems: WfItemPlacement[]): {
+  items: RpgItemDefinition[];
+  equipmentCount: number;
+  strippedUnenforcedCount: number;
+} {
   const result: RpgItemDefinition[] = [];
   const seenIds = new Set<string>();
+  let equipmentCount = 0;
+  let strippedUnenforcedCount = 0;
 
   for (const item of rawItems) {
     const id = item.itemId?.trim();
     if (!id || seenIds.has(id)) continue;
     seenIds.add(id);
 
-    const statModifiers = sanitizeNumberRecord(item.statModifiers);
-    const resourceModifiers = sanitizeNumberRecord(item.resourceModifiers);
+    const { equipment, strippedUnenforcedMeta } = extractWfItemEquipment(item);
+    if (equipment) equipmentCount += 1;
+    if (strippedUnenforcedMeta) strippedUnenforcedCount += 1;
+
+    const statModifiers = equipment ? undefined : sanitizeNumberRecord(item.statModifiers);
+    const resourceModifiers = equipment ? undefined : sanitizeNumberRecord(item.resourceModifiers);
     result.push({
       id,
       name: item.name?.trim() || humanizeSlug(id),
       ...(item.description?.trim() ? { description: item.description.trim() } : {}),
-      ...(item.slot?.trim() ? { slot: item.slot.trim() } : {}),
-      ...(item.rarity?.trim() ? { rarity: item.rarity.trim() } : {}),
+      ...(equipment ? { slot: equipment.slot } : item.slot?.trim() ? { slot: item.slot.trim() } : {}),
+      ...(equipment
+        ? { rarity: equipment.rarity }
+        : item.rarity?.trim()
+          ? { rarity: item.rarity.trim() }
+          : {}),
       ...(typeof item.stackable === 'boolean' ? { stackable: item.stackable } : {}),
+      ...(typeof item.unique === 'boolean' ? { unique: item.unique } : {}),
+      ...(equipment ? { equipment } : {}),
       ...(statModifiers ? { statModifiers } : {}),
       ...(resourceModifiers ? { resourceModifiers } : {}),
-      ...(item.grantedTags?.length ? { grantedTags: [...item.grantedTags] } : {}),
-      ...(item.grantedVerbs?.length ? { grantedVerbs: [...item.grantedVerbs] } : {}),
-      ...(item.requiredTags?.length ? { requiredTags: [...item.requiredTags] } : {}),
+      ...(!equipment && item.requiredTags?.length ? { requiredTags: [...item.requiredTags] } : {}),
     });
   }
 
-  return result;
+  return { items: result, equipmentCount, strippedUnenforcedCount };
 }
 
 function mapDistrictSafety(safetyMetric: number | undefined): DistrictSpec['safety'] {
@@ -761,16 +997,21 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
 
     const roomOccupants: RoomOccupant[] = entities
       .filter((e) => e.zoneId === z.id)
-      .map((e) => ({
-        id: e.entityId,
-        name: e.name ?? humanizeSlug(e.entityId),
-        role: mapEntityRole(e.role),
-        appearancePrompt: buildAppearancePrompt(e),
-        waitForTrigger: true,
-        greetingDialogue: resolveDialogueGreeting(e.dialogueId, dialogues),
-        ...(e.dialogueId?.trim() ? { dialogueId: e.dialogueId.trim() } : {}),
-        engineEntityId: e.entityId,
-      }));
+      .map((e) => {
+        const mappedRole = mapEntityRole(e.role);
+        const encounterMeta = extractEntityEncounterMetadata(e, mappedRole);
+        return {
+          id: e.entityId,
+          name: e.name ?? humanizeSlug(e.entityId),
+          role: mappedRole,
+          appearancePrompt: buildAppearancePrompt(e),
+          waitForTrigger: true,
+          greetingDialogue: resolveDialogueGreeting(e.dialogueId, dialogues),
+          ...(e.dialogueId?.trim() ? { dialogueId: e.dialogueId.trim() } : {}),
+          engineEntityId: e.entityId,
+          ...encounterMeta,
+        };
+      });
 
     const roomInteractables: RoomInteractable[] = (z.interactables ?? []).map((ia, idx) => {
       const label = humanizeSlug(ia.name);
@@ -851,9 +1092,23 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   });
 
   const rpgDialogues = convertWfDialogues(dialogues, entities);
-  const rpgItems = convertWfItems(items);
+  const convertedItems = convertWfItems(items);
+  const rpgItems = convertedItems.items;
+  const allImportedOccupants = rooms.flatMap((r) => r.occupants);
+  const combatMappedOccupantCount = allImportedOccupants.filter(
+    (occ) =>
+      Boolean(
+        occ.combatStats ||
+          occ.aiProfile ||
+          occ.faction ||
+          occ.engageOnEntry ||
+          occ.aggroRadiusMeters !== undefined ||
+          occ.defeatSetsFlag ||
+          (occ.lootItemIds && occ.lootItemIds.length > 0),
+      ),
+  ).length;
   let rpgConfig: ProjectRpgConfig | undefined;
-  if (rpgDialogues.length > 0 || rpgItems.length > 0) {
+  if (rpgDialogues.length > 0 || rpgItems.length > 0 || combatMappedOccupantCount > 0) {
     const dialogueProvenance: Record<string, RpgRecordProvenance> = {};
     for (const d of rpgDialogues) {
       dialogueProvenance[d.id] = {
@@ -870,7 +1125,35 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
         editedInStudio: false,
       };
     }
+    const occupantProvenance: Record<string, RpgRecordProvenance> = {};
+    for (const occ of allImportedOccupants) {
+      occupantProvenance[occ.id] = {
+        source: 'world-forge',
+        baseSha256: computeRpgRecordSha256(occ),
+        editedInStudio: false,
+      };
+    }
     const playerStats = sanitizeNumberRecord(wf.playerTemplate?.baseStats);
+    const playerRes = sanitizeNumberRecord(wf.playerTemplate?.baseResources);
+    const playerCombatStats: Partial<OccupantCombatStats> = {};
+    const pMaxHp = finiteNum(playerRes?.maxHp ?? playerRes?.hp);
+    const pMaxStam = finiteNum(playerRes?.maxStamina ?? playerRes?.stamina);
+    const pMight = finiteNum(playerStats?.might ?? playerStats?.vigor);
+    const pAgility = finiteNum(playerStats?.agility ?? playerStats?.instinct);
+    const pWill = finiteNum(playerStats?.will);
+    if (pMaxHp !== undefined) playerCombatStats.maxHp = clampInt(pMaxHp, 1, 9999);
+    if (pMaxStam !== undefined) playerCombatStats.maxStamina = clampInt(pMaxStam, 0, 999);
+    if (pMight !== undefined) playerCombatStats.might = clampInt(pMight, 0, 100);
+    if (pAgility !== undefined) playerCombatStats.agility = clampInt(pAgility, 0, 100);
+    if (pWill !== undefined) playerCombatStats.will = clampInt(pWill, 0, 100);
+    const playerTags = Array.from(
+      new Set(
+        (wf.playerTemplate?.tags ?? [])
+          .filter((t): t is string => typeof t === 'string')
+          .map((t) => t.trim())
+          .filter((t) => t.length > 0 && t.length <= 64),
+      ),
+    ).slice(0, 32);
     const startingInventory = (wf.playerTemplate?.startingInventory ?? [])
       .map((s) => s.trim())
       .filter(Boolean);
@@ -880,28 +1163,44 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       rulesetId: 'standard-v1',
       playerName: wf.playerTemplate?.name?.trim() || 'Traveler',
       ...(playerStats ? { playerStats } : {}),
+      ...(Object.keys(playerCombatStats).length > 0 ? { playerCombatStats } : {}),
+      ...(playerTags.length > 0 ? { playerTags } : {}),
       ...(startingInventory.length > 0 ? { startingInventory } : {}),
       savePersistence: 'opt-in-browser',
       dialogues: rpgDialogues,
       items: rpgItems,
       quests: [],
       provenance: {
-        dialogues: dialogueProvenance,
-        items: itemProvenance,
+        ...(Object.keys(dialogueProvenance).length > 0 ? { dialogues: dialogueProvenance } : {}),
+        ...(Object.keys(itemProvenance).length > 0 ? { items: itemProvenance } : {}),
+        ...(Object.keys(occupantProvenance).length > 0 ? { occupants: occupantProvenance } : {}),
       },
     };
   }
 
   if (landmarks.length > 0) kept.push(`landmarks (${landmarks.length})`);
   if (entities.length > 0) {
-    simplified.push(`entityPlacements (${entities.length}) -> RoomOccupant[] (stats/AI deferred to Phase 2 sidecar)`);
+    if (combatMappedOccupantCount > 0) {
+      kept.push(
+        `entityPlacements (${entities.length}) -> RoomOccupant[] (${combatMappedOccupantCount} with combatStats/aiProfile/faction + baseSha256 provenance)`,
+      );
+    } else {
+      simplified.push(`entityPlacements (${entities.length}) -> RoomOccupant[]`);
+    }
   }
   if (ambientLayers.length > 0) kept.push(`ambientLayers (${ambientLayers.length}) -> AmbientSpec weather & Foley`);
   if (rpgDialogues.length > 0) {
     kept.push(`dialogues (${rpgDialogues.length}) -> project.rpg.dialogues[] with baseSha256 provenance`);
   }
   if (rpgItems.length > 0) {
-    kept.push(`itemPlacements (${rpgItems.length}) -> project.rpg.items[] with baseSha256 provenance`);
+    kept.push(
+      `itemPlacements (${rpgItems.length}) -> project.rpg.items[] (${convertedItems.equipmentCount} enforced 5-slot equipment) with baseSha256 provenance`,
+    );
+  }
+  if (convertedItems.strippedUnenforcedCount > 0) {
+    simplified.push(
+      `omitted unenforced grantedTags/grantedVerbs on ${convertedItems.strippedUnenforcedCount} equipment item(s) (4.1.0 live fields only)`,
+    );
   }
 
   // Buildings & Hubs
@@ -1017,7 +1316,7 @@ function computeDeterministicSourceHash(input: string): string {
 }
 
 export interface RpgReimportConflict {
-  kind: 'dialogue' | 'item' | 'quest';
+  kind: 'dialogue' | 'item' | 'quest' | 'occupant';
   id: string;
   reason: 'modified-in-both-studio-and-world-forge';
   resolution: 'kept-studio';
@@ -1035,7 +1334,7 @@ export interface WfMergeResult extends WfImportResult {
 }
 
 function mergeRpgRecordCollection<T extends { id: string }>(
-  kind: 'dialogue' | 'item' | 'quest',
+  kind: 'dialogue' | 'item' | 'quest' | 'occupant',
   existingList: readonly T[],
   incomingList: readonly T[],
   existingProvenance: Record<string, RpgRecordProvenance> | undefined,
@@ -1165,9 +1464,24 @@ export function mergeWorldForgeReimport(
   let preservedAnchors = 0;
   let preservedOverrides = 0;
 
+  // 3-way baseSha256 merge for RoomOccupant records + project.rpg (dialogues, items, quests)
+  const mergeConflicts: RpgReimportConflict[] = [];
+  const mergedOccupantProvenance: Record<string, RpgRecordProvenance> = {};
+  let preservedOccupantRecords = 0;
+  let fastForwardedOccupantRecords = 0;
+
   const mergedRooms = fresh.rooms.map((freshRoom) => {
     const prev = existingById.get(freshRoom.id);
-    if (!prev) return freshRoom;
+    if (!prev) {
+      for (const occ of freshRoom.occupants) {
+        mergedOccupantProvenance[occ.id] = {
+          source: 'world-forge',
+          baseSha256: computeRpgRecordSha256(occ),
+          editedInStudio: false,
+        };
+      }
+      return freshRoom;
+    }
 
     const hasAnchors = Boolean(
       prev.neural.canonicalAnchor ||
@@ -1180,8 +1494,19 @@ export function mergeWorldForgeReimport(
     const keepOverride = Boolean(prev.neural.lockOverride && prev.neural.manualPromptOverride?.trim());
     if (keepOverride) preservedOverrides += 1;
 
+    const occRes = mergeRpgRecordCollection<RoomOccupant>(
+      'occupant',
+      prev.occupants,
+      freshRoom.occupants,
+      existing.rpg?.provenance?.occupants,
+      mergeConflicts,
+    );
+    Object.assign(mergedOccupantProvenance, occRes.provenance);
+    preservedOccupantRecords += occRes.preservedCount;
+    fastForwardedOccupantRecords += occRes.fastForwardedCount;
+
     const prevOccById = new Map(prev.occupants.map((o) => [o.id, o]));
-    const mergedOccupants = freshRoom.occupants.map((occ) => {
+    const mergedOccupants = occRes.merged.map((occ) => {
       const prevOcc = prevOccById.get(occ.id);
       if (!occ.dialogueId && prevOcc?.dialogueId) {
         return { ...occ, dialogueId: prevOcc.dialogueId };
@@ -1211,10 +1536,8 @@ export function mergeWorldForgeReimport(
     };
   });
 
-  // 3-way baseSha256 merge for project.rpg (dialogues, items, quests)
-  const mergeConflicts: RpgReimportConflict[] = [];
-  let preservedRpgRecords = 0;
-  let fastForwardedRpgRecords = 0;
+  let preservedRpgRecords = preservedOccupantRecords;
+  let fastForwardedRpgRecords = fastForwardedOccupantRecords;
   let mergedRpg: ProjectRpgConfig | undefined;
 
   if (existing.rpg || fresh.rpg) {
@@ -1239,9 +1562,9 @@ export function mergeWorldForgeReimport(
       existing.rpg?.provenance?.quests,
       mergeConflicts,
     );
-    preservedRpgRecords =
+    preservedRpgRecords +=
       dlgRes.preservedCount + itemRes.preservedCount + questRes.preservedCount;
-    fastForwardedRpgRecords =
+    fastForwardedRpgRecords +=
       dlgRes.fastForwardedCount + itemRes.fastForwardedCount + questRes.fastForwardedCount;
 
     mergedRpg = {
@@ -1251,6 +1574,12 @@ export function mergeWorldForgeReimport(
       playerName: existing.rpg?.playerName ?? fresh.rpg?.playerName ?? 'Traveler',
       ...(existing.rpg?.playerStats ?? fresh.rpg?.playerStats
         ? { playerStats: existing.rpg?.playerStats ?? fresh.rpg?.playerStats }
+        : {}),
+      ...(existing.rpg?.playerCombatStats ?? fresh.rpg?.playerCombatStats
+        ? { playerCombatStats: existing.rpg?.playerCombatStats ?? fresh.rpg?.playerCombatStats }
+        : {}),
+      ...(existing.rpg?.playerTags ?? fresh.rpg?.playerTags
+        ? { playerTags: existing.rpg?.playerTags ?? fresh.rpg?.playerTags }
         : {}),
       ...(existing.rpg?.startingInventory ?? fresh.rpg?.startingInventory
         ? { startingInventory: existing.rpg?.startingInventory ?? fresh.rpg?.startingInventory }
@@ -1267,6 +1596,9 @@ export function mergeWorldForgeReimport(
         ...(Object.keys(dlgRes.provenance).length > 0 ? { dialogues: dlgRes.provenance } : {}),
         ...(Object.keys(itemRes.provenance).length > 0 ? { items: itemRes.provenance } : {}),
         ...(Object.keys(questRes.provenance).length > 0 ? { quests: questRes.provenance } : {}),
+        ...(Object.keys(mergedOccupantProvenance).length > 0
+          ? { occupants: mergedOccupantProvenance }
+          : {}),
       },
     };
   }

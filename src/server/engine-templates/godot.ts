@@ -65,6 +65,18 @@ func _walk_node(node: Node) -> void:
 \t\t\tnode.add_child(body)
 \t\t\tbody.owner = owner_root
 \t\t\tcol_shape.owner = owner_root
+\t\tvar aggro_r := float(extras.get("aggro_radius_m", 0.0)) if extras is Dictionary else 0.0
+\t\tif aggro_r > 0.0:
+\t\t\tvar aggro_area := Area3D.new()
+\t\t\taggro_area.name = node.name + "_Aggro"
+\t\t\tvar aggro_shape_node := CollisionShape3D.new()
+\t\t\tvar aggro_sphere := SphereShape3D.new()
+\t\t\taggro_sphere.radius = maxf(0.5, aggro_r)
+\t\t\taggro_shape_node.shape = aggro_sphere
+\t\t\taggro_area.add_child(aggro_shape_node)
+\t\t\tnode.add_child(aggro_area)
+\t\t\taggro_area.owner = owner_root
+\t\t\taggro_shape_node.owner = owner_root
 `.replace(/\r\n/g, '\n');
 }
 
@@ -79,6 +91,7 @@ extends Node3D
 signal portal_entered(exit_id: String, target_room_id: String, label: String, requires_flag: String)
 signal hotspot_inspected(interactable_id: String, hotspot_name: String, inspect_text: String, sets_flag: String)
 signal occupant_interacted(occupant_id: String, occupant_name: String, dialogue_id: String)
+signal encounter_triggered(occupant_id: String, entity_id: String, faction: String, ai_profile: String)
 
 @export_file("*.json") var world_manifest_path: String = "world.cw.json"
 @export var room_id: String = ""
@@ -169,6 +182,13 @@ func _wire_triggers(node: Node) -> void:
 \t\t\t\t_wired_area_ids[iid] = true
 \t\t\t\tarea.body_entered.connect(_on_occupant_body_entered.bind(occupant_id))
 \t\t\t\tarea.body_exited.connect(_on_occupant_body_exited.bind(occupant_id))
+\t\t\tvar aggro_r := float(occ_meta.get("aggroRadiusMeters", 0.0))
+\t\t\tif aggro_r > 0.0:
+\t\t\t\tvar aggro_area := _ensure_named_trigger_area(node as Node3D, node.name + "_Aggro", aggro_r)
+\t\t\t\tvar aggro_iid := aggro_area.get_instance_id()
+\t\t\t\tif not _wired_area_ids.has(aggro_iid):
+\t\t\t\t\t_wired_area_ids[aggro_iid] = true
+\t\t\t\t\taggro_area.body_entered.connect(_on_occupant_aggro_entered.bind(occupant_id))
 \tfor child in node.get_children():
 \t\t_wire_triggers(child)
 
@@ -184,6 +204,20 @@ func _ensure_trigger_area(marker: Node3D, default_radius: float) -> Area3D:
 \tvar shape_node := CollisionShape3D.new()
 \tvar sphere := SphereShape3D.new()
 \tsphere.radius = maxf(0.25, default_radius)
+\tshape_node.shape = sphere
+\tarea.add_child(shape_node)
+\tmarker.add_child(area)
+\treturn area
+
+func _ensure_named_trigger_area(marker: Node3D, area_name: String, default_radius: float) -> Area3D:
+\tvar existing := marker.get_node_or_null(area_name)
+\tif existing is Area3D:
+\t\treturn existing as Area3D
+\tvar area := Area3D.new()
+\tarea.name = area_name
+\tvar shape_node := CollisionShape3D.new()
+\tvar sphere := SphereShape3D.new()
+\tsphere.radius = maxf(0.5, default_radius)
 \tshape_node.shape = sphere
 \tarea.add_child(shape_node)
 \tmarker.add_child(area)
@@ -234,6 +268,32 @@ func _on_occupant_body_exited(body: Node, occupant_id: String) -> void:
 \tif not _is_player_body(body):
 \t\treturn
 \t_active_occupant_ids.erase(occupant_id)
+
+func _on_occupant_aggro_entered(body: Node, occupant_id: String) -> void:
+\tif not _is_player_body(body):
+\t\treturn
+\tvar occ: Dictionary = _occupants_by_id.get(occupant_id, {})
+\tencounter_triggered.emit(
+\t\toccupant_id,
+\t\tstr(occ.get("entityId", occupant_id)),
+\t\tstr(occ.get("faction", "")),
+\t\tstr(occ.get("aiProfile", ""))
+\t)
+
+func get_occupant_combat_meta(occupant_id: String) -> Dictionary:
+\tvar occ: Dictionary = _occupants_by_id.get(occupant_id, {})
+\treturn {
+\t\t"role": str(occ.get("role", "npc")),
+\t\t"faction": str(occ.get("faction", "")),
+\t\t"aiProfile": str(occ.get("aiProfile", "")),
+\t\t"combatStats": occ.get("combatStats", {}),
+\t\t"aggroRadiusMeters": float(occ.get("aggroRadiusMeters", 0.0)),
+\t\t"defeatSetsFlag": str(occ.get("defeatSetsFlag", "")),
+\t}
+
+func get_equipment_summary() -> Array:
+\tvar eq: Variant = _manifest.get("equipmentSummary", [])
+\treturn eq if eq is Array else []
 
 func _unhandled_input(event: InputEvent) -> void:
 \tif event is InputEventKey and event.pressed and not event.echo and event.keycode == interact_key:

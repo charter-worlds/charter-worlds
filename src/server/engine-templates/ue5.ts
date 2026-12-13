@@ -147,6 +147,16 @@ def spawn_room_triggers(room, marker_overrides=None):
             ]
             if occ.get("dialogueId"):
                 tags.append(unreal.Name(f"cw:dialogue:{occ['dialogueId']}"))
+            if occ.get("role"):
+                tags.append(unreal.Name(f"cw:role:{occ['role']}"))
+            if occ.get("faction"):
+                tags.append(unreal.Name(f"cw:faction:{occ['faction']}"))
+            if occ.get("aiProfile"):
+                tags.append(unreal.Name(f"cw:ai:{occ['aiProfile']}"))
+            if occ.get("aggroRadiusMeters") is not None:
+                tags.append(unreal.Name(f"cw:aggro_m:{occ['aggroRadiusMeters']}"))
+            if occ.get("defeatSetsFlag"):
+                tags.append(unreal.Name(f"cw:defeat_flag:{occ['defeatSetsFlag']}"))
             tb.tags = tags
             spawned += 1
 

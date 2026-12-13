@@ -93,11 +93,53 @@ public class CharterRoomTriggers : MonoBehaviour
     public class OccupantInteractedEvent : UnityEvent<string, string, string> { }
 
     [Serializable]
+    public class EncounterTriggeredEvent : UnityEvent<string, string, string, string> { }
+
+    [Serializable]
     private class WorldManifest
     {
         public int formatVersion;
+        public string cwSchemaVersion;
         public string startingRoomId;
+        public EquipmentSummaryManifest[] equipmentSummary;
         public RoomManifest[] rooms;
+    }
+
+    [Serializable]
+    public class EquipmentStatModifiersManifest
+    {
+        public float might;
+        public float agility;
+        public float will;
+    }
+
+    [Serializable]
+    public class EquipmentResourceModifiersManifest
+    {
+        public float maxHp;
+        public float maxStamina;
+    }
+
+    [Serializable]
+    public class EquipmentSummaryManifest
+    {
+        public string id;
+        public string name;
+        public string slot;
+        public string rarity;
+        public EquipmentStatModifiersManifest statModifiers;
+        public EquipmentResourceModifiersManifest resourceModifiers;
+        public string[] requiredTags;
+    }
+
+    [Serializable]
+    public class CombatStatsManifest
+    {
+        public int maxHp;
+        public int maxStamina;
+        public int might;
+        public int agility;
+        public int will;
     }
 
     [Serializable]
@@ -147,6 +189,13 @@ public class CharterRoomTriggers : MonoBehaviour
         public float interactRadiusMeters = 1.8f;
         public bool solid = true;
         public string dialogueId;
+        public string faction;
+        public string aiProfile;
+        public CombatStatsManifest combatStats;
+        public bool engageOnEntry;
+        public float aggroRadiusMeters;
+        public string defeatSetsFlag;
+        public string[] lootItemIds;
     }
 
     [Header("Charter Worlds Manifest")]
@@ -175,9 +224,13 @@ public class CharterRoomTriggers : MonoBehaviour
     [Tooltip("Invoked with (occupantId, occupantName, dialogueId).")]
     public OccupantInteractedEvent onOccupantInteracted = new OccupantInteractedEvent();
 
+    [Tooltip("Invoked with (occupantId, entityId, faction, aiProfile) when a hostile encounter triggers.")]
+    public EncounterTriggeredEvent onEncounterTriggered = new EncounterTriggeredEvent();
+
     private readonly Dictionary<string, PortalManifest> _portalsById = new Dictionary<string, PortalManifest>();
     private readonly Dictionary<string, HotspotManifest> _hotspotsById = new Dictionary<string, HotspotManifest>();
     private readonly Dictionary<string, OccupantManifest> _occupantsById = new Dictionary<string, OccupantManifest>();
+    private EquipmentSummaryManifest[] _equipmentSummary = Array.Empty<EquipmentSummaryManifest>();
     private readonly List<string> _activeHotspots = new List<string>();
     private readonly List<string> _activeOccupants = new List<string>();
     private float _portalCooldownUntil;
@@ -200,6 +253,24 @@ public class CharterRoomTriggers : MonoBehaviour
             }
         }
 #endif
+    }
+
+    /// <summary>Returns additive 5-slot equipment metadata parsed from world.cw.json (empty for pre-v0.12 packs).</summary>
+    public EquipmentSummaryManifest[] GetEquipmentSummary()
+    {
+        return _equipmentSummary;
+    }
+
+    /// <summary>Emits onEncounterTriggered for an occupant using optional combat/AI metadata from world.cw.json.</summary>
+    public void TriggerOccupantEncounter(string occupantId)
+    {
+        _occupantsById.TryGetValue(occupantId, out var occ);
+        onEncounterTriggered?.Invoke(
+            occupantId,
+            occ != null && !string.IsNullOrEmpty(occ.entityId) ? occ.entityId : occupantId,
+            occ != null && occ.faction != null ? occ.faction : "",
+            occ != null && occ.aiProfile != null ? occ.aiProfile : ""
+        );
     }
 
     /// <summary>Interacts with the active nearby CW_Occupant_* marker (call from Unity Input System or UI).</summary>
@@ -352,6 +423,7 @@ public class CharterRoomTriggers : MonoBehaviour
         {
             return;
         }
+        _equipmentSummary = manifest.equipmentSummary ?? Array.Empty<EquipmentSummaryManifest>();
         if (string.IsNullOrEmpty(roomId))
         {
             foreach (var tr in GetComponentsInChildren<Transform>(true))

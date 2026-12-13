@@ -5,32 +5,82 @@
 // Multi-Stage Quests (activeFromStart, high-level stage triggers, progress counts, rewards)
 // authoring panel with live 5-pass town-audit diagnostics.
 
-import React, { useMemo, useState } from 'react';
-import type {
-  ProjectRpgConfig,
-  RpgItemDefinition,
-  RpgQuestDefinition,
-  RpgQuestStage,
-  RpgRewardDefinition,
-  RpgTriggerDefinition,
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  EQUIPMENT_RARITY_VALUES,
+  EQUIPMENT_SLOT_VALUES,
+  type EquipmentRarityKey,
+  type EquipmentSlotKey,
+  type EquipmentSpec,
+  type ProjectRpgConfig,
+  type RpgItemDefinition,
+  type RpgQuestDefinition,
+  type RpgQuestStage,
+  type RpgRewardDefinition,
+  type RpgTriggerDefinition,
 } from '../../shared/living-schema.js';
 import type { WalkWorldProject } from '../../shared/schema.js';
-import { auditTownReachability } from '../../shared/town-audit.js';
+import { auditTownReachability, type TownAuditFinding } from '../../shared/town-audit.js';
 
 export interface ItemsAndQuestsPanelProps {
   project: WalkWorldProject;
   onChangeProject: (next: WalkWorldProject) => void;
+  focusItemId?: string;
+  focusQuestId?: string;
+  focusNonce?: number;
+  onFocusAuditFinding?: (finding: TownAuditFinding) => void;
 }
 
 const ITEM_QUEST_AUDIT_CODES = new Set([
   'QUEST_INVALID_REF',
   'QUEST_UNOFFERABLE',
   'QUEST_UNCOMPLETABLE',
+  'UNREACHABLE_QUEST_STAGE',
+  'MISSING_ITEM_PRODUCER',
   'INSUFFICIENT_ITEM_SUPPLY',
+  'SHARED_CONSUMABLE_CONTENTION',
+  'UNREACHABLE_EQUIPMENT_REQUIREMENT',
+  'EQUIPPED_ITEM_CONSUMPTION_HAZARD',
   'PROP_INVALID_REF',
   'PROP_STATE_UNREACHABLE',
   'PROP_IRREVERSIBLE_CRITICAL_SINK',
 ]);
+
+function toEnforcedEquipmentRarity(rarity: string | undefined): EquipmentRarityKey {
+  if (rarity === 'uncommon' || rarity === 'rare' || rarity === 'relic') return rarity;
+  if (rarity === 'legendary') return 'relic';
+  return 'common';
+}
+
+function getEffectiveItemEquipment(item: RpgItemDefinition): EquipmentSpec | undefined {
+  if (item.equipment) return item.equipment;
+  const rawSlot = item.slot?.trim().toLowerCase();
+  if (rawSlot && (EQUIPMENT_SLOT_VALUES as readonly string[]).includes(rawSlot)) {
+    const statModifiers: NonNullable<EquipmentSpec['statModifiers']> = {};
+    if (typeof item.statModifiers?.might === 'number') statModifiers.might = item.statModifiers.might;
+    else if (typeof item.statModifiers?.vigor === 'number') statModifiers.might = item.statModifiers.vigor;
+    if (typeof item.statModifiers?.agility === 'number') statModifiers.agility = item.statModifiers.agility;
+    else if (typeof item.statModifiers?.instinct === 'number') statModifiers.agility = item.statModifiers.instinct;
+    if (typeof item.statModifiers?.will === 'number') statModifiers.will = item.statModifiers.will;
+
+    const resourceModifiers: NonNullable<EquipmentSpec['resourceModifiers']> = {};
+    if (typeof item.resourceModifiers?.maxHp === 'number') resourceModifiers.maxHp = item.resourceModifiers.maxHp;
+    if (typeof item.resourceModifiers?.maxStamina === 'number') {
+      resourceModifiers.maxStamina = item.resourceModifiers.maxStamina;
+    }
+
+    return {
+      slot: rawSlot as EquipmentSlotKey,
+      rarity: toEnforcedEquipmentRarity(item.rarity),
+      ...(Object.keys(statModifiers).length > 0 ? { statModifiers } : {}),
+      ...(Object.keys(resourceModifiers).length > 0 ? { resourceModifiers } : {}),
+      ...(item.requiredTags && item.requiredTags.length > 0
+        ? { requiredTags: [...item.requiredTags] }
+        : {}),
+    };
+  }
+  return undefined;
+}
 
 type HighLevelTriggerEvent = 'flag-set' | 'item-acquired' | 'zone-entered' | 'prop-state-changed';
 
@@ -89,14 +139,39 @@ function getTriggerParamString(tr: RpgTriggerDefinition | undefined, keys: strin
 export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
   project,
   onChangeProject,
+  focusItemId,
+  focusQuestId,
+  focusNonce,
+  onFocusAuditFinding,
 }) => {
-  const items = project.rpg?.items ?? [];
-  const quests = project.rpg?.quests ?? [];
+  const items = useMemo(() => project.rpg?.items ?? [], [project.rpg?.items]);
+  const quests = useMemo(() => project.rpg?.quests ?? [], [project.rpg?.quests]);
   const startingInventory = project.rpg?.startingInventory ?? [];
 
   const [newItemName, setNewItemName] = useState('');
   const [newQuestName, setNewQuestName] = useState('');
   const [selectedQuestId, setSelectedQuestId] = useState<string>(quests[0]?.id ?? '');
+
+  useEffect(() => {
+    if (!focusNonce) return;
+    if (focusQuestId && quests.some((q) => q.id === focusQuestId)) {
+      setSelectedQuestId(focusQuestId);
+    }
+    const domId = focusItemId
+      ? `item-card-${focusItemId}`
+      : focusQuestId
+        ? 'quests-panel-section'
+        : null;
+    if (!domId) return;
+    const timer = window.setTimeout(() => {
+      const el = document.getElementById(domId) ?? document.getElementById('items-quests-panel-root');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.focus();
+      }
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [focusItemId, focusQuestId, focusNonce, quests]);
 
   const activeQuest = useMemo(
     () => quests.find((q) => q.id === selectedQuestId) ?? quests[0] ?? null,
@@ -317,6 +392,8 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
 
   return (
     <div
+      id="items-quests-panel-root"
+      tabIndex={-1}
       style={{
         padding: 8,
         marginTop: 10,
@@ -354,13 +431,39 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
       {items.map((item) => {
         const inStarting = startingInventory.includes(item.id);
         const isUsable = Boolean(item.usable);
+        const eqSpec = getEffectiveItemEquipment(item);
+        const isEquippable = Boolean(eqSpec);
+        const isFocusedItem = focusItemId === item.id;
         const hpDelta =
           typeof item.usable?.resourceDeltas?.hp === 'number'
             ? item.usable.resourceDeltas.hp
             : 0;
+
+        const patchEquipment = (updater: (curEq: EquipmentSpec) => EquipmentSpec) => {
+          updateItem(item.id, (cur) => {
+            const baseEq = getEffectiveItemEquipment(cur) ?? {
+              slot: 'weapon' as const,
+              rarity: toEnforcedEquipmentRarity(cur.rarity),
+            };
+            const nextEq = updater(baseEq);
+            return {
+              ...cur,
+              slot: nextEq.slot,
+              rarity: nextEq.rarity,
+              statModifiers: undefined,
+              resourceModifiers: undefined,
+              requiredTags: undefined,
+              equipment: nextEq,
+            };
+          });
+        };
+
         return (
           <div
             key={item.id}
+            id={`item-card-${item.id}`}
+            tabIndex={-1}
+            className={isFocusedItem ? 'audit-focus-highlight' : undefined}
             style={{
               padding: 6,
               marginBottom: 6,
@@ -426,6 +529,7 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
                   <option value="common">common</option>
                   <option value="uncommon">uncommon</option>
                   <option value="rare">rare</option>
+                  <option value="relic">relic</option>
                   <option value="key">key</option>
                   <option value="quest">quest</option>
                 </select>
@@ -474,7 +578,14 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
               />
             </div>
 
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: isUsable ? 6 : 0 }}>
+            <div
+              style={{
+                display: 'flex',
+                gap: 10,
+                flexWrap: 'wrap',
+                marginBottom: isUsable || isEquippable ? 6 : 0,
+              }}
+            >
               <label
                 htmlFor={`item-start-${item.id}`}
                 style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}
@@ -500,6 +611,43 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
                 />
                 Unique
               </label>
+              <label
+                htmlFor={`item-equip-toggle-${item.id}`}
+                style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}
+              >
+                <input
+                  id={`item-equip-toggle-${item.id}`}
+                  type="checkbox"
+                  checked={isEquippable}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      const nextEq: EquipmentSpec = {
+                        slot: 'weapon',
+                        rarity: toEnforcedEquipmentRarity(item.rarity),
+                      };
+                      updateItem(item.id, (cur) => ({
+                        ...cur,
+                        slot: nextEq.slot,
+                        rarity: nextEq.rarity,
+                        statModifiers: undefined,
+                        resourceModifiers: undefined,
+                        requiredTags: undefined,
+                        equipment: nextEq,
+                      }));
+                    } else {
+                      updateItem(item.id, (cur) => ({
+                        ...cur,
+                        slot: undefined,
+                        statModifiers: undefined,
+                        resourceModifiers: undefined,
+                        requiredTags: undefined,
+                        equipment: undefined,
+                      }));
+                    }
+                  }}
+                />
+                Equippable (5-Slot)
+              </label>
               <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
                 <input
                   type="checkbox"
@@ -519,6 +667,223 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
                 Usable / Consumable
               </label>
             </div>
+
+            {eqSpec && (
+              <div
+                style={{
+                  padding: 6,
+                  marginBottom: isUsable ? 6 : 0,
+                  borderRadius: 4,
+                  border: '1px solid var(--border)',
+                  background: 'rgba(255, 255, 255, 0.02)',
+                }}
+              >
+                <div style={{ fontSize: 11, fontWeight: 600, marginBottom: 5 }}>
+                  Enforced 5-Slot Equipment Spec
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 5,
+                    marginBottom: 5,
+                  }}
+                >
+                  <div>
+                    <label className="field-label" htmlFor={`item-eq-slot-${item.id}`}>
+                      Equipment Slot
+                    </label>
+                    <select
+                      id={`item-eq-slot-${item.id}`}
+                      value={eqSpec.slot}
+                      onChange={(e) =>
+                        patchEquipment((curEq) => ({
+                          ...curEq,
+                          slot: e.target.value as EquipmentSlotKey,
+                        }))
+                      }
+                    >
+                      {EQUIPMENT_SLOT_VALUES.map((slot) => (
+                        <option key={slot} value={slot}>
+                          {slot}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor={`item-eq-rarity-${item.id}`}>
+                      Equipment Rarity
+                    </label>
+                    <select
+                      id={`item-eq-rarity-${item.id}`}
+                      value={eqSpec.rarity}
+                      onChange={(e) =>
+                        patchEquipment((curEq) => ({
+                          ...curEq,
+                          rarity: e.target.value as EquipmentRarityKey,
+                        }))
+                      }
+                    >
+                      {EQUIPMENT_RARITY_VALUES.map((rar) => (
+                        <option key={rar} value={rar}>
+                          {rar}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                    gap: 5,
+                    marginBottom: 5,
+                  }}
+                >
+                  {(['might', 'agility', 'will'] as const).map((statKey) => (
+                    <div key={statKey}>
+                      <label className="field-label" htmlFor={`item-eq-${statKey}-${item.id}`}>
+                        {statKey[0]!.toUpperCase() + statKey.slice(1)} Mod
+                      </label>
+                      <input
+                        id={`item-eq-${statKey}-${item.id}`}
+                        type="number"
+                        step={1}
+                        min={-50}
+                        max={50}
+                        placeholder="0"
+                        value={eqSpec.statModifiers?.[statKey] ?? ''}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          patchEquipment((curEq) => {
+                            const nextStats = { ...(curEq.statModifiers ?? {}) };
+                            if (!raw) {
+                              delete nextStats[statKey];
+                            } else {
+                              const parsed = Number(raw);
+                              if (!Number.isFinite(parsed)) return curEq;
+                              const clamped = Math.max(-50, Math.min(50, Math.round(parsed)));
+                              if (clamped === 0) delete nextStats[statKey];
+                              else nextStats[statKey] = clamped;
+                            }
+                            return {
+                              ...curEq,
+                              statModifiers:
+                                Object.keys(nextStats).length > 0 ? nextStats : undefined,
+                            };
+                          });
+                        }}
+                      />
+                    </div>
+                  ))}
+                </div>
+
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: 5,
+                    marginBottom: 5,
+                  }}
+                >
+                  <div>
+                    <label className="field-label" htmlFor={`item-eq-maxhp-${item.id}`}>
+                      Max HP Mod
+                    </label>
+                    <input
+                      id={`item-eq-maxhp-${item.id}`}
+                      type="number"
+                      step={1}
+                      min={-500}
+                      max={500}
+                      placeholder="0"
+                      value={eqSpec.resourceModifiers?.maxHp ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        patchEquipment((curEq) => {
+                          const nextRes = { ...(curEq.resourceModifiers ?? {}) };
+                          if (!raw) {
+                            delete nextRes.maxHp;
+                          } else {
+                            const parsed = Number(raw);
+                            if (!Number.isFinite(parsed)) return curEq;
+                            const clamped = Math.max(-500, Math.min(500, Math.round(parsed)));
+                            if (clamped === 0) delete nextRes.maxHp;
+                            else nextRes.maxHp = clamped;
+                          }
+                          return {
+                            ...curEq,
+                            resourceModifiers:
+                              Object.keys(nextRes).length > 0 ? nextRes : undefined,
+                          };
+                        });
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="field-label" htmlFor={`item-eq-maxstam-${item.id}`}>
+                      Max Stamina Mod
+                    </label>
+                    <input
+                      id={`item-eq-maxstam-${item.id}`}
+                      type="number"
+                      step={1}
+                      min={-100}
+                      max={100}
+                      placeholder="0"
+                      value={eqSpec.resourceModifiers?.maxStamina ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value.trim();
+                        patchEquipment((curEq) => {
+                          const nextRes = { ...(curEq.resourceModifiers ?? {}) };
+                          if (!raw) {
+                            delete nextRes.maxStamina;
+                          } else {
+                            const parsed = Number(raw);
+                            if (!Number.isFinite(parsed)) return curEq;
+                            const clamped = Math.max(-100, Math.min(100, Math.round(parsed)));
+                            if (clamped === 0) delete nextRes.maxStamina;
+                            else nextRes.maxStamina = clamped;
+                          }
+                          return {
+                            ...curEq,
+                            resourceModifiers:
+                              Object.keys(nextRes).length > 0 ? nextRes : undefined,
+                          };
+                        });
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="field-group" style={{ marginBottom: 0 }}>
+                  <label className="field-label" htmlFor={`item-eq-reqtags-${item.id}`}>
+                    Required Player Tags (comma-separated, optional)
+                  </label>
+                  <input
+                    id={`item-eq-reqtags-${item.id}`}
+                    type="text"
+                    placeholder="e.g. devout, warded"
+                    value={(eqSpec.requiredTags ?? []).join(', ')}
+                    onChange={(e) => {
+                      const tags = Array.from(
+                        new Set(
+                          e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
+                        ),
+                      ).slice(0, 16);
+                      patchEquipment((curEq) => ({
+                        ...curEq,
+                        requiredTags: tags.length > 0 ? tags : undefined,
+                      }));
+                    }}
+                  />
+                </div>
+              </div>
+            )}
 
             {item.usable && (
               <div
@@ -658,6 +1023,8 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
 
       {/* Section 2: Multi-Stage Quests */}
       <div
+        id="quests-panel-section"
+        tabIndex={-1}
         className="subcard-header"
         style={{ marginTop: 12, marginBottom: 6, paddingTop: 8, borderTop: '1px solid var(--border)' }}
       >
@@ -1379,12 +1746,24 @@ export const ItemsAndQuestsPanel: React.FC<ItemsAndQuestsPanelProps> = ({
 
       {auditFindings.length > 0 && (
         <div style={{ marginTop: 8 }}>
-          {auditFindings.slice(0, 5).map((f, idx) => (
+          {auditFindings.slice(0, 6).map((f, idx) => (
             <div
               key={`${f.code}-${idx}`}
-              className={`lint-item ${f.severity === 'error' ? 'error' : 'warning'}`}
+              className={`lint-item lint-item-row ${f.severity === 'error' ? 'error' : 'warning'}`}
             >
-              <strong>{f.code}:</strong> {f.message}
+              <span>
+                <strong>{f.code}:</strong> {f.message}
+              </span>
+              {onFocusAuditFinding && (
+                <button
+                  type="button"
+                  className="sm lint-item-focus-btn"
+                  aria-label={`Focus ${f.code} finding`}
+                  onClick={() => onFocusAuditFinding(f)}
+                >
+                  Focus
+                </button>
+              )}
             </div>
           ))}
         </div>

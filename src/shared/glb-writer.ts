@@ -637,6 +637,25 @@ export function buildRoomCollisionGlb(
         frameCount: vis?.frameCount ?? 1,
         worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
         worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
+        ...(occ?.faction ? { faction: occ.faction } : {}),
+        ...(occ?.aiProfile ? { ai_profile: occ.aiProfile } : {}),
+        ...(occ?.combatStats
+          ? {
+              combat_stats: {
+                maxHp: occ.combatStats.maxHp,
+                maxStamina: occ.combatStats.maxStamina,
+                might: occ.combatStats.might,
+                agility: occ.combatStats.agility,
+                will: occ.combatStats.will,
+              },
+            }
+          : {}),
+        ...(occ?.engageOnEntry ? { engage_on_entry: true } : {}),
+        ...(occ?.aggroRadiusMeters !== undefined ? { aggro_radius_m: occ.aggroRadiusMeters } : {}),
+        ...(occ?.defeatSetsFlag ? { defeat_sets_flag: occ.defeatSetsFlag } : {}),
+        ...(occ?.lootItemIds && occ.lootItemIds.length > 0
+          ? { loot_item_ids: [...occ.lootItemIds] }
+          : {}),
       },
     });
   }

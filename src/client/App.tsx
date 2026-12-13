@@ -13,7 +13,11 @@ import type {
 import type { SpdxAssetLicense, WalkWorldProject } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
 import type { SplatSpawnPose } from '../shared/splat-math.js';
-import { auditTownReachability } from '../shared/town-audit.js';
+import { auditTownReachability, type TownAuditFinding } from '../shared/town-audit.js';
+import {
+  resolveAuditFindingFocusTarget,
+  type StudioAuditFocusTarget,
+} from './audit-navigation.js';
 import {
   ApiError,
   advanceRpgTurn,
@@ -110,6 +114,8 @@ export const App: React.FC = () => {
   const [bundleBusy, setBundleBusy] = useState(false);
   const [engineExportTarget, setEngineExportTarget] = useState<ClientEngineExportTarget>('godot');
   const [auditModalOpen, setAuditModalOpen] = useState(false);
+  const [auditFocusTarget, setAuditFocusTarget] = useState<StudioAuditFocusTarget | null>(null);
+  const auditFocusNonceRef = useRef(0);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -257,6 +263,22 @@ export const App: React.FC = () => {
     setFromRoomId(undefined);
     setSelectedRoomId(roomId);
   }, []);
+
+  const handleFocusAuditFinding = useCallback(
+    (finding: TownAuditFinding) => {
+      if (!project) return;
+      auditFocusNonceRef.current += 1;
+      const target = resolveAuditFindingFocusTarget(project, finding, auditFocusNonceRef.current);
+      if (!target) return;
+      if (target.roomId && project.rooms.some((r) => r.id === target.roomId)) {
+        setSelectedRoomId(target.roomId);
+        setFromRoomId(undefined);
+      }
+      setAuditModalOpen(false);
+      setAuditFocusTarget(target);
+    },
+    [project],
+  );
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1127,6 +1149,8 @@ export const App: React.FC = () => {
           fromRoomId={fromRoomId}
           activeRoomVisualKey={rpgMatchesActiveRoom ? rpgState?.roomVisualKey : undefined}
           presentEntityIds={rpgMatchesActiveRoom ? rpgState?.presentEntityIds : undefined}
+          auditFocusTarget={auditFocusTarget}
+          onFocusAuditFinding={handleFocusAuditFinding}
           onChangeProject={handleChangeProject}
           onUploadAnchor={(roomId, slot, base64, archOnly) =>
             handleUploadAnchor(roomId, slot, base64, archOnly, 'manual-upload')
@@ -1399,31 +1423,46 @@ export const App: React.FC = () => {
               {reachability.findings.length > 0 && (
                 <div style={{ marginTop: 10 }}>
                   <div className="field-label" style={{ marginBottom: 4 }}>
-                    Reachability &amp; Discovery Flag Audit ({reachability.findings.length})
+                    Reachability, Encounter &amp; Equipment Audit ({reachability.findings.length})
                   </div>
-                  {reachability.findings.map((finding, idx) => (
-                    <div
-                      key={`${finding.code}-${idx}`}
-                      className={`lint-item ${
-                        finding.severity === 'error'
-                          ? 'error'
-                          : finding.severity === 'warning'
-                            ? 'warning'
-                            : ''
-                      }`}
-                      style={
-                        finding.severity === 'info'
-                          ? {
-                              background: 'rgba(115, 184, 255, 0.1)',
-                              borderColor: 'rgba(115, 184, 255, 0.35)',
-                              color: '#b8dcff',
-                            }
-                          : undefined
-                      }
-                    >
-                      <strong>{finding.code}:</strong> {finding.message}
-                    </div>
-                  ))}
+                  {reachability.findings.map((finding, idx) => {
+                    const navTarget = resolveAuditFindingFocusTarget(project, finding, idx + 1);
+                    return (
+                      <div
+                        key={`${finding.code}-${idx}`}
+                        className={`lint-item lint-item-row ${
+                          finding.severity === 'error'
+                            ? 'error'
+                            : finding.severity === 'warning'
+                              ? 'warning'
+                              : ''
+                        }`}
+                        style={
+                          finding.severity === 'info'
+                            ? {
+                                background: 'rgba(115, 184, 255, 0.1)',
+                                borderColor: 'rgba(115, 184, 255, 0.35)',
+                                color: '#b8dcff',
+                              }
+                            : undefined
+                        }
+                      >
+                        <span>
+                          <strong>{finding.code}:</strong> {finding.message}
+                        </span>
+                        {navTarget && (
+                          <button
+                            type="button"
+                            className="sm lint-item-focus-btn"
+                            aria-label={`${navTarget.buttonLabel} (${finding.code})`}
+                            onClick={() => handleFocusAuditFinding(finding)}
+                          >
+                            {navTarget.buttonLabel} →
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 

@@ -62,6 +62,8 @@ export interface AnchorsTabProps {
   fromRoomId?: string;
   activeRoomVisualKey?: string;
   presentEntityIds?: string[];
+  focusedOccupantId?: string;
+  focusNonce?: number;
   onUpdateRoom(updater: (r: RoomNode) => RoomNode): void;
   onUpdateExit(exitId: string, updater: (exit: ExitEdge) => ExitEdge): void;
   onAddInteractable(): void;
@@ -106,6 +108,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   fromRoomId,
   activeRoomVisualKey,
   presentEntityIds,
+  focusedOccupantId,
+  focusNonce,
   onUpdateRoom,
   onUpdateExit,
   onAddInteractable,
@@ -998,6 +1002,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <CharacterAuthoringPanel
           project={project}
           room={room}
+          focusedOccupantId={focusedOccupantId}
+          focusNonce={focusNonce}
           getCurrentSplatPose={getCurrentSplatPose}
           onPatchRoom={onUpdateRoom}
           onAddOccupant={onAddOccupant}
