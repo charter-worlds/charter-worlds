@@ -1,0 +1,714 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// test/town-audit-living.test.ts
+// Comprehensive unit verification for all 5 polynomial passes of PR 10A `auditTownReachability`:
+// Pass 1 (Item supply & contention, dialogues, quests, orphan/missing refs),
+// Pass 2 (Murphy's Law pessimistic skill-check pass),
+// Pass 3 (Per-choice XOR ablation for conjunctive mutex soft-locks & dead-end choice branches),
+// Pass 4 (Tarjan SCC prop state machine sink detection),
+// Pass 5 (Scratch 10 cm WalkGrid flood-fill with 0.30 m solid occupant discs).
+
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { ProjectRpgConfig } from '../src/shared/living-schema.js';
+import {
+  WalkWorldProjectSchema,
+  type RoomNode,
+  type WalkWorldProject,
+} from '../src/shared/schema.js';
+import { auditTownReachability } from '../src/shared/town-audit.js';
+import { encodeWalkGridRle } from '../src/shared/walk-grid.js';
+import { WALK_CELL_BLOCKED } from '../src/shared/walk-grid-runtime.js';
+import { importFromWorldForge } from '../src/shared/wf-importer.js';
+
+const CHAPEL_FIXTURE = JSON.parse(
+  readFileSync(resolve(process.cwd(), 'fixtures/chapel-threshold.json'), 'utf8'),
+);
+
+function makeRoom(
+  id: string,
+  name: string,
+  opts: Partial<Pick<RoomNode, 'interactables' | 'occupants' | 'neural'>> = {},
+): RoomNode {
+  return {
+    id,
+    name,
+    scaleKind: 'interior-room',
+    graphRect: { gridX: 0, gridY: 0, gridWidth: 10, gridHeight: 10 },
+    povOpeningClause: `First-person POV inside ${name}`,
+    architectureAndMaterials: 'Stone walls and floor.',
+    ambient: { timeOfDay: 'dusk', lightingPrompt: 'soft warm light', foleyAudioCues: ['footsteps'] },
+    landmarks: [],
+    occupants: opts.occupants ?? [],
+    interactables: opts.interactables ?? [],
+    neural: opts.neural ?? { causalRules: [] },
+  };
+}
+
+function makeLivingProject(
+  rooms: RoomNode[],
+  exits: WalkWorldProject['exits'],
+  rpg?: Partial<ProjectRpgConfig>,
+): WalkWorldProject {
+  return WalkWorldProjectSchema.parse({
+    schemaVersion: '1.0.0',
+    id: 'living-audit-test',
+    name: 'Living Audit Test',
+    genre: 'dark gothic',
+    tones: ['solemn'],
+    artDirectionPrompt: 'painterly oil gouache, architectural silhouette',
+    startingRoomId: rooms[0]!.id,
+    districts: [],
+    rooms,
+    exits,
+    buildings: [],
+    hubs: [],
+    ...(rpg
+      ? {
+          rpg: {
+            enabled: true,
+            seed: 1,
+            rulesetId: 'standard-v1',
+            playerName: 'Traveler',
+            savePersistence: 'opt-in-browser',
+            dialogues: [],
+            items: [],
+            quests: [],
+            ...rpg,
+          },
+        }
+      : {}),
+  });
+}
+
+function makeDummySplat(extra: Partial<NonNullable<RoomNode['neural']['bakedSplat']>>) {
+  return {
+    relativePath: 'splats/room.ply',
+    format: 'ply' as const,
+    byteLength: 1024,
+    sha256: 'a'.repeat(64),
+    provenance: {
+      generatorId: 'local-upload',
+      bakedAt: '2026-12-12T00:00:00.000Z',
+      license: 'CC0-1.0' as const,
+      commercialUseAllowed: true,
+    },
+    ...extra,
+  };
+}
+
+describe('PR 10A 5-Pass Polynomial Auditor (Living Worlds)', () => {
+  it('audits real imported chapel-threshold.json with zero errors and zero false positives', () => {
+    const { project } = importFromWorldForge(CHAPEL_FIXTURE);
+    const audit = auditTownReachability(project);
+    expect(audit.solvable).toBe(true);
+    expect(audit.reachableRoomIds).toHaveLength(5);
+    expect(audit.reachableDialogueNodes['pilgrim-talk']).toHaveLength(6);
+    expect(audit.findings.filter((f) => f.severity === 'error')).toEqual([]);
+    expect(audit.findings.some((f) => f.code === 'DEAD_END_CHOICE_BRANCH')).toBe(false);
+    expect(audit.findings.some((f) => f.code === 'CONJUNCTIVE_MUTEX_SOFTLOCK')).toBe(false);
+  });
+
+  it('Pass 1: detects ORPHAN_OCCUPANT_ANCHOR, MISSING_DIALOGUE_REF, DEAD_DIALOGUE_NODE, and UNREACHABLE_QUEST_STAGE', () => {
+    const r0 = makeRoom('r0', 'Entry', {
+      occupants: [
+        {
+          id: 'pilgrim',
+          name: 'Pilgrim',
+          role: 'npc',
+          appearancePrompt: 'robed figure',
+          waitForTrigger: true,
+          dialogueId: 'missing-dlg',
+        },
+        {
+          id: 'scribe',
+          name: 'Scribe',
+          role: 'npc',
+          appearancePrompt: 'hooded scribe',
+          waitForTrigger: true,
+          dialogueId: 'scribe-dlg',
+        },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          occupantAnchors: {
+            'ghost-npc': {
+              position: [1, 0, -2],
+              facingYawDeg: 0,
+              collisionRadiusMeters: 0.3,
+              interactRadiusMeters: 1.8,
+              solid: true,
+            },
+          },
+        }),
+      },
+    });
+    const project = makeLivingProject([r0], [], {
+      dialogues: [
+        {
+          id: 'scribe-dlg',
+          speakers: ['scribe'],
+          entryNodeId: 'start',
+          nodes: {
+            start: { id: 'start', text: 'Greetings.' },
+            unreachable_secret: { id: 'unreachable_secret', text: 'Orphaned node.' },
+          },
+        },
+      ],
+      quests: [
+        {
+          id: 'q-bell',
+          name: 'Ring the Bell',
+          stages: [
+            {
+              id: 's1',
+              name: 'Find Clapper',
+              triggers: [
+                {
+                  event: 'inspect',
+                  condition: { type: 'has-flag', params: { flag: 'never_produced' } },
+                  effect: { type: 'set-flag', params: { flag: 'stage1_done' } },
+                },
+              ],
+              nextStage: 's2',
+            },
+            { id: 's2', name: 'Ring Bell' },
+          ],
+        },
+      ],
+    });
+
+    const audit = auditTownReachability(project);
+    expect(audit.solvable).toBe(false);
+    const codes = new Set(audit.findings.map((f) => f.code));
+    expect(codes.has('ORPHAN_OCCUPANT_ANCHOR')).toBe(true);
+    expect(codes.has('MISSING_DIALOGUE_REF')).toBe(true);
+    expect(codes.has('DEAD_DIALOGUE_NODE')).toBe(true);
+    expect(codes.has('UNREACHABLE_QUEST_STAGE')).toBe(true);
+  });
+
+  it('Pass 1: tracks bounded item supplies — catches MISSING_ITEM_PRODUCER, INSUFFICIENT_ITEM_SUPPLY, and SHARED_CONSUMABLE_CONTENTION (cleared by inf)', () => {
+    const r0 = makeRoom('r0', 'Hall', {
+      interactables: [
+        { id: 'lock-a', name: 'Door A', visualPrompt: 'lock A', distanceHint: 'midground' },
+        { id: 'lock-b', name: 'Door B', visualPrompt: 'lock B', distanceHint: 'midground' },
+        { id: 'vault', name: 'Vault', visualPrompt: 'vault', distanceHint: 'far' },
+        { id: 'ghost-shrine', name: 'Shrine', visualPrompt: 'shrine', distanceHint: 'far' },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            'lock-a': {
+              position: [0, 1, -2],
+              rpgTrigger: { verb: 'use', consumesItems: ['brass-key'] },
+            },
+            'lock-b': {
+              position: [1, 1, -2],
+              rpgTrigger: { verb: 'use', consumesItems: ['brass-key'] },
+            },
+            vault: {
+              position: [2, 1, -2],
+              rpgTrigger: { verb: 'use', requiresItems: ['gold-coin', 'gold-coin'] },
+            },
+            'ghost-shrine': {
+              position: [3, 1, -2],
+              rpgTrigger: { verb: 'use', requiresItems: ['unobtainable-relic'] },
+            },
+          },
+        }),
+      },
+    });
+
+    const project = makeLivingProject([r0], [], {
+      startingInventory: ['brass-key', 'gold-coin'],
+      items: [
+        { id: 'brass-key', name: 'Brass Key' },
+        { id: 'gold-coin', name: 'Gold Coin' },
+      ],
+    });
+    const audit = auditTownReachability(project);
+    const codes = new Set(audit.findings.map((f) => f.code));
+    expect(codes.has('MISSING_ITEM_PRODUCER')).toBe(true);
+    expect(codes.has('INSUFFICIENT_ITEM_SUPPLY')).toBe(true);
+    expect(codes.has('SHARED_CONSUMABLE_CONTENTION')).toBe(true);
+    expect(audit.obtainableItems['brass-key']).toBe(1);
+
+    // Making brass-key infinite clears SHARED_CONSUMABLE_CONTENTION
+    const infProject = makeLivingProject([r0], [], {
+      items: [
+        { id: 'brass-key', name: 'Brass Key', initialSupply: 'inf' },
+        { id: 'gold-coin', name: 'Gold Coin', initialSupply: 3 },
+        { id: 'unobtainable-relic', name: 'Relic', initialSupply: 1 },
+      ],
+    });
+    const infAudit = auditTownReachability(infProject);
+    expect(infAudit.solvable).toBe(true);
+    expect(infAudit.obtainableItems['brass-key']).toBe('inf');
+    expect(infAudit.findings.some((f) => f.code === 'SHARED_CONSUMABLE_CONTENTION')).toBe(false);
+  });
+
+  it('Pass 2: catches HARD_RNG_GATED_PROGRESSION on non-retryable skill checks with zero false positives on retryable checks', () => {
+    const makeSkillTown = (retryable: boolean) => {
+      const r0 = makeRoom('r0', 'Threshold', {
+        interactables: [
+          { id: 'iron-gate-lock', name: 'Iron Gate Lock', visualPrompt: 'lock', distanceHint: 'midground' },
+        ],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            hotspotAnchors: {
+              'iron-gate-lock': {
+                position: [0, 1, -2],
+                propMachine: {
+                  initialState: 'locked',
+                  states: [
+                    { id: 'locked', visible: true },
+                    { id: 'open', visible: true },
+                    { id: 'jammed', visible: true },
+                  ],
+                  transitions: [
+                    {
+                      id: 'pick-lock',
+                      fromState: 'locked',
+                      toState: 'open',
+                      setsFlags: ['gate_open'],
+                      skillCheck: {
+                        expression: '1d20+3',
+                        dc: 14,
+                        retryable,
+                        failState: 'jammed',
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        },
+      });
+      const r1 = makeRoom('r1', 'Sanctum');
+      return makeLivingProject(
+        [r0, r1],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'gate',
+            visualPortalPrompt: 'iron gate',
+            transitionLabel: 'Enter Sanctum',
+            requiresFlag: 'gate_open',
+          },
+        ],
+      );
+    };
+
+    const nonRetryableAudit = auditTownReachability(makeSkillTown(false));
+    expect(nonRetryableAudit.solvable).toBe(false);
+    expect(
+      nonRetryableAudit.findings.some(
+        (f) => f.code === 'HARD_RNG_GATED_PROGRESSION' && f.roomId === 'r1',
+      ),
+    ).toBe(true);
+
+    const retryableAudit = auditTownReachability(makeSkillTown(true));
+    expect(retryableAudit.solvable).toBe(true);
+    expect(retryableAudit.findings.some((f) => f.code === 'HARD_RNG_GATED_PROGRESSION')).toBe(false);
+  });
+
+  it('Pass 3: detects CONJUNCTIVE_MUTEX_SOFTLOCK and DEAD_END_CHOICE_BRANCH while allowing looping hub menus', () => {
+    // 1. Conjunctive mutex soft-lock: two mutually exclusive choices each grant half of what unlocks rFinal
+    const r0Chained = makeRoom('r0', 'Square', {
+      occupants: [
+        {
+          id: 'warden',
+          name: 'Warden',
+          role: 'npc',
+          appearancePrompt: 'armored warden',
+          waitForTrigger: true,
+          dialogueId: 'warden-fork',
+        },
+      ],
+      interactables: [
+        {
+          id: 'pedestal-1',
+          name: 'Pedestal 1',
+          visualPrompt: 'pedestal',
+          distanceHint: 'midground',
+          requiresFlag: 'left_sigil',
+          setsFlag: 'step_1',
+        },
+      ],
+    });
+    const rMid = makeRoom('rMid', 'Antechamber', {
+      interactables: [
+        {
+          id: 'pedestal-2',
+          name: 'Pedestal 2',
+          visualPrompt: 'pedestal',
+          distanceHint: 'midground',
+          requiresFlag: 'right_sigil',
+          setsFlag: 'final_key',
+        },
+      ],
+    });
+    const rFinal = makeRoom('rFinal', 'Reliquary');
+
+    const mutexProject = makeLivingProject(
+      [r0Chained, rMid, rFinal],
+      [
+        {
+          id: 'r0--rMid',
+          fromRoomId: 'r0',
+          toRoomId: 'rMid',
+          bidirectional: true,
+          kind: 'door',
+          visualPortalPrompt: 'door',
+          transitionLabel: 'Enter Antechamber',
+          requiresFlag: 'step_1',
+        },
+        {
+          id: 'rMid--rFinal',
+          fromRoomId: 'rMid',
+          toRoomId: 'rFinal',
+          bidirectional: true,
+          kind: 'door',
+          visualPortalPrompt: 'vault door',
+          transitionLabel: 'Enter Reliquary',
+          requiresFlag: 'final_key',
+        },
+      ],
+      {
+        dialogues: [
+          {
+            id: 'warden-fork',
+            speakers: ['warden'],
+            entryNodeId: 'fork',
+            nodes: {
+              fork: {
+                id: 'fork',
+                text: 'Choose only one sigil.',
+                choices: [
+                  {
+                    id: 'take-left',
+                    text: 'Take Left Sigil',
+                    nextNodeId: 'end-left',
+                    effects: [{ type: 'set-flag', params: { flag: 'left_sigil' } }],
+                  },
+                  {
+                    id: 'take-right',
+                    text: 'Take Right Sigil',
+                    nextNodeId: 'end-right',
+                    effects: [{ type: 'set-flag', params: { flag: 'right_sigil' } }],
+                  },
+                ],
+              },
+              'end-left': { id: 'end-left', text: 'You took the left sigil.' },
+              'end-right': { id: 'end-right', text: 'You took the right sigil.' },
+            },
+          },
+        ],
+      },
+    );
+
+    const mutexAudit = auditTownReachability(mutexProject);
+    expect(mutexAudit.solvable).toBe(false);
+    expect(
+      mutexAudit.findings.some(
+        (f) => f.code === 'CONJUNCTIVE_MUTEX_SOFTLOCK' && f.roomId === 'rFinal',
+      ),
+    ).toBe(true);
+    // Also `take-right` cuts off `rMid` which `take-left` can reach -> DEAD_END_CHOICE_BRANCH
+    expect(mutexAudit.findings.some((f) => f.code === 'DEAD_END_CHOICE_BRANCH')).toBe(true);
+
+    // 2. Looping hub dialogue (choices return to `fork`) -> both sigils genuinely obtainable -> ZERO mutex/dead-end!
+    const hubProject = structuredClone(mutexProject);
+    hubProject.rpg!.dialogues[0]!.nodes['end-left']!.nextNodeId = 'fork';
+    hubProject.rpg!.dialogues[0]!.nodes['end-right']!.nextNodeId = 'fork';
+    const hubAudit = auditTownReachability(hubProject);
+    expect(hubAudit.solvable).toBe(true);
+    expect(hubAudit.findings.some((f) => f.code === 'CONJUNCTIVE_MUTEX_SOFTLOCK')).toBe(false);
+    expect(hubAudit.findings.some((f) => f.code === 'DEAD_END_CHOICE_BRANCH')).toBe(false);
+  });
+
+  it('Pass 4: Tarjan SCC flags IRREVERSIBLE_PROP_SINK_WARNING on jammed dead-end sinks but NOT simple closed->open chests', () => {
+    const r0 = makeRoom('r0', 'Boiler Room', {
+      interactables: [
+        { id: 'lever', name: 'Rusty Lever', visualPrompt: 'iron lever', distanceHint: 'midground' },
+        { id: 'chest', name: 'Simple Chest', visualPrompt: 'oak chest', distanceHint: 'midground' },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            lever: {
+              position: [0, 1, -2],
+              propMachine: {
+                initialState: 'neutral',
+                states: [
+                  { id: 'neutral', visible: true },
+                  { id: 'pulled', visible: true },
+                  { id: 'jammed', visible: true },
+                ],
+                transitions: [
+                  { id: 'pull', fromState: 'neutral', toState: 'pulled', setsFlags: ['bridge_lowered'] },
+                  { id: 'force', fromState: 'neutral', toState: 'jammed' },
+                ],
+              },
+            },
+            chest: {
+              position: [1, 1, -2],
+              propMachine: {
+                initialState: 'closed',
+                states: [
+                  { id: 'closed', visible: true },
+                  { id: 'open', visible: true },
+                ],
+                transitions: [
+                  { id: 'open-chest', fromState: 'closed', toState: 'open', grantsItems: ['torch'] },
+                ],
+              },
+            },
+          },
+        }),
+      },
+    });
+
+    const audit = auditTownReachability(makeLivingProject([r0], []));
+    const sinks = audit.findings.filter((f) => f.code === 'IRREVERSIBLE_PROP_SINK_WARNING');
+    expect(sinks).toHaveLength(1);
+    expect(sinks[0]!.interactableId).toBe('lever');
+    expect(sinks[0]!.stateId).toBe('jammed');
+  });
+
+  it('Pass 5: Scratch 10 cm WalkGrid flood-fill catches narrow-hallway NPC blocks and passes wide clear rooms', () => {
+    // 1.0 m wide x 4.0 m long narrow hallway (10 x 40 cells at 0.1 m)
+    const buildHallway = (widthCells: number, npcX: number) => {
+      const heightCells = 40;
+      const cells = new Uint16Array(widthCells * heightCells);
+      cells.fill(0);
+      const rleBase64 = encodeWalkGridRle(cells);
+      return makeRoom('hall', 'Narrow Hall', {
+        occupants: [
+          {
+            id: 'guard',
+            name: 'Hall Guard',
+            role: 'guard',
+            appearancePrompt: 'armored guard',
+            waitForTrigger: true,
+          },
+        ],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            spawnPose: { position: [0.5, 1.65, 0.5], yawDeg: 0, moveRadiusMeters: 6 },
+            portalAnchors: {
+              'hall--exit': {
+                position: [0.5, 1.4, 3.5],
+                triggerRadiusMeters: 0.6,
+                walkThroughEnabled: true,
+              },
+            },
+            occupantAnchors: {
+              guard: {
+                position: [npcX, 0, 2.0],
+                facingYawDeg: 180,
+                collisionRadiusMeters: 0.3,
+                interactRadiusMeters: 1.8,
+                solid: true,
+              },
+            },
+            walkGrid: {
+              version: 1,
+              cellSizeMeters: 0.1,
+              width: widthCells,
+              height: heightCells,
+              originX: 0,
+              originY: 0,
+              originZ: 0,
+              heightStepMeters: 0.002,
+              rleBase64,
+              sourceTransformHash: '0'.repeat(16),
+              reachableCellCount: widthCells * heightCells,
+            },
+          }),
+        },
+      });
+    };
+
+    // 1.0 m hallway with 0.30 m guard (+ 0.22 m player capsule = 0.52 m half-width -> blocks full 1.0 m width!)
+    const blockedAudit = auditTownReachability(makeLivingProject([buildHallway(10, 0.5)], []));
+    expect(blockedAudit.solvable).toBe(false);
+    expect(
+      blockedAudit.findings.some(
+        (f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH' && f.exitId === 'hall--exit',
+      ),
+    ).toBe(true);
+
+    // 2.4 m wide hallway with guard standing on left edge (x = 0.5) -> plenty of room to walk around on right!
+    const clearAudit = auditTownReachability(makeLivingProject([buildHallway(24, 0.5)], []));
+    expect(clearAudit.solvable).toBe(true);
+    expect(clearAudit.findings.some((f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH')).toBe(false);
+
+    // Non-solid ghost occupant never blocks WalkGrid
+    const ghostRoom = buildHallway(10, 0.5);
+    ghostRoom.neural.bakedSplat!.occupantAnchors!.guard!.solid = false;
+    const ghostAudit = auditTownReachability(makeLivingProject([ghostRoom], []));
+    expect(ghostAudit.solvable).toBe(true);
+
+    // Guard placed directly on spawnPose flags OCCUPANT_BLOCKS_WALKGRID_PATH immediately
+    const spawnBlocked = buildHallway(24, 0.5);
+    spawnBlocked.neural.bakedSplat!.occupantAnchors!.guard!.position = [0.5, 0, 0.5];
+    const spawnBlockedAudit = auditTownReachability(makeLivingProject([spawnBlocked], []));
+    expect(spawnBlockedAudit.solvable).toBe(false);
+    expect(spawnBlockedAudit.findings.some((f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH')).toBe(true);
+
+    // Guard blocking hotspotAnchor and entryPose behind narrow corridor flags both
+    const corridorWithTargets = buildHallway(10, 0.5);
+    corridorWithTargets.interactables = [
+      { id: 'far-relic', name: 'Far Relic', visualPrompt: 'relic', distanceHint: 'far' },
+    ];
+    corridorWithTargets.neural.bakedSplat!.hotspotAnchors = {
+      'far-relic': { position: [0.5, 1.2, 3.6] },
+    };
+    corridorWithTargets.neural.bakedSplat!.entryPoses = {
+      'from-crypt': { position: [0.5, 1.65, 3.6], yawDeg: 180, moveRadiusMeters: 6 },
+    };
+    const targetsAudit = auditTownReachability(makeLivingProject([corridorWithTargets], []));
+    expect(
+      targetsAudit.findings.some(
+        (f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH' && f.interactableId === 'far-relic',
+      ),
+    ).toBe(true);
+
+    // Sanity verify WALK_CELL_BLOCKED constant imported cleanly
+    expect(WALK_CELL_BLOCKED).toBe(0xffff);
+  });
+
+  it('completes multi-stage quests with rewards, dialogue item effects, hotspot dialogue triggers, and Pass 2/3 quest checks', () => {
+    const r0 = makeRoom('r0', 'Chapel', {
+      interactables: [
+        { id: 'shrine', name: 'Shrine', visualPrompt: 'shrine', distanceHint: 'midground' },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            shrine: {
+              position: [0, 1.2, -2],
+              rpgTrigger: { verb: 'pray', dialogueId: 'shrine-voice', grantsItems: ['blessed-wax'] },
+            },
+          },
+        }),
+      },
+    });
+    const r1 = makeRoom('r1', 'Belfry');
+
+    const project = makeLivingProject(
+      [r0, r1],
+      [
+        {
+          id: 'r0--r1',
+          fromRoomId: 'r0',
+          toRoomId: 'r1',
+          bidirectional: true,
+          kind: 'stairs',
+          visualPortalPrompt: 'stone stairs',
+          transitionLabel: 'Climb to Belfry',
+          requiresFlag: 'belfry_unsealed',
+        },
+      ],
+      {
+        startingFlags: ['entered_chapel'],
+        dialogues: [
+          {
+            id: 'shrine-voice',
+            speakers: ['shrine'],
+            entryNodeId: 'n1',
+            nodes: {
+              n1: {
+                id: 'n1',
+                text: 'Offer wax to hear the vow.',
+                effects: [{ type: 'give-item', params: { itemId: 'token', count: 1 } }],
+                choices: [
+                  {
+                    id: 'offer',
+                    text: 'Offer wax',
+                    nextNodeId: 'n2',
+                    condition: { type: 'has-item', params: { itemId: 'blessed-wax', count: 1 } },
+                    effects: [
+                      { type: 'remove-item', params: { itemId: 'blessed-wax', count: 1 } },
+                      { type: 'set-flag', params: { flag: 'vow_heard' } },
+                    ],
+                    skillCheck: {
+                      expression: '1d20+2',
+                      dc: 12,
+                      retryable: false,
+                      failNextNodeId: 'n-fail',
+                      failSetsFlags: ['vow_rejected'],
+                    },
+                  },
+                ],
+              },
+              n2: { id: 'n2', text: 'The belfry awaits.' },
+              'n-fail': { id: 'n-fail', text: 'The wax sputters out.' },
+            },
+          },
+        ],
+        quests: [
+          {
+            id: 'q-belfry',
+            name: 'Open the Belfry',
+            triggers: [
+              {
+                event: 'enter',
+                condition: { type: 'has-flag', params: { flag: 'entered_chapel' } },
+                effect: { type: 'set-flag', params: { flag: 'quest_started' } },
+              },
+            ],
+            stages: [
+              {
+                id: 's1',
+                name: 'Hear Vow',
+                triggers: [
+                  {
+                    event: 'flag',
+                    condition: { type: 'has-flag', params: { flag: 'vow_heard' } },
+                    effect: { type: 'set-flag', params: { flag: 'stage_cleared' } },
+                  },
+                ],
+                nextStage: 's2',
+              },
+              { id: 's2', name: 'Ascend' },
+            ],
+            rewards: [{ type: 'set-flag', params: { flag: 'belfry_unsealed' } }],
+          },
+        ],
+      },
+    );
+
+    const audit = auditTownReachability(project);
+    // Pass 1 completes quest & reaches Belfry; Pass 2 catches non-retryable skill check blocking quest + room!
+    expect(audit.completableQuests).toEqual(['q-belfry']);
+    expect(audit.obtainableItems.token).toBe(1);
+    expect(
+      audit.findings.some((f) => f.code === 'HARD_RNG_GATED_PROGRESSION' && f.questId === 'q-belfry'),
+    ).toBe(true);
+    expect(
+      audit.findings.some((f) => f.code === 'HARD_RNG_GATED_PROGRESSION' && f.roomId === 'r1'),
+    ).toBe(true);
+
+    // Making the skillCheck retryable makes the entire quest + room chain cleanly solvable
+    const retryProj = structuredClone(project);
+    retryProj.rpg!.dialogues[0]!.nodes.n1!.choices![0]!.skillCheck!.retryable = true;
+    // Remove unreached fail node so no DEAD_DIALOGUE_NODE warning
+    delete retryProj.rpg!.dialogues[0]!.nodes['n-fail'];
+    const retryAudit = auditTownReachability(retryProj);
+    expect(retryAudit.solvable).toBe(true);
+    expect(retryAudit.reachableRoomIds).toEqual(['r0', 'r1']);
+  });
+});

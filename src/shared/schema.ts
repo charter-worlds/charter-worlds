@@ -3,6 +3,15 @@
 // src/shared/schema.ts
 import { z } from 'zod';
 import { selectDefaultArtPreset } from './art-presets.js';
+import {
+  HotspotRpgTriggerSchema,
+  OccupantAnchor3DSchema,
+  ProjectRpgConfigSchema,
+  PropStateMachineSchema,
+  StandeeVisualSchema,
+} from './living-schema.js';
+
+export * from './living-schema.js';
 
 // Disable Zod v4's `new Function("")` JIT eval probe so strict CSP (`script-src 'self'`) emits zero violations.
 z.config({ jitless: true });
@@ -160,6 +169,9 @@ export type HotspotIconKind = z.infer<typeof HotspotIconKindSchema>;
 
 export const HotspotAnchor3DSchema = z.object({
   position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+  propMachine: PropStateMachineSchema.optional(),
+  rpgTrigger: HotspotRpgTriggerSchema.optional(),
+  standeeVisual: StandeeVisualSchema.optional(),
 });
 export type HotspotAnchor3D = z.infer<typeof HotspotAnchor3DSchema>;
 
@@ -292,6 +304,8 @@ export const BakedSplatRefSchema = z.object({
   portalAnchors: z.record(z.string().min(1), PortalAnchor3DSchema).optional(),
   /** Optional in-world 3D hotspot pins keyed by room interactable.id (rigidly co-transformed with SplatTransform). */
   hotspotAnchors: z.record(z.string().min(1), HotspotAnchor3DSchema).optional(),
+  /** Optional in-world 3D occupant anchors keyed by room occupant.id (rigidly co-transformed with SplatTransform). */
+  occupantAnchors: z.record(z.string().min(1), OccupantAnchor3DSchema).optional(),
   /** Optional 10 cm 2.5D walkable heightfield + headroom collision grid (inline RLE Uint16). */
   walkGrid: WalkGridDataSchema.optional(),
   /** Optional Studio 2D blocker boxes (glass/mirrors) or walk bridges (sparse thresholds), max 64. */
@@ -348,6 +362,7 @@ export const RoomOccupantSchema = z.object({
   appearancePrompt: z.string().min(1),
   waitForTrigger: z.boolean(),
   greetingDialogue: z.string().optional(),
+  dialogueId: z.string().min(1).max(80).optional(),
   engineEntityId: z.string().optional(),
 });
 export type RoomOccupant = z.infer<typeof RoomOccupantSchema>;
@@ -460,6 +475,8 @@ export const WalkWorldProjectSchema = z
     exits: z.array(ExitEdgeSchema),
     buildings: z.array(BuildingSpecSchema),
     hubs: z.array(HubSpecSchema),
+    /** Optional embedded @ai-rpg-engine/content-schema AST & authoring provenance (Living Worlds Phase 10+). */
+    rpg: ProjectRpgConfigSchema.optional(),
     importedFrom: z
       .object({
         format: z.literal('world-forge'),
@@ -905,37 +922,7 @@ export function createStarterTownProject(
   });
 }
 
-/**
- * Keys matching @ai-rpg-engine/content-schema gate.ts SIM_AFFECTING_KEYS verbatim.
- * Used to compute the canonical contentHash in manifest.json.
- */
-export const SIDECAR_SIM_AFFECTING_KEYS = [
-  'entities',
-  'zones',
-  'dialogues',
-  'quests',
-  'abilities',
-  'statuses',
-  'verbs',
-  'itemUseEffects',
-  'districts',
-  'placements',
-  'encounterAnchors',
-  'hazardDefinitions',
-] as const;
-
-/**
- * Deterministic key-sorted JSON serializer matching @ai-rpg-engine/content-schema gate.ts canonicalize().
- */
-export function canonicalizeSimValue(value: unknown): string {
-  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
-  if (Array.isArray(value)) return `[${value.map(canonicalizeSimValue).join(',')}]`;
-  const obj = value as Record<string, unknown>;
-  const keys = Object.keys(obj)
-    .filter((k) => obj[k] !== undefined)
-    .sort();
-  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalizeSimValue(obj[k])}`).join(',')}}`;
-}
+export { SIDECAR_SIM_AFFECTING_KEYS, canonicalizeSimValue } from './sha256.js';
 
 export function selectHostPackForGenre(genre: string): string {
   const g = genre.toLowerCase();

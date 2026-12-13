@@ -650,6 +650,13 @@ export interface HotspotLikeAnchor {
   position: [number, number, number];
 }
 
+export interface OccupantLikeAnchor {
+  position: [number, number, number];
+  facingYawDeg?: number;
+  collisionRadiusMeters?: number;
+  interactRadiusMeters?: number;
+}
+
 /**
  * Converts a Charter Worlds RUB unit forward direction vector (where yaw=0 faces -Z, +yaw turns left toward -X)
  * into `{ yawDeg, pitchDeg }`. Exact inverse of `forwardFromYawPitch`.
@@ -748,19 +755,22 @@ export function coTransformBoundsAabb(
 }
 
 /**
- * Co-transforms optional spawnPose, entryPoses, 3D portalAnchors, 3D hotspotAnchors, and captureEnvelope
- * together by ΔM = M_new * M_old^-1 so re-leveling or rescaling a room keeps authored doorways, hotspots,
- * capture camera-0, and arrival poses rigidly locked to geometry.
+ * Co-transforms optional spawnPose, entryPoses, 3D portalAnchors, 3D hotspotAnchors,
+ * 3D occupantAnchors (position + facingYawDeg), and captureEnvelope together by
+ * ΔM = M_new * M_old^-1 so re-leveling or rescaling a room keeps authored doorways,
+ * hotspots, characters, capture camera-0, and arrival poses rigidly locked to geometry.
  */
 export function coTransformPoseAndPortals<
   TPortal extends PortalLikeAnchor,
   THotspot extends HotspotLikeAnchor = HotspotLikeAnchor,
+  TOccupant extends OccupantLikeAnchor = OccupantLikeAnchor,
 >(
   input: {
     spawnPose?: SplatSpawnPose;
     entryPoses?: Record<string, SplatSpawnPose>;
     portalAnchors?: Record<string, TPortal>;
     hotspotAnchors?: Record<string, THotspot>;
+    occupantAnchors?: Record<string, TOccupant>;
     captureEnvelope?: CaptureEnvelope;
   },
   oldTransform?: Partial<SplatTransform> | null,
@@ -770,11 +780,16 @@ export function coTransformPoseAndPortals<
   entryPoses?: Record<string, SplatSpawnPose>;
   portalAnchors?: Record<string, TPortal>;
   hotspotAnchors?: Record<string, THotspot>;
+  occupantAnchors?: Record<string, TOccupant>;
   captureEnvelope?: CaptureEnvelope;
 } {
   const oldT = normalizeSplatTransform(oldTransform);
   const newT = normalizeSplatTransform(newTransform);
   const scaleRatio = newT.scale / oldT.scale;
+  const deltaR = mulMat3(
+    composeSplatRotationMatrix3(newT),
+    transposeMat3(composeSplatRotationMatrix3(oldT)),
+  );
 
   const spawnPose = input.spawnPose
     ? coTransformPose(input.spawnPose, oldT, newT)
@@ -816,6 +831,38 @@ export function coTransformPoseAndPortals<
     }
   }
 
+  let occupantAnchors: Record<string, TOccupant> | undefined;
+  if (input.occupantAnchors) {
+    occupantAnchors = {};
+    for (const [k, v] of Object.entries(input.occupantAnchors)) {
+      const nextPos = coTransformPoint(v.position, oldT, newT);
+      const oldYawDeg = v.facingYawDeg ?? 0;
+      const yawRad = (oldYawDeg * Math.PI) / 180;
+      const fwd: [number, number, number] = [-Math.sin(yawRad), 0, -Math.cos(yawRad)];
+      const rotatedFwd = transformVec3Mat3(deltaR, fwd);
+      let nextYawRad: number;
+      if (Math.hypot(rotatedFwd[0], rotatedFwd[2]) >= 1e-5) {
+        nextYawRad = Math.atan2(-rotatedFwd[0], -rotatedFwd[2]);
+      } else {
+        const right: [number, number, number] = [Math.cos(yawRad), 0, -Math.sin(yawRad)];
+        const rotatedRight = transformVec3Mat3(deltaR, right);
+        nextYawRad = Math.atan2(-rotatedRight[2], rotatedRight[0]);
+      }
+      const nextYawDeg = roundTo(normalizeAngleDeg((nextYawRad * 180) / Math.PI), 1);
+      const nextInteract =
+        v.interactRadiusMeters !== undefined
+          ? roundTo(clampFinite(v.interactRadiusMeters * scaleRatio, 0.4, 5.0, v.interactRadiusMeters), 2)
+          : undefined;
+      // Preserve physical collisionRadiusMeters in meters (do not amplify by 1000x mm->m scan scale jumps)
+      occupantAnchors[k] = {
+        ...v,
+        position: nextPos,
+        ...(v.facingYawDeg !== undefined ? { facingYawDeg: nextYawDeg } : {}),
+        ...(nextInteract !== undefined ? { interactRadiusMeters: nextInteract } : {}),
+      };
+    }
+  }
+
   let captureEnvelope: CaptureEnvelope | undefined;
   if (input.captureEnvelope) {
     const nextArc = input.captureEnvelope.arcBoundsRub
@@ -835,7 +882,7 @@ export function coTransformPoseAndPortals<
     };
   }
 
-  return { spawnPose, entryPoses, portalAnchors, hotspotAnchors, captureEnvelope };
+  return { spawnPose, entryPoses, portalAnchors, hotspotAnchors, occupantAnchors, captureEnvelope };
 }
 
 function percentileSorted(sorted: Float32Array, p: number): number {

@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+// src/shared/living-schema.ts
+// Pure browser+Node additive Living Worlds schemas (Phase 10+):
+// - Standee visuals (1/4/8-direction sprite cards) & 3D OccupantAnchor3D
+// - Prop state machines & RPG triggers on HotspotAnchor3D
+// - Rule-aligned project.rpg AST matching @ai-rpg-engine/content-schema verbatim + authoring provenance
+
+import { z } from 'zod';
+
+// Ensure strict CSP (`script-src 'self'`) safety if imported directly.
+z.config({ jitless: true });
+
+export const LIVING_SPDX_LICENSES = [
+  'Apache-2.0',
+  'MIT',
+  'CC0-1.0',
+  'CC-BY-4.0',
+  'CC-BY-SA-4.0',
+  'CC-BY-NC-SA-4.0',
+  'PROPRIETARY',
+  'UNSPECIFIED',
+] as const;
+
+const LivingSpdxLicenseSchema = z.enum(LIVING_SPDX_LICENSES);
+const LivingSafeFlagIdSchema = z
+  .string()
+  .trim()
+  .regex(
+    /^[a-z0-9][a-z0-9_-]{0,63}$/i,
+    'Flag ID must start with a letter or digit and use only letters, digits, hyphens, or underscores (max 64 chars)',
+  );
+
+export const DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS = 0.3;
+export const DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS = 1.8;
+
+export const StandeeProvenanceSchema = z.object({
+  license: LivingSpdxLicenseSchema.default('UNSPECIFIED'),
+  commercialUseAllowed: z.boolean().default(true),
+  attribution: z.string().min(1).max(320).optional(),
+  generatorId: z.string().min(1).max(120).optional(),
+  createdAt: z.string().min(1).max(64).optional(),
+});
+export type StandeeProvenance = z.infer<typeof StandeeProvenanceSchema>;
+
+export const StandeeVisualSchema = z.object({
+  kind: z.enum(['cutout-1dir', 'turnaround-4dir', 'turnaround-8dir']),
+  relativePath: z.string().min(1).max(256),
+  widthPx: z.number().int().positive().max(4096),
+  heightPx: z.number().int().positive().max(4096),
+  byteLength: z.number().int().positive().max(2_097_152),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  frameCount: z.union([z.literal(1), z.literal(4), z.literal(8)]).default(1),
+  worldHeightMeters: z.number().finite().min(0.25).max(4.0).default(1.72),
+  worldWidthMeters: z.number().finite().min(0.15).max(1.6).default(0.72),
+  premultipliedAlpha: z.boolean().default(true),
+  provenance: StandeeProvenanceSchema.optional(),
+});
+export type StandeeVisual = z.infer<typeof StandeeVisualSchema>;
+
+export const OccupantAnchor3DSchema = z.object({
+  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+  facingYawDeg: z.number().finite().min(-360).max(360).default(0),
+  /** Physical shoulder collision radius in meters (default 0.30 m = 0.60 m diameter). */
+  collisionRadiusMeters: z
+    .number()
+    .finite()
+    .min(0)
+    .max(0.8)
+    .default(DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS),
+  interactRadiusMeters: z
+    .number()
+    .finite()
+    .min(0.4)
+    .max(5.0)
+    .default(DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS),
+  dialogueId: z.string().min(1).max(80).optional(),
+  standeeVisual: StandeeVisualSchema.optional(),
+  solid: z.boolean().default(true),
+  label: z.string().min(1).max(80).optional(),
+});
+export type OccupantAnchor3D = z.infer<typeof OccupantAnchor3DSchema>;
+
+export const SkillCheckSpecSchema = z.object({
+  expression: z.string().min(1).max(64),
+  dc: z.number().int().min(1).max(100),
+  retryable: z.boolean().default(false),
+  failState: z.string().min(1).max(64).optional(),
+  failNextNodeId: z.string().min(1).max(80).optional(),
+  failSetsFlags: z.array(LivingSafeFlagIdSchema).max(8).optional(),
+});
+export type SkillCheckSpec = z.infer<typeof SkillCheckSpecSchema>;
+
+export const PropStateDefinitionSchema = z.object({
+  id: z.string().min(1).max(64),
+  label: z.string().min(1).max(80).optional(),
+  inspectText: z.string().max(1200).optional(),
+  visible: z.boolean().default(true),
+  standeeVisual: StandeeVisualSchema.optional(),
+  spriteLayerIndex: z.number().int().nonnegative().max(63).optional(),
+});
+export type PropStateDefinition = z.infer<typeof PropStateDefinitionSchema>;
+
+export const PropStateTransitionSchema = z.object({
+  id: z.string().min(1).max(64),
+  fromState: z.string().min(1).max(64),
+  toState: z.string().min(1).max(64),
+  actionLabel: z.string().min(1).max(80).optional(),
+  requiresFlags: z.array(LivingSafeFlagIdSchema).max(16).optional(),
+  requiresItems: z.array(z.string().min(1).max(64)).max(16).optional(),
+  consumesItems: z.array(z.string().min(1).max(64)).max(16).optional(),
+  setsFlags: z.array(LivingSafeFlagIdSchema).max(16).optional(),
+  grantsItems: z.array(z.string().min(1).max(64)).max(16).optional(),
+  skillCheck: SkillCheckSpecSchema.optional(),
+  narration: z.string().max(600).optional(),
+});
+export type PropStateTransition = z.infer<typeof PropStateTransitionSchema>;
+
+export const PropStateMachineSchema = z
+  .object({
+    initialState: z.string().min(1).max(64),
+    states: z.array(PropStateDefinitionSchema).min(1).max(32),
+    transitions: z.array(PropStateTransitionSchema).max(64).default([]),
+  })
+  .superRefine((machine, ctx) => {
+    const ids = new Set(machine.states.map((s) => s.id));
+    if (!ids.has(machine.initialState)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['initialState'],
+        message: `propMachine.initialState "${machine.initialState}" is not defined in states[]`,
+      });
+    }
+    for (let i = 0; i < machine.transitions.length; i++) {
+      const tr = machine.transitions[i]!;
+      if (!ids.has(tr.fromState)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['transitions', i, 'fromState'],
+          message: `Transition "${tr.id}" references unknown fromState "${tr.fromState}"`,
+        });
+      }
+      if (!ids.has(tr.toState)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['transitions', i, 'toState'],
+          message: `Transition "${tr.id}" references unknown toState "${tr.toState}"`,
+        });
+      }
+    }
+  });
+export type PropStateMachine = z.infer<typeof PropStateMachineSchema>;
+
+export const HotspotRpgTriggerSchema = z.object({
+  verb: z.string().min(1).max(64).default('inspect'),
+  targetId: z.string().min(1).max(80).optional(),
+  eventType: z.string().min(1).max(80).optional(),
+  dialogueId: z.string().min(1).max(80).optional(),
+  grantsItems: z.array(z.string().min(1).max(64)).max(16).optional(),
+  requiresItems: z.array(z.string().min(1).max(64)).max(16).optional(),
+  consumesItems: z.array(z.string().min(1).max(64)).max(16).optional(),
+  questId: z.string().min(1).max(80).optional(),
+});
+export type HotspotRpgTrigger = z.infer<typeof HotspotRpgTriggerSchema>;
+
+// --- Embedded @ai-rpg-engine/content-schema AST (Rule-Aligned Single Source of Truth) ---
+
+export const RpgScalarValueSchema = z.union([z.string(), z.number().finite(), z.boolean()]);
+export type RpgScalarValue = z.infer<typeof RpgScalarValueSchema>;
+
+export const RpgConditionSpecSchema = z.object({
+  type: z.string().min(1).max(64),
+  params: z.record(z.string(), RpgScalarValueSchema),
+});
+export type RpgConditionSpec = z.infer<typeof RpgConditionSpecSchema>;
+
+export const RpgEffectDefinitionSchema = z.object({
+  type: z.string().min(1).max(64),
+  target: z.enum(['actor', 'target', 'zone']).optional(),
+  params: z.record(z.string(), RpgScalarValueSchema),
+});
+export type RpgEffectDefinition = z.infer<typeof RpgEffectDefinitionSchema>;
+
+export const RpgTextBlockSchema = z.object({
+  text: z.string(),
+  condition: RpgConditionSpecSchema.optional(),
+});
+export type RpgTextBlock = z.infer<typeof RpgTextBlockSchema>;
+
+export const RpgDialogueChoiceSchema = z.object({
+  id: z.string().min(1).max(80),
+  text: z.string().min(1).max(400),
+  nextNodeId: z.string().min(1).max(80),
+  condition: RpgConditionSpecSchema.optional(),
+  effects: z.array(RpgEffectDefinitionSchema).max(32).optional(),
+  skillCheck: SkillCheckSpecSchema.optional(),
+});
+export type RpgDialogueChoice = z.infer<typeof RpgDialogueChoiceSchema>;
+
+export const RpgDialogueNodeSchema = z.object({
+  id: z.string().min(1).max(80),
+  speaker: z.string().max(120).optional(),
+  text: z.union([z.string(), z.array(RpgTextBlockSchema).max(32)]),
+  choices: z.array(RpgDialogueChoiceSchema).max(16).optional(),
+  effects: z.array(RpgEffectDefinitionSchema).max(32).optional(),
+  nextNodeId: z.string().min(1).max(80).optional(),
+  voiceCueId: z.string().min(1).max(80).optional(),
+});
+export type RpgDialogueNode = z.infer<typeof RpgDialogueNodeSchema>;
+
+export const RpgDialogueDefinitionSchema = z.object({
+  id: z.string().min(1).max(80),
+  speakers: z.array(z.string().min(1).max(80)).max(16),
+  entryNodeId: z.string().min(1).max(80),
+  nodes: z.record(z.string().min(1), RpgDialogueNodeSchema),
+});
+export type RpgDialogueDefinition = z.infer<typeof RpgDialogueDefinitionSchema>;
+
+export const RpgItemDefinitionSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+  description: z.string().max(1200).optional(),
+  slot: z.string().max(64).optional(),
+  rarity: z.string().max(64).optional(),
+  stackable: z.boolean().optional(),
+  /** Optional bounded supply hint for town-audit item lattice ('inf' for renewable/merchant sources). */
+  initialSupply: z.union([z.number().int().nonnegative().max(9999), z.literal('inf')]).optional(),
+  statModifiers: z.record(z.string(), z.number().finite()).optional(),
+  resourceModifiers: z.record(z.string(), z.number().finite()).optional(),
+  grantedTags: z.array(z.string()).max(32).optional(),
+  grantedVerbs: z.array(z.string()).max(16).optional(),
+  requiredTags: z.array(z.string()).max(32).optional(),
+});
+export type RpgItemDefinition = z.infer<typeof RpgItemDefinitionSchema>;
+
+export const RpgTriggerDefinitionSchema = z.object({
+  event: z.string().min(1).max(80),
+  condition: RpgConditionSpecSchema.optional(),
+  effect: RpgEffectDefinitionSchema,
+});
+export type RpgTriggerDefinition = z.infer<typeof RpgTriggerDefinitionSchema>;
+
+export const RpgQuestStageSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+  description: z.string().max(1200).optional(),
+  objectives: z.array(z.string().max(300)).max(16).optional(),
+  triggers: z.array(RpgTriggerDefinitionSchema).max(32).optional(),
+  nextStage: z.string().min(1).max(80).optional(),
+  failStage: z.string().min(1).max(80).optional(),
+});
+export type RpgQuestStage = z.infer<typeof RpgQuestStageSchema>;
+
+export const RpgRewardDefinitionSchema = z.object({
+  type: z.string().min(1).max(64),
+  params: z.record(z.string(), RpgScalarValueSchema),
+});
+export type RpgRewardDefinition = z.infer<typeof RpgRewardDefinitionSchema>;
+
+export const RpgQuestDefinitionSchema = z.object({
+  id: z.string().min(1).max(80),
+  name: z.string().min(1).max(120),
+  stages: z.array(RpgQuestStageSchema).min(1).max(32),
+  triggers: z.array(RpgTriggerDefinitionSchema).max(32).optional(),
+  rewards: z.array(RpgRewardDefinitionSchema).max(16).optional(),
+  failConditions: z.array(RpgConditionSpecSchema).max(16).optional(),
+});
+export type RpgQuestDefinition = z.infer<typeof RpgQuestDefinitionSchema>;
+
+export const RpgVoiceStemSchema = z.object({
+  id: z.string().min(1).max(80),
+  contentKeySha256: z.string().regex(/^[a-f0-9]{64}$/),
+  voiceId: z.string().min(1).max(80),
+  speed: z.number().finite().min(0.5).max(2.0).default(1.0),
+  relativePath: z.string().min(1).max(256),
+  mimeType: z.enum(['audio/mpeg', 'audio/wav']),
+  byteLength: z.number().int().positive().max(524_288),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  captionText: z.string().min(1).max(1200),
+  provenance: StandeeProvenanceSchema.optional(),
+});
+export type RpgVoiceStem = z.infer<typeof RpgVoiceStemSchema>;
+
+export const RpgRecordProvenanceSchema = z.object({
+  source: z.enum(['world-forge', 'studio']),
+  baseSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  editedInStudio: z.boolean().default(false),
+});
+export type RpgRecordProvenance = z.infer<typeof RpgRecordProvenanceSchema>;
+
+export const ProjectRpgConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  seed: z.number().int().default(1),
+  rulesetId: z.string().min(1).max(80).default('standard-v1'),
+  playerName: z.string().min(1).max(80).default('Traveler'),
+  playerStats: z.record(z.string(), z.number().finite()).optional(),
+  startingInventory: z.array(z.string().min(1).max(80)).max(64).optional(),
+  startingFlags: z.array(LivingSafeFlagIdSchema).max(64).optional(),
+  savePersistence: z.enum(['ephemeral', 'opt-in-browser']).default('opt-in-browser'),
+  dialogues: z.array(RpgDialogueDefinitionSchema).max(128).default([]),
+  items: z.array(RpgItemDefinitionSchema).max(256).default([]),
+  quests: z.array(RpgQuestDefinitionSchema).max(64).default([]),
+  voiceStems: z.array(RpgVoiceStemSchema).max(512).optional(),
+  provenance: z
+    .object({
+      dialogues: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+      items: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+      quests: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+    })
+    .optional(),
+});
+export type ProjectRpgConfig = z.infer<typeof ProjectRpgConfigSchema>;
