@@ -20,6 +20,7 @@ on:
       - 'src/server/splat-baker.ts'
       - 'src/server/sprite-codec.ts'
       - 'scripts/overlay-pages-demo.mjs'
+      - 'scripts/verify-site-docs.mjs'
       - 'vite.player.config.ts'
       - 'package-lock.json'
   workflow_dispatch:
@@ -61,6 +62,9 @@ jobs:
       - name: Build site
         working-directory: site
         run: npm run build
+
+      - name: Verify Handbook links, Pagefind, CLI, 30 audit codes & serializer parity
+        run: npm run verify:docs
 
       - name: Cache Showcase PR 2 baked .spz demo assets
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

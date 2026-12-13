@@ -90,6 +90,7 @@
     "dev:server": "tsx watch src/server/cli.ts",
     "dev:client": "vite",
     "start": "node dist/server/cli.js",
+    "verify:docs": "node scripts/verify-site-docs.mjs",
     "verify": "npm run lint && npm run typecheck && npm run build && npm test && node dist/server/cli.js --help"
   },
   "dependencies": {

@@ -42,8 +42,10 @@ import { CharterRpgSession } from '../src/shared/rpg-session.js';
 import { WalkWorldProjectSchema } from '../src/shared/schema.js';
 import { decodeSplatBytes } from '../src/shared/splat-codec.js';
 import { buildRoomStandeeEntries } from '../src/client/splat-renderer.js';
+import sharp from 'sharp';
 import { auditTownReachability } from '../src/shared/town-audit.js';
 import { extractWalkGrid } from '../src/shared/walk-grid.js';
+import { decodeWalkGrid, sampleWalkGridFloorY } from '../src/shared/walk-grid-runtime.js';
 
 const REPO_ROOT = resolve(import.meta.dirname, '..');
 const OVERLAY_SCRIPT_PATH = resolve(REPO_ROOT, 'scripts/overlay-pages-demo.mjs');
@@ -460,18 +462,80 @@ describe('PR 12D — init --demo --living (The Chapel Threshold Living Showcase)
     const nave = proj.rooms.find((r) => r.id === 'chapel-nave')!;
 
     // Calibrated Showcase 3D coordinates applied while preserving standees, dialogues & propMachines
-    expect(courtyard.neural.bakedSplat?.occupantAnchors?.['sister-mara']?.position).toEqual([-1.65, 0, 0.95]);
+    expect(courtyard.neural.bakedSplat?.occupantAnchors?.['sister-mara']?.position).toEqual([-1.4, 0, 0.95]);
     expect(courtyard.neural.bakedSplat?.occupantAnchors?.['sister-mara']?.standeeVisual?.relativePath).toBe(
       'sprites/sister-mara.webp',
     );
-    expect(courtyard.neural.bakedSplat?.hotspotAnchors?.['lantern-pedestal']?.position).toEqual([3.25, 1.58, -1.6]);
+    expect(courtyard.neural.bakedSplat?.hotspotAnchors?.['lantern-pedestal']?.position).toEqual([1.45, 0, -2.1]);
     expect(courtyard.neural.bakedSplat?.hotspotAnchors?.['lantern-pedestal']?.propMachine?.initialState).toBe('closed');
-    expect(courtyard.neural.bakedSplat?.hotspotAnchors?.['courtyard-brazier']?.position).toEqual([-1.45, 0.95, -1.55]);
+    expect(courtyard.neural.bakedSplat?.hotspotAnchors?.['courtyard-brazier']?.position).toEqual([-1.35, 0, -1.55]);
 
-    expect(nave.neural.bakedSplat?.occupantAnchors?.['oathbound-sentinel']?.position).toEqual([-3.55, 0, -3.15]);
+    expect(nave.neural.bakedSplat?.occupantAnchors?.['oathbound-sentinel']?.position).toEqual([-3.1, 0, -2.9]);
     expect(nave.neural.bakedSplat?.occupantAnchors?.['oathbound-sentinel']?.dialogueId).toBe('dlg-oathbound-sentinel');
-    expect(nave.neural.bakedSplat?.hotspotAnchors?.['altar-ledger']?.position).toEqual([0, 1.38, -3.72]);
+    expect(nave.neural.bakedSplat?.hotspotAnchors?.['altar-ledger']?.position).toEqual([0.95, 0, -1.95]);
     expect(nave.neural.bakedSplat?.hotspotAnchors?.['altar-ledger']?.propMachine?.initialState).toBe('sealed');
+
+    // Regression: every occupantAnchor and standeeVisual-backed hotspotAnchor in BOTH buildLivingDemoAssets()
+    // and overlayPagesDemo() MUST sit flush on walkable floor (|y - floorY| <= 0.05) and outside blocker boxes!
+    const assertProjectStandeesGrounded = (label: string, targetProj: typeof proj) => {
+      for (const room of targetProj.rooms) {
+        const splat = room.neural.bakedSplat;
+        if (!splat?.walkGrid) continue;
+        const decodedGrid = decodeWalkGrid(splat.walkGrid);
+        const blockers = (splat.walkOverrides ?? []).filter((ov) => ov.kind === 'blocker');
+        const checkAnchor = (kind: string, id: string, pos: readonly [number, number, number]) => {
+          const floorY = sampleWalkGridFloorY(decodedGrid, pos[0], pos[2]);
+          expect(
+            floorY,
+            `${label} ${room.id} ${kind}:${id} at [${pos.join(', ')}] must sit on a walkable WalkGrid cell`,
+          ).not.toBeNull();
+          expect(
+            Math.abs(pos[1] - floorY!),
+            `${label} ${room.id} ${kind}:${id} y=${pos[1]} must match WalkGrid floorY=${floorY}`,
+          ).toBeLessThanOrEqual(0.05);
+          for (const b of blockers) {
+            const insideBlocker =
+              pos[0] >= b.minX && pos[0] <= b.maxX && pos[2] >= b.minZ && pos[2] <= b.maxZ;
+            expect(
+              insideBlocker,
+              `${label} ${room.id} ${kind}:${id} at [${pos.join(', ')}] must not sit inside blocker "${b.id}"`,
+            ).toBe(false);
+          }
+        };
+        for (const [occId, anchor] of Object.entries(splat.occupantAnchors ?? {})) {
+          checkAnchor('occupant', occId, anchor.position);
+        }
+        for (const [iaId, pin] of Object.entries(splat.hotspotAnchors ?? {})) {
+          const hasStandee = Boolean(
+            pin.standeeVisual || pin.propMachine?.states.some((s) => Boolean(s.standeeVisual)),
+          );
+          if (hasStandee) {
+            checkAnchor('prop-hotspot', iaId, pin.position);
+          }
+        }
+      }
+    };
+    const offlineBuilt = await buildLivingDemoAssets();
+    assertProjectStandeesGrounded('offline buildLivingDemoAssets', offlineBuilt.project);
+    assertProjectStandeesGrounded('overlayPagesDemo', proj);
+
+    // Regression: synthesized sprites must extend opaque pixels to within <= 2 px of the bottom edge (zero floating gap)
+    for (const sp of offlineBuilt.sprites) {
+      const { data, info } = await sharp(sp.buffer).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      let maxOpaqueRow = -1;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          if (data[(y * info.width + x) * info.channels + 3]! >= 128) {
+            maxOpaqueRow = y;
+            break;
+          }
+        }
+      }
+      expect(
+        info.height - 1 - maxOpaqueRow,
+        `Sprite ${sp.relativePath} has floating bottom padding (maxOpaqueRow=${maxOpaqueRow}, height=${info.height})`,
+      ).toBeLessThanOrEqual(2);
+    }
 
     // Commercial-only export succeeds with 0 omitted assets
     const exported = exportStaticPlayer(store, LIVING_DEMO_PROJECT_ID, {

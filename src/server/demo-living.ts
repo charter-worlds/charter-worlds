@@ -184,6 +184,27 @@ class PixelCanvas {
       }
     }
   }
+
+  drawSegment(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    radius: number,
+    r: number,
+    g: number,
+    b: number,
+    a = 255,
+    rimHighlight = true,
+  ): void {
+    const steps = Math.max(2, Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 1.5));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const px = x0 + (x1 - x0) * t;
+      const py = y0 + (y1 - y0) * t;
+      this.fillEllipse(px, py, radius, radius, r, g, b, a, rimHighlight ? 0.28 : 0.08);
+    }
+  }
 }
 
 async function encodeCanvasSprite(params: {
@@ -242,150 +263,243 @@ function paintCharacterSilhouette(config: {
   propKind: 'lantern-book' | 'oak-staff' | 'censer-blade' | 'iron-halberd';
   helm?: boolean;
 }): PixelCanvas {
-  const c = new PixelCanvas(128, 256);
-  const cx = 64;
-  // Ground shadow base
-  c.fillEllipse(cx, 245, 34, 7, 12, 14, 22, 150, 0.05);
-  // Boots
-  c.fillRect(cx - 17, 228, 12, 18, 42, 34, 30, 255);
-  c.fillRect(cx + 5, 228, 12, 18, 42, 34, 30, 255);
-  // Lower robe / armored skirt
-  c.fillTrapezoid(cx, 122, 236, 20, 34, ...config.robeRgb, 255);
+  // Hi-res 256x384 painterly silhouette with grounded boots flush to y = 383
+  const c = new PixelCanvas(256, 384);
+  const cx = 128;
+  // Soft contact shadow flush at bottom edge
+  c.fillEllipse(cx, 378, 66, 6, 10, 12, 20, 165, 0.04);
+  // Boots seated flush at y = 383
+  c.fillRect(cx - 34, 348, 24, 36, 46, 38, 34, 255);
+  c.fillRect(cx + 10, 348, 24, 36, 46, 38, 34, 255);
+  c.fillRect(cx - 36, 376, 28, 8, 66, 54, 46, 255);
+  c.fillRect(cx + 8, 376, 28, 8, 66, 54, 46, 255);
+  // Draped lower robe / armored skirt with painter fold shading
+  c.fillTrapezoid(cx, 184, 366, 38, 66, ...config.robeRgb, 255);
+  // Subtle warm rim-light trim along robe hem
+  c.fillRect(cx - 60, 358, 120, 5, Math.min(255, config.accentRgb[0] * 0.85), Math.min(255, config.accentRgb[1] * 0.85), Math.min(255, config.accentRgb[2] * 0.85), 220);
   // Central tabard / stole accent
-  c.fillTrapezoid(cx, 102, 224, 9, 13, ...config.accentRgb, 255);
-  // Shoulders & mantle
-  c.fillTrapezoid(cx, 72, 130, 17, 29, ...config.mantleRgb, 255);
-  // Belt / sash
-  c.fillRect(cx - 21, 134, 42, 8, 58, 44, 32, 255);
-  c.fillRect(cx - 4, 133, 8, 10, 214, 174, 88, 255);
+  c.fillTrapezoid(cx, 152, 342, 18, 26, ...config.accentRgb, 255);
+  // Shoulders & layered mantle
+  c.fillTrapezoid(cx, 108, 198, 34, 58, ...config.mantleRgb, 255);
+  // Leather sash & brass clasp
+  c.fillRect(cx - 42, 200, 84, 13, 62, 46, 34, 255);
+  c.fillRect(cx - 9, 198, 18, 17, 218, 178, 92, 255);
+  c.fillRect(cx - 5, 202, 10, 9, 136, 102, 46, 255);
 
   if (config.helm) {
-    // Tall iron greathelm & visor slit
-    c.fillTrapezoid(cx, 24, 72, 15, 19, 124, 132, 146, 255);
-    c.fillRect(cx - 3, 20, 6, 48, 168, 176, 190, 255);
-    c.fillRect(cx - 12, 46, 24, 5, 22, 24, 30, 255);
-    c.fillRect(cx - 8, 47, 16, 3, ...config.eyeRgb, 255);
-    // Pauldrons
-    c.fillEllipse(cx - 26, 84, 12, 10, 136, 144, 158, 255);
-    c.fillEllipse(cx + 26, 84, 12, 10, 136, 144, 158, 255);
+    // Tall iron greathelm, crest ridge & glowing visor slit
+    c.fillTrapezoid(cx, 34, 110, 28, 38, 128, 136, 152, 255);
+    c.fillRect(cx - 5, 28, 10, 76, 176, 184, 200, 255);
+    c.fillRect(cx - 24, 68, 48, 9, 20, 22, 28, 255);
+    c.fillGlow(cx, 72, 24, config.eyeRgb[0], config.eyeRgb[1], config.eyeRgb[2], 130);
+    c.fillRect(cx - 16, 70, 32, 5, ...config.eyeRgb, 255);
+    // Riveted shoulder pauldrons
+    c.fillEllipse(cx - 52, 128, 24, 19, 140, 148, 164, 255, 0.3);
+    c.fillEllipse(cx + 52, 128, 24, 19, 140, 148, 164, 255, 0.3);
+    c.fillEllipse(cx - 58, 124, 4, 4, 206, 176, 104, 255);
+    c.fillEllipse(cx + 58, 124, 4, 4, 206, 176, 104, 255);
   } else {
-    // Hood / veil + face
-    c.fillEllipse(cx, 48, 20, 24, ...config.mantleRgb, 255);
-    c.fillEllipse(cx, 50, 12, 15, ...config.skinRgb, 255);
-    c.fillRect(cx - 6, 48, 4, 3, ...config.eyeRgb, 255);
-    c.fillRect(cx + 2, 48, 4, 3, ...config.eyeRgb, 255);
+    // Draped hood / veil + expressive face & rim light
+    c.fillEllipse(cx, 72, 38, 44, ...config.mantleRgb, 255, 0.28);
+    c.fillEllipse(cx, 75, 23, 28, ...config.skinRgb, 255, 0.22);
+    c.fillRect(cx - 11, 72, 7, 5, ...config.eyeRgb, 255);
+    c.fillRect(cx + 4, 72, 7, 5, ...config.eyeRgb, 255);
+    // Subtle collar clasp
+    c.fillEllipse(cx, 114, 7, 6, 212, 174, 88, 255);
   }
 
   // Distinct recognizable signature prop per character
   if (config.propKind === 'lantern-book') {
-    c.fillRect(cx - 22, 114, 15, 20, 118, 62, 42, 255);
-    c.fillRect(cx - 19, 117, 9, 14, 215, 186, 122, 255);
-    c.fillGlow(cx + 25, 132, 22, 255, 192, 86, 170);
-    c.fillRect(cx + 20, 122, 10, 18, 66, 56, 48, 255);
-    c.fillRect(cx + 22, 125, 6, 12, 255, 212, 112, 255);
+    c.fillRect(cx - 46, 170, 30, 38, 124, 66, 44, 255);
+    c.fillRect(cx - 41, 175, 20, 28, 224, 196, 134, 255);
+    c.fillGlow(cx + 50, 198, 42, 255, 192, 86, 180);
+    c.fillRect(cx + 40, 180, 20, 34, 68, 56, 48, 255);
+    c.fillRect(cx + 44, 185, 12, 24, 255, 218, 122, 255);
   } else if (config.propKind === 'oak-staff') {
-    c.fillRect(cx + 26, 38, 6, 206, 114, 78, 46, 255);
-    c.fillGlow(cx + 29, 44, 18, 248, 196, 98, 180);
-    c.fillEllipse(cx + 29, 44, 7, 7, 250, 212, 120, 255);
-    c.fillEllipse(cx - 24, 128, 11, 14, 92, 104, 122, 255);
+    c.drawSegment(cx + 54, 58, cx + 52, 379, 6, 122, 84, 50, 255);
+    c.fillGlow(cx + 54, 64, 34, 248, 196, 98, 185);
+    c.fillEllipse(cx + 54, 64, 13, 13, 252, 216, 126, 255);
+    c.fillEllipse(cx - 48, 192, 22, 26, 98, 110, 130, 255);
   } else if (config.propKind === 'censer-blade') {
-    c.fillRect(cx + 22, 106, 5, 48, 168, 176, 194, 255);
-    c.fillTrapezoid(cx + 24, 86, 108, 1, 6, 206, 214, 228, 255);
-    c.fillGlow(cx - 24, 146, 20, 142, 218, 178, 155);
-    c.fillEllipse(cx - 24, 146, 8, 9, 96, 108, 102, 255);
+    c.drawSegment(cx + 46, 160, cx + 50, 232, 5, 176, 184, 202, 255);
+    c.fillTrapezoid(cx + 46, 128, 164, 2, 11, 214, 222, 236, 255);
+    c.drawSegment(cx - 42, 172, cx - 48, 218, 2.5, 116, 124, 120, 255);
+    c.fillGlow(cx - 48, 222, 38, 142, 224, 182, 165);
+    c.fillEllipse(cx - 48, 222, 15, 17, 102, 118, 112, 255);
   } else if (config.propKind === 'iron-halberd') {
-    c.fillRect(cx + 28, 20, 6, 224, 86, 72, 62, 255);
-    c.fillTrapezoid(cx + 31, 6, 34, 2, 8, 188, 196, 210, 255);
-    c.fillTrapezoid(cx + 18, 36, 66, 13, 6, 172, 182, 198, 255);
+    c.drawSegment(cx + 56, 30, cx + 56, 379, 5.5, 92, 76, 64, 255);
+    c.fillTrapezoid(cx + 56, 8, 52, 3, 14, 196, 204, 218, 255);
+    c.fillTrapezoid(cx + 34, 54, 102, 24, 10, 178, 188, 204, 255);
+    c.fillRect(cx + 50, 50, 12, 8, 210, 172, 86, 255);
   }
 
   return c;
 }
 
 function paintLanternPedestalStrip(): PixelCanvas {
-  // 2-frame horizontal prop-strip: 256x128 (frame 0 = closed, frame 1 = opened)
-  const c = new PixelCanvas(256, 128);
+  // 2-frame 512x256 (256x256/frame) freestanding wrought-iron & carved dark-oak Reliquary Stand
+  // Grounded oak/iron feet flush to y = 255 — zero grey stone block duplicating 3DGS walls
+  const c = new PixelCanvas(512, 256);
   for (let f = 0; f < 2; f++) {
-    const ox = f * 128;
-    const cx = ox + 64;
-    c.fillEllipse(cx, 120, 34, 6, 14, 16, 24, 150, 0.05);
-    // Stone plinth
-    c.fillTrapezoid(cx, 66, 120, 24, 30, 118, 124, 136, 255);
-    c.fillRect(cx - 28, 60, 56, 10, 146, 152, 166, 255);
-    // Iron reliquary casket + lantern
-    c.fillRect(cx - 20, 38, 40, 24, 72, 64, 58, 255);
+    const ox = f * 256;
+    const cx = ox + 128;
+    // Ground contact shadow flush at bottom edge
+    c.fillEllipse(cx, 251, 74, 5, 10, 12, 20, 165, 0.04);
+    // Back splayed oak legs
+    c.drawSegment(cx - 46, 148, cx - 56, 248, 6.5, 72, 48, 34, 255);
+    c.drawSegment(cx + 46, 148, cx + 56, 248, 6.5, 72, 48, 34, 255);
+    // Lower oak stretcher shelf + wrought-iron corner brackets
+    c.fillRect(cx - 58, 206, 116, 11, 88, 58, 40, 255);
+    c.fillRect(cx - 60, 204, 120, 4, 134, 106, 72, 255);
+    // Front carved dark-oak legs seated flush on iron shoes at y = 255
+    c.drawSegment(cx - 56, 142, cx - 64, 249, 8, 96, 64, 42, 255);
+    c.drawSegment(cx + 56, 142, cx + 64, 249, 8, 96, 64, 42, 255);
+    c.fillRect(cx - 72, 245, 20, 11, 118, 102, 84, 255);
+    c.fillRect(cx + 52, 245, 20, 11, 118, 102, 84, 255);
+    // Carved oak tabletop & bevelled lip
+    c.fillRect(cx - 74, 132, 148, 15, 108, 72, 46, 255);
+    c.fillRect(cx - 78, 126, 156, 8, 142, 98, 62, 255);
+    // Iron-banded oak reliquary chest
+    c.fillRect(cx - 52, 84, 104, 46, 84, 54, 38, 255);
+    // Vertical iron straps & rivets
+    for (const sx of [-38, 30]) {
+      c.fillRect(cx + sx, 84, 8, 46, 72, 76, 86, 255);
+      c.fillEllipse(cx + sx + 4, 94, 2.5, 2.5, 198, 166, 96, 255);
+      c.fillEllipse(cx + sx + 4, 118, 2.5, 2.5, 198, 166, 96, 255);
+    }
     if (f === 0) {
-      // Closed: brass clasp + golden key hanging beside warm amber lantern
-      c.fillRect(cx - 22, 34, 44, 8, 92, 82, 74, 255);
-      c.fillRect(cx - 4, 42, 8, 10, 228, 184, 78, 255);
-      c.fillGlow(cx, 24, 24, 255, 194, 82, 165);
-      c.fillRect(cx - 8, 14, 16, 20, 54, 48, 44, 255);
-      c.fillRect(cx - 5, 17, 10, 14, 255, 212, 112, 255);
+      // Closed chest lid + brass lockplate + warm glowing wrought-iron lantern perched atop + golden key
+      c.fillRect(cx - 56, 74, 112, 13, 102, 68, 46, 255);
+      c.fillRect(cx - 56, 74, 112, 4, 152, 122, 82, 255);
+      c.fillRect(cx - 10, 88, 20, 22, 224, 180, 78, 255);
+      c.fillRect(cx - 3, 95, 6, 10, 44, 32, 22, 255);
+      // Warm amber lantern resting on top of chest
+      c.fillGlow(cx, 48, 48, 255, 194, 82, 190);
+      c.fillTrapezoid(cx, 16, 30, 6, 20, 68, 64, 62, 255);
+      c.fillRect(cx - 18, 30, 36, 42, 58, 54, 52, 255);
+      c.fillRect(cx - 12, 34, 24, 32, 255, 218, 120, 255);
+      c.fillRect(cx - 2, 34, 4, 32, 62, 54, 48, 255);
+      // Hanging golden Nave Key on right side
+      c.fillEllipse(cx + 62, 148, 7, 7, 238, 194, 84, 255);
+      c.fillRect(cx + 60, 154, 4, 18, 238, 194, 84, 255);
+      c.fillRect(cx + 64, 164, 6, 4, 238, 194, 84, 255);
     } else {
-      // Opened: lid lifted + radiant sanctified glow
-      c.fillRect(cx - 22, 24, 44, 8, 104, 92, 82, 255);
-      c.fillGlow(cx, 38, 30, 255, 224, 126, 200);
-      c.fillRect(cx - 15, 39, 30, 12, 255, 224, 138, 255);
+      // Opened chest lid lifted back + radiant sanctified glow spilling out
+      c.fillRect(cx - 56, 52, 112, 14, 114, 78, 52, 255);
+      c.fillRect(cx - 56, 52, 112, 4, 164, 132, 88, 255);
+      c.fillGlow(cx, 78, 56, 255, 224, 126, 210);
+      c.fillRect(cx - 42, 76, 84, 16, 255, 228, 146, 255);
     }
   }
   return c;
 }
 
 function paintCourtyardBrazierStrip(): PixelCanvas {
-  // 2-frame horizontal prop-strip: 256x128 (frame 0 = unlit, frame 1 = lit)
-  const c = new PixelCanvas(256, 128);
+  // 2-frame 512x256 (256x256/frame) sculpted three-legged wrought-iron & hammered-bronze Vigil Brazier
+  const c = new PixelCanvas(512, 256);
   for (let f = 0; f < 2; f++) {
-    const ox = f * 128;
-    const cx = ox + 64;
-    c.fillEllipse(cx, 120, 32, 6, 12, 14, 22, 145, 0.05);
-    // Wrought-iron tripod legs + stem
-    c.fillTrapezoid(cx, 72, 118, 10, 28, 54, 58, 66, 255);
-    // Iron bowl
-    c.fillTrapezoid(cx, 50, 76, 30, 16, 68, 72, 82, 255);
-    c.fillEllipse(cx, 52, 28, 6, 42, 44, 50, 255);
+    const ox = f * 256;
+    const cx = ox + 128;
+    // Ground contact shadow flush at y = 255
+    c.fillEllipse(cx, 251, 70, 5, 10, 12, 20, 165, 0.04);
+    // Center rear leg + bronze foot flush to y = 255
+    c.drawSegment(cx, 152, cx, 249, 7, 62, 66, 76, 255);
+    c.fillRect(cx - 10, 245, 20, 11, 134, 112, 84, 255);
+    // Sculpted curved left & right tripod legs seated flush at y = 255
+    c.drawSegment(cx - 24, 144, cx - 50, 198, 8, 76, 80, 92, 255);
+    c.drawSegment(cx - 50, 198, cx - 64, 249, 8.5, 86, 88, 100, 255);
+    c.drawSegment(cx + 24, 144, cx + 50, 198, 8, 76, 80, 92, 255);
+    c.drawSegment(cx + 50, 198, cx + 64, 249, 8.5, 86, 88, 100, 255);
+    // Warm bronze specular edge strokes along legs so unlit frame pops against dark stone
+    c.drawSegment(cx - 52, 198, cx - 66, 246, 2.5, 168, 138, 96, 235);
+    c.drawSegment(cx + 52, 198, cx + 66, 246, 2.5, 168, 138, 96, 235);
+    // Flared bronze tripod scroll feet flush at y = 255
+    c.fillRect(cx - 76, 244, 24, 12, 152, 124, 86, 255);
+    c.fillRect(cx + 52, 244, 24, 12, 152, 124, 86, 255);
+    // Mid-height riveted bronze bracing ring
+    c.fillRect(cx - 48, 192, 96, 10, 148, 118, 78, 255);
+    c.fillRect(cx - 48, 192, 96, 3, 196, 162, 112, 255);
+    // Upper collar ring beneath bowl
+    c.fillRect(cx - 32, 146, 64, 10, 154, 124, 82, 255);
+    // Fluted wrought-iron fire bowl with hammered bronze rim & rivets
+    c.fillTrapezoid(cx, 102, 152, 66, 34, 82, 86, 98, 255);
+    c.fillRect(cx - 68, 98, 136, 10, 178, 142, 90, 255);
+    c.fillRect(cx - 68, 98, 136, 3, 218, 184, 126, 255);
+    for (const rx of [-46, -22, 0, 22, 46]) {
+      c.fillEllipse(cx + rx, 118, 3.5, 3.5, 194, 158, 98, 255);
+    }
+    c.fillEllipse(cx, 104, 58, 11, 44, 44, 52, 255);
     if (f === 0) {
-      // Unlit charcoal bed
-      c.fillEllipse(cx, 50, 20, 5, 36, 34, 38, 255);
+      // Unlit mounded charcoal + faint metallic ash glint
+      c.fillEllipse(cx, 99, 42, 10, 50, 48, 56, 255);
+      c.fillEllipse(cx - 12, 96, 14, 5, 76, 74, 84, 220);
+      c.fillEllipse(cx + 14, 98, 12, 4, 86, 78, 72, 210);
     } else {
-      // Blazing amber-gold fire + sparks
-      c.fillGlow(cx, 36, 36, 255, 152, 48, 215);
-      c.fillTrapezoid(cx, 14, 52, 4, 22, 248, 124, 34, 255);
-      c.fillTrapezoid(cx, 24, 52, 3, 14, 255, 214, 88, 255);
-      c.fillEllipse(cx - 12, 18, 3, 3, 255, 232, 148, 240);
-      c.fillEllipse(cx + 14, 22, 2.5, 2.5, 255, 210, 112, 230);
+      // Layered blazing amber-gold fire + rising sparks + warm bounce on rim
+      c.fillGlow(cx, 72, 74, 255, 152, 48, 220);
+      c.fillTrapezoid(cx, 24, 102, 8, 44, 248, 120, 32, 255);
+      c.fillTrapezoid(cx - 16, 44, 100, 5, 24, 252, 152, 44, 240);
+      c.fillTrapezoid(cx + 16, 48, 100, 5, 22, 252, 144, 38, 240);
+      c.fillTrapezoid(cx, 44, 102, 5, 28, 255, 218, 92, 255);
+      c.fillEllipse(cx - 26, 36, 5, 5, 255, 236, 154, 245);
+      c.fillEllipse(cx + 28, 42, 4.5, 4.5, 255, 216, 118, 240);
+      c.fillEllipse(cx - 8, 18, 4, 4, 255, 242, 178, 230);
     }
   }
   return c;
 }
 
 function paintAltarLedgerStrip(): PixelCanvas {
-  // 2-frame horizontal prop-strip: 256x128 (frame 0 = sealed, frame 1 = revealed)
-  const c = new PixelCanvas(256, 128);
+  // 2-frame 512x256 (256x256/frame) freestanding carved dark-oak & brass Vesper Lectern
+  // Replaces grey stone block so it harmonizes beside the real 3DGS sanctuary altar!
+  const c = new PixelCanvas(512, 256);
   for (let f = 0; f < 2; f++) {
-    const ox = f * 128;
-    const cx = ox + 64;
-    c.fillEllipse(cx, 120, 42, 6, 16, 12, 16, 150, 0.05);
-    // Stone altar & crimson runner
-    c.fillRect(cx - 42, 64, 84, 54, 122, 118, 126, 255);
-    c.fillRect(cx - 20, 64, 40, 52, 138, 36, 44, 255);
-    c.fillRect(cx - 46, 58, 92, 9, 154, 148, 156, 255);
-    // Flanking brass candles
-    for (const sx of [-32, 32]) {
-      c.fillRect(cx + sx - 3, 38, 6, 20, 198, 164, 78, 255);
-      c.fillGlow(cx + sx, 33, f === 1 ? 18 : 11, 255, 206, 98, f === 1 ? 210 : 120);
-      c.fillEllipse(cx + sx, 34, 3, 5, 255, 232, 142, 255);
+    const ox = f * 256;
+    const cx = ox + 128;
+    // Contact shadow flush at bottom edge
+    c.fillEllipse(cx, 251, 74, 5, 14, 10, 14, 165, 0.04);
+    // Stepped carved dark-oak base & brass corner feet seated flush at y = 255
+    c.fillRect(cx - 66, 238, 132, 18, 86, 56, 38, 255);
+    c.fillRect(cx - 72, 246, 20, 10, 188, 152, 78, 255);
+    c.fillRect(cx + 52, 246, 20, 10, 188, 152, 78, 255);
+    c.fillRect(cx - 52, 224, 104, 16, 104, 68, 46, 255);
+    // Fluted dark-oak central lectern column + turned brass collar rings
+    c.fillTrapezoid(cx, 126, 226, 22, 30, 94, 62, 42, 255);
+    c.fillRect(cx - 28, 198, 56, 9, 196, 158, 78, 255);
+    c.fillRect(cx - 26, 142, 52, 9, 196, 158, 78, 255);
+    // Angled carved oak reading desk
+    c.fillTrapezoid(cx, 96, 132, 76, 62, 114, 76, 50, 255);
+    c.fillRect(cx - 78, 124, 156, 10, 144, 102, 64, 255);
+    // Crimson velvet runner draped down the lectern front with gold fringe
+    c.fillRect(cx - 34, 124, 68, 76, 144, 34, 44, 255);
+    c.fillRect(cx - 34, 196, 68, 7, 218, 178, 82, 255);
+    c.fillRect(cx - 28, 128, 4, 66, 204, 164, 74, 220);
+    c.fillRect(cx + 24, 128, 4, 66, 204, 164, 74, 220);
+    // Twin brass candle sconces on sculpted side arms
+    for (const side of [-1, 1]) {
+      const sx = cx + side * 66;
+      c.drawSegment(cx + side * 44, 120, sx, 106, 3.5, 194, 158, 76, 255);
+      c.fillRect(sx - 6, 70, 12, 38, 226, 212, 184, 255);
+      c.fillRect(sx - 9, 102, 18, 7, 198, 162, 78, 255);
+      c.fillGlow(sx, 60, f === 1 ? 34 : 22, 255, 206, 98, f === 1 ? 215 : 135);
+      c.fillEllipse(sx, 62, 5.5, 9.5, 255, 234, 146, 255);
     }
     if (f === 0) {
-      // Sealed dark leather codex + red wax seal
-      c.fillRect(cx - 16, 42, 32, 16, 76, 46, 36, 255);
-      c.fillEllipse(cx, 50, 5, 5, 186, 42, 48, 255);
+      // Sealed leather codex + scarlet wax seal & brass corners
+      c.fillRect(cx - 36, 74, 72, 42, 76, 46, 36, 255);
+      c.fillRect(cx - 36, 74, 72, 5, 128, 86, 62, 255);
+      c.fillRect(cx - 36, 112, 72, 4, 188, 152, 76, 255);
+      c.fillEllipse(cx, 95, 10, 10, 192, 42, 48, 255);
+      c.fillEllipse(cx, 95, 5, 5, 232, 182, 92, 240);
     } else {
-      // Revealed illuminated Abbot's Charter parchment + golden sigil glow
-      c.fillGlow(cx, 44, 26, 245, 212, 124, 185);
-      c.fillRect(cx - 22, 36, 44, 22, 238, 222, 178, 255);
-      c.fillRect(cx - 14, 41, 28, 3, 128, 92, 48, 255);
-      c.fillRect(cx - 14, 47, 22, 3, 128, 92, 48, 255);
-      c.fillEllipse(cx + 12, 51, 4, 4, 212, 166, 62, 255);
+      // Revealed illuminated Abbot's Charter parchment + warm golden sigil glow
+      c.fillGlow(cx, 84, 52, 248, 214, 124, 195);
+      c.fillRect(cx - 46, 66, 92, 48, 242, 226, 182, 255);
+      c.fillRect(cx - 46, 66, 92, 4, 212, 174, 86, 255);
+      c.fillRect(cx - 30, 77, 60, 5, 128, 92, 48, 255);
+      c.fillRect(cx - 30, 88, 48, 5, 128, 92, 48, 255);
+      c.fillRect(cx - 30, 99, 36, 4, 128, 92, 48, 255);
+      c.fillEllipse(cx + 26, 98, 8, 8, 218, 170, 62, 255);
     }
   }
   return c;
@@ -484,8 +598,8 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
       relativePath: 'sprites/lantern-pedestal.webp',
       kind: 'prop-strip',
       frameCount: 2,
-      worldHeightMeters: 1.25,
-      worldWidthMeters: 0.85,
+      worldHeightMeters: 0.92,
+      worldWidthMeters: 0.72,
       attribution: 'Procedural MIT 2-frame Lantern Pedestal prop-strip generated by Charter Worlds',
     }),
     encodeCanvasSprite({
@@ -493,8 +607,8 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
       relativePath: 'sprites/courtyard-brazier.webp',
       kind: 'prop-strip',
       frameCount: 2,
-      worldHeightMeters: 1.1,
-      worldWidthMeters: 0.82,
+      worldHeightMeters: 1.02,
+      worldWidthMeters: 0.74,
       attribution: 'Procedural MIT 2-frame Courtyard Brazier prop-strip generated by Charter Worlds',
     }),
     encodeCanvasSprite({
@@ -502,8 +616,8 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
       relativePath: 'sprites/altar-ledger.webp',
       kind: 'prop-strip',
       frameCount: 2,
-      worldHeightMeters: 1.15,
-      worldWidthMeters: 0.96,
+      worldHeightMeters: 1.04,
+      worldWidthMeters: 0.74,
       attribution: 'Procedural MIT 2-frame Vesper Altar prop-strip generated by Charter Worlds',
     }),
   ]);
@@ -728,7 +842,7 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
             },
             hotspotAnchors: {
               'lantern-pedestal': {
-                position: [1.45, 1.45, -1.2],
+                position: [1.45, 0, -0.75],
                 standeeVisual: lanternSprite.visual,
                 propMachine: {
                   initialState: 'closed',
@@ -770,7 +884,7 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
                 },
               },
               'courtyard-brazier': {
-                position: [-1.35, 0.95, -1.45],
+                position: [-1.35, 0, -1.45],
                 standeeVisual: brazierSprite.visual,
                 propMachine: {
                   initialState: 'unlit',
@@ -906,8 +1020,8 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
             portalAnchors: navePortalAnchors,
             occupantAnchors: {
               'hollow-acolyte': {
-                position: [-2.05, 0, 0.35],
-                facingYawDeg: 45,
+                position: [1.05, 0, 0.35],
+                facingYawDeg: -45,
                 collisionRadiusMeters: 0.3,
                 interactRadiusMeters: 2.2,
                 standeeVisual: acolyteSprite.visual,
@@ -927,7 +1041,7 @@ export async function buildLivingDemoAssets(): Promise<BuiltLivingDemoAssets> {
             },
             hotspotAnchors: {
               'altar-ledger': {
-                position: [0.25, 1.35, -3.85],
+                position: [0.25, 0, -2.85],
                 standeeVisual: altarSprite.visual,
                 propMachine: {
                   initialState: 'sealed',

@@ -11,7 +11,7 @@ export default defineConfig({
     starlight({
       title: 'Charter Worlds',
       description:
-        'Walkable 3DGS & neural room studio — local Apache-2.0 room baking (--max-splats & optional pycolmap BA), 256 MiB streaming .ply compaction, HiDPI 26.85 KiB Web Player, and playable Godot 4, Unity 6, UE5, and glTF / Blender 5.3 packs.',
+        'Local-first 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, author standees, multi-state props, combat, parley, 5-slot equipment, NPC memory, quests, 4-tier saves & -18 LUFS voices, publish a 26.71 KiB Web Player, and export frozen cw_schema_version 1.0 packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
       disable404Route: true,
       logo: {
         src: './src/assets/logo.png',
@@ -24,20 +24,44 @@ export default defineConfig({
       ],
       sidebar: [
         {
-          label: 'Handbook',
+          label: 'Start Here',
           items: [
             { label: 'Handbook Overview', slug: 'handbook' },
-            { label: 'Getting Started', slug: 'handbook/getting-started' },
-            { label: 'Studio & Play Mode Guide', slug: 'handbook/usage' },
-            { label: 'Local Apache-2.0 Room Baking', slug: 'handbook/local-baking' },
+            { label: 'Getting Started & Guided Tutorial', slug: 'handbook/getting-started' },
+          ],
+        },
+        {
+          label: 'Build & Bake Worlds',
+          items: [
+            { label: 'Local RTX & Colab Baking', slug: 'handbook/local-baking' },
+            { label: 'Spatial Studio, Alignment & WalkGrid', slug: 'handbook/usage' },
+            { label: 'Standees, Props, Dialogues & Quests', slug: 'handbook/living-worlds' },
+            { label: 'Combat, Cognition, Equipment & Memory', slug: 'handbook/combat-and-equipment' },
+            { label: 'Offline Voices, Foley & WebAudio', slug: 'handbook/voices-and-audio' },
+            { label: 'Standalone Web Player, Saves & Hosting', slug: 'handbook/web-player-and-saves' },
+          ],
+        },
+        {
+          label: 'Verify & Ship',
+          items: [
+            { label: 'Town Auditor & 30-Code Catalog', slug: 'handbook/town-audit' },
             { label: 'Multi-Engine Export Guide', slug: 'handbook/engine-exports' },
-            { label: 'CLI, Server & Protocol Reference', slug: 'handbook/reference' },
-            { label: 'Architecture', slug: 'handbook/architecture' },
+          ],
+        },
+        {
+          label: 'Contracts & Internals',
+          items: [
+            { label: 'Frozen v1.0 Contracts & SemVer', slug: 'handbook/contracts-and-schemas' },
+            { label: 'CLI, HTTP/WS Server & TS API', slug: 'handbook/reference' },
+            { label: 'System Architecture', slug: 'handbook/architecture' },
             { label: 'Security & Trust Matrix', slug: 'handbook/security' },
           ],
         },
       ],
       customCss: ['./src/styles/starlight-custom.css'],
+      components: {
+        Search: './src/components/Search.astro',
+      },
     }),
   ],
   vite: {

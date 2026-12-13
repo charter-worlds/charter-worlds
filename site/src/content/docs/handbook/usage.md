@@ -1,63 +1,114 @@
 ---
-title: Studio & Play Mode Guide
-description: Streaming 256 MiB .ply compaction, SplatTransform alignment, COLMAP pose import & captureEnvelope, shader depth fog & AABB crop, frustum-fan 10 cm WalkGrid bounds, 3D doorways & hotspots, mobile touch Web Player, and Sidecar Play Mode.
-sidebar:
-  order: 2
+title: Spatial Studio, 3DGS Alignment & WalkGrid
+description: Author towns and rooms in Studio, stream-compact 256 MiB .ply scans, normalize axes with SplatTransform and rigid geometry lock, import COLMAP poses, tune exposure/fog/crop, compute 10 cm WalkGrid collision, place 3D doorways, and 3-way re-import world-forge projects.
 ---
 
-## Authoring Towns, Rooms & Exits
+Charter Worlds Studio (`http://127.0.0.1:4310`) pairs a fast 2D **Town & Room Graph** with a live 60 FPS WebGL2 first-person viewport (`WalkableStage`) and a 5-tab **RoomInspector**. Every spatial transform, crop box, doorway, and collision override previews live in Studio and exports 1:1 to both the standalone Web Player and game engines.
 
-The left **Town & Room Graph** pane manages towns, rooms, and directed/bidirectional exits. All controls, tabs, SVG graph nodes (`Enter`/`Space`), and dialogs (`Escape` dismissal) meet **WCAG 2.1 AA** standards (`50` automated `@axe-core/playwright` checks in CI).
+---
 
-## Normalizing Real-World 3DGS Scans (`SplatTransform` & `FLAG_ANTIALIASED`)
+## Town & Room Graph Authoring
 
-Real `.spz` and `.ply` files from different capture tools disagree on up-axis, scale, and floor elevation. In **RoomInspector → Anchors → Transform & Alignment**, Charter Worlds normalizes any scan non-destructively at 60 FPS without modifying your `.spz`/`.ply` bytes:
+The left **Town & Room Graph** pane manages multi-room connectivity:
 
-| Basis Preset | Creator Tools | Proper Rotation (`det = +1`) |
-|---|---|---|
-| `opengl-y-up` | `.SPZ` / Scaniverse / World Labs / Three.js | Identity (`I_3`) |
+- **Create Rooms & Exits:** Add rooms (`courtyard`, `interior-room`, `corridor`, `street`, `wilderness`), connect them with directed or bidirectional exits (`door`, `archway`, `stairs`, `street`, `gate`, `ladder`, `secret`), and designate the `startingRoomId`.
+- **Keyboard & Screen-Reader Accessible:** Every SVG graph node supports `Tab`, `Enter`, and `Space`; all drawers and modals dismiss cleanly with `Escape`.
+- **Live Reachability Badges:** Click **`Town Audit`** in the top bar anytime to validate reachability, locks, item supply, and licenses across the entire town (see [Town Auditor & 30-Code Catalog](../town-audit/)).
+
+---
+
+## Uploading & Compacting 3DGS Rooms (`.spz` & Streaming `.ply`)
+
+Open **RoomInspector → Anchors** to attach a 3D Gaussian Splatting scan to any room (`POST /api/projects/:id/rooms/:roomId/splat`):
+
+| Format | Max Upload Size | Handling Inside `splat-stream-ingest.ts` |
+| :--- | :--- | :--- |
+| **Niantic `.spz` (v1 / v2 / v3, gzip)** | `96 MiB` (`<= 10M` Gaussians, `3×` gzip cap) | Validated directly, preserves `FLAG_ANTIALIASED` Mip-Splatting flag, auto-decimates via `O(N)` opacity plan if over cap |
+| **Binary-LE `.ply`** *(Brush, PostShot, Polycam, COLMAP)* | **`256 MiB`** | Streamed in progressive typed-array slabs without buffering the whole file in RAM, strips unused `f_rest_0..44` higher-order SH bands on the fly, normalizes `RDF → RUB` (`C = diag(1, -1, -1)`), and compacts into canonical `.spz` v3 (`~14×` smaller; `?compact=auto\|spz\|keep-ply`) |
+| **ASCII `.ply`** | `32 MiB` | Header-bounded (`16 KiB`), converted identically to SH0 `.spz` v3 |
+
+> **DoS & Concurrency Guards:** Streaming `.ply` ingest enforces a single-flight mutex (HTTP `429 INGEST_BUSY` if a second large upload races) and a `30 s` idle stream timeout (HTTP `408 INGEST_TIMEOUT`). SPZ v4 (Zstandard) inputs return an actionable prompt to re-export as SPZ v3 or `.ply`.
+
+---
+
+## Normalizing Scans (`SplatTransform` & Rigid `ΔM` Lock)
+
+Scans from different tools disagree on up-axis, scale, and floor elevation. **RoomInspector → Anchors → Transform & Alignment** normalizes every room non-destructively at 60 FPS without rewriting your source splat bytes:
+
+| Basis Preset | Typical Creator Tools | Proper Rotation (`det = +1`) |
+| :--- | :--- | :--- |
+| `opengl-y-up` | `.SPZ` / Scaniverse / World Labs / Three.js / glTF | Identity (`I_3`) |
 | `opencv-y-down` | `.PLY` / COLMAP / PostShot / Brush / Polycam | `180°` around X (`diag(1, -1, -1)`) |
-| `z-up` | Blender / Nerfstudio / CloudCompare | `-90°` around X (`(x,y,z) → (x,z,-y)`) |
+| `z-up` | Blender / Nerfstudio / CloudCompare | `-90°` around X (`(x, y, z) → (x, z, -y)`) |
 
-- **`[Auto-Center & Floor]`:** Filters low-alpha sky/stairwell floaters (`alpha >= 0.20`), centers X/Z on the 10th–90th percentile, snaps the central-60% 5th-percentile floor to `y = 0`, places `spawnPose` at eye height (`1.65 m`), and sizes `moveRadiusMeters` automatically.
-- **Geometry Lock (`[x] Keep entry poses & portals locked to geometry`):** Adjusting `SplatTransform` after placing `entryPoses` or `portalAnchors` applies the rigid similarity delta `ΔM = M_new * M_old⁻¹` (deriving updated `yawDeg` from the rotated horizontal forward vector) so doorways stay pinned to their frames even across `180°` axis flips.
-- **SPZ `FLAG_ANTIALIASED`:** Niantic `.spz` files flagged antialiased automatically apply Mip-Splatting 2D covariance alpha compensation in the WebGL2 vertex shader to eliminate fuzzy distant halos.
-- **Streaming 256 MiB `.ply` Auto-Compaction:** Uploading large binary-LE `.ply` captures (up to `256 MiB`, including SH3 Brush/PostShot exports with `f_rest_0..44`) streams through `src/server/splat-stream-ingest.ts` using progressive typed-array slabs without full-file buffering, strips unused higher-order SH bands on the fly, normalizes `RDF -> RUB` (`C = diag(1, -1, -1)`), and compacts into canonical `.spz` v3 (`~14x` smaller).
-- **COLMAP Pose Import & `captureEnvelope`:** Click **`[Import COLMAP Poses]`** (`POST /api/projects/:id/rooms/:roomId/import-poses`) with a COLMAP `images.bin` / `images.txt` or `capture.json` file (`<= 16 MiB`) to derive the room's `captureEnvelope` (`360-room` or `front-hemisphere` arc bounds + `camera0Pose`), snap immediately via **`[Spawn at Camera 0]`** or **`[Spawn at Room Centroid]`**, and toggle Studio's soft **`Lock yaw to capture cone`** guard when authoring front-hemisphere scans. `captureEnvelope` stays rigidly co-transformed whenever `SplatTransform` is edited.
-- **Atmosphere & Grading + World-Space AABB Crop Box:** Inside `SplatTransformPanel`, tune live 60 FPS `Exposure` (`0.25–4.0×`), RGB `Tint`, `Fog Color`, and exponential `Fog Density` (`0–0.5`, applied strictly before alpha premultiplication in `#version 300 es` WebGL2 and mirrored in Canvas2D fallback), or enable the world-space AABB Crop Box (`Min/Max X/Y/Z`) to cull distant floaters in both the viewport and `WalkGrid` extraction.
+### Key Alignment Controls
 
-## Walkable Bounds (`WalkGridPanel`) & Binary `room.collision.glb`
+- **`[Auto-Center & Floor]`:** Filters low-alpha sky/stairwell floaters (`alpha >= 0.20`), centers X/Z on the 10th–90th percentile, snaps the central-60% 5th-percentile floor plane to `y = 0`, places `spawnPose` at `1.65 m` eye height, and computes an initial `moveRadiusMeters`.
+- **Rigid `ΔM` Geometry Lock (`[x] Keep entry poses & portals locked to geometry`):** Whenever you refine `SplatTransform` after placing `entryPoses`, `portalAnchors`, `hotspotAnchors`, `occupantAnchors`, or `captureEnvelope`, Studio applies the exact rigid similarity transform `ΔM = M_new * M_old⁻¹` (updating facing `yawDeg` from the rotated horizontal forward vector). Doorways, standees, and props stay pinned to walls and floors even across `180°` basis flips.
+- **SPZ `FLAG_ANTIALIASED`:** Niantic `.spz` clouds carrying header byte `14` bit `0` automatically enable Mip-Splatting 2D covariance alpha compensation in the WebGL2 vertex shader to remove distant halo blur.
 
-Under **RoomInspector → Anchors → Walkable Bounds (10 cm 2.5D WalkGrid)**:
+---
 
-- Click **`[Compute Walkable Bounds]`** to extract a ceiling-immune (`[+0.30, +1.75 m]` headroom clearance) 10 cm 2.5D floor heightfield from the active 3DGS room (`src/shared/walk-grid.ts`), preview it in the 2D top-down canvas, and immediately activate sliding-capsule wall containment and smooth step climbing in both Studio and the standalone Web Player.
-- For `front-hemisphere` rooms with an imported `captureEnvelope`, `WalkGrid` automatically intersects walkable cells with the oriented front-hemisphere frustum fan and carves a `0.55 m` clearance disc around Camera 0 so visitors never walk behind the uncaptured rear void.
-- Add **Blocker Box** overrides (for mirrors or glass partitions) or **Walk Bridge** overrides (for sparse scan thresholds), snap trapped spawns to clear floor, and click **`[Download .collision.glb]`** to save the standalone binary glTF 2.0 collision + spatial marker mesh directly.
-- Editing `SplatTransform`, the AABB Crop Box, or `captureEnvelope` automatically flags the `WalkGrid` stale via `sourceTransformHash` so collision never silently drifts out of alignment.
+## COLMAP Pose Import & `captureEnvelope`
 
-## In-World 3D Doorway Portals, 3D Characters & Interactive Hotspots
+Click **`[Import COLMAP Poses]`** (`POST /api/projects/:id/rooms/:roomId/import-poses`) with a COLMAP `images.bin`, `images.txt`, or `capture.json` file (`<= 16 MiB`) — or run `charter-worlds bake`, which populates `captureEnvelope` automatically:
 
-Under **RoomInspector → Anchors** (`SplatTransformPanel`, `PortalAuthoringPanel`, `CharacterAuthoringPanel`, `HotspotAuthoringPanel` + `PropMachineAuthoringPanel`) and **Cast & Rules** (`DialogueAuthoringPanel`, `ItemsAndQuestsPanel`):
+- **Trajectory Classification:** Automatically classifies the room as `360-room` or `front-hemisphere` (recording tight `arcBoundsRub`, `maxYawDeviationDeg`, and exact `camera0Pose`).
+- **One-Click Spawn Snapping:** Click **`[Spawn at Camera 0]`** to place visitors at the cleanest first-capture viewpoint, or **`[Spawn at Room Centroid]`** for centered 360° rooms.
+- **Soft Capture-Cone Yaw Guard:** Toggle **`Lock yaw to capture cone`** on `front-hemisphere` scans so players cannot spin `180°` into uncaptured rear geometry.
 
-- **3D Characters & Dilated WebP Standees (`CharacterAuthoringPanel`):** Click **`[Place Character Ahead]`** to place any room occupant `2.0 m` ahead of the camera with foot `Y` snapped automatically to `sampleWalkGridFloorY()`, facing the player, with configurable solid collision radius (`0.30 m` default) and talk radius (`1.8 m`). Upload PNG/WebP/JPEG standee art (`1-dir cutout`, `4-dir`, or `8-dir` turnaround strip) tagged with SPDX license provenance (`CC0-1.0`, `CC-BY-4.0`, `MIT`, `Apache-2.0`, `CC-BY-NC-SA-4.0`, etc.): `sprite-codec.ts` dilates opaque RGB into transparent borders on **straight RGBA** (`premultipliedAlpha: false`, preventing double-premultiply dark halos in WebGL2) and compresses strictly `<= 128 KiB`. Placed characters rigidly co-transform with `SplatTransform` updates and render live via bucket-interleaved WebGL2 `TEXTURE_2D_ARRAY`.
-- **Multi-State 3D Props & `prop-strip` Sheets (`PropMachineAuthoringPanel`):** On any 3D pinned hotspot, enable a **Prop State Machine** (`states[]` with `visible`, `spriteLayerIndex`, dynamic `collisionRadiusMeters`, and `transitions[]` with item/flag requirements, consumption, rewards, and skill checks) and upload a `1–8` frame `prop-strip` WebP sheet (`<= 128 KiB`, `widthPx % frameCount === 0` aligned automatically) for live WebGL2 preview and interactive runtime state swaps.
-- **Branching Dialogues, Bartering, Items, Quests & Voice Stems (`DialogueAuthoringPanel`, `ItemsAndQuestsPanel`):** Toggle **`Enable in-browser RPG runtime & dialogue drawers`**, author items (consumables, `unique`, supply, starting bag) and multi-stage quests (`activeFromStart`, `flag-set`/`item-acquired`/`zone-entered`/`prop-state-changed` triggers, counted progress, rewards), wire quantity-aware `has-item` (`minCount`), transactional merchant `barter-swap` (`maxPurchases`), and `@mcptoolshop/roll` dice checks on dialogue choices, upload pre-baked `.wav`/`.mp3` voice stems (`<= 512 KiB`, auto-normalized to `-18 LUFS` for `.wav`) with inline WebAudio preview, or copy ready-to-run `charter-worlds bake-voices` CLI commands. Studio Play Mode runs zero-external-clone in-process `@ai-rpg-engine/*@4.1.0` with parity `Bag`, `Quests`, `Prop Choice`, and `Saves` drawers.
-- **3D Doorway Portals:** Click **`[Place Portal Ahead]`** to drop a doorway anchor in front of your camera (`[X, Y, Z]` fine-tune nudges, trigger radius `0.25–3.0 m`, `Walk-through` toggle, and optional `requiresFlag` / `lockedMessage` progression gating). Locked doorways enforce a `1.20 m` deadband and play a subtle latch sound + `aria-live="polite"` narration when approached.
-- **3D Interactive Hotspots & Discovery Flags:** Pin any room interactable into 3D space (`hotspotAnchors[interactableId]`, rigidly co-transformed by `SplatTransform` `ΔM`), choose an `iconKind` (`inspect` / `clue` / `key` / `lore`), write plain-text `inspectText`, and optionally grant `setsFlag` or gate visibility with `requiresFlag`. Unpinned or 2D-room clues render cleanly as `[Inspect]` chips in the Player footer.
-- Walking toward an armed unlocked portal (`PortalTriggerGuard`: `0.75 m` trigger, `1.20 m` re-arm deadband, `movedSinceEntry >= 0.15 m`, forward dot-product check) or clicking the projected `<button>` plaque triggers a smooth `140 ms` fade-out + `62°→58°` step-in FOV nudge (disabled under `prefers-reduced-motion`), swaps cached WebGL2 textures in `< 15 ms`, and fades back in (`180 ms`) with a soft `foley-synth` threshold step.
+---
 
-## 5-Pass Town Audit, `.cwbundle.tgz` & Standalone Web Player Immersion
+## Live 60 FPS Atmosphere, Grading & AABB Crop Box
 
-- **5-Pass Polynomial Town Audit:** Click **`Town Audit`** in Studio (or run `charter-worlds bundle inspect <file>`) to statically verify reachability across rooms, discovery flags, item supply lattices, Tarjan SCC irreversible prop sinks, pessimistic non-retryable RNG gates, and WalkGrid solid-occupant clearances (`DISCONNECTED_ROOM`, `MISSING_FLAG_PRODUCER`, `CIRCULAR_FLAG_SOFTLOCK`, `ORPHAN_OCCUPANT_ANCHOR`, `DEAD_DIALOGUE_NODE`, `OCCUPANT_BLOCKS_WALKGRID_PATH`) alongside baked 3DGS coverage, 3D character counts, anchor staleness, and `NC — Non-Commercial` (`CC-BY-NC-SA-4.0`) vs. `Commercial OK` (`Apache-2.0`/`MIT`/`CC0-1.0`) asset licenses across anchors, splats, and standee sprites.
-- **Immersive `26.68 KiB` Core Standalone Web Player (`dist/player/`):** Export via **`Export Web Player (.zip)`** or `charter-worlds export player <project-id | init-dir> --out ./dist-player --zip ./itch.zip` for a zero-React player (`<= 27.5 KiB` core gz9; lazy `5.20 KiB` standee pass; lazy `122.03 KiB` browser-pure RPG chunk omitted completely on pure non-RPG walkthroughs) featuring `WalkGrid` wall + solid-NPC/prop circle-slide containment, opaque sandboxed iframe support, 2D DDA LOS pin dimming, soft capture-cone yaw clamping, mobile `44x44` px touch pad (`touch-action: none`), shader depth fog/grading, AABB crop, WCAG 2.1 AA Encounter HUD + 5-slot equipment loadout + Disposition Pill, 4-tier sandboxed saves (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` codes, zero storage touches on walkthrough/`ephemeral` worlds), WebAudio voice playback with ambient ducking, RPG stingers & single-announce WCAG captions, and:
-  - **XSS-Safe Lore Cards & `Clues X/Y` Counter:** Non-blocking `textContent`-only inspection cards, in-memory discovery flags, and 1-click **`[Reset]`**.
-  - **Fog-of-War SVG Town Map (`M`):** Lightweight pure SVG drawer (`<= 90` LOC) showing visited rooms, current-room ring, dashed `?` direct neighbors, and dashed locked doorways.
-  - **Opt-In FPS Pointer-Lock (`L`) + Center Reticle (`E`):** Toggle mouse-look with graceful sandboxed-iframe fallback, aim at nearby 3D plaques/hotspots (reticle tie-breaking), and press `E` to interact or dismiss Lore Cards without triggering Chromium's `Esc` re-lock cooldown.
-  - **Quality Presets, `#room=` Deep-Links & Acoustic Foley:** Switch `Low (64k)` / `Standard (262k)` / `High (524k)` live (`cache.clear()`), jump straight to allowlisted `#room=<id>` hashes, and hear smooth `0.35 s` `BiquadFilterNode` room transitions (`open-air`, `stone-hall`, `hearth`, `crypt`).
-- **Commercial License Guard:** Both `.cwbundle.tgz` and static Web Player exports enforce identical `--commercial-only` (fail on NC assets / HTTP `409`) and `--strip-nc` (omit NC assets cleanly into `omittedAssets[]`) gates.
+Inside **SplatTransformPanel**, refine visual cohesion and cull stray outdoor floaters in real time:
 
-## 4-Tier Hybrid Anchors, Open-Source Workers & Play Mode
+- **Exposure (`0.25–4.0×`) & RGB Tint:** Match lighting mood across separately captured rooms; baked WYSIWYG into SH0 colors on multi-engine export.
+- **Exponential Depth Fog (`Fog Color` & `Fog Density` `0–0.5`):** Applied strictly **before** alpha premultiplication in `#version 300 es` WebGL2 (`fragColor = vec4(fogged * alpha, alpha)`) and mirrored in the Canvas2D fallback.
+- **World-Space AABB Crop Box (`Min/Max X/Y/Z`):** Trims stray exterior splats and sky artifacts in both the WebGL2 viewport and `WalkGrid` extraction (and prunes cropped Gaussians destructively during multi-engine baking).
 
-- **4-Tier Anchors:** `variant-directional` > `variant-state` > `entry-directional` > `$0` zero-ghost `architectural` > `canonical`, compressed beneath `44,000` bytes via server-side `sharp`.
-- **Open-Source Worker (`ws://127.0.0.1:8090`):** Probe via topbar **`Worker Probe`** (`GET /api/worker/probe`) without disturbing active CUDA state.
-- **Play Mode (`@ai-rpg-engine/sidecar`):** Exports canonical `sha256:` split packs and runs allowlisted LSP stdio JSON-RPC turns alongside baked 3DGS or live streaming stages.
+---
+
+## 10 cm Ceiling-Immune `WalkGrid` & `.collision.glb`
+
+Open **RoomInspector → Anchors → Walkable Bounds (10 cm 2.5D WalkGrid)** and click **`[Compute Walkable Bounds]`**:
+
+1. **Ceiling-Immune Heightfield Extraction (`src/shared/walk-grid.ts`):** Filters surfels with an anisotropic pancake-safe check (`minS <= 0.25 && maxS <= 1.25`), detects walkable floor height per `10 cm` cell, and marks obstacles strictly inside human headroom (`[+0.30 m, +1.75 m]`) so vaulted ceilings and beams never block traversal.
+2. **Frustum-Fan Carving (`front-hemisphere` rooms):** Automatically intersects walkable cells with the room's oriented `captureEnvelope` frustum fan and carves a `0.55 m` clearance disc around Camera 0.
+3. **Guaranteed Portal Pads:** Reserves `0.90 m` clear walkable pads around placed doorway anchors so portals remain approachable.
+4. **Blocker Boxes & Walk Bridges:** Paint **Blocker Box** overrides over glass partitions, mirrors, or sheer ledges, or add **Walk Bridge** overrides across sparse doorway thresholds.
+5. **Stale Hash Protection (`sourceTransformHash`):** Editing `SplatTransform`, the AABB crop box, or `captureEnvelope` immediately marks the `WalkGrid` stale so collision never silently drifts out of sync.
+6. **Direct Collision Export:** Click **`[Download .collision.glb]`** to export the co-registered binary glTF 2.0 `CW_Floor_Nav` + `CW_Wall_Collider` + `CW_*` marker mesh straight from Studio.
+
+---
+
+## 3D Doorway Portals & Progression Gating
+
+Under **RoomInspector → Anchors → 3D Doorway Portals**:
+
+- Walk to a physical doorframe in the viewport and click **`[Place Portal Ahead]`** (fine-tune `[X, Y, Z]`, `triggerRadiusMeters` from `0.25` to `3.0 m`, and toggle `Walk-through`).
+- Set optional **`requiresFlag`** (e.g. `nave_key`) and **`lockedMessage`** to gate doors behind clues, dialogues, quests, or defeated/pacified guardians.
+- At runtime, `PortalTriggerGuard` enforces a `0.75 m` walk-through trigger, `1.20 m` re-arm deadband, `>= 0.15 m` movement-since-entry guard, and forward dot-product check — preventing infinite bounce-loops on arrival. Stepping through triggers a `140 ms` fade + gentle `62° → 58°` step-in FOV nudge (automatically disabled under `prefers-reduced-motion`), swaps cached WebGL2 splats in `< 15 ms`, and fades back in (`180 ms`).
+
+---
+
+## 4-Tier Hybrid 2D Anchors (`<= 44 KB` JPEG)
+
+Rooms without a baked 3DGS scan (or rooms using optional neural live streaming) resolve a deterministic 4-tier `1280×720` JPEG anchor (`src/shared/anchor-resolver.ts`), compressed server-side via `sharp` strictly beneath `44,000` bytes (safe inside WebRTC's `64 KiB` SCTP limit):
+
+1. `variant-directional` — state-specific + entry-direction anchor (highest priority)
+2. `variant-state` — state-specific anchor (e.g. lit vs unlit room)
+3. `entry-directional` — vantage keyed by `fromRoomId`
+4. `architectural` / `canonical` — zero-ghost base room still
+
+Upload stills in **RoomInspector → Anchors**, or click **`Pin Frame`** in Studio to capture the live canvas straight into a room anchor slot.
+
+---
+
+## 3-Way Non-Clobber `world-forge` Re-Import
+
+Charter Worlds imports `.wfproject.json` exports from `world-forge` (`v5.2.0+`) one-way without modifying your `world-forge` project (`POST /api/projects/import-wf`). When your narrative or town layout evolves in `world-forge`, re-import into the **same Charter Worlds project** to perform a **3-way provenance-aware merge**:
+
+- **Tracked via `provenance.*.baseSha256`:** Every imported room, dialogue, item, and quest stores the SHA-256 hash of its original `world-forge` baseline.
+- **Zero-Clobber Spatial Preservation:** Re-importing automatically preserves all baked `.spz`/`.ply` splats, `SplatTransform` calibrations, `WalkGrid` data & overrides, `portalAnchors`, `hotspotAnchors`, `occupantAnchors`, uploaded sprites, voice stems, 2D anchors, and manually locked prompts.
+- **Clean Edit Preservation:** Fields you edited directly inside Charter Worlds Studio (where local hash differs from `baseSha256`) are preserved rather than blindly overwritten, while untouched fields pick up upstream `world-forge` updates cleanly — accompanied by a structured `FidelityReport` (`kept`, `simplified`, `dropped`).

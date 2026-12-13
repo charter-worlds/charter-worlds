@@ -398,14 +398,17 @@ async function bootPlayer(): Promise<void> {
       if (!pin) continue;
       const propStateId = propStates?.[`${room.id}:${ia.id}`];
       if (isTerminalHiddenProp(pin, propStateId)) continue;
-      const stateLabel = pin.propMachine?.states
-        .find((s) => s.id === (propStateId ?? pin.propMachine?.initialState))
-        ?.label?.trim();
+      const activeState = pin.propMachine?.states.find(
+        (s) => s.id === (propStateId ?? pin.propMachine?.initialState),
+      );
+      const stateLabel = activeState?.label?.trim();
+      const activeVis = activeState?.standeeVisual ?? pin.standeeVisual;
+      const chipOffsetY = activeVis ? activeVis.worldHeightMeters + 0.12 : 0;
       items.push({
         interactableId: ia.id,
         label: stateLabel || ia.actionLabel?.trim() || ia.name,
         iconKind: ia.iconKind,
-        position: [pin.position[0], pin.position[1], pin.position[2]],
+        position: [pin.position[0], pin.position[1] + chipOffsetY, pin.position[2]],
         inspected: inspectedInteractableIds.has(`${room.id}:${ia.id}`),
       });
     }
