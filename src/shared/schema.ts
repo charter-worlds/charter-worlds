@@ -5,7 +5,9 @@ import { z } from 'zod';
 import { selectDefaultArtPreset } from './art-presets.js';
 import {
   HotspotRpgTriggerSchema,
+  OccupantAiProfileSchema,
   OccupantAnchor3DSchema,
+  OccupantCombatStatsSchema,
   ProjectRpgConfigSchema,
   PropStateMachineSchema,
   StandeeVisualSchema,
@@ -365,6 +367,14 @@ export const RoomOccupantSchema = z.object({
   greetingDialogue: z.string().optional(),
   dialogueId: z.string().min(1).max(80).optional(),
   engineEntityId: z.string().optional(),
+  /** Phase 12 additive combat/cognition metadata (strictly optional for v0.9-v0.11 compatibility). */
+  combatStats: OccupantCombatStatsSchema.optional(),
+  aiProfile: OccupantAiProfileSchema.optional(),
+  faction: z.string().trim().min(1).max(64).optional(),
+  engageOnEntry: z.boolean().optional(),
+  aggroRadiusMeters: z.number().finite().min(0.5).max(20).optional(),
+  defeatSetsFlag: SafeFlagIdSchema.optional(),
+  lootItemIds: z.array(z.string().min(1).max(80)).max(16).optional(),
 });
 export type RoomOccupant = z.infer<typeof RoomOccupantSchema>;
 

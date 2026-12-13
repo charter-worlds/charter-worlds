@@ -300,6 +300,64 @@ export const RpgItemUsableSpecSchema = z.object({
 });
 export type RpgItemUsableSpec = z.infer<typeof RpgItemUsableSpecSchema>;
 
+export const EQUIPMENT_SLOT_VALUES = ['weapon', 'armor', 'accessory', 'tool', 'trinket'] as const;
+export const EquipmentSlotSchema = z.enum(EQUIPMENT_SLOT_VALUES);
+export type EquipmentSlotKey = z.infer<typeof EquipmentSlotSchema>;
+
+export const EQUIPMENT_RARITY_VALUES = ['common', 'uncommon', 'rare', 'relic'] as const;
+export const EquipmentRaritySchema = z.enum(EQUIPMENT_RARITY_VALUES);
+export type EquipmentRarityKey = z.infer<typeof EquipmentRaritySchema>;
+
+export const AI_PROFILE_VALUES = [
+  'passive',
+  'aggressive',
+  'territorial',
+  'calculating',
+  'cowardly',
+  'follower',
+  'cautious',
+] as const;
+export const OccupantAiProfileSchema = z.enum(AI_PROFILE_VALUES);
+export type OccupantAiProfile = z.infer<typeof OccupantAiProfileSchema>;
+
+export const EquipmentStatModifiersSchema = z
+  .object({
+    might: z.number().finite().min(-50).max(50).optional(),
+    agility: z.number().finite().min(-50).max(50).optional(),
+    will: z.number().finite().min(-50).max(50).optional(),
+  })
+  .strict();
+export type EquipmentStatModifiers = z.infer<typeof EquipmentStatModifiersSchema>;
+
+export const EquipmentResourceModifiersSchema = z
+  .object({
+    maxHp: z.number().finite().min(-500).max(500).optional(),
+    maxStamina: z.number().finite().min(-100).max(100).optional(),
+  })
+  .strict();
+export type EquipmentResourceModifiers = z.infer<typeof EquipmentResourceModifiersSchema>;
+
+/** Enforced `@ai-rpg-engine/equipment@4.1.0` item equipment spec (zero unenforced grantedTags/grantedVerbs). */
+export const EquipmentSpecSchema = z
+  .object({
+    slot: EquipmentSlotSchema,
+    rarity: EquipmentRaritySchema.default('common'),
+    statModifiers: EquipmentStatModifiersSchema.optional(),
+    resourceModifiers: EquipmentResourceModifiersSchema.optional(),
+    requiredTags: z.array(z.string().min(1).max(64)).max(16).optional(),
+  })
+  .strict();
+export type EquipmentSpec = z.infer<typeof EquipmentSpecSchema>;
+
+export const OccupantCombatStatsSchema = z.object({
+  maxHp: z.number().int().min(1).max(9999),
+  maxStamina: z.number().int().min(0).max(999).default(6),
+  might: z.number().int().min(0).max(100).default(3),
+  agility: z.number().int().min(0).max(100).default(3),
+  will: z.number().int().min(0).max(100).default(3),
+});
+export type OccupantCombatStats = z.infer<typeof OccupantCombatStatsSchema>;
+
 export const RpgItemDefinitionSchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().min(1).max(120),
@@ -311,6 +369,8 @@ export const RpgItemDefinitionSchema = z.object({
   unique: z.boolean().optional(),
   /** Declarative `inventory-core` consumable/use effect compiled into a registered `ItemEffect`. */
   usable: RpgItemUsableSpecSchema.optional(),
+  /** Enforced Phase 12 5-slot equipment spec wired into `@ai-rpg-engine/equipment@4.1.0`. */
+  equipment: EquipmentSpecSchema.optional(),
   /** Optional bounded supply hint for town-audit item lattice ('inf' for renewable/merchant sources). */
   initialSupply: z.union([z.number().int().nonnegative().max(9999), z.literal('inf')]).optional(),
   statModifiers: z.record(z.string(), z.number().finite()).optional(),
@@ -387,6 +447,8 @@ export const ProjectRpgConfigSchema = z.object({
   rulesetId: z.string().min(1).max(80).default('standard-v1'),
   playerName: z.string().min(1).max(80).default('Traveler'),
   playerStats: z.record(z.string(), z.number().finite()).optional(),
+  playerCombatStats: OccupantCombatStatsSchema.partial().optional(),
+  playerTags: z.array(z.string().min(1).max(64)).max(32).optional(),
   startingInventory: z.array(z.string().min(1).max(80)).max(64).optional(),
   startingFlags: z.array(LivingSafeFlagIdSchema).max(64).optional(),
   savePersistence: z.enum(['ephemeral', 'opt-in-browser']).default('opt-in-browser'),

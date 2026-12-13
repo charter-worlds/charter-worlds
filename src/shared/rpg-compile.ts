@@ -7,7 +7,15 @@
 
 import type { ContentPack } from '@ai-rpg-engine/content-schema';
 import type {
+  ItemDefinition as EquipmentItemDefinition,
+  ItemRarity as EquipmentPackageRarity,
+} from '@ai-rpg-engine/equipment';
+import type {
+  EquipmentRarityKey,
+  EquipmentSlotKey,
+  EquipmentSpec,
   HotspotRpgTrigger,
+  OccupantAiProfile,
   PropStateMachine,
   RpgConditionSpec,
   RpgEffectDefinition,
@@ -17,7 +25,8 @@ import type {
   RpgTriggerDefinition,
   SkillCheckSpec,
 } from './living-schema.js';
-import type { AmbientSpec, RoomNode, WalkWorldProject } from './schema.js';
+import { EQUIPMENT_SLOT_ORDER } from './rpg-types.js';
+import type { AmbientSpec, RoomNode, RoomOccupant, WalkWorldProject } from './schema.js';
 import {
   SIDECAR_SIM_AFFECTING_KEYS,
   canonicalizeSimValue,
@@ -61,6 +70,8 @@ export interface CompiledEntityBlueprint {
   type: string;
   name: string;
   tags: string[];
+  faction?: string;
+  aiProfile?: OccupantAiProfile;
   baseStats: Record<string, number>;
   baseResources: Record<string, number>;
   inventory?: string[];
@@ -136,6 +147,16 @@ export interface CompiledContentPack extends ContentPack {
   zones: CompiledZoneDefinition[];
   entities: CompiledEntityBlueprint[];
   placements: Array<{ entityId: string; zoneId: string }>;
+  entityAi?: Record<
+    string,
+    {
+      profileId: string;
+      goals?: string[];
+      fears?: string[];
+      alertLevel?: number;
+      knowledge?: Record<string, RpgScalarValue>;
+    }
+  >;
   dialogues?: CompiledDialogueDefinition[];
   items?: CompiledItemDefinition[];
   quests?: CompiledQuestDefinition[];
@@ -181,8 +202,25 @@ export interface CompiledCharterItemMeta {
   stackable?: boolean;
   unique?: boolean;
   usable?: RpgItemUsableSpec;
+  equipment?: EquipmentSpec;
   statModifiers?: Record<string, number>;
   resourceModifiers?: Record<string, number>;
+}
+
+export interface CompiledOccupantCombatMeta {
+  entityId: string;
+  occupantId: string;
+  roomId: string;
+  name: string;
+  role: RoomOccupant['role'];
+  aiProfile: OccupantAiProfile;
+  faction: string;
+  engageOnEntry: boolean;
+  aggroRadiusMeters?: number;
+  defeatSetsFlag?: string;
+  lootItemIds: string[];
+  maxHp: number;
+  maxStamina: number;
 }
 
 export interface CompiledCharterQuestMeta {
@@ -221,8 +259,12 @@ export interface CompiledCharterRpgPack {
   dialogueNodeVoiceCues: Record<string, string>;
   dialogueChoiceSkillChecks: Record<string, SkillCheckSpec>;
   dialogueChoiceMaxPurchases: Record<string, number>;
-  /** Charter item catalog preserving `unique` and declarative `usable` specs off the ContentPack wire schema. */
+  /** Charter item catalog preserving `unique`, `usable`, and enforced 5-slot `equipment` specs. */
   itemCatalog: Record<string, CompiledCharterItemMeta>;
+  /** Enforced `@ai-rpg-engine/equipment@4.1.0` catalog (strictly live stat/resource/requiredTags fields). */
+  equipmentCatalog: EquipmentItemDefinition[];
+  /** Compiled combat/cognition metadata per room occupant keyed by `entityId`. */
+  occupantCombatMeta: Record<string, CompiledOccupantCombatMeta>;
   /** Charter quest metadata preserving descriptions, `activeFromStart`, and optional completion flags. */
   questCatalog: Record<string, CompiledCharterQuestMeta>;
 }
@@ -335,6 +377,11 @@ export function normalizeQuestConditionForEngine(cond: RpgConditionSpec): Compil
     const propKey = explicitKey || (roomId && hotspotId ? `${roomId}:${hotspotId}` : '');
     const stateId = String(p.stateId ?? p.toState ?? p.state ?? p.value ?? '').trim();
     return { type: 'global-equals', params: { key: `prop:${propKey}`, value: stateId } };
+  }
+
+  if (t === 'entity-defeated' || t === 'hostile-defeated') {
+    const entityId = String(p.entityId ?? p.id ?? p.targetId ?? '').trim();
+    return { type: 'global-equals', params: { key: `defeated:${entityId}`, value: true } };
   }
 
   if (t === 'payload-equals') {
@@ -485,6 +532,23 @@ function compileQuestTrigger(
         ? { type: 'global-equals', params: { key: `prop:${propKey}`, value: stateId } }
         : normalizedCond;
     out.push({ event: 'charter.prop.changed', ...(cond ? { condition: cond } : {}), effect });
+    if (role === 'stage' && effect.type === 'advance' && cond && cond.type === 'global-equals') {
+      out.push({ event: 'charter.quest.reconcile', condition: cond, effect });
+    }
+    return out;
+  }
+
+  if (lowerEvent === 'entity-defeated' || lowerEvent === 'hostile-defeated' || lowerEvent === 'combat.entity.defeated') {
+    const entityId = String(
+      shParams.entityId ??
+        shParams.id ??
+        shParams.targetId ??
+        (tr.condition?.params?.entityId ?? tr.condition?.params?.id ?? ''),
+    ).trim();
+    const cond: CompiledConditionSpec | undefined = entityId
+      ? { type: 'global-equals', params: { key: `defeated:${entityId}`, value: true } }
+      : normalizedCond;
+    out.push({ event: 'charter.flag.set', ...(cond ? { condition: cond } : {}), effect });
     if (role === 'stage' && effect.type === 'advance' && cond && cond.type === 'global-equals') {
       out.push({ event: 'charter.quest.reconcile', condition: cond, effect });
     }
@@ -793,48 +857,161 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
   // Entities & Placements (player + all room occupants)
   const startingInventory = (rpg.startingInventory ?? []).map((id) => id.trim()).filter(Boolean);
   const uniqueStartingInventory = Array.from(new Set(startingInventory));
+  const rawPlayerStats = rpg.playerStats ?? {};
+  const playerBaseStats: Record<string, number> = {
+    ...rawPlayerStats,
+    might:
+      rpg.playerCombatStats?.might ??
+      rawPlayerStats.might ??
+      rawPlayerStats.vigor ??
+      3,
+    agility:
+      rpg.playerCombatStats?.agility ??
+      rawPlayerStats.agility ??
+      rawPlayerStats.instinct ??
+      3,
+    will: rpg.playerCombatStats?.will ?? rawPlayerStats.will ?? 3,
+  };
+  const playerMaxHp = rpg.playerCombatStats?.maxHp ?? 12;
+  const playerMaxStamina = rpg.playerCombatStats?.maxStamina ?? 6;
+  const playerTags = Array.from(
+    new Set(['player', ...(rpg.playerTags ?? []).map((t) => t.trim()).filter(Boolean)]),
+  );
+
   const entities: CompiledEntityBlueprint[] = [
     {
       id: 'player',
       type: 'player',
       name: rpg.playerName,
-      tags: ['player'],
-      baseStats: rpg.playerStats ? { ...rpg.playerStats } : { vigor: 3, instinct: 3, will: 3 },
-      baseResources: { hp: 12, stamina: 6 },
+      tags: playerTags,
+      faction: 'player-party',
+      baseStats: playerBaseStats,
+      baseResources: {
+        hp: playerMaxHp,
+        maxHp: playerMaxHp,
+        stamina: playerMaxStamina,
+        maxStamina: playerMaxStamina,
+      },
       ...(uniqueStartingInventory.length > 0 ? { inventory: uniqueStartingInventory } : {}),
     },
   ];
   const placements: Array<{ entityId: string; zoneId: string }> = [
     { entityId: 'player', zoneId: project.startingRoomId },
   ];
+  const entityAi: NonNullable<CompiledContentPack['entityAi']> = {};
+  const occupantCombatMeta: Record<string, CompiledOccupantCombatMeta> = {};
   const seenEntities = new Set<string>(['player']);
 
-  // Build Charter item catalog first so dialogue barter stock caps can inspect `item.unique`.
+  const VALID_EQUIP_SLOTS = new Set<string>(EQUIPMENT_SLOT_ORDER);
+  const toEquipmentPackageRarity = (rarity?: EquipmentRarityKey | string): EquipmentPackageRarity => {
+    if (rarity === 'uncommon' || rarity === 'rare') return rarity;
+    if (rarity === 'relic' || rarity === 'legendary') return 'legendary';
+    return 'common';
+  };
+  const toCharterRarity = (rarity?: string): EquipmentRarityKey => {
+    if (rarity === 'uncommon' || rarity === 'rare' || rarity === 'relic') return rarity;
+    if (rarity === 'legendary') return 'relic';
+    return 'common';
+  };
+
+  // Build Charter item catalog & enforced 5-slot equipment catalog first so dialogue barter stock caps can inspect `item.unique`.
   const itemCatalog: Record<string, CompiledCharterItemMeta> = {};
+  const equipmentCatalog: EquipmentItemDefinition[] = [];
   const items: CompiledItemDefinition[] = rpg.items.map((it) => {
+    let resolvedEquipment: EquipmentSpec | undefined;
+    if (it.equipment) {
+      resolvedEquipment = {
+        slot: it.equipment.slot,
+        rarity: it.equipment.rarity ?? 'common',
+        ...(it.equipment.statModifiers ? { statModifiers: { ...it.equipment.statModifiers } } : {}),
+        ...(it.equipment.resourceModifiers
+          ? { resourceModifiers: { ...it.equipment.resourceModifiers } }
+          : {}),
+        ...(it.equipment.requiredTags && it.equipment.requiredTags.length > 0
+          ? { requiredTags: [...it.equipment.requiredTags] }
+          : {}),
+      };
+    } else if (it.slot && VALID_EQUIP_SLOTS.has(it.slot.trim().toLowerCase())) {
+      const slot = it.slot.trim().toLowerCase() as EquipmentSlotKey;
+      const statMods: Partial<Record<'might' | 'agility' | 'will', number>> = {};
+      if (it.statModifiers) {
+        if (typeof it.statModifiers.might === 'number') statMods.might = it.statModifiers.might;
+        else if (typeof it.statModifiers.vigor === 'number') statMods.might = it.statModifiers.vigor;
+        if (typeof it.statModifiers.agility === 'number') statMods.agility = it.statModifiers.agility;
+        else if (typeof it.statModifiers.instinct === 'number') statMods.agility = it.statModifiers.instinct;
+        if (typeof it.statModifiers.will === 'number') statMods.will = it.statModifiers.will;
+      }
+      const resMods: Partial<Record<'maxHp' | 'maxStamina', number>> = {};
+      if (it.resourceModifiers) {
+        if (typeof it.resourceModifiers.maxHp === 'number') resMods.maxHp = it.resourceModifiers.maxHp;
+        if (typeof it.resourceModifiers.maxStamina === 'number') {
+          resMods.maxStamina = it.resourceModifiers.maxStamina;
+        }
+      }
+      resolvedEquipment = {
+        slot,
+        rarity: toCharterRarity(it.rarity),
+        ...(Object.keys(statMods).length > 0 ? { statModifiers: statMods } : {}),
+        ...(Object.keys(resMods).length > 0 ? { resourceModifiers: resMods } : {}),
+        ...(it.requiredTags && it.requiredTags.length > 0 ? { requiredTags: [...it.requiredTags] } : {}),
+      };
+    }
+
+    if (resolvedEquipment) {
+      const pkgStatMods: Record<string, number> = {};
+      if (resolvedEquipment.statModifiers) {
+        for (const [k, v] of Object.entries(resolvedEquipment.statModifiers)) {
+          if (typeof v === 'number' && Number.isFinite(v)) pkgStatMods[k] = v;
+        }
+      }
+      const pkgResMods: Record<string, number> = {};
+      if (resolvedEquipment.resourceModifiers) {
+        for (const [k, v] of Object.entries(resolvedEquipment.resourceModifiers)) {
+          if (typeof v === 'number' && Number.isFinite(v)) pkgResMods[k] = v;
+        }
+      }
+      equipmentCatalog.push({
+        id: it.id,
+        name: it.name,
+        description: it.description ?? it.name,
+        slot: resolvedEquipment.slot,
+        rarity: toEquipmentPackageRarity(resolvedEquipment.rarity),
+        ...(Object.keys(pkgStatMods).length > 0 ? { statModifiers: pkgStatMods } : {}),
+        ...(Object.keys(pkgResMods).length > 0 ? { resourceModifiers: pkgResMods } : {}),
+        ...(resolvedEquipment.requiredTags && resolvedEquipment.requiredTags.length > 0
+          ? { requiredTags: [...resolvedEquipment.requiredTags] }
+          : {}),
+      });
+    }
+
+    const effectiveSlot = resolvedEquipment?.slot ?? it.slot;
+    const effectiveRarity = resolvedEquipment?.rarity ?? it.rarity;
+    const effectiveStatMods = resolvedEquipment?.statModifiers ?? it.statModifiers;
+    const effectiveResMods = resolvedEquipment?.resourceModifiers ?? it.resourceModifiers;
+    const effectiveReqTags = resolvedEquipment?.requiredTags ?? it.requiredTags;
+
     itemCatalog[it.id] = {
       id: it.id,
       name: it.name,
       ...(it.description ? { description: it.description } : {}),
-      ...(it.slot ? { slot: it.slot } : {}),
-      ...(it.rarity ? { rarity: it.rarity } : {}),
+      ...(effectiveSlot ? { slot: effectiveSlot } : {}),
+      ...(effectiveRarity ? { rarity: effectiveRarity } : {}),
       ...(it.stackable !== undefined ? { stackable: it.stackable } : {}),
       ...(it.unique !== undefined ? { unique: it.unique } : {}),
       ...(it.usable ? { usable: { ...it.usable } } : {}),
-      ...(it.statModifiers ? { statModifiers: { ...it.statModifiers } } : {}),
-      ...(it.resourceModifiers ? { resourceModifiers: { ...it.resourceModifiers } } : {}),
+      ...(resolvedEquipment ? { equipment: resolvedEquipment } : {}),
+      ...(effectiveStatMods ? { statModifiers: { ...effectiveStatMods } } : {}),
+      ...(effectiveResMods ? { resourceModifiers: { ...effectiveResMods } } : {}),
     };
     return {
       id: it.id,
       name: it.name,
       ...(it.description ? { description: it.description } : {}),
-      ...(it.slot ? { slot: it.slot } : {}),
-      ...(it.rarity ? { rarity: it.rarity } : {}),
-      ...(it.statModifiers ? { statModifiers: { ...it.statModifiers } } : {}),
-      ...(it.resourceModifiers ? { resourceModifiers: { ...it.resourceModifiers } } : {}),
-      ...(it.grantedTags ? { grantedTags: [...it.grantedTags] } : {}),
-      ...(it.grantedVerbs ? { grantedVerbs: [...it.grantedVerbs] } : {}),
-      ...(it.requiredTags ? { requiredTags: [...it.requiredTags] } : {}),
+      ...(effectiveSlot ? { slot: effectiveSlot } : {}),
+      ...(effectiveRarity ? { rarity: effectiveRarity } : {}),
+      ...(effectiveStatMods ? { statModifiers: { ...effectiveStatMods } } : {}),
+      ...(effectiveResMods ? { resourceModifiers: { ...effectiveResMods } } : {}),
+      ...(effectiveReqTags ? { requiredTags: [...effectiveReqTags] } : {}),
     };
   });
 
@@ -923,16 +1100,69 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
       if (!seenEntities.has(entityId)) {
         seenEntities.add(entityId);
         const isHostile = occ.role === 'hostile';
+        const isCompanion = occ.role === 'companion';
+        const aiProfile: OccupantAiProfile =
+          occ.aiProfile ?? (isHostile ? 'territorial' : isCompanion ? 'follower' : 'passive');
+        const loreFaction =
+          occ.faction?.trim() || (isCompanion ? 'player-party' : isHostile ? 'hostile' : 'neutral');
+        // `@ai-rpg-engine/modules` `affiliationOf` / `engagement-core` treats any two differing
+        // non-null entity factions as enemies. Keep peaceful non-hostile NPCs on `'player-party'`
+        // at engine level (preserving authored lore faction in `occupantCombatMeta`) so peaceful
+        // town NPCs never trigger ENGAGED status or block `combat.encounter.cleared`.
+        const engineFaction = isHostile
+          ? loreFaction === 'player-party'
+            ? 'hostile'
+            : loreFaction
+          : 'player-party';
+        const maxHp = occ.combatStats?.maxHp ?? (isHostile ? 18 : 12);
+        const maxStamina = occ.combatStats?.maxStamina ?? 6;
+        const baseStats: Record<string, number> = occ.combatStats
+          ? {
+              might: occ.combatStats.might,
+              agility: occ.combatStats.agility,
+              will: occ.combatStats.will,
+            }
+          : isHostile
+            ? { might: 4, agility: 3, will: 3 }
+            : { might: 2, agility: 3, will: 4 };
+
         entities.push({
           id: entityId,
           type: isHostile ? 'enemy' : 'npc',
           name: occ.name,
-          tags: isHostile ? ['hostile', 'enemy'] : ['named', occ.role],
-          baseStats: isHostile
-            ? { vigor: 4, instinct: 3, will: 3 }
-            : { vigor: 2, instinct: 3, will: 4 },
-          baseResources: { hp: isHostile ? 18 : 12, stamina: 6 },
+          tags: isHostile ? ['hostile', 'enemy'] : isCompanion ? ['named', 'companion'] : ['named', occ.role],
+          faction: engineFaction,
+          aiProfile,
+          baseStats,
+          baseResources: {
+            hp: maxHp,
+            maxHp,
+            stamina: maxStamina,
+            maxStamina,
+          },
         });
+        entityAi[entityId] = {
+          profileId: aiProfile,
+          goals: [],
+          fears: [],
+          alertLevel: 0,
+          knowledge: {},
+        };
+        occupantCombatMeta[entityId] = {
+          entityId,
+          occupantId: occ.id,
+          roomId: room.id,
+          name: occ.name,
+          role: occ.role,
+          aiProfile,
+          faction: loreFaction,
+          engageOnEntry: Boolean(occ.engageOnEntry),
+          ...(occ.aggroRadiusMeters !== undefined ? { aggroRadiusMeters: occ.aggroRadiusMeters } : {}),
+          ...(occ.defeatSetsFlag ? { defeatSetsFlag: occ.defeatSetsFlag } : {}),
+          lootItemIds: (occ.lootItemIds ?? []).map((id) => id.trim()).filter(Boolean),
+          maxHp,
+          maxStamina,
+        };
       }
 
       // Synthesize a 1-node greeting dialogue only if occupant has greetingDialogue and no dialogueId
@@ -1007,6 +1237,7 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     zones,
     entities,
     placements,
+    ...(Object.keys(entityAi).length > 0 ? { entityAi } : {}),
     ...(dialogues.length > 0 ? { dialogues } : {}),
     ...(items.length > 0 ? { items } : {}),
     ...(quests.length > 0 ? { quests } : {}),
@@ -1020,7 +1251,11 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     if (trimmed) startingGlobals[trimmed] = true;
   }
 
-  const contentPackHash = computeBrowserContentPackHash(contentPack);
+  const basePackHash = computeBrowserContentPackHash(contentPack);
+  const hasPhase12Rules = equipmentCatalog.length > 0 || Object.keys(entityAi).length > 0;
+  const contentPackHash = hasPhase12Rules
+    ? sha256Utf8(`${basePackHash}:${canonicalizeSimValue({ equipmentCatalog, entityAi })}`)
+    : basePackHash;
   const gameId = `${project.id}:${contentPackHash.slice(0, 12)}`;
   return {
     worldId: project.id,
@@ -1042,6 +1277,8 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     dialogueChoiceSkillChecks,
     dialogueChoiceMaxPurchases,
     itemCatalog,
+    equipmentCatalog,
+    occupantCombatMeta,
     questCatalog,
   };
 }

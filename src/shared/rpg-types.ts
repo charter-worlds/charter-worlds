@@ -5,8 +5,12 @@
 // and non-disruptive Local Open-Source Worker probing.
 
 import type { AnchorResolutionTier } from './anchor-resolver.js';
+import type { EquipmentRarityKey, EquipmentSlotKey, OccupantAiProfile } from './living-schema.js';
 import type { AnchorImageRef } from './schema.js';
 import type { WorkerHelloMessage } from './stage-protocol.js';
+
+/** Zero-Zod runtime slot order shared across browser player, compiler, and auditor. */
+export const EQUIPMENT_SLOT_ORDER = ['weapon', 'armor', 'accessory', 'tool', 'trinket'] as const;
 
 export interface RpgPackIntakeDrop {
   path: string;
@@ -50,6 +54,13 @@ export interface RpgEntitySummary {
   zoneId: string;
   hp?: number;
   maxHp?: number;
+  stamina?: number;
+  maxStamina?: number;
+  faction?: string;
+  aiProfile?: OccupantAiProfile;
+  defeated?: boolean;
+  pacified?: boolean;
+  statuses?: string[];
   tags: string[];
 }
 
@@ -84,6 +95,9 @@ export interface DialogueChoiceView {
   skillCheck?: DialogueChoiceSkillCheckHint;
   remainingStock?: number;
   soldOut?: boolean;
+  /** True when the choice requires consuming an item the player holds only in an equipped slot. */
+  blockedEquippedOnly?: boolean;
+  blockedReason?: string;
 }
 
 export interface InventoryItemView {
@@ -94,6 +108,14 @@ export interface InventoryItemView {
   slot?: string;
   rarity?: string;
   unique?: boolean;
+  equippedSlot?: EquipmentSlotKey;
+  equipment?: {
+    slot: EquipmentSlotKey;
+    rarity: EquipmentRarityKey;
+    statModifiers?: Partial<Record<'might' | 'agility' | 'will', number>>;
+    resourceModifiers?: Partial<Record<'maxHp' | 'maxStamina', number>>;
+    requiredTags?: string[];
+  };
   usable?: {
     consumeOnUse: boolean;
     useText: string;
@@ -101,6 +123,97 @@ export interface InventoryItemView {
     canUseHere: boolean;
     blockedReason?: string;
   };
+}
+
+export interface EquipmentSlotView {
+  slot: EquipmentSlotKey;
+  itemId: string | null;
+  itemName: string | null;
+  rarity?: EquipmentRarityKey;
+  statModifiers?: Partial<Record<'might' | 'agility' | 'will', number>>;
+  resourceModifiers?: Partial<Record<'maxHp' | 'maxStamina', number>>;
+}
+
+export interface EquipmentLoadoutView {
+  slots: EquipmentSlotView[];
+  effectiveStats: {
+    might: number;
+    agility: number;
+    will: number;
+  };
+  baseStats: {
+    might: number;
+    agility: number;
+    will: number;
+  };
+  vitals: {
+    hp: number;
+    maxHp: number;
+    stamina: number;
+    maxStamina: number;
+  };
+}
+
+export type NpcDispositionLabel = 'Friendly' | 'Neutral' | 'Wary' | 'Feared';
+
+export interface NpcAttitudeView {
+  entityId: string;
+  trust: number;
+  fear: number;
+  admiration: number;
+  familiarity: number;
+  disposition: NpcDispositionLabel;
+}
+
+export type EncounterActionVerb = 'attack' | 'guard' | 'brace' | 'reposition' | 'disengage' | 'use';
+
+export interface EncounterCombatantView {
+  entityId: string;
+  name: string;
+  side: 'player' | 'ally' | 'hostile';
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  statuses: string[];
+  aiProfile?: OccupantAiProfile;
+  morale?: number;
+  defeated: boolean;
+}
+
+export interface EncounterStateView {
+  active: boolean;
+  roomId: string;
+  round: number;
+  outcome: 'ongoing' | 'victory' | 'retreat' | 'defeat' | 'pacified';
+  canRewind: boolean;
+  player: EncounterCombatantView;
+  allies: EncounterCombatantView[];
+  hostiles: EncounterCombatantView[];
+  recentLog: string[];
+}
+
+export interface EncounterActionResult {
+  ok: boolean;
+  verb: EncounterActionVerb;
+  outcome: EncounterStateView['outcome'];
+  encounter: EncounterStateView;
+  events: Array<{ type: string; actorId?: string; targetId?: string; summary: string }>;
+  soundCues: string[];
+  stingCue?: string;
+  lootGranted: string[];
+  flagsChanged: string[];
+  reason?: string;
+}
+
+export interface EquipActionResult {
+  ok: boolean;
+  itemId: string;
+  slot?: EquipmentSlotKey;
+  displacedItemId?: string;
+  message: string;
+  reason?: string;
+  loadout: EquipmentLoadoutView;
 }
 
 export interface ItemUseResult {
@@ -137,6 +250,8 @@ export interface HotspotTransitionOptionView {
   toState: string;
   available: boolean;
   lockedReason?: string;
+  /** True when a required consumable is only held in an equipped slot. */
+  blockedEquippedOnly?: boolean;
   requiresItems: string[];
   consumesItems: string[];
   requiresFlags: string[];
@@ -212,6 +327,9 @@ export interface RpgSessionState {
   activeHotspotPrompt?: HotspotActionView | null;
   lastSkillCheck?: SkillCheckOutcome | null;
   propStates?: Record<string, string>;
+  equipmentLoadout?: EquipmentLoadoutView;
+  activeEncounter?: EncounterStateView | null;
+  npcAttitudes?: Record<string, NpcAttitudeView>;
   stderrTail?: string[];
 }
 

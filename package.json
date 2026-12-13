@@ -86,10 +86,14 @@
     "verify": "npm run lint && npm run typecheck && npm run build && npm test && node dist/server/cli.js --help"
   },
   "dependencies": {
+    "@ai-rpg-engine/audio-director": "^4.1.0",
+    "@ai-rpg-engine/campaign-memory": "^4.1.0",
     "@ai-rpg-engine/character-profile": "^4.1.0",
     "@ai-rpg-engine/content-schema": "^4.1.0",
     "@ai-rpg-engine/core": "^4.1.0",
+    "@ai-rpg-engine/equipment": "^4.1.0",
     "@ai-rpg-engine/modules": "^4.1.0",
+    "@ai-rpg-engine/presentation": "^4.1.0",
     "@mcptoolshop/colab-compute": "^0.2.0",
     "@mcptoolshop/roll": "^2.1.7",
     "sharp": "^0.35.6",
