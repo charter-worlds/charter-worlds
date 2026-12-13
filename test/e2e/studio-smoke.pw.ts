@@ -83,17 +83,23 @@ const CLI_PATH = resolve(REPO_ROOT, 'dist/server/cli.js');
 const CLIENT_INDEX_PATH = resolve(REPO_ROOT, 'dist/client/index.html');
 const PLAYER_INDEX_PATH = resolve(REPO_ROOT, 'dist/player/index.html');
 
+const SITE_DIST_DIR = resolve(REPO_ROOT, 'site/dist');
+
 const STATIC_MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.xml': 'application/xml; charset=utf-8',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
   '.ply': 'application/octet-stream',
@@ -146,7 +152,13 @@ function listZipEntryNames(zipBytes: Buffer): string[] {
  * Starts a read-only loopback static HTTP server backed strictly by a startup-preloaded file Map
  * (zero request-time filesystem access) to verify static Web Player subpath hosting (/demo-town/index.html).
  */
-async function startPreloadedStaticServer(rootDir: string): Promise<PreloadedStaticServer> {
+async function startPreloadedStaticServer(
+  rootDir: string,
+  mountPrefix = '',
+): Promise<PreloadedStaticServer> {
+  const normalizedPrefix = mountPrefix
+    ? '/' + mountPrefix.replace(/^\/+|\/+$/g, '')
+    : '';
   const assetMap = new Map<string, { body: Buffer; mime: string }>();
   const stack: string[] = [rootDir];
   while (stack.length > 0) {
@@ -156,7 +168,7 @@ async function startPreloadedStaticServer(rootDir: string): Promise<PreloadedSta
       if (entry.isDirectory()) {
         stack.push(full);
       } else if (entry.isFile()) {
-        const relPosix = '/' + relative(rootDir, full).replace(/\\/g, '/');
+        const relPosix = normalizedPrefix + '/' + relative(rootDir, full).replace(/\\/g, '/');
         const mime = STATIC_MIME[extname(entry.name).toLowerCase()] ?? 'application/octet-stream';
         assetMap.set(relPosix, { body: readFileSync(full), mime });
       }
@@ -317,6 +329,8 @@ async function run(): Promise<void> {
   const enginePacksRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-engine-packs-'));
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
+  let siteServer: PreloadedStaticServer | null = null;
+  let handbookDualThemeAuditsPassed = 0;
 
   // Hard size budget assertion on dist/player main JS (PR 11C ceiling <= 27,500 B gz9)
   const playerAssetsDir = resolve(REPO_ROOT, 'dist/player/assets');
@@ -2765,6 +2779,88 @@ async function run(): Promise<void> {
       `Expected 0 Mobile Player pageerror exceptions, got: ${JSON.stringify(mobilePageErrors)}`,
     );
 
+    // 7F. PR 13B: Dual-Theme (dark + light) Landing Page & 14-Page Starlight Handbook WCAG 2.1 AA Audit
+    if (browserEngine === 'chromium') {
+      const hasBuiltSite = existsSync(join(SITE_DIST_DIR, 'index.html'));
+      if (process.env.CI) {
+        assert.ok(
+          hasBuiltSite,
+          'Expected built site/dist/index.html in CI for PR 13B dual-theme Starlight axe-core audit',
+        );
+      }
+      if (hasBuiltSite) {
+        siteServer = await startPreloadedStaticServer(SITE_DIST_DIR, '/charter-worlds');
+        const siteRoutes: string[] = [];
+        const walkSiteStack = [SITE_DIST_DIR];
+        while (walkSiteStack.length > 0) {
+          const cur = walkSiteStack.pop()!;
+          for (const entry of readdirSync(cur, { withFileTypes: true })) {
+            const full = join(cur, entry.name);
+            if (entry.isDirectory()) {
+              if (entry.name === 'demo' && cur === SITE_DIST_DIR) continue;
+              walkSiteStack.push(full);
+            } else if (entry.isFile() && entry.name === 'index.html') {
+              const rel = relative(SITE_DIST_DIR, full).replace(/\\/g, '/');
+              const urlPath =
+                rel === 'index.html'
+                  ? '/charter-worlds/'
+                  : `/charter-worlds/${rel.slice(0, -'index.html'.length)}`;
+              siteRoutes.push(urlPath);
+            }
+          }
+        }
+        siteRoutes.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+        assert.equal(
+          siteRoutes.length,
+          15,
+          `Expected 15 built site routes (Landing Page + 14 Handbook pages), got ${siteRoutes.length}: ${JSON.stringify(siteRoutes)}`,
+        );
+
+        const siteContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+        const sitePage = await siteContext.newPage();
+        const siteConsoleErrors: string[] = [];
+        const sitePageErrors: string[] = [];
+        const siteHttpErrors: string[] = [];
+        sitePage.on('console', (msg) => {
+          if (msg.type() === 'error') siteConsoleErrors.push(msg.text());
+        });
+        sitePage.on('pageerror', (err) => sitePageErrors.push(err.message));
+        sitePage.on('response', (resp) => {
+          if (resp.status() >= 400) siteHttpErrors.push(`HTTP ${resp.status()} ${resp.url()}`);
+        });
+
+        for (const route of siteRoutes) {
+          const resp = await sitePage.goto(`${siteServer.url}${route}`, { waitUntil: 'networkidle' });
+          assert.ok(resp && resp.ok(), `Expected HTTP 200 on built site route ${route}`);
+          for (const theme of ['dark', 'light'] as const) {
+            await sitePage.evaluate(async (t) => {
+              document.documentElement.dataset.theme = t;
+              await new Promise<void>((r) => requestAnimationFrame(() => r()));
+            }, theme);
+            await runAxe(sitePage, `PR 13B site ${route} [data-theme="${theme}"]`);
+            handbookDualThemeAuditsPassed++;
+          }
+        }
+
+        await siteContext.close();
+        assert.deepEqual(
+          siteHttpErrors,
+          [],
+          `Expected 0 HTTP 4xx/5xx errors across built Landing + Handbook pages: ${JSON.stringify(siteHttpErrors)}`,
+        );
+        assert.deepEqual(
+          siteConsoleErrors,
+          [],
+          `Expected 0 console errors across built Landing + Handbook pages: ${JSON.stringify(siteConsoleErrors)}`,
+        );
+        assert.deepEqual(
+          sitePageErrors,
+          [],
+          `Expected 0 page errors across built Landing + Handbook pages: ${JSON.stringify(sitePageErrors)}`,
+        );
+      }
+    }
+
     // 8. Verify zero CSP violations, zero console.error, zero uncaught pageerror across Studio, Static Player & Phase 6 Demo
     const cspViolations = await page.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
@@ -2886,6 +2982,8 @@ async function run(): Promise<void> {
           phase12bEncounterHudLoadoutAndAudioVerified: true,
           phase12dLivingShowcaseTwoRouteVerified: true,
           phase13aFourRuntimeStateHashParityVerified: true,
+          phase13bHandbookDualThemeAxeVerified: handbookDualThemeAuditsPassed > 0,
+          handbookDualThemeAuditsPassed,
           routeBStateHash: browserRouteBDecoded.snapshot.stateHash,
           postEpilogueStateHash: postEpilogueDecoded.snapshot.stateHash,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
@@ -2936,6 +3034,9 @@ async function run(): Promise<void> {
     await browser.close();
     if (staticServer) {
       await staticServer.stop();
+    }
+    if (siteServer) {
+      await siteServer.stop();
     }
     await server.stop();
     rmSync(dataDir, { recursive: true, force: true });

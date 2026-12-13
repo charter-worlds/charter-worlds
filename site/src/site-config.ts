@@ -50,7 +50,7 @@ export const config: SiteConfig = {
         },
         {
           title: 'HiDPI `26.68 KiB` Web Player, OSPS L1/L2 100% & 3-Browser CI',
-          desc: 'ResizeObserver Retina WebGL2 Player (<= 27.5 KiB core gz9, 50 WCAG 2.1 AA axe audits across Chromium/Firefox/WebKit incl. opaque sandboxed iframe CW1. reload), 0 CodeQL alerts, 355 tests (92.03% / 80.79% V8), 12 fast-check fuzz suites, and 45-component offline CycloneDX SBOM.',
+          desc: 'ResizeObserver Retina WebGL2 Player (<= 27.5 KiB core gz9, 50 WCAG 2.1 AA axe audits across Chromium/Firefox/WebKit incl. 4-runtime Node/V8/SpiderMonkey/JSC stateHash & opaque sandboxed iframe CW1. parity), 0 CodeQL alerts, 367 tests across 61 suites (92.1% / 81.07% V8), 13 fast-check fuzz suites, and 45-component offline CycloneDX SBOM.',
         },
       ],
     },

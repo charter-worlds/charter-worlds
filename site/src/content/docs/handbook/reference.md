@@ -1,8 +1,10 @@
 ---
-title: CLI, Server & Protocol Reference
-description: Complete CLI subcommands (including init --demo --living and bake-voices), Studio HTTP sprite/prop/voice/splat/RPG endpoints, WebSocket frames, and frozen cw_schema_version 1.0 TypeScript exports in Charter Worlds v0.12.0.
-sidebar:
-  order: 5
+title: CLI, Loopback HTTP/WS Server & TypeScript API Reference
+description: Complete live-verified reference for every charter-worlds CLI subcommand and flag (including --colab-* and bake-voices), environment variables, exit and error codes, loopback Studio HTTP and /api/stage binary WS endpoints, and public TypeScript exports.
+---
+
+This reference mirrors live `dist/server/cli.js --help`, `src/server/studio-server.ts`, and the compiled `.d.ts` declarations across `.`, `./splat-codec`, and `./server`.
+
 ---
 
 ## CLI Reference (`charter-worlds`)
@@ -14,88 +16,132 @@ Usage:
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
   charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-cap <cu>] [--colab-workers <n>] [--batch <room=dir>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
   charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
-
-Options:
-  --port <n>               TCP port (default: 4310 Studio / 4315 play, or $CHARTER_STUDIO_PORT)
-  --host <addr>            Bind address (default: 127.0.0.1 or $CHARTER_STUDIO_HOST)
-  --allow-non-loopback     Explicitly permit binding outside 127.0.0.1/localhost/::1
-  --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
-  --log-level <level>      Log verbosity: silent|normal|verbose|debug (default: normal)
-  --debug                  Include redacted stack traces on fatal errors
-  -V, --version            Show version and exit
-  -h, --help               Show this help message and exit
-
-Init Options:
-  --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
-  --living                 With --demo, scaffold The Chapel Threshold Living RPG Showcase (7 MIT WebP standees & 2-frame props, combat, parley, quests, equipment)
-  --force                  Overwrite an existing project JSON inside <dir>
-  --json                   Emit machine-readable JSON init summary (default output format)
-
-Local Apache-2.0 Bake & COLMAP Inspection Options:
-  --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
-  --project <id>           Target project ID inside --data-dir (auto-detected if unique)
-  --preset <name>          Local Brush preset: fast-5k (default, ~50s) | balanced-10k (~90s)
-  --max-splats <n>         Cap output Gaussians (1000..1000000): 0.60x COLMAP seed cap + native Brush --max-splats + post-Brush clamp
-  --dry-run                Validate inputs & print planned Apache-2.0 MapAnything + Brush argv without running
-  --force-collapse         Proceed with Brush even if inspect colmap flags OPPOSITE_VIEW_COLLAPSE
-  --bake                   Run local Apache-2.0 bake toolchain checks (python, mapanything, brush, ffmpeg)
-
-Bundle, Player & Engine Export Options:
-  --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
-  --out <path>             Output file for bundle export or folder for export player/engine
-  --zip <file.zip>         Output deterministic PKZIP archive for export player or export engine
-  --commercial-only        Fail export if any non-commercial (CC-BY-NC-SA-4.0) asset is present
-  --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
-  --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
-  --overwrite              Allow bundle import to replace an existing project with --project-id
-  --json                   Emit machine-readable JSON for bundle inspect, inspect colmap, doctor, or bake
 ```
 
-### Exit Codes & Error Shape
+### Global & Studio Server Options
 
-| Exit Code | Meaning | Example `code` |
-|---|---|---|
-| `0` | Clean exit / `--help` / `--version` / export, import, inspect, doctor, or bake ok | — |
-| `1` | Invalid CLI input, invalid engine target, COLMAP collapse block, overwrite refusal, non-commercial rejection, or blocked non-loopback bind | `INPUT_UNKNOWN_FLAG`, `INPUT_INVALID_ENGINE_TARGET`, `BAKE_COLMAP_COLLAPSE`, `INIT_TARGET_EXISTS`, `NON_COMMERCIAL_ASSET`, `PERM_NON_LOOPBACK_HOST` |
-| `2` | Server startup or subprocess/runtime error | `RUNTIME_START_FAILED`, `BAKE_SUBPROCESS_FAILED` |
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--port <n>` | `4310` (Studio) / `4315` (`play`) | TCP listen port (or `$CHARTER_STUDIO_PORT`) |
+| `--host <addr>` | `127.0.0.1` | Bind address (or `$CHARTER_STUDIO_HOST`) |
+| `--allow-non-loopback` | off | Explicitly permit binding outside `127.0.0.1` / `localhost` / `::1` |
+| `--data-dir <dir>` | `./data` | Workspace directory for worlds and spend ledger (or `$CHARTER_DATA_DIR`) |
+| `--log-level <level>` | `normal` | `silent \| normal \| verbose \| debug` |
+| `--debug` | off | Include redacted stack traces on fatal errors |
+| `-V`, `--version` | — | Print package version and exit `0` |
+| `-h`, `--help` | — | Print help message and exit `0` |
 
-Fatal CLI errors write single-line JSON (`{ code, message, hint, retryable }`) to `stderr` with secrets redacted and stack traces omitted unless `--debug` is active.
+### `init`, `inspect`, `doctor`, `bake`, `bake-voices`, `export`, and `bundle` Flags
 
-## HTTP & WebSocket Endpoints
+| Subcommand Group | Flags |
+| :--- | :--- |
+| **`init`** | `--demo` (3-room MIT walkthrough), `--living` (with `--demo`, *The Chapel Threshold* Living Showcase), `--force`, `--json` |
+| **`inspect colmap`** | `--json` |
+| **`doctor`** | `--bake`, `--colab`, `--colab-gpu <T4\|auto\|L4,T4>`, `--json` |
+| **`bake` (Local)** | `--room <id>`, `--project <id>`, `--data-dir <dir>`, `--preset fast-5k\|balanced-10k`, `--max-splats <1000..1000000>`, `--dry-run`, `--force-collapse`, `--json` |
+| **`bake` (Colab)** | `--colab`, `--colab-gpu <chain>`, `--colab-shape <standard\|high-mem>`, `--colab-cap <cu>`, `--colab-max-rate <r>`, `--colab-wall-s <sec>`, `--colab-workers <n>`, `--colab-session <name>`, `--batch <roomId=framesDir>` |
+| **`bake-voices`** | `--data-dir <dir>`, `--backend python\|http\|synthetic`, `--url <http://127.0.0.1:...>`, `--voice <id>`, `--speed <0.5..2.0>`, `--voice-license <SPDX>`, `--format auto\|mp3\|wav`, `--force`, `--dry-run`, `--json` |
+| **`export player`** | `--out <dir>`, `--zip <itch.zip>`, `--commercial-only`, `--strip-nc` |
+| **`export engine`** | `--target <godot\|unity\|ue5\|gltf>`, `--out <dir>`, `--zip <pack.zip>`, `--commercial-only`, `--strip-nc` |
+| **`bundle export\|import\|inspect`** | `--out <file.cwbundle.tgz>`, `--commercial-only`, `--strip-nc`, `--project-id <id>`, `--overwrite`, `--json` |
 
-| Route | Method / Upgrade | Purpose |
-|---|---|---|
-| `/api/bootstrap` | `GET` | Session CSRF token, worker URL, spend summary, and upload limits (`96 MiB` `.spz`, `256 MiB` streaming `.ply`) |
-| `/api/health` | `GET` | Server readiness & spend summary |
-| `/api/worker/probe` | `GET` | Non-disruptive `worker.hello` check for `:8090` |
-| `/api/projects` | `GET`, `POST` | List or create/import studio projects |
-| `/api/projects/:id/bundle` | `GET` | Export deterministic `.cwbundle.tgz` (`?commercialOnly=1&stripNc=1`; HTTP `409` on NC block) |
-| `/api/projects/:id/export/player.zip` | `GET` | Stream deterministic itch.io-ready Web Player `.zip` (`?commercialOnly=1&stripNc=1`; HTTP `409` on NC block) |
-| `/api/projects/:id/export/engine.zip` | `GET` | Stream deterministic multi-engine pack `.zip` purely from RAM (`?target=godot\|unity\|ue5\|gltf&commercialOnly=1&stripNc=1`; `400` on invalid target, `409` on NC block) |
-| `/api/projects/import-bundle` | `POST` | Import `.cwbundle.tgz` with `256 MiB` gzip-bomb cap, regular-file tar check, SHA-256 verification, and atomic commit (`X-Charter-Token` required) |
-| `/api/projects/:id/rooms/:roomId/anchor` | `POST`, `DELETE` | Upload/compress `<= 44 KB` canonical/variant JPEG anchors |
-| `/api/projects/:id/rooms/:roomId/occupants/:occupantId/sprite` | `POST` | Upload PNG/WebP/JPEG (`<= 4 MiB`), border-dilate straight RGBA (`premultipliedAlpha: false`), and compress `<= 128 KiB` WebP standee (`?kind=cutout-1dir\|turnaround-4dir\|turnaround-8dir&license=<SPDX>`, `X-Charter-Token` required) |
-| `/api/projects/:id/rooms/:roomId/hotspots/:interactableId/sprite` | `POST` | Upload `1–8` frame `prop-strip` or `cutout-1dir` PNG/WebP/JPEG (`<= 4 MiB`), enforce `widthPx % frameCount === 0` alignment and `<= 128 KiB` dilated WebP (`?kind=prop-strip&frameCount=<1..8>&stateId=<opt>&license=<SPDX>`, `X-Charter-Token` required) |
-| `/api/projects/:id/sprites/:filename` | `GET` | Serve declared project occupant or hotspot prop standee `.webp` sprites (`image/webp`, strictly allowlisted against project `standeeVisual` refs) |
-| `/api/projects/:id/dialogues/:dialogueId/nodes/:nodeId/voice` | `POST` | Upload pre-baked `.wav` (auto-normalized to `-18 LUFS` / `<= 512 KiB`) or `.mp3` (`<= 512 KiB`) voice stem and link to dialogue node (`?voiceId=<id>&license=<SPDX>`, `X-Charter-Token` required) |
-| `/api/projects/:id/voices/:filename` | `GET` | Serve declared project voice `.mp3`/`.wav` stems (strictly allowlisted against `project.rpg.voiceStems[]`) |
-| `/api/projects/:id/rooms/:roomId/splat` | `GET`, `POST`, `DELETE` | Serve (`ETag` + `X-Splat-Format`), upload `.spz` (`<= 96 MiB`) or stream-compact binary-LE `.ply` (`<= 256 MiB`, `?compact=auto\|spz\|keep-ply`, `429` busy / `408` timeout), or remove baked 3DGS clouds |
-| `/api/projects/:id/rooms/:roomId/import-poses` | `POST` | Parse COLMAP `images.{bin,txt}` or `capture.json` (`<= 16 MiB`, `X-Charter-Token` required) and derive `captureEnvelope` + `camera0Pose` |
-| `/api/projects/:id/export/split` | `GET` | Export `@ai-rpg-engine/content-schema` `4.5.0` split pack + `sha256:` manifest |
-| `/api/projects/:id/rpg/*` | `POST`, `GET` | Start/stop sidecar session, submit 5-key actions, advance tick, save state |
-| `/api/stage` | `WebSocket` | Unified `0x01` JPEG + `0x02` PCM + JSON stage relay (`X-Charter-Token` + loopback `Origin` gated) |
+---
 
-## Programmatic Package Exports
+## Environment Variables
+
+| Variable | Default | Purpose |
+| :--- | :--- | :--- |
+| `CHARTER_STUDIO_PORT` | `4310` | Override default Studio TCP port |
+| `CHARTER_STUDIO_HOST` | `127.0.0.1` | Override default bind address |
+| `CHARTER_DATA_DIR` | `./data` | Override local worlds & ledger directory |
+| `CHARTER_OS_WORKER_URL` | `ws://127.0.0.1:8090` | Optional local open-source world-model WebSocket worker URL |
+| `AI_RPG_ENGINE_CLI_PATH` | auto-resolved | Optional explicit path to `@ai-rpg-engine/sidecar` stdio CLI |
+| `GEMINI_API_KEY` | unset | Optional server-side key for opt-in `genie-4` cloud bursts (never sent to browser or child subprocesses) |
+| `CHARTER_BAKE_PYTHON` / `CHARTER_BAKE_BRUSH` / `CHARTER_BAKE_FFMPEG` | `PATH` lookup | Optional explicit executable overrides for local `charter-worlds bake` |
+
+---
+
+## Exit Codes & Structured Error Codes
+
+| Exit Code | Meaning | Representative Typed `code` Values |
+| :---: | :--- | :--- |
+| `0` | Clean completion | — |
+| `1` | Input validation, license block, COLMAP collapse, overwrite refusal, or non-loopback host block | `INPUT_UNKNOWN_SUBCOMMAND`, `INPUT_UNKNOWN_FLAG`, `INPUT_INVALID_FLAG`, `INPUT_INVALID_PORT`, `INPUT_INVALID_LOG_LEVEL`, `INPUT_INVALID_ENGINE_TARGET`, `INPUT_INVALID_PRESET`, `INPUT_INVALID_MAX_SPLATS`, `INPUT_INVALID_BATCH`, `INPUT_MISSING_DIR`, `INPUT_MISSING_FILE`, `INPUT_MISSING_PATH`, `INPUT_MISSING_OUT`, `INPUT_MISSING_PROJECT`, `INPUT_MISSING_PROJECT_ID`, `INPUT_MISSING_ROOM`, `INPUT_MISSING_TARGET`, `INPUT_MISSING_VALUE`, `INPUT_FILE_NOT_FOUND`, `INVALID_VOICE_BACKEND`, `INVALID_VOICE_SPEED`, `INIT_TARGET_EXISTS`, `BAKE_COLMAP_COLLAPSE`, `NON_COMMERCIAL_ASSET`, `PERM_NON_LOOPBACK_HOST` |
+| `2` | Server startup or subprocess runtime failure | `RUNTIME_START_FAILED`, `BAKE_SUBPROCESS_FAILED`, `VOICE_BACKEND_FAILED` |
+
+Fatal CLI errors write a single-line JSON object (`{ "code", "message", "hint", "retryable" }`) to `stderr` with API keys redacted and stack traces suppressed unless `--debug` is set.
+
+---
+
+## Loopback Studio HTTP & Binary WebSocket Endpoints (`src/server/studio-server.ts`)
+
+Every `/api/*` request enforces a loopback `Origin` guard; every mutating request (`POST`, `PUT`, `DELETE`) and `/api/stage` WebSocket upgrade additionally requires the per-boot CSPRNG `X-Charter-Token` verified with SHA-256 + `crypto.timingSafeEqual`.
+
+### Core, Projects & Exports
+
+| Route | Method | Auth | Purpose |
+| :--- | :--- | :---: | :--- |
+| `/api/bootstrap` | `GET` | Loopback | Returns per-boot CSRF token, worker URL, spend summary, `stageWsPath: "/api/stage"`, and upload limits (`96 MiB` `.spz`, `256 MiB` streaming `.ply`) |
+| `/api/worker/probe` | `GET` | Loopback | Non-disruptive `worker.hello` probe against `:8090` (returns RAM cache if worker is busy, zero CUDA perturbation) |
+| `/api/projects` | `GET`, `POST` | CSRF on `POST` | List project summaries or create a new blank room/town project |
+| `/api/projects/import-wf` | `POST` | CSRF | One-way import or 3-way provenance-preserving re-import of a `world-forge` `.wfproject.json` |
+| `/api/projects/import-bundle` | `POST` | CSRF | Import `.cwbundle.tgz` (`128 MiB` compressed / `256 MiB` decompressed cap, regular files only, SHA-256 verified, atomic commit) |
+| `/api/projects/:id` | `GET`, `PUT`, `DELETE` | CSRF on `PUT`/`DELETE` | Read, save (via `parseWalkWorldProject`), or delete a project |
+| `/api/projects/:id/bundle` | `GET` | Loopback | Stream deterministic `.cwbundle.tgz` (`?commercialOnly=1&stripNc=1`; HTTP `409` on NC block) |
+| `/api/projects/:id/export/split` | `GET` | Loopback | Export canonical `@ai-rpg-engine/content-schema` split pack + `sha256:` manifest |
+| `/api/projects/:id/export/player.zip` | `GET` | Loopback | Stream deterministic itch.io-ready standalone Web Player `.zip` (`?commercialOnly=1&stripNc=1`) |
+| `/api/projects/:id/export/engine.zip` | `GET` | Loopback | Stream deterministic multi-engine pack `.zip` from RAM (`?target=godot\|unity\|ue5\|gltf&commercialOnly=1&stripNc=1`; `400` on invalid target) |
+
+### Room Media, 3DGS Splats, Sprites, Voices & COLMAP Poses
+
+| Route | Method | Auth | Purpose |
+| :--- | :--- | :---: | :--- |
+| `/api/projects/:id/rooms/:roomId/anchor` | `POST` | CSRF | Upload/pin `<= 44 KB` canonical, architectural, or variant 16:9 JPEG room anchor |
+| `/api/projects/:id/rooms/:roomId/anchor/:slot` | `DELETE` | CSRF | Remove a specific room anchor slot |
+| `/api/projects/:id/anchors/:filename` | `GET` | Loopback | Serve declared project JPEG anchor files |
+| `/api/projects/:id/rooms/:roomId/occupants/:occupantId/sprite` | `POST` | CSRF | Upload PNG/WebP/JPEG (`<= 4 MiB`), border-dilate straight RGBA, compress `<= 128 KiB` WebP (`?kind=cutout-1dir\|turnaround-4dir\|turnaround-8dir&license=<SPDX>`) |
+| `/api/projects/:id/rooms/:roomId/hotspots/:interactableId/sprite` | `POST` | CSRF | Upload `1–8` frame `prop-strip` or `cutout-1dir` sprite (`widthPx % frameCount === 0`, `<= 128 KiB` dilated WebP) |
+| `/api/projects/:id/sprites/:filename` | `GET` | Loopback | Serve allowlisted project `.webp` standee & prop sprites |
+| `/api/projects/:id/voices` | `POST` | CSRF | Upload standalone pre-baked `.wav` (normalized to `-18 LUFS` / `<= 512 KiB`) or `.mp3` (`<= 512 KiB`) voice asset |
+| `/api/projects/:id/dialogues/:dialogueId/nodes/:nodeId/voice` | `POST` | CSRF | Upload and link a `.wav`/`.mp3` voice stem directly to a dialogue node (`?voiceId=<id>&license=<SPDX>`) |
+| `/api/projects/:id/voices/:filename` | `GET` | Loopback | Serve allowlisted project `.mp3`/`.wav` voice stems |
+| `/api/projects/:id/rooms/:roomId/splat` | `GET`, `POST`, `DELETE` | CSRF on `POST`/`DELETE` | Serve (`ETag` + `X-Splat-Format`), upload `.spz` (`<= 96 MiB`) or stream-compact binary-LE `.ply` (`<= 256 MiB`, `?compact=auto\|spz\|keep-ply`, `429` busy / `408` timeout), or delete room splat |
+| `/api/projects/:id/rooms/:roomId/import-poses` | `POST` | CSRF | Parse COLMAP `images.{bin,txt}` or `capture.json` (`<= 16 MiB`) and derive `captureEnvelope` + `camera0Pose` |
+
+### Studio RPG Play Mode & Live Stage WebSocket
+
+| Route | Method / Upgrade | Auth | Purpose |
+| :--- | :--- | :---: | :--- |
+| `/api/projects/:id/rpg/start` | `POST` | CSRF | Start an in-process or sidecar Play Mode RPG session |
+| `/api/projects/:id/rpg/state` | `GET` | Loopback | Inspect active RPG session vitals, inventory, quests, encounters, and `stateHash` |
+| `/api/projects/:id/rpg/action` | `POST` | CSRF | Submit a strictly allowlisted RPG action (`verb`, `targetIds`, `toolId`, `parameters`, `actorId`) |
+| `/api/projects/:id/rpg/advance` | `POST` | CSRF | Advance session tick |
+| `/api/projects/:id/rpg/save` | `POST` | CSRF | Serialize deterministic RPG session snapshot |
+| `/api/projects/:id/rpg/load` | `POST` | CSRF | Restore serialized RPG session snapshot |
+| `/api/projects/:id/rpg/stop` | `POST` | CSRF | Cleanly dispose active RPG session |
+| `/api/stage` | `WebSocket` | CSRF + Origin | Unified binary stage relay: `0x01` + JPEG video frame, `0x02` + 48 kHz Int16 PCM audio frame, and JSON control messages (`stage.start`, `stage.action`, `stage.input`, `stage.stop`) |
+
+---
+
+## Public TypeScript Package Exports
+
+Charter Worlds ships strict, clean-room verified TypeScript declarations (`skipLibCheck: false`, zero `@types/node` required in browser bundles) across three code entrypoints plus `./package.json`:
 
 ```ts
+// 1. Browser & Node shared schemas + helpers ('charter-worlds')
 import {
+  CURRENT_PROJECT_SCHEMA_VERSION,
+  SUPPORTED_PROJECT_SCHEMA_VERSION_RE,
+  parseWalkWorldProject,
+  parseProjectSchemaVersion,
+  isNewerSupportedProjectMinor,
   WalkWorldProjectSchema,
   SplatTransformSchema,
   SplatCropBoxSchema,
@@ -105,18 +151,37 @@ import {
   WalkGridOverrideSchema,
   PortalAnchor3DSchema,
   HotspotAnchor3DSchema,
-  OccupantAnchor3DSchema,
-  StandeeVisualSchema,
-  ProjectRpgConfigSchema,
   BundleManifestSchema,
   SpdxAssetLicenseSchema,
+  isLicenseCommerciallyPermissive,
+  createBlankRoomProject,
+  createStarterTownProject,
+  buildPhase2SplitExport,
+  slugifyId,
 } from 'charter-worlds';
+
+// 2. Pure browser & Node 3DGS codec ('charter-worlds/splat-codec')
 import {
-  inspectSplatBytes,
-  decodeSplatBytes,
-  SPZ_FLAG_ANTIALIASED,
   SPLAT_MAX_BYTES,
   SPLAT_MAX_GAUSSIANS,
+  SPZ_MAGIC,
+  SPZ_FLAG_ANTIALIASED,
+  parsePlyHeader,
+  inspectSplatBytes,
+  decodeSplatBytes,
+  encodeSpzV3Uncompressed,
+  type PlyPropertySpec,
+  type ParsedPlyHeader,
+  type DecodedSplatCloud,
 } from 'charter-worlds/splat-codec';
-import { createStudioServer } from 'charter-worlds/server';
+
+// 3. Node loopback Studio server ('charter-worlds/server')
+import {
+  createStudioServer,
+  type StudioServerOptions,
+  type StudioServerInstance,
+  type AnchorSlot,
+  type ProjectStore,
+  type ProjectSummary,
+} from 'charter-worlds/server';
 ```

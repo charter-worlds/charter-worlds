@@ -1,5 +1,27 @@
-:root {
+/* Dark theme warm amber accents (WCAG 2.1 AA >= 4.5:1) */
+:root,
+:root[data-theme='dark'] {
   --sl-color-accent-low: #451a03;
   --sl-color-accent: #d97706;
   --sl-color-accent-high: #fbbf24;
+}
+
+/* Light theme deep amber accents (WCAG 2.1 AA >= 7.0:1 on white and #fef3c7) */
+:root[data-theme='light'] {
+  --sl-color-accent-low: #fef3c7;
+  --sl-color-accent: #9a3412;
+  --sl-color-accent-high: #78350f;
+}
+
+/* Keep dense technical tables readable inside the content column with zero unfocusable scrollbars */
+.sl-markdown-content table {
+  display: table;
+  width: 100%;
+  overflow-x: visible;
+}
+
+.sl-markdown-content th,
+.sl-markdown-content td {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

@@ -68,6 +68,10 @@ jobs:
           npm audit --audit-level=high
           npm run build
 
+      - name: Verify Handbook links, Pagefind, CLI, 30 audit codes & serializer parity
+        if: matrix.node-version == 24
+        run: npm run verify:docs
+
       - name: Python Track B syntax & offline CPU dry-run
         if: matrix.node-version == 24
         run: |
@@ -79,7 +83,7 @@ jobs:
   e2e-browser-smoke:
     name: e2e-browser-smoke (chromium)
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
 
@@ -100,6 +104,12 @@ jobs:
 
       - name: Build client and server bundles
         run: npm run build
+
+      - name: Build landing page & Starlight handbook for dual-theme axe-core audit
+        working-directory: site
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
 
       - name: Install Playwright Chromium and OS libraries
         run: ./node_modules/.bin/playwright install --with-deps chromium
