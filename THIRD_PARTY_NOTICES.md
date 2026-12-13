@@ -15,19 +15,23 @@ This document clarifies the third-party license boundary for direct runtime depe
 
 ## Server & CLI Direct Runtime Dependencies
 
-The `charter-worlds` local authoring Studio and CLI (`package.json` `"dependencies"`) rely on nine direct permissive runtime packages:
+The `charter-worlds` local authoring Studio and CLI (`package.json` `"dependencies"`) rely on thirteen direct permissive runtime packages:
 
 | Package | License | Role in Server / CLI / Optional Browser RPG |
 |---|---|---|
 | [`@ai-rpg-engine/core`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Deterministic browser-pure RPG simulation runtime (lazy-loaded on RPG-enabled worlds) |
 | [`@ai-rpg-engine/content-schema`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Canonical `4.5.0` RPG content-pack schema & validation |
-| [`@ai-rpg-engine/modules`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Dialogue, traversal, inventory, and quest ruleset modules |
+| [`@ai-rpg-engine/modules`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Dialogue, traversal, inventory, quest, combat, and cognition ruleset modules |
 | [`@ai-rpg-engine/character-profile`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Deterministic player & occupant stat/profile helpers |
+| [`@ai-rpg-engine/equipment`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | 5-slot deterministic equipment loadouts and `effectiveStat()` skill-check bonuses |
+| [`@ai-rpg-engine/campaign-memory`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Bounded witness memory and per-occupant disposition tracking |
+| [`@ai-rpg-engine/audio-director`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Coalesced RPG audio cue planning for combat, equip, and quest stingers |
+| [`@ai-rpg-engine/presentation`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Structured combat/action narration formatting for WCAG-safe RPG HUDs |
 | [`@mcptoolshop/roll`](https://github.com/mcp-tool-shop-org/roll) | MIT | Pure deterministic dice expression evaluator for RPG dialogue & prop skill checks |
 | [`@mcptoolshop/colab-compute`](https://github.com/mcp-tool-shop-org/colab-compute) | MIT | CLI-only Google Colab Compute Units room & batch town baking (`bake --colab`) |
 | [`ws`](https://github.com/websockets/ws) | MIT | Loopback WebSocket stage relay (`/api/stage`) |
 | [`zod`](https://github.com/colinhacks/zod) | MIT | Runtime schema validation (`z.config({ jitless: true })`) |
-| [`sharp`](https://github.com/lovell/sharp) | Apache-2.0 | Server/CLI 16:9 JPEG anchor compression (`anchor-codec.ts`), straight-RGBA dilated WebP standee encoding (`sprite-codec.ts`), and demo anchor encoding (`demo-splats.ts`) |
+| [`sharp`](https://github.com/lovell/sharp) | Apache-2.0 | Server/CLI 16:9 JPEG anchor compression (`anchor-codec.ts`), straight-RGBA dilated WebP standee encoding (`sprite-codec.ts`), and offline demo synthesis (`demo-splats.ts`, `demo-living.ts`) |
 
 ### `sharp` & `libvips` (`LGPL-3.0-or-later`) Redistributor Notice
 

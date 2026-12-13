@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-description: Scaffold the 3-room MIT demo with charter-worlds init --demo, author Living Worlds items, quests, multi-state props & -18 LUFS voices, bake Apache-2.0 rooms, and export playable packs to Web, Godot 4, Unity 6, UE5, or glTF / Blender 5.3 in Charter Worlds v0.11.0.
+description: Scaffold The Chapel Threshold Living RPG Showcase (init --demo --living) or pure walkthrough (init --demo), author encounters, equipment, quests, multi-state props & -18 LUFS voices, bake Apache-2.0 rooms, and export playable packs to Web, Godot 4, Unity 6, UE5, or glTF / Blender 5.3 in Charter Worlds v0.12.0.
 sidebar:
   order: 1
 ---
@@ -12,11 +12,15 @@ sidebar:
 
 ## Instant 3-Room MIT Demo (`$0`, Zero Downloads)
 
-Scaffold the upgraded `20.4k–21.8k` thin-surfel `.spz` v3 interactive demo (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor) and play it locally in seconds (or walk our live dual-360° `113k–128k` cropped baked showcase at [`/demo/`](../../demo/)):
+Scaffold ***The Chapel Threshold*** Living RPG Showcase (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor with 7 synthesized MIT WebP standees & 2-frame props, tactical combat + defeat rewind, peaceful parley, 5-slot equipment, and multi-stage quest), or use pure `--demo` for a zero-RPG walkthrough (or play our live dual-360° `113k–128k` cropped Living Showcase at [`/demo/`](../../demo/)):
 
 ```bash
-npx charter-worlds init ./my-world --demo
+# Living RPG Showcase (combat, parley, equipment, quests, 7 MIT WebP sprites)
+npx charter-worlds init ./my-world --demo --living
 npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
+
+# Or pure zero-RPG walkthrough demo (20.4k-21.8k thin-surfel .spz v3)
+npx charter-worlds init ./my-walkthrough --demo
 ```
 
 Or open it directly in the authoring Studio (`http://127.0.0.1:4310`):
@@ -50,7 +54,7 @@ npm run test:coverage
 node scripts/verify-reproducible-build.mjs
 ```
 
-To run the full `37`-audit headless Playwright + `@axe-core/playwright` E2E suite (Studio Items/Quests/Barter/Voices/PropStateMachine + COLMAP Pose Import + WalkGrid + Engine Export + subpath RPG Player with Bag/Quests/Props/Saves/Voices + sandboxed iframe fallback + 3-room `/charter-worlds/demo/` walkthrough):
+To run the full `50`-audit headless Playwright + `@axe-core/playwright` E2E suite (Studio Encounters/Equipment/Attitudes/Items/Quests/Barter/Voices/PropStateMachine + COLMAP Pose Import + WalkGrid + Engine Export + two-route *The Chapel Threshold* Living Showcase Combat/Rewind & Parley/`CW1.` opaque sandboxed iframe reload + 3-room pure `/charter-worlds/demo/` walkthrough):
 
 ```bash
 ./node_modules/.bin/playwright install chromium

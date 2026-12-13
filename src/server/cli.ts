@@ -133,7 +133,7 @@ export function printHelp(version: string): void {
 
 Usage:
   charter-worlds [options]
-  charter-worlds init <dir> [--demo] [--force]
+  charter-worlds init <dir> [--demo] [--living] [--force] [--json]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
   charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
@@ -157,7 +157,9 @@ Options:
 
 Init Options:
   --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
+  --living                 With --demo, scaffold The Chapel Threshold Living RPG Showcase (standees, 2-frame props, combat, parley, quests, equipment)
   --force                  Overwrite an existing project JSON inside <dir>
+  --json                   Emit machine-readable JSON init summary (default output format)
 
 Local Apache-2.0 Bake & COLMAP Inspection Options:
   --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
@@ -254,7 +256,9 @@ export interface InitCliCommand {
   kind: 'init';
   targetDir: string;
   demo: boolean;
+  living: boolean;
   force: boolean;
+  json: boolean;
 }
 
 export interface InspectColmapCliCommand {
@@ -819,22 +823,28 @@ export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
   if (argv[0] !== 'init') return null;
 
   let demo = false;
+  let living = false;
   let force = false;
+  let json = false;
   const positionals: string[] = [];
 
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === '--demo') {
       demo = true;
+    } else if (arg === '--living') {
+      living = true;
     } else if (arg === '--force') {
       force = true;
+    } else if (arg === '--json') {
+      json = true;
     } else if (arg === '--debug') {
       // handled at top-level error formatting
     } else if (arg.startsWith('-')) {
       throw new CliExitError({
         code: 'INPUT_UNKNOWN_FLAG',
         message: `Unknown init flag: ${arg}`,
-        hint: 'Use "charter-worlds init <dir> [--demo] [--force]".',
+        hint: 'Use "charter-worlds init <dir> [--demo] [--living] [--force] [--json]".',
         retryable: false,
         exitCode: 1,
       });
@@ -848,7 +858,17 @@ export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
     throw new CliExitError({
       code: 'INPUT_MISSING_DIR',
       message: 'init requires a target <dir> argument.',
-      hint: 'Example: charter-worlds init ./my-world --demo',
+      hint: 'Example: charter-worlds init ./my-world --demo --living',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (living && !demo) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_FLAG',
+      message: '--living requires --demo.',
+      hint: 'Use "charter-worlds init <dir> --demo --living [--force] [--json]".',
       retryable: false,
       exitCode: 1,
     });
@@ -858,7 +878,9 @@ export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
     kind: 'init',
     targetDir: resolve(dirArg),
     demo,
+    living,
     force,
+    json,
   };
 }
 
@@ -1743,6 +1765,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       const result = await initCharterWorkspace({
         targetDir: initCmd.targetDir,
         demo: initCmd.demo,
+        living: initCmd.living,
         force: initCmd.force,
       });
       console.log(
@@ -1752,6 +1775,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             play: `charter-worlds play ${result.projectId} --data-dir "${result.targetDir}"`,
             studio: `charter-worlds --data-dir "${result.targetDir}"`,
             exportPlayer: `charter-worlds export player ${result.projectId} --data-dir "${result.targetDir}" --out ./dist-player`,
+            ...(result.living
+              ? {
+                  bakeVoices: `charter-worlds bake-voices ${result.projectId} --data-dir "${result.targetDir}" --backend python`,
+                }
+              : {}),
           },
         }),
       );

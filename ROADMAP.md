@@ -57,12 +57,15 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 - Strictly lazy WCAG 2.1 AA `Bag (I)`, `Quests (J)`, `Prop Choice`, and `Saves` drawers paired with 4-tier sandboxed `SaveSlotManager` (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` codes, zero storage touches on walkthrough/`ephemeral` worlds) while holding core Web Player at `26.21 KiB` gz9.
 - CLI-only `charter-worlds bake-voices` via optional peer `@mcptoolshop/voice-soundboard-core` (ITU-R BS.1770-4 `-18 LUFS` normalization, mono `.mp3`/`.wav` `<= 512 KiB`, SPDX gating), WebAudio ambient ducking + global Mute compliance, single-announce WCAG captions, Studio `ItemsAndQuestsPanel` / `PropMachineAuthoringPanel` / voice upload & preview UI, and additive `cw_schema_version: "1.0"` multi-engine export parity.
 
+### `v0.12.0` — Encounters, Turn-Based Combat, NPC Cognition, 5-Slot Equipment & *The Chapel Threshold* Living Showcase
+- **Turn-Based Combat, Cognition, 5-Slot Equipment & Campaign Memory (`#47`–`#49`):** Wired `@ai-rpg-engine/{equipment,campaign-memory,audio-director,presentation}@4.1.0` + `combat-core` + `cognition-core` into browser-pure `CharterRpgSession` (`effectiveStat()` skill checks, `preEncounterSnapshot` defeat rewind, `pacify-hostile` peaceful parley, bounded witness memory/disposition), strictly lazy WCAG 2.1 AA Encounter HUD + 5-Slot Loadout + Disposition Pill + WebAudio stingers (`26.68 KiB` core Player gz9 / `122.03 KiB` lazy `rpg-engine`), Studio authoring + 3-way `world-forge` re-import merge, and additive frozen `cw_schema_version: "1.0"` 5-target export parity.
+- ***The Chapel Threshold* Living Showcase (`PR 12D`):** Preserved pure walkthrough `init --demo` while adding `init --demo --living` (7 synthesized MIT straight-RGBA WebP standees & 2-frame `prop-strip`s, `0 B` git/npm binary bloat, dual combat/parley epilogues, `bake-voices` per-character tags), upgraded the live dual-360° `/demo/` GitHub Pages showcase via fail-closed SHA-256 HF overlay (`f2b1fdbc`, `connect-src 'self'`), and verified both routes across 3 browsers (`50` WCAG 2.1 AA axe audits, including opaque sandboxed iframe `CW1.` reload).
+
 ---
 
-## Active Roadmap — Living Worlds (`v0.12.0` → `v1.0.0`)
+## Active Roadmap — Path to `v1.0.0`
 
-- **Phase 12 (`v0.12.0`) — Encounters, Turn-Based Combat, NPC Cognition & *The Chapel Threshold* Living Showcase:** `combat-core` + `cognition-core` + `equipment` + `campaign-memory` + upgrading the live dual-360° `/demo/` showcase (build-time SHA-256 HF overlay, `connect-src 'self'`).
-- **Phase 13 (`v1.0.0-rc.1` → `v1.0.0`) — Zero-Feature Soak, Audit & Public `v1.0.0` Freeze.**
+- **Phase 13 (`v1.0.0-rc.1` → `v1.0.0`) — Zero-Feature Stabilization Soak, Audit & Public `v1.0.0` Freeze.**
 
 ---
 

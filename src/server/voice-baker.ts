@@ -760,7 +760,12 @@ export async function bakeProjectVoices(
         80,
       );
       const existing = existingById.get(stemId);
-      const voiceId = requestedVoice || existing?.voiceId || core.DEFAULT_VOICE;
+      const authoredNodeVoice = node.voiceId?.trim();
+      const validAuthoredVoice =
+        authoredNodeVoice && (backend === 'http' || core.isApprovedVoice(authoredNodeVoice))
+          ? authoredNodeVoice
+          : undefined;
+      const voiceId = requestedVoice || existing?.voiceId || validAuthoredVoice || core.DEFAULT_VOICE;
       const captionText = stripVoiceMarkupForCaption(rawText) || stemId;
       const contentKeySha256 = computeVoiceStemContentKey({
         v: 1,

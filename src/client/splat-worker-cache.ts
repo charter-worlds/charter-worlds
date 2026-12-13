@@ -39,7 +39,16 @@ class SplatWorkerDecoderPool {
   private failed = false;
 
   private ensureWorker(): Worker | null {
-    if (this.failed || typeof Worker === 'undefined') return null;
+    // Opaque sandboxed iframes (window.origin === 'null', e.g. itch.io embeds without allow-same-origin)
+    // cannot load http(s) module Workers per HTML spec; skipping new Worker() avoids Firefox moz-nullprincipal
+    // Security Error console noise and routes directly to lazy in-thread decoding.
+    if (
+      this.failed ||
+      typeof Worker === 'undefined' ||
+      (typeof window !== 'undefined' && window.origin === 'null')
+    ) {
+      return null;
+    }
     if (this.worker) return this.worker;
     try {
       const worker = new Worker(new URL('./splat-decode.worker.ts', import.meta.url), {

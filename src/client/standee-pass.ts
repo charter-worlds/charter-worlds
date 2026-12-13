@@ -335,9 +335,11 @@ export class StandeeRenderPass {
         this.uploadProcedural(rec);
       }
       if (entry.preloadImageUrls && typeof Image === 'function') {
+        const opaqueOrigin = typeof window !== 'undefined' && window.origin === 'null';
         for (const pUrl of entry.preloadImageUrls) {
           if (pUrl && !this.preloadedImages.has(pUrl)) {
             const pre = new Image();
+            if (opaqueOrigin) pre.crossOrigin = 'anonymous';
             pre.decoding = 'async';
             pre.src = pUrl;
             this.preloadedImages.set(pUrl, pre);
@@ -427,10 +429,15 @@ export class StandeeRenderPass {
     const ctx = scratch.getContext('2d');
     if (!ctx) return;
     const layers: Uint8Array[] = [];
-    for (let f = 0; f < frames; f++) {
-      ctx.clearRect(0, 0, fw, fh);
-      ctx.drawImage(img, f * fw, 0, fw, fh, 0, 0, fw, fh);
-      layers.push(premultiplyAndDilateRgba(ctx.getImageData(0, 0, fw, fh).data, fw, fh));
+    try {
+      for (let f = 0; f < frames; f++) {
+        ctx.clearRect(0, 0, fw, fh);
+        ctx.drawImage(img, f * fw, 0, fw, fh, 0, 0, fw, fh);
+        layers.push(premultiplyAndDilateRgba(ctx.getImageData(0, 0, fw, fh).data, fw, fh));
+      }
+    } catch {
+      // Opaque-origin host without CORS headers: preserve procedural standee texture instead of crashing.
+      return;
     }
     if (rec.texture) gl.deleteTexture(rec.texture);
     rec.texture = this.createTextureArray(gl, fw, fh, frames, layers);
@@ -443,6 +450,9 @@ export class StandeeRenderPass {
       return;
     }
     const img = new Image();
+    if (typeof window !== 'undefined' && window.origin === 'null') {
+      img.crossOrigin = 'anonymous';
+    }
     img.decoding = 'async';
     img.onload = () => {
       this.preloadedImages.set(url, img);
