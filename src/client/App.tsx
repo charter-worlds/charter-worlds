@@ -30,6 +30,7 @@ import {
   importWorldForgeProject,
   listProjects,
   loadProject,
+  loadRpgCheckpoint,
   probeLocalWorker,
   saveProject,
   saveRpgCheckpoint,
@@ -44,6 +45,7 @@ import {
   type ClientEngineExportTarget,
   type ProjectSummary,
   type RoomCompiledDiagnostic,
+  type StudioRpgLoadMismatch,
 } from './api.js';
 import type { StandeeKindOption } from './components/CharacterAuthoringPanel.js';
 import { RoomInspector } from './components/RoomInspector.js';
@@ -718,6 +720,53 @@ export const App: React.FC = () => {
     [project, rpgBusy, showToast],
   );
 
+  const handleFetchRpgSave = useCallback(async () => {
+    if (!project || rpgBusy) return null;
+    setRpgBusy(true);
+    try {
+      return await saveRpgCheckpoint(project.id);
+    } catch (err) {
+      showToast(`Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    } finally {
+      setRpgBusy(false);
+    }
+  }, [project, rpgBusy, showToast]);
+
+  const handleLoadRpg = useCallback(
+    async (body: {
+      rawJson?: string;
+      clipboardCode?: string;
+      migrate?: boolean;
+    }): Promise<{ ok: boolean; mismatch?: StudioRpgLoadMismatch; message?: string }> => {
+      if (!project || rpgBusy) return { ok: false, message: 'RPG busy.' };
+      setRpgBusy(true);
+      try {
+        const res = await loadRpgCheckpoint(project.id, body);
+        if (!res.ok) {
+          return { ok: false, mismatch: res, message: res.message };
+        }
+        setRpgState(res.state);
+        if (res.state.locationId) {
+          setSelectedRoomId(res.state.locationId);
+          setFromRoomId(undefined);
+        }
+        const msg = res.migrated
+          ? `Migrated checkpoint (${res.migrated.flagsKept.length} flags, ${res.migrated.itemsKept.length} items, ${res.migrated.propsKept.length} props).`
+          : `Loaded checkpoint at Tick #${res.state.tick}.`;
+        showToast(msg);
+        return { ok: true, message: msg };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        showToast(`Load checkpoint failed: ${msg}`);
+        return { ok: false, message: msg };
+      } finally {
+        setRpgBusy(false);
+      }
+    },
+    [project, rpgBusy, showToast],
+  );
+
   const handleSaveRpg = useCallback(async () => {
     if (!project || rpgBusy) return;
     setRpgBusy(true);
@@ -729,7 +778,7 @@ export const App: React.FC = () => {
       } catch {
         parsed = { serialized: checkpoint.serialized, tick: checkpoint.tick };
       }
-      downloadJsonFile(`${project.id}-tick${checkpoint.tick}.save.json`, parsed);
+      downloadJsonFile(`${project.id}-tick${checkpoint.tick}.cwsave.json`, parsed);
       showToast(`Saved deterministic checkpoint at Tick #${checkpoint.tick}.`);
     } catch (err) {
       showToast(`Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`);
@@ -982,6 +1031,8 @@ export const App: React.FC = () => {
           onSubmitRpgAction={handleSubmitRpgAction}
           onAdvanceRpg={handleAdvanceRpg}
           onSaveRpg={handleSaveRpg}
+          onFetchRpgSave={handleFetchRpgSave}
+          onLoadRpg={handleLoadRpg}
           onNavigateRoom={(targetId) => handleNavigateRoom(targetId)}
           onCaptureEntryPose={handleCaptureEntryPose}
           onRegisterSplatPoseReader={handleRegisterSplatPoseReader}

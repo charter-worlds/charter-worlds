@@ -179,16 +179,22 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
           {dialogue.choices.length > 0 ? (
             dialogue.choices.map((ch) => {
               const spent = Boolean(ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable);
+              const disabled = Boolean(busy || spent || ch.soldOut);
               return (
                 <button
                   key={ch.id}
                   type="button"
                   className="cw-dialogue-choice"
-                  disabled={busy || spent}
+                  disabled={disabled}
                   onClick={() => onChoose(ch.id)}
                 >
                   <span className="cw-dialogue-kbd">{ch.index + 1}</span>
                   <span className="cw-dialogue-choice-label">{ch.text}</span>
+                  {ch.soldOut ? (
+                    <span className="cw-dialogue-skill spent">[Sold out]</span>
+                  ) : ch.remainingStock !== undefined ? (
+                    <span className="cw-dialogue-skill">[{ch.remainingStock} left]</span>
+                  ) : null}
                   {ch.skillCheck && (
                     <span className={`cw-dialogue-skill ${spent ? 'spent' : ''}`}>
                       {spent

@@ -3,11 +3,10 @@
 // src/client/splat-worker-cache.ts
 // Browser 3DGS off-thread decode driver, bounded LRU cache (<= 3 rooms, <= 36 MiB), and idle neighbor prefetch.
 
-import {
-  decodeSplatBytes,
-  type DecodeSplatOptions,
-  type DecodedSplatCloud,
-  type SplatFormat,
+import type {
+  DecodeSplatOptions,
+  DecodedSplatCloud,
+  SplatFormat,
 } from '../shared/splat-codec.js';
 import {
   DEFAULT_SPLAT_CACHE_MAX_BYTES,
@@ -72,6 +71,15 @@ class SplatWorkerDecoderPool {
     }
   }
 
+  private async decodeInThreadFallback(
+    bytes: Uint8Array,
+    format?: SplatFormat,
+    options?: DecodeSplatOptions,
+  ): Promise<DecodedSplatCloud> {
+    const { decodeSplatBytes } = await import('../shared/splat-codec.js');
+    return decodeSplatBytes(bytes, format, options);
+  }
+
   async decode(
     bytes: Uint8Array,
     format?: SplatFormat,
@@ -79,7 +87,7 @@ class SplatWorkerDecoderPool {
   ): Promise<DecodedSplatCloud> {
     const worker = this.ensureWorker();
     if (!worker) {
-      return decodeSplatBytes(bytes, format, options);
+      return this.decodeInThreadFallback(bytes, format, options);
     }
     const id = this.nextId++;
     const copy = new Uint8Array(bytes.byteLength);
@@ -105,9 +113,9 @@ class SplatWorkerDecoderPool {
       });
     } catch (err) {
       // Strict embedded WebViews / iframe sandboxes may reject Workers asynchronously via worker.onerror:
-      // transparently fall back to in-thread decodeSplatBytes() so loading never hangs.
+      // transparently fall back to lazy in-thread decodeSplatBytes() so loading never hangs.
       if (this.failed) {
-        return decodeSplatBytes(bytes, format, options);
+        return this.decodeInThreadFallback(bytes, format, options);
       }
       throw err;
     }

@@ -60,12 +60,16 @@ import {
   decodeClipboardSaveCode,
   encodeClipboardSaveCode,
   parseAndValidateRpgSnapshot,
+  safeSnapPose,
   serializeRpgSnapshot,
   type CharterRpgSnapshotPose,
   type CharterRpgSnapshotV1,
   type ParsedRpgSnapshotResult,
+  type SnapshotSolidOccupant,
   type ValidateRpgSnapshotOptions,
 } from './snapshot-codec.js';
+import { resolveDirectionalSplatPose } from './splat-math.js';
+import { decodeWalkGrid, type DecodedWalkGrid } from './walk-grid-runtime.js';
 
 const KNOWN_CONDITION_TYPE_SET = new Set<string>(KNOWN_CONDITION_TYPES);
 const CHARTER_MOD_NS = 'charter-runtime';
@@ -162,6 +166,159 @@ export interface GiveItemResult {
   reason?: string;
 }
 
+export interface MigratedRpgSnapshotResult {
+  snapshot: CharterRpgSnapshotV1;
+  poseSnapped: boolean;
+  roomFallback: boolean;
+  previousPackHash: string;
+  migrated: {
+    flagsKept: string[];
+    flagsDropped: string[];
+    itemsKept: string[];
+    itemsDropped: string[];
+    propsKept: string[];
+    propsDropped: string[];
+  };
+}
+
+function collectConditionAndEffectFlags(
+  target: Set<string>,
+  specs: ReadonlyArray<{ type: string; params?: Record<string, unknown> }> | undefined,
+): void {
+  if (!specs) return;
+  for (const sp of specs) {
+    const p = sp.params ?? {};
+    for (const k of ['flag', 'key', 'id']) {
+      const val = p[k];
+      if (typeof val === 'string' && val.trim() && !isInternalGlobalKey(val.trim())) {
+        const t = sp.type.trim().toLowerCase();
+        if (
+          t === 'has-flag' ||
+          t === 'not-flag' ||
+          t === 'missing-flag' ||
+          t === 'flag-set' ||
+          t === 'set-flag' ||
+          t === 'clear-flag' ||
+          t === 'unset-flag' ||
+          t === 'global-set' ||
+          t === 'global-equals' ||
+          t === 'set-global'
+        ) {
+          target.add(val.trim());
+        }
+      }
+    }
+    if (sp.type.trim().toLowerCase() === 'reputation-adjust' && typeof p.factionId === 'string' && p.factionId.trim()) {
+      target.add(`reputation_${p.factionId.trim()}`);
+    }
+  }
+}
+
+function collectKnownUserFlagKeys(
+  project: WalkWorldProject,
+  compiled: CompiledCharterRpgPack,
+): Set<string> {
+  const keys = new Set<string>();
+  const add = (raw: string | undefined) => {
+    const clean = raw?.trim();
+    if (clean && !isInternalGlobalKey(clean)) keys.add(clean);
+  };
+
+  for (const k of Object.keys(compiled.startingGlobals)) add(k);
+  for (const fl of project.rpg?.startingFlags ?? []) add(fl);
+  for (const ex of project.exits) add(ex.requiresFlag);
+  for (const room of project.rooms) {
+    for (const ia of room.interactables) {
+      add(ia.requiresFlag);
+      add(ia.setsFlag);
+      const pm = room.neural.bakedSplat?.hotspotAnchors?.[ia.id]?.propMachine;
+      if (pm) {
+        for (const tr of pm.transitions) {
+          for (const fl of tr.requiresFlags ?? []) add(fl);
+          for (const fl of tr.setsFlags ?? []) add(fl);
+          for (const fl of tr.skillCheck?.failSetsFlags ?? []) add(fl);
+        }
+      }
+    }
+  }
+  for (const item of project.rpg?.items ?? []) {
+    add(item.usable?.setsFlag);
+    add(item.usable?.addGlobal?.key);
+  }
+  for (const dlg of project.rpg?.dialogues ?? []) {
+    for (const node of Object.values(dlg.nodes)) {
+      if (Array.isArray(node.text)) {
+        for (const blk of node.text) {
+          if (blk.condition) collectConditionAndEffectFlags(keys, [blk.condition]);
+        }
+      }
+      for (const ch of node.choices ?? []) {
+        if (ch.condition) collectConditionAndEffectFlags(keys, [ch.condition]);
+        collectConditionAndEffectFlags(keys, ch.effects);
+        for (const fl of ch.skillCheck?.failSetsFlags ?? []) add(fl);
+      }
+    }
+  }
+  for (const q of project.rpg?.quests ?? []) {
+    for (const st of q.stages ?? []) {
+      for (const tr of st.triggers ?? []) {
+        if (tr.condition) collectConditionAndEffectFlags(keys, [tr.condition]);
+        if (tr.params) {
+          collectConditionAndEffectFlags(keys, [{ type: 'flag-set', params: tr.params }]);
+        }
+        if (tr.effect) {
+          collectConditionAndEffectFlags(keys, [tr.effect]);
+        }
+      }
+    }
+    for (const rw of q.rewards ?? []) {
+      collectConditionAndEffectFlags(keys, [rw]);
+    }
+  }
+  for (const qMeta of Object.values(compiled.questCatalog)) {
+    for (const fl of qMeta.completionFlags) add(fl);
+  }
+  return keys;
+}
+
+function resolveRoomSpatialContext(
+  project: WalkWorldProject,
+  roomId: string,
+): {
+  walkGrid: DecodedWalkGrid | null;
+  roomSpawnPose: CharterRpgSnapshotPose;
+  solidOccupants: SnapshotSolidOccupant[];
+} {
+  const room = project.rooms.find((r) => r.id === roomId) ?? project.rooms[0];
+  const splat = room?.neural.bakedSplat;
+  let walkGrid: DecodedWalkGrid | null = null;
+  if (splat?.walkGrid) {
+    try {
+      walkGrid = decodeWalkGrid(splat.walkGrid);
+    } catch {
+      walkGrid = null;
+    }
+  }
+  const resolved = resolveDirectionalSplatPose(splat);
+  const roomSpawnPose: CharterRpgSnapshotPose = {
+    position: [...resolved.pose.position] as [number, number, number],
+    yawDeg: resolved.pose.yawDeg,
+    pitchDeg: 0,
+  };
+  const solidOccupants: SnapshotSolidOccupant[] = [];
+  if (splat?.occupantAnchors) {
+    for (const anchor of Object.values(splat.occupantAnchors)) {
+      if (anchor.solid !== false) {
+        solidOccupants.push({
+          position: [anchor.position[0], anchor.position[1], anchor.position[2]],
+          collisionRadiusMeters: anchor.collisionRadiusMeters ?? 0.3,
+        });
+      }
+    }
+  }
+  return { walkGrid, roomSpawnPose, solidOccupants };
+}
+
 function getRuntimeNs(engine: Engine): CharterRuntimeModuleState {
   const raw = engine.store.state.modules[CHARTER_MOD_NS] as
     | Partial<CharterRuntimeModuleState>
@@ -213,63 +370,7 @@ export class CharterRpgSession {
         ? options.startRoomId
         : compiled.startingRoomId;
 
-    const moduleIds = [
-      'traversal-core',
-      'dialogue-core',
-      'inventory-core',
-      'environment-core',
-      'district-core',
-      ...(this.hasQuests ? ['quest-core'] : []),
-    ];
-
-    this.engine = new Engine({
-      manifest: {
-        id: compiled.gameId,
-        title: project.name,
-        version: '1.0.0',
-        engineVersion: '4.1.0',
-        ruleset: compiled.rulesetId,
-        modules: moduleIds,
-        contentPacks: [compiled.worldId],
-      },
-      seed,
-      modules: this.buildModules(),
-    });
-
-    if (this.engine.store.state.meta.gameId !== compiled.gameId) {
-      throw new Error(
-        `Deterministic gameId mismatch on boot: expected "${compiled.gameId}", got "${this.engine.store.state.meta.gameId}"`,
-      );
-    }
-
-    if (this.hasQuests) {
-      activeQuestGameIdRefs.set(
-        compiled.gameId,
-        (activeQuestGameIdRefs.get(compiled.gameId) ?? 0) + 1,
-      );
-    }
-
-    const intake = applyContentPack(this.engine, compiled.contentPack);
-    if (!intake.ok && intake.errors.length > 0) {
-      this.dispose();
-      throw new Error(`RPG ContentPack intake failed: ${intake.errors.join('; ')}`);
-    }
-
-    this.engine.store.state.playerId = compiled.playerId;
-    this.engine.store.state.locationId = startRoomId;
-    Object.assign(this.engine.store.state.globals, compiled.startingGlobals);
-    const playerEnt = this.engine.store.state.entities[compiled.playerId];
-    if (playerEnt && compiled.startingInventory.length > 0) {
-      playerEnt.inventory = [...compiled.startingInventory];
-    }
-
-    const ns = getRuntimeNs(this.engine);
-    for (const key of Object.keys(compiled.interactableBindings).sort(compareUtf16)) {
-      const binding = compiled.interactableBindings[key]!;
-      if (binding.propMachine) {
-        ns.propStates[key] = binding.propMachine.initialState;
-      }
-    }
+    this.engine = this.bootFreshEngine(startRoomId, seed, true);
 
     // Seed canonical state invariants silently before initial boot event
     this.syncInvariantGlobals();
@@ -286,6 +387,69 @@ export class CharterRpgSession {
         });
       });
     }
+  }
+
+  private bootFreshEngine(startRoomId: string, seed: number, incrementRefs: boolean): Engine {
+    const compiled = this.compiled;
+    const moduleIds = [
+      'traversal-core',
+      'dialogue-core',
+      'inventory-core',
+      'environment-core',
+      'district-core',
+      ...(this.hasQuests ? ['quest-core'] : []),
+    ];
+
+    const engine = new Engine({
+      manifest: {
+        id: compiled.gameId,
+        title: this.project.name,
+        version: '1.0.0',
+        engineVersion: '4.1.0',
+        ruleset: compiled.rulesetId,
+        modules: moduleIds,
+        contentPacks: [compiled.worldId],
+      },
+      seed,
+      modules: this.buildModules(),
+    });
+
+    if (engine.store.state.meta.gameId !== compiled.gameId) {
+      throw new Error(
+        `Deterministic gameId mismatch on boot: expected "${compiled.gameId}", got "${engine.store.state.meta.gameId}"`,
+      );
+    }
+
+    if (incrementRefs && this.hasQuests) {
+      activeQuestGameIdRefs.set(
+        compiled.gameId,
+        (activeQuestGameIdRefs.get(compiled.gameId) ?? 0) + 1,
+      );
+    }
+
+    const intake = applyContentPack(engine, compiled.contentPack);
+    if (!intake.ok && intake.errors.length > 0) {
+      if (incrementRefs) this.dispose();
+      throw new Error(`RPG ContentPack intake failed: ${intake.errors.join('; ')}`);
+    }
+
+    engine.store.state.playerId = compiled.playerId;
+    engine.store.state.locationId = startRoomId;
+    Object.assign(engine.store.state.globals, compiled.startingGlobals);
+    const playerEnt = engine.store.state.entities[compiled.playerId];
+    if (playerEnt && compiled.startingInventory.length > 0) {
+      playerEnt.inventory = [...compiled.startingInventory];
+    }
+
+    const ns = getRuntimeNs(engine);
+    for (const key of Object.keys(compiled.interactableBindings).sort(compareUtf16)) {
+      const binding = compiled.interactableBindings[key]!;
+      if (binding.propMachine) {
+        ns.propStates[key] = binding.propMachine.initialState;
+      }
+    }
+
+    return engine;
   }
 
   /**
@@ -461,16 +625,7 @@ export class CharterRpgSession {
           continue;
         }
         if (key.startsWith('visited:')) {
-          if (nextVal === true) {
-            const zoneId = key.slice('visited:'.length);
-            this.engine.store.recordEvent({
-              id: '',
-              tick: this.engine.tick,
-              type: 'charter.zone.entered',
-              actorId: this.playerId,
-              payload: { zoneId },
-            });
-          }
+          // `moveToRoom` emits `charter.zone.entered` directly on real traversals (never on snapshot hydration).
           continue;
         }
         if (key.startsWith('prop:')) {
@@ -2007,6 +2162,13 @@ export class CharterRpgSession {
           };
         }
         if (this.engine.store.state.locationId === targetRoomId) {
+          this.engine.store.recordEvent({
+            id: '',
+            tick: this.engine.tick,
+            type: 'charter.zone.entered',
+            actorId: this.playerId,
+            payload: { zoneId: targetRoomId },
+          });
           return { allowed: true, fromRoomId, toRoomId: targetRoomId };
         }
       }
@@ -2016,6 +2178,13 @@ export class CharterRpgSession {
         this.engine.store.state.locationId = targetRoomId;
         const player = this.engine.store.state.entities[this.playerId];
         if (player) player.zoneId = targetRoomId;
+        this.engine.store.recordEvent({
+          id: '',
+          tick: this.engine.tick,
+          type: 'charter.zone.entered',
+          actorId: this.playerId,
+          payload: { zoneId: targetRoomId },
+        });
         this.engine.store.advanceTick();
         return { allowed: true, fromRoomId, toRoomId: targetRoomId };
       }
@@ -2065,17 +2234,45 @@ export class CharterRpgSession {
     return encodeClipboardSaveCode(snapshot);
   }
 
+  private applyAutoSpatialSnap(
+    parsed: ParsedRpgSnapshotResult,
+    options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'>,
+  ): ParsedRpgSnapshotResult {
+    if (
+      options.walkGrid !== undefined ||
+      options.roomSpawnPose !== undefined ||
+      options.solidOccupants !== undefined
+    ) {
+      return parsed;
+    }
+    const spatial = resolveRoomSpatialContext(this.project, parsed.snapshot.roomId);
+    if (!spatial.walkGrid && spatial.solidOccupants.length === 0) return parsed;
+    const snapped = safeSnapPose(
+      parsed.snapshot.pose,
+      spatial.walkGrid,
+      spatial.roomSpawnPose,
+      spatial.solidOccupants,
+    );
+    return {
+      snapshot: { ...parsed.snapshot, pose: snapped.pose },
+      poseSnapped: parsed.poseSnapped || snapped.snapped,
+    };
+  }
+
   importSnapshotJson(
     rawJson: string,
     options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'> = {},
   ): ParsedRpgSnapshotResult {
     const validRoomIds = new Set(this.project.rooms.map((r) => r.id));
-    const parsed = parseAndValidateRpgSnapshot(rawJson, {
-      ...options,
-      expectedWorldId: this.compiled.worldId,
-      expectedContentPackHash: this.compiled.contentPackHash,
-      validRoomIds,
-    });
+    const parsed = this.applyAutoSpatialSnap(
+      parseAndValidateRpgSnapshot(rawJson, {
+        ...options,
+        expectedWorldId: this.compiled.worldId,
+        expectedContentPackHash: this.compiled.contentPackHash,
+        validRoomIds,
+      }),
+      options,
+    );
     this.restoreValidatedSnapshot(parsed.snapshot);
     return parsed;
   }
@@ -2085,14 +2282,214 @@ export class CharterRpgSession {
     options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'> = {},
   ): Promise<ParsedRpgSnapshotResult> {
     const validRoomIds = new Set(this.project.rooms.map((r) => r.id));
+    const parsed = this.applyAutoSpatialSnap(
+      await decodeClipboardSaveCode(rawCode, {
+        ...options,
+        expectedWorldId: this.compiled.worldId,
+        expectedContentPackHash: this.compiled.contentPackHash,
+        validRoomIds,
+      }),
+      options,
+    );
+    this.restoreValidatedSnapshot(parsed.snapshot);
+    return parsed;
+  }
+
+  /**
+   * Migrates a validated snapshot from an older `contentPackHash` build of the same `worldId`
+   * onto a fresh `CharterRpgSession` for the current pack, preserving only whitelisted still-valid
+   * user flags, still-existing inventory items/counts, still-valid `propStates`, and a safe-snapped
+   * `roomId`/`pose` (or `startingRoomId` spawn fallback) with a cleanly recomputed `stateHash`.
+   */
+  migrateSnapshotJson(
+    rawJson: string,
+    options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'> = {},
+  ): MigratedRpgSnapshotResult {
+    const parsed = parseAndValidateRpgSnapshot(rawJson, {
+      ...options,
+      expectedWorldId: this.compiled.worldId,
+      verifyStateHash: options.verifyStateHash ?? true,
+    });
+    return this.applyMigratedSnapshot(parsed.snapshot, options);
+  }
+
+  async migrateClipboardCode(
+    rawCode: string,
+    options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'> = {},
+  ): Promise<MigratedRpgSnapshotResult> {
     const parsed = await decodeClipboardSaveCode(rawCode, {
       ...options,
       expectedWorldId: this.compiled.worldId,
-      expectedContentPackHash: this.compiled.contentPackHash,
-      validRoomIds,
+      verifyStateHash: options.verifyStateHash ?? true,
     });
-    this.restoreValidatedSnapshot(parsed.snapshot);
-    return parsed;
+    return this.applyMigratedSnapshot(parsed.snapshot, options);
+  }
+
+  private applyMigratedSnapshot(
+    oldSnapshot: CharterRpgSnapshotV1,
+    options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'>,
+  ): MigratedRpgSnapshotResult {
+    const roomStillExists = this.project.rooms.some((r) => r.id === oldSnapshot.roomId);
+    const targetRoomId = roomStillExists ? oldSnapshot.roomId : this.compiled.startingRoomId;
+    const roomFallback = !roomStillExists;
+
+    const spatial = resolveRoomSpatialContext(this.project, targetRoomId);
+    const snapped = roomFallback
+      ? { pose: spatial.roomSpawnPose, snapped: true }
+      : safeSnapPose(
+          oldSnapshot.pose,
+          options.walkGrid !== undefined ? options.walkGrid : spatial.walkGrid,
+          options.roomSpawnPose ?? spatial.roomSpawnPose,
+          options.solidOccupants ?? spatial.solidOccupants,
+        );
+
+    const worldContainer = oldSnapshot.engineState.world as Record<string, unknown> | undefined;
+    const rawWorld = (
+      worldContainer && typeof worldContainer === 'object' && worldContainer.state && typeof worldContainer.state === 'object'
+        ? worldContainer.state
+        : oldSnapshot.engineState
+    ) as Record<string, unknown>;
+    const rawMeta = rawWorld.meta as Record<string, unknown> | undefined;
+    const oldSeed =
+      typeof rawMeta?.seed === 'number' && Number.isInteger(rawMeta.seed)
+        ? rawMeta.seed
+        : this.compiled.seed;
+
+    const freshEngine = this.bootFreshEngine(targetRoomId, oldSeed, false);
+    const newWorld = freshEngine.store.state;
+    const newPlayer = newWorld.entities[this.compiled.playerId];
+    if (newPlayer) newPlayer.zoneId = targetRoomId;
+
+    // 1. Whitelisted still-valid user flags
+    const knownFlags = collectKnownUserFlagKeys(this.project, this.compiled);
+    const flagsKept: string[] = [];
+    const flagsDropped: string[] = [];
+    const oldGlobals = rawWorld.globals as Record<string, unknown> | undefined;
+    if (oldGlobals && typeof oldGlobals === 'object') {
+      for (const key of Object.keys(oldGlobals).sort(compareUtf16)) {
+        if (isInternalGlobalKey(key)) continue;
+        const val = oldGlobals[key];
+        const isValidPrim =
+          typeof val === 'boolean' ||
+          (typeof val === 'number' && Number.isFinite(val)) ||
+          typeof val === 'string';
+        if (!isValidPrim) continue;
+        if (knownFlags.has(key)) {
+          newWorld.globals[key] = val;
+          if (val) flagsKept.push(key);
+        } else if (val) {
+          flagsDropped.push(key);
+        }
+      }
+    }
+
+    // 2. Still-existing inventory items/counts
+    const validItems = new Set<string>(Object.keys(this.compiled.itemCatalog));
+    for (const it of this.compiled.contentPack.items ?? []) validItems.add(it.id);
+    const itemsKept: string[] = [];
+    const itemsDropped: string[] = [];
+    const oldPlayerId = typeof rawWorld.playerId === 'string' ? rawWorld.playerId : this.compiled.playerId;
+    const oldEntities = rawWorld.entities as Record<string, Record<string, unknown>> | undefined;
+    const oldInv: unknown = oldEntities?.[oldPlayerId]?.inventory;
+    if (newPlayer && Array.isArray(oldInv)) {
+      const migratedInv: string[] = [];
+      const seenCount = new Map<string, number>();
+      const cap = Math.min(oldInv.length, 256);
+      for (let i = 0; i < cap; i++) {
+        const rawItem: unknown = oldInv[i];
+        if (typeof rawItem !== 'string') continue;
+        const itemId = rawItem.trim();
+        if (!itemId) continue;
+        if (validItems.has(itemId)) {
+          const prev = seenCount.get(itemId) ?? 0;
+          if (this.compiled.itemCatalog[itemId]?.unique && prev >= 1) continue;
+          seenCount.set(itemId, prev + 1);
+          migratedInv.push(itemId);
+          itemsKept.push(itemId);
+        } else {
+          itemsDropped.push(itemId);
+        }
+      }
+      newPlayer.inventory = migratedInv;
+    }
+
+    // 3. Still-valid propStates
+    const propsKept: string[] = [];
+    const propsDropped: string[] = [];
+    const rawMods = rawWorld.modules as Record<string, Record<string, unknown>> | undefined;
+    const oldRuntimeProps = rawMods?.[CHARTER_MOD_NS]?.propStates as Record<string, unknown> | undefined;
+    const sourceProps = oldSnapshot.propStates ?? oldRuntimeProps;
+    const newNs = getRuntimeNs(freshEngine);
+    if (sourceProps && typeof sourceProps === 'object') {
+      for (const propKey of Object.keys(sourceProps).sort(compareUtf16)) {
+        const stVal = sourceProps[propKey];
+        if (typeof stVal !== 'string' || !stVal.trim()) continue;
+        const binding = this.compiled.interactableBindings[propKey];
+        if (binding?.propMachine && binding.propMachine.states.some((s) => s.id === stVal)) {
+          newNs.propStates[propKey] = stVal;
+          propsKept.push(propKey);
+        } else {
+          propsDropped.push(propKey);
+        }
+      }
+    }
+
+    // 4. Filter inspectedHotspots to still-existing room:interactable pairs
+    const filteredHotspots: string[] = [];
+    for (const hs of oldSnapshot.inspectedHotspots ?? []) {
+      const sep = hs.indexOf(':');
+      if (sep <= 0) continue;
+      const rId = hs.slice(0, sep);
+      const iaId = hs.slice(sep + 1);
+      const room = this.project.rooms.find((r) => r.id === rId);
+      if (room?.interactables.some((ia) => ia.id === iaId)) {
+        filteredHotspots.push(hs);
+      }
+    }
+
+    this.engine = freshEngine;
+    this.activeDialogueId = null;
+    this.activeNodeId = null;
+    this.activeSpeakerId = null;
+    this.lastSkillCheck = null;
+    this.lastFlagsChanged = [];
+    this.lastItemsGranted = [];
+    this.syncInvariantGlobals();
+
+    if (this.hasQuests) {
+      this.runDeterministicStep(() => {
+        this.engine.store.recordEvent({
+          id: '',
+          tick: this.engine.tick,
+          type: 'charter.session.boot',
+          actorId: this.playerId,
+          payload: { startRoomId: targetRoomId },
+        });
+        this.engine.store.recordEvent({
+          id: '',
+          tick: this.engine.tick,
+          type: 'charter.quest.reconcile',
+          actorId: this.playerId,
+          payload: { pass: 0 },
+        });
+      });
+    }
+
+    const { snapshot } = this.exportSnapshot(snapped.pose, filteredHotspots);
+    return {
+      snapshot,
+      poseSnapped: snapped.snapped,
+      roomFallback,
+      previousPackHash: oldSnapshot.contentPackHash,
+      migrated: {
+        flagsKept,
+        flagsDropped,
+        itemsKept,
+        itemsDropped,
+        propsKept,
+        propsDropped,
+      },
+    };
   }
 
   private restoreValidatedSnapshot(snapshot: CharterRpgSnapshotV1): void {
@@ -2110,10 +2507,33 @@ export class CharterRpgSession {
     }
     this.engine = restored;
     if (snapshot.propStates) {
-      const ns = getRuntimeNs(this.engine);
-      ns.propStates = { ...snapshot.propStates };
+      const existingNs = this.engine.store.state.modules[CHARTER_MOD_NS] as
+        | Partial<CharterRuntimeModuleState>
+        | undefined;
+      const existingProps = existingNs?.propStates;
+      const needsSync =
+        !existingProps ||
+        Object.keys(snapshot.propStates).length !== Object.keys(existingProps).length ||
+        Object.entries(snapshot.propStates).some(([k, v]) => existingProps[k] !== v);
+      if (needsSync) {
+        const ns = getRuntimeNs(this.engine);
+        ns.propStates = { ...snapshot.propStates };
+      }
     }
-    this.closeDialogue();
+    // Reset local dialogue pointers without mutating serialized `dialogue-core` state when no dialogue was open
+    this.activeDialogueId = null;
+    this.activeNodeId = null;
+    this.activeSpeakerId = null;
+    this.lastFlagsChanged = [];
+    this.lastItemsGranted = [];
     this.lastSkillCheck = null;
+    const dState = this.engine.store.state.modules['dialogue-core'] as
+      | Record<string, unknown>
+      | undefined;
+    if (dState && dState.activeDialogue !== null && dState.activeDialogue !== undefined) {
+      dState.activeDialogue = null;
+      dState.activeNodeId = null;
+      dState.speakerId = null;
+    }
   }
 }

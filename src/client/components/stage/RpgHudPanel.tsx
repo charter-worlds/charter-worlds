@@ -15,6 +15,9 @@ export interface RpgErrorAndHudStripProps {
   rpgBusy: boolean;
   effectiveVisualKey: string;
   onSaveRpg(): Promise<void>;
+  onOpenBag?(): void;
+  onOpenQuests?(): void;
+  onOpenSaves?(): void;
 }
 
 export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
@@ -24,6 +27,9 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
   rpgBusy,
   effectiveVisualKey,
   onSaveRpg,
+  onOpenBag,
+  onOpenQuests,
+  onOpenSaves,
 }) => (
   <>
     {rpgError && (
@@ -103,8 +109,42 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
             {effectiveVisualKey}
           </span>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {onOpenBag && (
+            <button
+              type="button"
+              className="sm"
+              disabled={rpgBusy}
+              onClick={onOpenBag}
+              title="Open Play Mode Inventory"
+            >
+              Bag ({rpgState.inventory?.length ?? 0})
+            </button>
+          )}
+          {onOpenQuests && (
+            <button
+              type="button"
+              className="sm"
+              disabled={rpgBusy}
+              onClick={onOpenQuests}
+              title="Open Play Mode Quest Journal"
+            >
+              Quests ({(rpgState.questJournal ?? []).filter((q) => q.status === 'active').length})
+            </button>
+          )}
+          {onOpenSaves && (
+            <button
+              type="button"
+              className="sm"
+              disabled={rpgBusy}
+              onClick={onOpenSaves}
+              title="Open .cwsave.json & CW1. Save/Load Drawer"
+            >
+              Saves
+            </button>
+          )}
           <button
+            type="button"
             className="sm"
             disabled={rpgBusy}
             onClick={() => void onSaveRpg()}

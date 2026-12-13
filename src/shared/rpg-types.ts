@@ -206,7 +206,10 @@ export interface RpgSessionState {
   packIntake: RpgPackIntakeSummary;
   globals?: Record<string, string | number | boolean>;
   inventory?: string[];
+  inventoryView?: InventoryItemView[];
+  questJournal?: QuestJournalEntryView[];
   activeDialogue?: ActiveDialogueView | null;
+  activeHotspotPrompt?: HotspotActionView | null;
   lastSkillCheck?: SkillCheckOutcome | null;
   propStates?: Record<string, string>;
   stderrTail?: string[];

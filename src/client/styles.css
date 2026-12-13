@@ -1287,3 +1287,254 @@ textarea {
   border-color: #a8525b;
   color: #f4a6ae;
 }
+
+/* PR 11B: WCAG 2.1 AA Studio Play Mode Drawers (Bag, Quests, Prop Choice, Saves) */
+.cw-drawer-backdrop {
+  align-items: center;
+}
+
+.cw-drawer-card {
+  max-height: min(82%, 560px);
+}
+
+.cw-drawer-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cw-drawer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cw-drawer-empty {
+  margin: 4px 0;
+  color: #c4d1e4;
+  font-size: 13px;
+}
+
+.cw-drawer-section-title {
+  margin: 4px 0 6px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #f6c96e;
+}
+
+.cw-drawer-item {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #161f2e;
+  border: 1px solid #354663;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cw-drawer-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cw-drawer-item-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cw-drawer-item-name {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #edf2f8;
+}
+
+.cw-drawer-item-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #c4d1e4;
+}
+
+.cw-drawer-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cw-drawer-action-btn {
+  background: #1f334a;
+  border-color: #5ca2e6;
+  color: #edf2f8;
+  font-weight: 600;
+}
+
+.cw-drawer-action-btn:hover:not(:disabled) {
+  background: #284260;
+  border-color: #82bef5;
+}
+
+.cw-drawer-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #101724;
+  border: 1px solid #485b7c;
+  color: #c4d1e4;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.cw-drawer-pill.accent {
+  background: #2b2110;
+  border-color: #d49c3d;
+  color: #ffd98a;
+}
+
+.cw-drawer-pill.sky {
+  background: #132234;
+  border-color: #4e7fb8;
+  color: #b7dcff;
+}
+
+.cw-drawer-pill.emerald {
+  background: #0f2a22;
+  border-color: #4fd9a2;
+  color: #8af0c4;
+}
+
+.cw-drawer-pill.warn {
+  background: #2b2110;
+  border-color: #e6a944;
+  color: #ffd98a;
+}
+
+.cw-drawer-pill.danger {
+  background: #2e1216;
+  border-color: #e06c75;
+  color: #ffadb4;
+}
+
+.cw-quest-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cw-quest-stages {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cw-quest-stage {
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: #101622;
+  border: 1px solid #2b384f;
+}
+
+.cw-quest-stage.active {
+  border-color: #d49c3d;
+}
+
+.cw-quest-stage.completed {
+  border-color: #3a8f6f;
+}
+
+.cw-quest-stage-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cw-quest-stage-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #edf2f8;
+}
+
+.cw-quest-stage-desc {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: #c4d1e4;
+}
+
+.cw-quest-objectives {
+  margin: 5px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #dbe6f5;
+}
+
+.cw-prop-inspect {
+  margin-bottom: 4px;
+}
+
+.cw-saves-warn {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #2b2110;
+  border: 1px solid #e6a944;
+  color: #ffd98a;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.cw-saves-mismatch {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #241b0e;
+  border: 1px solid #e6a944;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cw-saves-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #263145;
+}
+
+.cw-saves-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cw-saves-label {
+  font-size: 12px;
+  color: #c4d1e4;
+}
+
+.cw-saves-textarea {
+  width: 100%;
+  resize: vertical;
+  padding: 7px 9px;
+  border-radius: 6px;
+  background: #0b0f17;
+  border: 1px solid #425475;
+  color: #edf2f8;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.cw-saves-textarea:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}

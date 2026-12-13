@@ -288,11 +288,75 @@ export async function advanceRpgTurn(
 
 export async function saveRpgCheckpoint(
   projectId: string,
-): Promise<{ serialized: string; tick: number }> {
-  return requestJson<{ serialized: string; tick: number }>(
+): Promise<{ serialized: string; clipboardCode?: string; tick: number }> {
+  return requestJson<{ serialized: string; clipboardCode?: string; tick: number }>(
     `/api/projects/${encodeURIComponent(projectId)}/rpg/save`,
     { method: 'POST', body: '{}' },
   );
+}
+
+export interface StudioRpgLoadResult {
+  ok: true;
+  state: RpgSessionState;
+  visualBeat: RpgVisualBeat;
+  migrated?: {
+    flagsKept: string[];
+    flagsDropped: string[];
+    itemsKept: string[];
+    itemsDropped: string[];
+    propsKept: string[];
+    propsDropped: string[];
+  };
+}
+
+export interface StudioRpgLoadMismatch {
+  ok: false;
+  code: 'SNAPSHOT_PACK_MISMATCH';
+  message: string;
+  backupJson?: string;
+  savedPackHash?: string;
+}
+
+export async function loadRpgCheckpoint(
+  projectId: string,
+  body: { rawJson?: string; clipboardCode?: string; migrate?: boolean },
+): Promise<StudioRpgLoadResult | StudioRpgLoadMismatch> {
+  const headers = new Headers({ 'Content-Type': 'application/json' });
+  if (cachedCsrfToken) {
+    headers.set('X-Charter-Token', cachedCsrfToken);
+  }
+  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rpg/load`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  const data = (await resp.json()) as {
+    state?: RpgSessionState;
+    visualBeat?: RpgVisualBeat;
+    migrated?: StudioRpgLoadResult['migrated'];
+    error?: string;
+    message?: string;
+    backupJson?: string;
+    savedPackHash?: string;
+  };
+  if (resp.status === 409 && data.error === 'SNAPSHOT_PACK_MISMATCH') {
+    return {
+      ok: false,
+      code: 'SNAPSHOT_PACK_MISMATCH',
+      message: data.message ?? 'Updated World Version',
+      backupJson: data.backupJson,
+      savedPackHash: data.savedPackHash,
+    };
+  }
+  if (!resp.ok || !data.state || !data.visualBeat) {
+    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
+  }
+  return {
+    ok: true,
+    state: data.state,
+    visualBeat: data.visualBeat,
+    migrated: data.migrated,
+  };
 }
 
 export async function stopRpgSession(projectId: string): Promise<{ stopped: boolean }> {

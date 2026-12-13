@@ -188,7 +188,9 @@ export class DialogueDrawerController {
         btn.className = 'cw-dialogue-choice';
         btn.dataset.choiceId = ch.id;
         btn.dataset.choiceIndex = String(ch.index);
-        const disabled = Boolean(ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable);
+        const disabled = Boolean(
+          ch.soldOut || (ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable),
+        );
         btn.disabled = disabled;
 
         const kbd = document.createElement('span');
@@ -200,6 +202,18 @@ export class DialogueDrawerController {
         label.className = 'cw-dialogue-choice-label';
         label.textContent = ch.text;
         btn.appendChild(label);
+
+        if (ch.soldOut) {
+          const stockPill = document.createElement('span');
+          stockPill.className = 'cw-dialogue-skill spent';
+          stockPill.textContent = '[Sold out]';
+          btn.appendChild(stockPill);
+        } else if (ch.remainingStock !== undefined) {
+          const stockPill = document.createElement('span');
+          stockPill.className = 'cw-dialogue-skill';
+          stockPill.textContent = `[${ch.remainingStock} left]`;
+          btn.appendChild(stockPill);
+        }
 
         if (ch.skillCheck) {
           const pill = document.createElement('span');
@@ -311,7 +325,11 @@ export class DialogueDrawerController {
     }
     if (digitIdx >= 0 && digitIdx < 9 && this.currentView.choices.length > 0) {
       const choice = this.currentView.choices[digitIdx];
-      if (choice && !(choice.skillCheck?.alreadyFailed && !choice.skillCheck.retryable)) {
+      if (
+        choice &&
+        !choice.soldOut &&
+        !(choice.skillCheck?.alreadyFailed && !choice.skillCheck.retryable)
+      ) {
         ev.preventDefault();
         this.callbacks.onChoose(choice.id);
       }

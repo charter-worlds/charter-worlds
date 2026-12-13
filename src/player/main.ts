@@ -46,8 +46,16 @@ import {
   buildRoomStandeeEntries,
   isTerminalHiddenProp,
 } from '../client/splat-renderer.js';
+import type { CharterRpgSnapshotPose } from '../shared/snapshot-codec.js';
 import type { LazyPlayerRpgController } from './rpg-engine.js';
 import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
+
+interface EnterRoomOptions {
+  overridePose?: CharterRpgSnapshotPose;
+  inspectedHotspots?: readonly string[];
+  skipRpgEnterZone?: boolean;
+  skipAutosave?: boolean;
+}
 
 async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
   // Ignore Content-Type header (itch.io & GitHub Pages often serve .spz/.ply as application/octet-stream)
@@ -215,6 +223,32 @@ async function bootPlayer(): Promise<void> {
   let rpg: LazyPlayerRpgController | null = null;
   const getActiveFlags = (): ReadonlySet<string> => (rpg ? rpg.getActiveFlags() : localFlags);
 
+  const keysHeld = new Set<string>();
+  const touchHeld = { forward: false, backward: false, left: false, right: false };
+  const dragState = { active: false, pointerId: -1, lastX: 0, lastY: 0 };
+  const pendingLook = { yaw: 0, pitch: 0 };
+
+  const unlockPointer = (): void => {
+    if (document.pointerLockElement === canvasEl) {
+      try {
+        document.exitPointerLock?.();
+      } catch {
+        // ignore
+      }
+    }
+  };
+
+  const showLoreCard = (title: string, body: string, note?: string): void => {
+    loreTitleEl.textContent = title;
+    loreBodyEl.textContent = body;
+    loreFlagNoteEl.textContent = note ?? '';
+    loreFlagNoteEl.hidden = !note;
+    loreCardEl.hidden = false;
+    foley.playInspectChime();
+    narrationBarEl.textContent = `${title}: ${body}`;
+    refreshInteractiveState();
+  };
+
   if (project.rpg && project.rpg.enabled !== false) {
     try {
       const rpgMod = await import('./rpg-engine.js');
@@ -222,6 +256,7 @@ async function bootPlayer(): Promise<void> {
         project,
         startRoomId: currentRoomId,
         mountParent: viewportFrameEl,
+        topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,
         callbacks: {
           onStateChanged: (narration) => {
@@ -229,17 +264,27 @@ async function bootPlayer(): Promise<void> {
             refreshInteractiveState();
           },
           onPlayChime: () => foley.playInspectChime(),
+          onLockedNotice: announceLockedDoor,
+          onShowLore: showLoreCard,
+          onCloseOverlays: () => {
+            keysHeld.clear();
+            closeLoreCard();
+            closeMapDrawer(false);
+          },
+          getCurrentPose: () => {
+            const p = renderer?.getCurrentPose();
+            return p
+              ? { position: p.position, yawDeg: p.yawDeg, pitchDeg: renderer?.getPitchDeg() ?? 0 }
+              : { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 };
+          },
+          getInspectedHotspots: () => Array.from(inspectedInteractableIds),
+          onApplySnapshot: (req) => enterRoom(req.roomId, undefined, req.narration, req),
         },
       });
     } catch {
       rpg = null;
     }
   }
-
-  const keysHeld = new Set<string>();
-  const touchHeld = { forward: false, backward: false, left: false, right: false };
-  const dragState = { active: false, pointerId: -1, lastX: 0, lastY: 0 };
-  const pendingLook = { yaw: 0, pitch: 0 };
 
   function updateClueBadge(): void {
     if (totalDiscoverables <= 0) {
@@ -255,6 +300,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function openMapDrawer(): void {
+    rpg?.closeAllDrawers(false);
     renderTownMapSvg(
       mapSvgHostEl,
       buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
@@ -264,33 +310,27 @@ async function bootPlayer(): Promise<void> {
     mapCloseBtn.focus();
   }
 
-  function closeMapDrawer(): void {
+  function closeMapDrawer(restoreFocus = true): void {
     if (mapDrawerEl.hidden) return;
     mapDrawerEl.hidden = true;
     mapToggleBtn.setAttribute('aria-expanded', 'false');
-    mapToggleBtn.focus();
+    if (restoreFocus) mapToggleBtn.focus();
   }
 
   function togglePointerLock(): void {
     if (!pointerLockSupported || !activeRoomIs3D || !bootOverlayEl.hidden) return;
     if (document.pointerLockElement === canvasEl) {
-      try {
-        document.exitPointerLock?.();
-      } catch {
-        // ignore
-      }
+      unlockPointer();
       return;
     }
+    const failMsg = 'Pointer lock is unavailable in this iframe — use drag-to-look.';
     try {
-      const maybePromise = canvasEl.requestPointerLock() as unknown;
-      if (maybePromise && typeof (maybePromise as Promise<unknown>).catch === 'function') {
-        void (maybePromise as Promise<unknown>).catch(() => {
-          narrationBarEl.textContent =
-            'Pointer lock is unavailable in this iframe — use drag-to-look.';
-        });
-      }
+      const p = canvasEl.requestPointerLock() as unknown as Promise<unknown> | undefined;
+      p?.catch?.(() => {
+        narrationBarEl.textContent = failMsg;
+      });
     } catch {
-      narrationBarEl.textContent = 'Pointer lock is unavailable in this iframe — use drag-to-look.';
+      narrationBarEl.textContent = failMsg;
     }
   }
 
@@ -310,7 +350,7 @@ async function bootPlayer(): Promise<void> {
     if (mapDrawerEl.hidden) openMapDrawer();
     else closeMapDrawer();
   });
-  mapCloseBtn.addEventListener('click', closeMapDrawer);
+  mapCloseBtn.addEventListener('click', () => closeMapDrawer());
   mapDrawerEl.addEventListener('click', (ev) => {
     if (ev.target === mapDrawerEl) closeMapDrawer();
   });
@@ -387,20 +427,11 @@ async function bootPlayer(): Promise<void> {
 
   function talkToOccupant(room: RoomNode, occupantId: string): void {
     const occ = room.occupants.find((o) => o.id === occupantId);
-    if (!occ) return;
-    if (rpg && rpg.openOccupantDialogue(room.id, occupantId)) {
-      keysHeld.clear();
-      closeLoreCard();
-      return;
-    }
-    loreTitleEl.textContent = occ.name;
-    loreBodyEl.textContent =
-      occ.greetingDialogue?.trim() || `${occ.name} watches you quietly from nearby.`;
-    loreFlagNoteEl.textContent = '';
-    loreFlagNoteEl.hidden = true;
-    loreCardEl.hidden = false;
-    foley.playInspectChime();
-    narrationBarEl.textContent = `${occ.name}: ${loreBodyEl.textContent}`;
+    if (!occ || rpg?.openOccupantDialogue(room.id, occupantId)) return;
+    showLoreCard(
+      occ.name,
+      occ.greetingDialogue?.trim() || `${occ.name} watches you quietly from nearby.`,
+    );
   }
 
   function announceLockedDoor(label: string, lockedMessage?: string): void {
@@ -409,61 +440,25 @@ async function bootPlayer(): Promise<void> {
   }
 
   function inspectInteractable(room: RoomNode, ia: RoomInteractable): void {
-    const flags = getActiveFlags();
-    if (isInteractableLocked(ia, flags)) return;
+    if (isInteractableLocked(ia, getActiveFlags())) return;
     const key = `${room.id}:${ia.id}`;
-
-    let bodyText = ia.inspectText?.trim() || ia.visualPrompt;
-    let flagUnlockedMsg = '';
-
     if (rpg) {
-      const res = rpg.inspectHotspot(room.id, ia);
-      if (res.blocked) {
-        announceLockedDoor(ia.name, res.blockedReason);
-        return;
-      }
-      if (isDiscoverableInteractable(ia)) inspectedInteractableIds.add(key);
-      if (res.openDialogueId) {
-        keysHeld.clear();
-        closeLoreCard();
-        foley.playInspectChime();
-        refreshInteractiveState();
-        return;
-      }
-      bodyText = res.body;
-      if (res.flagsChanged.length > 0) {
-        flagUnlockedMsg = `Discovery recorded (${res.flagsChanged.join(', ')}) — check doorways for newly unlocked paths.`;
-      } else if (res.itemsGranted.length > 0) {
-        flagUnlockedMsg = `Received: ${res.itemsGranted.join(', ')}.`;
-      }
-    } else {
-      if (isDiscoverableInteractable(ia)) {
+      if (rpg.handleHotspotInteract(room.id, ia) && isDiscoverableInteractable(ia)) {
         inspectedInteractableIds.add(key);
+        refreshInteractiveState();
       }
-      const setFlag = ia.setsFlag?.trim();
-      if (setFlag && !localFlags.has(setFlag)) {
-        localFlags.add(setFlag);
-        flagUnlockedMsg = `Discovery recorded (${setFlag}) — check doorways for newly unlocked paths.`;
-      } else if (setFlag) {
-        flagUnlockedMsg = `Discovery already recorded (${setFlag}).`;
-      }
+      return;
     }
-
-    // Strict textContent-only XSS-safe Lore Card (never calls exitPointerLock!)
-    loreTitleEl.textContent = ia.name;
-    loreBodyEl.textContent = bodyText;
-    if (flagUnlockedMsg) {
-      loreFlagNoteEl.textContent = flagUnlockedMsg;
-      loreFlagNoteEl.hidden = false;
-    } else {
-      loreFlagNoteEl.textContent = '';
-      loreFlagNoteEl.hidden = true;
+    if (isDiscoverableInteractable(ia)) inspectedInteractableIds.add(key);
+    const setFlag = ia.setsFlag?.trim();
+    let note: string | undefined;
+    if (setFlag && !localFlags.has(setFlag)) {
+      localFlags.add(setFlag);
+      note = `Discovery recorded (${setFlag}) — check doorways for newly unlocked paths.`;
+    } else if (setFlag) {
+      note = `Discovery already recorded (${setFlag}).`;
     }
-    loreCardEl.hidden = false;
-
-    foley.playInspectChime();
-    narrationBarEl.textContent = `${ia.name}: ${bodyText}`;
-    refreshInteractiveState();
+    showLoreCard(ia.name, ia.inspectText?.trim() || ia.visualPrompt, note);
   }
 
   function renderInspectBar(room: RoomNode): void {
@@ -754,16 +749,7 @@ async function bootPlayer(): Promise<void> {
       }
     }
 
-    if (
-      ev.code === 'KeyW' ||
-      ev.code === 'KeyA' ||
-      ev.code === 'KeyS' ||
-      ev.code === 'KeyD' ||
-      ev.code === 'ArrowUp' ||
-      ev.code === 'ArrowDown' ||
-      ev.code === 'ArrowLeft' ||
-      ev.code === 'ArrowRight'
-    ) {
+    if (/^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(ev.code)) {
       ev.preventDefault();
       keysHeld.add(ev.code);
     }
@@ -780,13 +766,7 @@ async function bootPlayer(): Promise<void> {
     portalController.setPortals([]);
     portalController.setHotspots([]);
     portalController.setOccupants([]);
-    if (document.pointerLockElement === canvasEl) {
-      try {
-        document.exitPointerLock?.();
-      } catch {
-        // ignore
-      }
-    }
+    unlockPointer();
 
     const resolved = resolveRoomAnchor(room, { fromRoomId });
     if (resolved.anchor) {
@@ -821,16 +801,21 @@ async function bootPlayer(): Promise<void> {
     roomId: string,
     fromRoomId?: string,
     narration?: string,
+    opts?: EnterRoomOptions,
   ): Promise<void> {
     const mySeq = ++loadSeq;
     const decodeMaxSplats = activeMaxSplats;
     const room = project.rooms.find((r) => r.id === roomId) ?? project.rooms[0]!;
-    if (rpg && fromRoomId !== undefined) {
-      const moveRes = rpg.moveToRoom(room.id);
+    if (rpg && fromRoomId !== undefined && !opts?.skipRpgEnterZone) {
+      const moveRes = rpg.moveToRoom(room.id, opts?.skipAutosave);
       if (!moveRes.allowed) {
         announceLockedDoor(room.name, moveRes.reason);
         return;
       }
+    }
+    if (opts?.inspectedHotspots) {
+      inspectedInteractableIds.clear();
+      for (const h of opts.inspectedHotspots) inspectedInteractableIds.add(h);
     }
     currentRoomId = room.id;
     activeRoomObj = room;
@@ -899,12 +884,19 @@ async function bootPlayer(): Promise<void> {
         cropBox: splat.cropBox,
         yawLock,
       });
+      if (opts?.overridePose) {
+        activeRenderer.setCameraPose(
+          opts.overridePose.position,
+          opts.overridePose.yawDeg,
+          opts.overridePose.pitchDeg,
+        );
+      }
       activeRenderer.setStandees(
         buildRoomStandeeEntries(room, toRelativeAssetUrl, rpg?.getPropStates()),
       );
 
       portalController.resetOnRoomEntry(
-        resolvedPose.pose.position,
+        opts?.overridePose ? opts.overridePose.position : resolvedPose.pose.position,
         buildPortalItems(room),
         buildHotspotItems(room),
         buildOccupantItems(room),
@@ -972,6 +964,11 @@ async function bootPlayer(): Promise<void> {
       let fpsStart = lastTs;
       let stepAccum = 0;
 
+      const fmtStatus = (fps: number) => {
+        const t = activeRenderer.getTelemetry(fps);
+        return `LIVE 3DGS · ${t.rendererKind === 'webgl2' ? 'WebGL2' : '2D'} · ${t.fps} FPS · ${(t.gaussianCount / 1000).toFixed(1)}k splats`;
+      };
+
       const loop = (ts: number) => {
         if (mySeq !== loadSeq || renderer !== activeRenderer) return;
         rafId = window.requestAnimationFrame(loop);
@@ -1016,14 +1013,12 @@ async function bootPlayer(): Promise<void> {
           const fps = Math.round((fpsFrames * 1000) / (ts - fpsStart));
           fpsFrames = 0;
           fpsStart = ts;
-          const tel = activeRenderer.getTelemetry(fps);
-          statusEl.textContent = `LIVE 3DGS · ${tel.rendererKind === 'webgl2' ? 'WebGL2' : '2D'} · ${tel.fps} FPS · ${(tel.gaussianCount / 1000).toFixed(1)}k splats`;
+          statusEl.textContent = fmtStatus(fps);
         }
       };
 
       activeRenderer.render();
-      const initTel = activeRenderer.getTelemetry(60);
-      statusEl.textContent = `LIVE 3DGS · ${initTel.rendererKind === 'webgl2' ? 'WebGL2' : '2D'} · ${initTel.fps} FPS · ${(initTel.gaussianCount / 1000).toFixed(1)}k splats`;
+      statusEl.textContent = fmtStatus(60);
       rafId = window.requestAnimationFrame(loop);
     } catch {
       if (mySeq !== loadSeq) return;
