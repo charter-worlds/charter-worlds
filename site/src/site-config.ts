@@ -3,7 +3,7 @@ import type { SiteConfig } from '@mcptoolshop/site-theme';
 export const config: SiteConfig = {
   title: 'Charter Worlds',
   description:
-    'Walkable 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, populate scenes with floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves & -18 LUFS baked voices, publish a HiDPI 26.68 KiB standalone Web Player, and export frozen cw_schema_version 1.0 packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
+    'Walkable 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, populate scenes with floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves & -18 LUFS baked voices, publish a HiDPI 26.71 KiB standalone Web Player, and export frozen cw_schema_version 1.0 packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
   logoBadge: 'CW',
   brandName: 'charter-worlds',
   repoUrl: 'https://github.com/charter-worlds/charter-worlds',
@@ -16,7 +16,7 @@ export const config: SiteConfig = {
     headline: 'Living 3DGS worlds,',
     headlineAccent: 'baked, populated & shipped anywhere.',
     description:
-      'Play The Chapel Threshold live dual-360° Living RPG Showcase at 60 FPS in WebGL2, author floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves, and -18 LUFS baked Kokoro voices with 5-pass reachability auditing, publish a HiDPI 26.68 KiB standalone Web Player, or export frozen cw_schema_version: "1.0" packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
+      'Play The Chapel Threshold live dual-360° Living RPG Showcase at 60 FPS in WebGL2, author floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves, and -18 LUFS baked Kokoro voices with 5-pass reachability auditing, publish a HiDPI 26.71 KiB standalone Web Player, or export frozen cw_schema_version: "1.0" packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
     primaryCta: { href: './demo/', label: 'Play Live Living Showcase →' },
     secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
     previews: [
@@ -49,7 +49,7 @@ export const config: SiteConfig = {
           desc: 'Co-registered SH0 splats + binary room.collision.glb (CW_Occupant_* combat/faction extras, multi-state CW_Hotspot_* propMachine & prop-strip), sprites/*, voices/*, additive equipmentSummary & questsSummary, and rpg/content-pack.json with zero-plugin triggers for Godot 4, Unity 6, UE5, and Blender 5.3.',
         },
         {
-          title: 'HiDPI `26.68 KiB` Web Player, OSPS L1/L2 100% & 3-Browser CI',
+          title: 'HiDPI `26.71 KiB` Web Player, OSPS L1/L2 100% & 3-Browser CI',
           desc: 'ResizeObserver Retina WebGL2 Player (<= 27.5 KiB core gz9, 50 WCAG 2.1 AA axe audits across Chromium/Firefox/WebKit incl. 4-runtime Node/V8/SpiderMonkey/JSC stateHash & opaque sandboxed iframe CW1. parity), 0 CodeQL alerts, 367 tests across 61 suites (92.1% / 81.07% V8), 13 fast-check fuzz suites, and 45-component offline CycloneDX SBOM.',
         },
       ],

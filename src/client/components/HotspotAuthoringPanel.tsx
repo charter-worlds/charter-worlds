@@ -3,7 +3,7 @@
 // src/client/components/HotspotAuthoringPanel.tsx
 // Strictly prop-driven 3D Hotspot & Standalone Player Exploration Flag authoring sub-panel.
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import type {
   HotspotAnchor3D,
   HotspotIconKind,
@@ -17,6 +17,7 @@ import {
   computePortalAheadPosition,
   type SplatSpawnPose,
 } from '../../shared/splat-math.js';
+import { decodeWalkGrid, sampleWalkGridFloorY } from '../../shared/walk-grid-runtime.js';
 import { PropMachineAuthoringPanel } from './PropMachineAuthoringPanel.js';
 
 export interface HotspotAuthoringPanelProps {
@@ -46,6 +47,14 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
   const bakedSplat = room.neural.bakedSplat;
   const hotspotAnchors = bakedSplat?.hotspotAnchors ?? {};
   const pinnedCount = room.interactables.filter((ia) => Boolean(hotspotAnchors[ia.id])).length;
+  const decodedWalkGrid = useMemo(
+    () => (bakedSplat?.walkGrid ? decodeWalkGrid(bakedSplat.walkGrid) : null),
+    [bakedSplat?.walkGrid],
+  );
+  const sampleFloorY = (x: number, z: number): number => {
+    const sampled = decodedWalkGrid ? sampleWalkGridFloorY(decodedWalkGrid, x, z) : null;
+    return sampled !== null ? Math.round(sampled * 100) / 100 : 0;
+  };
 
   const updateInteractable = (
     id: string,
@@ -196,12 +205,32 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
                             bakedSplat.spawnPose ??
                             DEFAULT_SPLAT_SPAWN_POSE;
                           const ahead = computePortalAheadPosition(pose, 2.0, pose.moveRadiusMeters);
-                          setHotspotPin(ia.id, ahead);
+                          const isFloorProp = Boolean(pin?.standeeVisual || pin?.propMachine);
+                          const placed: [number, number, number] = isFloorProp
+                            ? [ahead[0], sampleFloorY(ahead[0], ahead[2]), ahead[2]]
+                            : ahead;
+                          setHotspotPin(ia.id, placed);
                         }}
                         title={`Place 3D hotspot pin 2m ahead of camera for ${ia.name}`}
                       >
                         {pin ? 'Reposition Ahead' : 'Place Hotspot Ahead'}
                       </button>
+                      {pin && (pin.standeeVisual || pin.propMachine) && (
+                        <button
+                          type="button"
+                          className="sm"
+                          onClick={() =>
+                            setHotspotPin(ia.id, [
+                              pin.position[0],
+                              sampleFloorY(pin.position[0], pin.position[2]),
+                              pin.position[2],
+                            ])
+                          }
+                          title={`Snap ${ia.name} base Y to WalkGrid floor`}
+                        >
+                          Snap to Floor
+                        </button>
+                      )}
                       {pin && (
                         <button
                           type="button"

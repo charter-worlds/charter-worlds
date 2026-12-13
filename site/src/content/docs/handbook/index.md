@@ -25,7 +25,7 @@ Every project moves cleanly through four deterministic stages, backed by a singl
                 ▼                                    ▼
   3. VERIFY & AUDIT                4. SHIP ANYWHERE (cw_schema_version: "1.0")
   ─────────────────                ───────────────────────────────────────────
-  • 5-pass polynomial Town Audit   • Standalone Web Player (26.68 KiB gz9 core)
+  • 5-pass polynomial Town Audit   • Standalone Web Player (26.71 KiB gz9 core)
   • 30 diagnostic codes (< 5 ms)   • itch.io root-index.html .zip & GitHub Pages
   • SPDX --commercial-only gate    • Godot 4 · Unity 6 · Unreal Engine 5 · glTF
   • Byte-reproducible .cwbundle    • Deterministic CW1. saves (4-runtime parity)
@@ -39,8 +39,8 @@ Use this decision matrix to jump straight to the chapters that match what you ar
 
 | Goal | Starting Command | Runtime Payload | Key Chapters |
 | :--- | :--- | :--- | :--- |
-| **Pure 3DGS Walkthrough** *(museum, real estate, architecture, clues & portals only)* | `npx charter-worlds init ./tour --demo` | `26.68 KiB` gz9 core Web Player (`0 B` RPG JS, zero browser storage touches) | [Getting Started](getting-started/) → [Spatial Studio & WalkGrid](usage/) → [Web Player & Hosting](web-player-and-saves/) |
-| **Living RPG World** *(NPCs, dialogues, quests, combat, parley, equipment, saves, voices)* | `npx charter-worlds init ./world --demo --living` | `26.68 KiB` core + lazy `5.20 KiB` `standee-pass` + lazy `122.05 KiB` `rpg-engine` | [Getting Started](getting-started/) → [Standees, Props & Quests](living-worlds/) → [Combat & Memory](combat-and-equipment/) → [Voices & Audio](voices-and-audio/) → [Town Auditor](town-audit/) |
+| **Pure 3DGS Walkthrough** *(museum, real estate, architecture, clues & portals only)* | `npx charter-worlds init ./tour --demo` | `26.71 KiB` gz9 core Web Player (`0 B` RPG JS, zero browser storage touches) | [Getting Started](getting-started/) → [Spatial Studio & WalkGrid](usage/) → [Web Player & Hosting](web-player-and-saves/) |
+| **Living RPG World** *(NPCs, dialogues, quests, combat, parley, equipment, saves, voices)* | `npx charter-worlds init ./world --demo --living` | `26.71 KiB` core + lazy `5.20 KiB` `standee-pass` + lazy `122.05 KiB` `rpg-engine` | [Getting Started](getting-started/) → [Standees, Props & Quests](living-worlds/) → [Combat & Memory](combat-and-equipment/) → [Voices & Audio](voices-and-audio/) → [Town Auditor](town-audit/) |
 | **Local RTX or Colab Room Bake** *(turn handheld video or photos into SH0 `.spz` v3)* | `charter-worlds doctor --bake` or `--colab` | Commercial-safe `Apache-2.0` (`~2.3–2.9 MiB` per 150k-splat room) | [Local RTX & Colab Baking](local-baking/) → [Spatial Studio & WalkGrid](usage/) |
 | **Multi-Engine Asset Pack** *(Godot 4, Unity 6, UE5, or Blender 5.3 / glTF 2.0)* | `charter-worlds export engine ./world --target <engine>` | SH0 splats + co-registered `room.collision.glb` + zero-plugin trigger scripts | [Multi-Engine Export Guide](engine-exports/) → [Frozen v1.0 Contracts](contracts-and-schemas/) |
 

@@ -74,16 +74,16 @@ export const DEMO_SHOWCASE_ROOMS = Object.freeze([
       },
     },
     livingHotspotPositions: {
-      'lantern-pedestal': [3.25, 1.58, -1.6],
-      'courtyard-brazier': [-1.45, 0.95, -1.55],
+      'lantern-pedestal': [1.45, 0, -2.1],
+      'courtyard-brazier': [-1.35, 0, -1.55],
     },
     livingOccupantAnchors: {
       'sister-mara': {
-        position: [-1.65, 0, 0.95],
+        position: [-1.4, 0, 0.95],
         facingYawDeg: 35,
       },
       'brother-anselm': {
-        position: [1.75, 0, 1.15],
+        position: [1.65, 0, 1.1],
         facingYawDeg: -35,
       },
     },
@@ -230,16 +230,16 @@ export const DEMO_SHOWCASE_ROOMS = Object.freeze([
       },
     },
     livingHotspotPositions: {
-      'altar-ledger': [0, 1.38, -3.72],
+      'altar-ledger': [0.95, 0, -1.95],
     },
     livingOccupantAnchors: {
       'hollow-acolyte': {
-        position: [-1.95, 0, 0.45],
-        facingYawDeg: 45,
+        position: [-1.55, 0, -1.1],
+        facingYawDeg: 35,
       },
       'oathbound-sentinel': {
-        position: [-3.55, 0, -3.15],
-        facingYawDeg: 65,
+        position: [-3.1, 0, -2.9],
+        facingYawDeg: 55,
       },
     },
     atmosphere: {

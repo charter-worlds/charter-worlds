@@ -14,6 +14,7 @@ import type { SpdxAssetLicense, WalkWorldProject } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
 import type { SplatSpawnPose } from '../shared/splat-math.js';
 import { auditTownReachability, type TownAuditFinding } from '../shared/town-audit.js';
+import { decodeWalkGrid, sampleWalkGridFloorY } from '../shared/walk-grid-runtime.js';
 import {
   resolveAuditFindingFocusTarget,
   type StudioAuditFocusTarget,
@@ -478,8 +479,49 @@ export const App: React.FC = () => {
         frameCount: params.frameCount,
         license: params.license,
       });
-      setProject(res.project);
-      setCompiledRooms(res.compiledRooms);
+      let nextProject = res.project;
+      let nextCompiledRooms = res.compiledRooms;
+      const targetRoom = nextProject.rooms.find((r) => r.id === params.roomId);
+      const targetSplat = targetRoom?.neural.bakedSplat;
+      const targetPin = targetSplat?.hotspotAnchors?.[params.interactableId];
+      if (targetRoom && targetSplat && targetPin && targetSplat.walkGrid) {
+        const sampled = sampleWalkGridFloorY(
+          decodeWalkGrid(targetSplat.walkGrid),
+          targetPin.position[0],
+          targetPin.position[2],
+        );
+        const floorY = sampled !== null ? Math.round(sampled * 100) / 100 : 0;
+        if (Math.abs(targetPin.position[1] - floorY) > 0.25) {
+          const snappedProject: WalkWorldProject = {
+            ...nextProject,
+            rooms: nextProject.rooms.map((r) =>
+              r.id !== params.roomId || !r.neural.bakedSplat?.hotspotAnchors?.[params.interactableId]
+                ? r
+                : {
+                    ...r,
+                    neural: {
+                      ...r.neural,
+                      bakedSplat: {
+                        ...r.neural.bakedSplat,
+                        hotspotAnchors: {
+                          ...r.neural.bakedSplat.hotspotAnchors,
+                          [params.interactableId]: {
+                            ...r.neural.bakedSplat.hotspotAnchors[params.interactableId]!,
+                            position: [targetPin.position[0], floorY, targetPin.position[2]],
+                          },
+                        },
+                      },
+                    },
+                  },
+            ),
+          };
+          const savedSnapped = await saveProject(snappedProject);
+          nextProject = savedSnapped.project;
+          nextCompiledRooms = savedSnapped.compiledRooms;
+        }
+      }
+      setProject(nextProject);
+      setCompiledRooms(nextCompiledRooms);
       await refreshSummaries();
       showToast(
         `Uploaded prop-strip WebP (${(res.standeeVisual.byteLength / 1024).toFixed(1)} KiB · ${res.standeeVisual.widthPx}×${res.standeeVisual.heightPx} · ${res.standeeVisual.frameCount}f).`,

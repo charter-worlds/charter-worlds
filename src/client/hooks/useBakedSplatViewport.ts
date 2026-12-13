@@ -151,11 +151,16 @@ export function useBakedSplatViewport({
       if (!pin) continue;
       const stateId = livePropStates?.[`${room.id}:${ia.id}`];
       if (rpgActive && isTerminalHiddenProp(pin, stateId)) continue;
+      const activeState = pin.propMachine?.states.find(
+        (s) => s.id === (stateId ?? pin.propMachine?.initialState),
+      );
+      const activeVis = activeState?.standeeVisual ?? pin.standeeVisual;
+      const chipOffsetY = activeVis ? activeVis.worldHeightMeters + 0.12 : 0;
       items.push({
         interactableId: ia.id,
-        label: ia.actionLabel?.trim() || ia.name,
+        label: activeState?.label?.trim() || ia.actionLabel?.trim() || ia.name,
         iconKind: ia.iconKind,
-        position: [pin.position[0], pin.position[1], pin.position[2]],
+        position: [pin.position[0], pin.position[1] + chipOffsetY, pin.position[2]],
         locked: Boolean(ia.requiresFlag && !(rpgActive && rpgGlobals?.[ia.requiresFlag])),
       });
     }

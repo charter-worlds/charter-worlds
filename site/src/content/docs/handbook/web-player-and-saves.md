@@ -1,6 +1,6 @@
 ---
 title: Standalone Web Player, 4-Tier Saves & Hosting
-description: Deploy the 26.68 KiB core standalone WebGL2 Player to itch.io or GitHub Pages with zero COOP/COEP headers, understand lazy standee/RPG chunk splitting, opaque sandboxed iframe support, 4-tier SaveSlotManager and CW1. codes, and full keyboard/touch/screen-reader accessibility.
+description: Deploy the 26.71 KiB core standalone WebGL2 Player to itch.io or GitHub Pages with zero COOP/COEP headers, understand lazy standee/RPG chunk splitting, opaque sandboxed iframe support, 4-tier SaveSlotManager and CW1. codes, and full keyboard/touch/screen-reader accessibility.
 ---
 
 Every Charter Worlds project exports to a self-contained static HTML/JS/CSS Web Player (`dist/player/`) in under `50 ms` — with **zero React**, **zero runtime Zod**, **zero external CDN requests**, and **zero server backend required**.
@@ -13,10 +13,10 @@ The standalone Web Player splits cleanly so pure 3DGS architectural walkthroughs
 
 | Chunk (`dist/player/assets/`) | Measured gz9 Size | CI Hard Cap | Loaded When |
 | :--- | :---: | :---: | :--- |
-| `index-*.js` *(Core WebGL2 Player, `WalkGrid`, Portals, Lore, Map, Foley)* | **`26.68 KiB`** (`27,319 B`) | `<= 27,500 B` | Always |
+| `index-*.js` *(Core WebGL2 Player, `WalkGrid`, Portals, Lore, Map, Foley)* | **`26.71 KiB`** (`27,346 B`) | `<= 27,500 B` | Always |
 | `splat-decode.worker-*.js` *(Off-thread `.spz`/`.ply` decoder)* | `12.33 kB` raw | — | On first baked 3DGS room |
 | `standee-pass-*.js` *(Bucket-interleaved WebGL2 `TEXTURE_2D_ARRAY`)* | **`5.20 KiB`** (`5,325 B`) | — | Lazy — only when a room contains placed standees or prop sprites |
-| `rpg-engine-*.js` *(`@ai-rpg-engine/*@4.1.0`, `@mcptoolshop/roll`, HUD/Drawers, Saves, Audio)* | **`122.05 KiB`** (`124,976 B`) | `<= 128,000 B` | Lazy — **omitted completely (`0 B` on disk)** on pure walkthrough exports! |
+| `rpg-engine-*.js` *(`@ai-rpg-engine/*@4.1.0`, `@mcptoolshop/roll`, HUD/Drawers, Saves, Audio)* | **`122.05 KiB`** (`124,975 B`) | `<= 128,000 B` | Lazy — **omitted completely (`0 B` on disk)** on pure walkthrough exports! |
 
 ---
 
