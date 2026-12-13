@@ -589,18 +589,75 @@ async function run(): Promise<void> {
     await page.locator('img[alt*="standee sprite"]').first().waitFor({ state: 'visible', timeout: 10_000 });
     await runAxe(page, 'after uploading WebP standee sprite');
 
-    // Open Cast & Rules tab -> create & bind a dialogue in DialogueAuthoringPanel -> verify Audit Clean
+    // Open Cast & Rules tab -> create & bind a dialogue in DialogueAuthoringPanel -> PR 11D Items/Quests/Barter/Voice authoring
     await page.getByRole('tab', { name: /Cast & Rules/i }).click();
     await page.getByLabel('New dialogue name or ID').fill('aldric-oath');
     await page.getByRole('button', { name: '+ Dialogue' }).click();
     await page.getByText(/Node greet/i).waitFor({ timeout: 5_000 });
     await page.locator('#occ-cast-dlg-brother-aldric').selectOption('aldric-oath');
-    await runAxe(page, 'dialogue authoring editor with bound occupant');
+
+    // PR 11D: Author an RPG item (Silver Coin, Start in Bag) & a multi-stage quest (Relight the Nave) in ItemsAndQuestsPanel
+    await page.getByLabel('New RPG item name').fill('Silver Coin');
+    await page.getByRole('button', { name: '+ Item' }).click();
+    await page.getByLabel('New RPG item name').fill('Reliquary Token');
+    await page.getByRole('button', { name: '+ Item' }).click();
+    await page.locator('#item-start-silver-coin').check();
+    await page.getByLabel('New quest name').fill('Relight the Nave');
+    await page.getByRole('button', { name: '+ Quest' }).click();
+    await page.getByText(/Stage #1/i).waitFor({ timeout: 5_000 });
+
+    // PR 11D: Configure Merchant Barter Swap + upload pre-baked .wav voice stem on greet node in DialogueAuthoringPanel
+    await page.getByLabel('Merchant Barter Swap').first().check();
+    await page.getByRole('button', { name: /Copy bake-voices CLI/i }).waitFor({ timeout: 5_000 });
+    const studioVoiceWavBuf = synthesizeDeterministicSpeechWav(
+      'Mind your step along the stones.',
+      'af_heart',
+      1.0,
+      16_000,
+    );
+    await page.locator('input[aria-label="Upload pre-baked voice audio for node greet"]').setInputFiles({
+      name: 'aldric-greet.wav',
+      mimeType: 'audio/wav',
+      buffer: studioVoiceWavBuf,
+    });
+    await page.getByRole('button', { name: /Preview voice stem for greet/i }).waitFor({
+      state: 'visible',
+      timeout: 10_000,
+    });
+    await runAxe(page, 'PR 11D dialogue, barter, voice, items & quests authoring panels');
     await page.getByRole('tab', { name: 'Anchors' }).click();
+
+    // PR 11D: Pin a 3D hotspot in Chapel Nave (offset +1.1 m on X so it does not overlap the doorway portal), enable PropStateMachine, and upload a 2-frame prop-strip WebP
+    const placeHotspotBtn = page.getByRole('button', { name: /Place Hotspot Ahead/i }).first();
+    await placeHotspotBtn.waitFor({ state: 'visible', timeout: 5_000 });
+    await placeHotspotBtn.click();
+    await page.locator('input[id^="hs-x-"]').first().fill('1.1');
+    await page.getByRole('button', { name: '+ Enable State Machine' }).first().click();
+    await page.getByText(/State closed/i).waitFor({ timeout: 5_000 });
+    const propStripPngBuf = await sharp({
+      create: {
+        width: 256,
+        height: 128,
+        channels: 4,
+        background: { r: 212, g: 162, b: 86, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+    await page.locator('input[aria-label*="Upload prop-strip sprite image"]').first().setInputFiles({
+      name: 'altar-strip.png',
+      mimeType: 'image/png',
+      buffer: propStripPngBuf,
+    });
+    await page.locator('img[alt*="prop standee strip"]').first().waitFor({
+      state: 'visible',
+      timeout: 10_000,
+    });
+    await runAxe(page, 'PR 11D PropStateMachine and prop-strip WebP upload');
 
     // Persist SplatTransform + placed 3D portal + character + dialogue to disk before clicking through and exporting
     const saveBtn = page.getByRole('button', { name: /Save Changes/i });
-    if (await saveBtn.isEnabled()) {
+    if ((await saveBtn.count()) > 0 && (await saveBtn.isEnabled())) {
       await saveBtn.click();
       await page.getByRole('button', { name: /^Saved$/i }).waitFor({ timeout: 10_000 });
     }
@@ -668,6 +725,10 @@ async function run(): Promise<void> {
     assert.ok(
       manifest.files.some((f) => f.path.startsWith('sprites/') && f.path.endsWith('.webp')),
       'Expected exported bundle manifest to include the uploaded .webp standee sprite',
+    );
+    assert.ok(
+      manifest.files.some((f) => f.path.startsWith('voices/') && f.path.endsWith('.wav')),
+      'Expected exported bundle manifest to include the Studio-uploaded .wav voice stem',
     );
     for (const fileEntry of manifest.files) {
       const content = entryMap.get(fileEntry.path);
@@ -739,6 +800,10 @@ async function run(): Promise<void> {
       engineZipEntries.some((n) => n.startsWith('sprites/') && n.endsWith('.webp')),
       'Expected dilated .webp standee sprite in Engine ZIP',
     );
+    assert.ok(
+      engineZipEntries.some((n) => n.startsWith('voices/') && n.endsWith('.wav')),
+      'Expected Studio-uploaded .wav voice stem in Engine ZIP',
+    );
     const directEngineResp = await fetch(
       `${server.url}/api/projects/chapel-threshold/export/engine.zip?target=gltf`,
     );
@@ -794,14 +859,16 @@ async function run(): Promise<void> {
     await page.getByText(/Flags: 1/i).waitFor({ timeout: 5_000 });
     await page.keyboard.press('Escape');
     await page.locator('#studio-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
-    // PR 11B: Verify Studio Play Mode parity Bag, Quests, and Saves drawers + axe-core
+    // PR 11B / 11D: Verify Studio Play Mode parity Bag (showing Studio-authored Silver Coin), Quests (Relight the Nave), and Saves drawers + axe-core
     await page.getByRole('button', { name: /^Bag \(/i }).click();
     await page.locator('#studio-bag-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('#studio-bag-drawer').getByText(/Silver Coin/i).waitFor({ timeout: 5_000 });
     await runAxe(page, 'studio Play Mode Bag Drawer open');
     await page.keyboard.press('Escape');
     await page.locator('#studio-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await page.getByRole('button', { name: /^Quests \(/i }).click();
     await page.locator('#studio-quests-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('#studio-quests-drawer').getByText(/Relight the Nave/i).waitFor({ timeout: 5_000 });
     await runAxe(page, 'studio Play Mode Quests Drawer open');
     await page.keyboard.press('Escape');
     await page.locator('#studio-quests-drawer').waitFor({ state: 'hidden', timeout: 5_000 });

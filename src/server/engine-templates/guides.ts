@@ -14,15 +14,29 @@ export function buildImportGuideMarkdown(
   target: EngineExportTarget,
   project: WalkWorldProject,
   rooms: readonly EngineWorldRoomManifest[],
-  manifest?: Pick<EngineWorldManifest, 'cwSchemaVersion' | 'rpgPackFile' | 'spriteFiles'>,
+  manifest?: Pick<
+    EngineWorldManifest,
+    'cwSchemaVersion' | 'rpgPackFile' | 'spriteFiles' | 'voiceFiles' | 'voiceStems' | 'questsSummary'
+  >,
 ): string {
   const schemaVer = manifest?.cwSchemaVersion ?? '1.0';
+  const propStripCount = rooms.reduce(
+    (sum, r) =>
+      sum + r.hotspots.filter((h) => h.standeeKind === 'prop-strip' || Boolean(h.propMachine)).length,
+    0,
+  );
   const extraLivingLines = [
     manifest?.rpgPackFile
       ? `- \`${manifest.rpgPackFile}\` — Compiled \`@ai-rpg-engine/content-schema\` 4.5.0 RPG ContentPack (zones, entities, dialogues, items, quests).`
       : null,
+    manifest?.questsSummary && manifest.questsSummary.length > 0
+      ? `- \`world.cw.json\` \`questsSummary[]\` (${manifest.questsSummary.length} quest(s)) — Additive multi-stage quest metadata alongside \`rpg/content-pack.json\`.`
+      : null,
     manifest?.spriteFiles && manifest.spriteFiles.length > 0
-      ? `- \`sprites/*\` (${manifest.spriteFiles.length} file(s)) — Straight-RGBA border-dilated WebP standee sprites referenced by \`CW_Occupant_*\` / \`world.cw.json\`.`
+      ? `- \`sprites/*\` (${manifest.spriteFiles.length} file(s)) — Straight-RGBA border-dilated WebP standee sprites referenced by \`CW_Occupant_*\` and multi-state \`CW_Hotspot_*\` (\`prop-strip\` 1–8 frame sheets${propStripCount > 0 ? `, ${propStripCount} multi-state prop(s)` : ''}) in \`world.cw.json\`.`
+      : null,
+    manifest?.voiceFiles && manifest.voiceFiles.length > 0
+      ? `- \`voices/*\` (${manifest.voiceFiles.length} file(s)) — Offline-baked \`-18 LUFS\` mono \`.mp3\`/\`.wav\` voice stems indexed with WCAG captions in \`world.cw.json\` \`voiceStems[]\`.`
       : null,
   ]
     .filter(Boolean)

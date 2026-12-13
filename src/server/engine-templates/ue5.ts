@@ -117,6 +117,10 @@ def spawn_room_triggers(room, marker_overrides=None):
             ]
             if hotspot.get("setsFlag"):
                 tags.append(unreal.Name(f"cw:sets:{hotspot['setsFlag']}"))
+            if hotspot.get("propInitialState"):
+                tags.append(unreal.Name(f"cw:prop_initial:{hotspot['propInitialState']}"))
+            if hotspot.get("standeeKind"):
+                tags.append(unreal.Name(f"cw:standee_kind:{hotspot['standeeKind']}"))
             tb.tags = tags
             spawned += 1
 

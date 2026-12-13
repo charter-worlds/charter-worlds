@@ -37,6 +37,8 @@ import {
   startRpgSession,
   stopRpgSession,
   submitRpgAction,
+  uploadDialogueNodeVoice,
+  uploadHotspotSprite,
   uploadOccupantSprite,
   uploadRoomAnchor,
   uploadRoomSplat,
@@ -428,6 +430,74 @@ export const App: React.FC = () => {
       );
     } catch (err) {
       showToast(`Sprite upload failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleUploadHotspotSprite = async (params: {
+    roomId: string;
+    interactableId: string;
+    file: File;
+    kind: 'prop-strip' | 'cutout-1dir';
+    frameCount: number;
+    license: SpdxAssetLicense;
+  }) => {
+    if (!project) return;
+    try {
+      if (dirty) {
+        await saveProject(project);
+        setDirty(false);
+      }
+      const res = await uploadHotspotSprite({
+        projectId: project.id,
+        roomId: params.roomId,
+        interactableId: params.interactableId,
+        bytes: params.file,
+        kind: params.kind,
+        frameCount: params.frameCount,
+        license: params.license,
+      });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      showToast(
+        `Uploaded prop-strip WebP (${(res.standeeVisual.byteLength / 1024).toFixed(1)} KiB · ${res.standeeVisual.widthPx}×${res.standeeVisual.heightPx} · ${res.standeeVisual.frameCount}f).`,
+      );
+    } catch (err) {
+      showToast(`Prop sprite upload failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleUploadDialogueNodeVoice = async (params: {
+    dialogueId: string;
+    nodeId: string;
+    file: File;
+    voiceId?: string;
+    speed?: number;
+    license?: SpdxAssetLicense;
+  }) => {
+    if (!project) return;
+    try {
+      if (dirty) {
+        await saveProject(project);
+        setDirty(false);
+      }
+      const res = await uploadDialogueNodeVoice({
+        projectId: project.id,
+        dialogueId: params.dialogueId,
+        nodeId: params.nodeId,
+        bytes: params.file,
+        voiceId: params.voiceId,
+        speed: params.speed,
+        license: params.license,
+      });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      showToast(
+        `Uploaded voice stem "${res.voiceStem.id}" (${(res.voiceStem.byteLength / 1024).toFixed(1)} KiB · ${res.voiceStem.voiceId}).`,
+      );
+    } catch (err) {
+      showToast(`Voice upload failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -1065,6 +1135,8 @@ export const App: React.FC = () => {
           onUploadSplat={handleUploadSplat}
           onDeleteSplat={handleDeleteSplat}
           onUploadOccupantSprite={handleUploadOccupantSprite}
+          onUploadHotspotSprite={handleUploadHotspotSprite}
+          onUploadNodeVoice={handleUploadDialogueNodeVoice}
           onImportPoses={handleImportPoses}
           getCurrentSplatPose={readCurrentSplatPose}
         />
@@ -1197,6 +1269,13 @@ export const App: React.FC = () => {
             const prov = occAnchor.standeeVisual?.provenance;
             if (prov && (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0')) {
               ncReasons.push(`sprite (${prov.license})`);
+              break;
+            }
+          }
+          for (const pin of Object.values(splat?.hotspotAnchors ?? {})) {
+            const prov = pin.standeeVisual?.provenance;
+            if (prov && (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0')) {
+              ncReasons.push(`prop sprite (${prov.license})`);
               break;
             }
           }

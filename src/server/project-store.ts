@@ -19,6 +19,7 @@ import { resolve } from 'node:path';
 import { resolveContainedPath } from './path-guard.js';
 import { encodeAnchorJpeg } from './anchor-codec.js';
 import {
+  SpriteCodecError,
   encodeStandeeSpriteWebp,
   type StandeeSpriteKind,
 } from './sprite-codec.js';
@@ -765,6 +766,156 @@ export class ProjectStore {
         ...(existingAnchor?.label ? { label: existingAnchor.label } : {}),
         standeeVisual,
       },
+    };
+
+    const saved = this.saveProject(project);
+    return { project: saved, standeeVisual, qualityUsed: encoded.qualityUsed };
+  }
+
+  async saveHotspotSprite(params: {
+    projectId: string;
+    roomId: string;
+    interactableId: string;
+    stateId?: string;
+    buffer: Buffer;
+    kind?: StandeeSpriteKind;
+    frameCount?: number;
+    license?: SpdxAssetLicense;
+    commercialUseAllowed?: boolean;
+    attribution?: string;
+    generatorId?: string;
+    worldHeightMeters?: number;
+    worldWidthMeters?: number;
+  }): Promise<{
+    project: WalkWorldProject;
+    standeeVisual: StandeeVisual;
+    qualityUsed: number;
+  }> {
+    if (
+      params.interactableId === '__proto__' ||
+      params.interactableId === 'constructor' ||
+      params.interactableId === 'prototype'
+    ) {
+      throw new SpriteCodecError('INVALID_SPRITE', 'Invalid interactableId.');
+    }
+    const project = this.getProject(params.projectId);
+    if (!project) throw new Error(`Project "${params.projectId}" not found`);
+    const room = project.rooms.find((r) => r.id === params.roomId);
+    if (!room) throw new Error(`Room "${params.roomId}" not found in project "${params.projectId}"`);
+    const ia = room.interactables.find((item) => item.id === params.interactableId);
+    if (!ia) {
+      throw new Error(`Interactable "${params.interactableId}" not found in room "${params.roomId}"`);
+    }
+    const splat = room.neural.bakedSplat;
+    if (!splat) {
+      throw new Error('SPLAT_REQUIRED');
+    }
+
+    const existingPin =
+      splat.hotspotAnchors && Object.prototype.hasOwnProperty.call(splat.hotspotAnchors, ia.id)
+        ? splat.hotspotAnchors[ia.id]
+        : undefined;
+    const requestedStateId = params.stateId?.trim() || undefined;
+    if (requestedStateId) {
+      if (
+        !existingPin?.propMachine ||
+        !existingPin.propMachine.states.some((st) => st.id === requestedStateId)
+      ) {
+        throw new SpriteCodecError(
+          'INVALID_SPRITE',
+          `Prop state "${requestedStateId}" not found on interactable "${ia.id}".`,
+        );
+      }
+    }
+
+    const requestedKind: StandeeSpriteKind = params.kind ?? 'prop-strip';
+    const encoded = await encodeStandeeSpriteWebp(params.buffer, {
+      kind: requestedKind,
+      frameCount: params.frameCount,
+    });
+    const safeProjectId = assertSafeId(project.id, 'projectId');
+    const safeRoom = slugifyId(params.roomId, 'room');
+    const safeIa = slugifyId(params.interactableId, 'prop');
+    const safeStateSuffix = requestedStateId ? `-${slugifyId(requestedStateId, 'st').slice(0, 20)}` : '';
+    const filename = `${safeRoom}-prop-${safeIa}${safeStateSuffix}-${encoded.sha256.slice(0, 8)}.webp`;
+
+    const sDir = this.spritesDir(project.id);
+    mkdirSync(sDir, { recursive: true });
+    const destPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/sprites/${filename}`,
+    );
+    const tmpPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/sprites/${filename}.${process.pid}.${Date.now()}.tmp`,
+    );
+    try {
+      writeFileSync(tmpPath, encoded.buffer);
+      renameSync(tmpPath, destPath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
+
+    const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
+    const resolvedCommercial =
+      params.commercialUseAllowed ??
+      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+
+    const existingVisual = requestedStateId
+      ? existingPin?.propMachine?.states.find((st) => st.id === requestedStateId)?.standeeVisual
+      : existingPin?.standeeVisual;
+    const worldHeightMeters =
+      params.worldHeightMeters !== undefined && Number.isFinite(params.worldHeightMeters)
+        ? Math.max(0.25, Math.min(4.0, params.worldHeightMeters))
+        : (existingVisual?.worldHeightMeters ?? 1.0);
+    const worldWidthMeters =
+      params.worldWidthMeters !== undefined && Number.isFinite(params.worldWidthMeters)
+        ? Math.max(0.15, Math.min(1.6, params.worldWidthMeters))
+        : (existingVisual?.worldWidthMeters ?? 0.72);
+
+    const standeeVisual: StandeeVisual = {
+      kind: encoded.kind,
+      relativePath: `sprites/${filename}`,
+      widthPx: encoded.widthPx,
+      heightPx: encoded.heightPx,
+      byteLength: encoded.byteLength,
+      sha256: encoded.sha256,
+      frameCount: encoded.frameCount,
+      worldHeightMeters,
+      worldWidthMeters,
+      premultipliedAlpha: false,
+      provenance: {
+        license: resolvedLicense,
+        commercialUseAllowed: resolvedCommercial,
+        ...(params.attribution?.trim() ? { attribution: params.attribution.trim() } : {}),
+        ...(params.generatorId?.trim() ? { generatorId: params.generatorId.trim() } : {}),
+        createdAt: new Date().toISOString(),
+      },
+    };
+
+    const nextPin = existingPin
+      ? {
+          ...existingPin,
+          ...(requestedStateId && existingPin.propMachine
+            ? {
+                propMachine: {
+                  ...existingPin.propMachine,
+                  states: existingPin.propMachine.states.map((st) =>
+                    st.id === requestedStateId ? { ...st, standeeVisual } : st,
+                  ),
+                },
+              }
+            : { standeeVisual }),
+        }
+      : {
+          position: [0, 0, -1.5] as [number, number, number],
+          standeeVisual,
+        };
+
+    splat.hotspotAnchors = {
+      ...(splat.hotspotAnchors ?? {}),
+      [ia.id]: nextPin,
     };
 
     const saved = this.saveProject(project);

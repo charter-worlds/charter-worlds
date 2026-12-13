@@ -1,24 +1,46 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
 // src/client/components/DialogueAuthoringPanel.tsx
-// Accessible Studio editor for project.rpg.dialogues (nodes, branching choices, flags, skill checks)
-// paired with live 5-pass auditTownReachability() diagnostics.
+// Accessible Studio editor for project.rpg.dialogues (nodes, branching choices, flags,
+// quantity-aware has-item conditions, merchant barter-swap, skill checks, per-node voice stems
+// with WebAudio preview, and copyable bake-voices CLI commands) paired with live 5-pass town-audit diagnostics.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   slugifyId,
   type ProjectRpgConfig,
   type RpgDialogueChoice,
   type RpgDialogueDefinition,
   type RpgDialogueNode,
+  type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../../shared/schema.js';
 import { auditTownReachability } from '../../shared/town-audit.js';
+import { voiceAssetUrl } from '../api.js';
 
 export interface DialogueAuthoringPanelProps {
   project: WalkWorldProject;
   onChangeProject(next: WalkWorldProject): void;
+  onUploadNodeVoice?: (params: {
+    dialogueId: string;
+    nodeId: string;
+    file: File;
+    voiceId?: string;
+    speed?: number;
+    license?: SpdxAssetLicense;
+  }) => Promise<void>;
 }
+
+const KOKORO_VOICE_SUGGESTIONS = [
+  'af_heart',
+  'af_bella',
+  'af_nicole',
+  'am_fenrir',
+  'am_michael',
+  'bf_emma',
+  'bm_george',
+  'custom-upload',
+] as const;
 
 function createDefaultRpgConfig(): ProjectRpgConfig {
   return {
@@ -33,12 +55,37 @@ function createDefaultRpgConfig(): ProjectRpgConfig {
   };
 }
 
-function getChoiceRequiredFlag(choice: RpgDialogueChoice): string {
-  if (!choice.condition) return '';
+type ChoiceConditionKind = 'none' | 'has-flag' | 'has-item';
+
+function getChoiceConditionInfo(choice: RpgDialogueChoice): {
+  kind: ChoiceConditionKind;
+  targetId: string;
+  minCount: number;
+} {
+  if (!choice.condition) return { kind: 'none', targetId: '', minCount: 1 };
   const t = choice.condition.type.trim().toLowerCase();
-  if (t !== 'has-flag' && t !== 'flag-set' && t !== 'has-global') return '';
-  const val = choice.condition.params.id ?? choice.condition.params.flag ?? choice.condition.params.key;
-  return typeof val === 'string' ? val : '';
+  if (t === 'has-item' || t === 'inventory-has' || t === 'requires-item') {
+    const id = String(
+      choice.condition.params.id ??
+        choice.condition.params.itemId ??
+        choice.condition.params.item ??
+        '',
+    );
+    const rawMin = Number(
+      choice.condition.params.minCount ??
+        choice.condition.params.count ??
+        choice.condition.params.quantity ??
+        1,
+    );
+    const minCount = Number.isFinite(rawMin) && rawMin >= 1 ? Math.floor(rawMin) : 1;
+    return { kind: 'has-item', targetId: id, minCount };
+  }
+  if (t === 'has-flag' || t === 'flag-set' || t === 'has-global') {
+    const val =
+      choice.condition.params.id ?? choice.condition.params.flag ?? choice.condition.params.key;
+    return { kind: 'has-flag', targetId: typeof val === 'string' ? val : '', minCount: 1 };
+  }
+  return { kind: 'none', targetId: '', minCount: 1 };
 }
 
 function getChoiceSetFlag(choice: RpgDialogueChoice): string {
@@ -46,6 +93,32 @@ function getChoiceSetFlag(choice: RpgDialogueChoice): string {
   if (!eff) return '';
   const val = eff.params.key ?? eff.params.flag ?? eff.params.id;
   return typeof val === 'string' ? val : '';
+}
+
+interface BarterEffectInfo {
+  takeItemId: string;
+  takeCount: number;
+  giveItemId: string;
+  giveCount: number;
+}
+
+function getChoiceBarter(choice: RpgDialogueChoice): BarterEffectInfo | null {
+  const eff = choice.effects?.find((e) => e.type.trim().toLowerCase() === 'barter-swap');
+  if (!eff) return null;
+  const takeItemId = String(
+    eff.params.takeItemId ?? eff.params.costItemId ?? eff.params.take ?? '',
+  );
+  const rawTake = Number(eff.params.takeCount ?? eff.params.costCount ?? 1);
+  const giveItemId = String(
+    eff.params.giveItemId ?? eff.params.rewardItemId ?? eff.params.give ?? '',
+  );
+  const rawGive = Number(eff.params.giveCount ?? eff.params.rewardCount ?? 1);
+  return {
+    takeItemId,
+    takeCount: Number.isFinite(rawTake) && rawTake >= 1 ? Math.floor(rawTake) : 1,
+    giveItemId,
+    giveCount: Number.isFinite(rawGive) && rawGive >= 1 ? Math.floor(rawGive) : 1,
+  };
 }
 
 function getNodeTextString(node: RpgDialogueNode): string {
@@ -56,10 +129,90 @@ function getNodeTextString(node: RpgDialogueNode): string {
 export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
   project,
   onChangeProject,
+  onUploadNodeVoice,
 }) => {
   const dialogues = useMemo(() => project.rpg?.dialogues ?? [], [project.rpg?.dialogues]);
+  const items = useMemo(() => project.rpg?.items ?? [], [project.rpg?.items]);
+  const voiceStems = useMemo(() => project.rpg?.voiceStems ?? [], [project.rpg?.voiceStems]);
+  const voiceStemById = useMemo(
+    () => new Map(voiceStems.map((s) => [s.id, s])),
+    [voiceStems],
+  );
+
   const [selectedDialogueId, setSelectedDialogueId] = useState<string>('');
   const [newDialogueName, setNewDialogueName] = useState<string>('');
+  const [uploadingNodeKey, setUploadingNodeKey] = useState<string | null>(null);
+  const [playingNodeKey, setPlayingNodeKey] = useState<string | null>(null);
+  const [voiceIdByNode, setVoiceIdByNode] = useState<Record<string, string>>({});
+  const [voiceLicByNode, setVoiceLicByNode] = useState<Record<string, SpdxAssetLicense>>({});
+  const [copiedBakeCmd, setCopiedBakeCmd] = useState(false);
+
+  const voiceInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
+  const previewCtxRef = useRef<AudioContext | null>(null);
+  const previewSourceRef = useRef<AudioBufferSourceNode | null>(null);
+
+  useEffect(() => {
+    return () => {
+      try {
+        previewSourceRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      previewSourceRef.current = null;
+      if (previewCtxRef.current && previewCtxRef.current.state !== 'closed') {
+        void previewCtxRef.current.close().catch(() => {});
+      }
+      previewCtxRef.current = null;
+    };
+  }, []);
+
+  const stopVoicePreview = () => {
+    try {
+      previewSourceRef.current?.stop();
+    } catch {
+      // ignore
+    }
+    previewSourceRef.current = null;
+    setPlayingNodeKey(null);
+  };
+
+  const playVoicePreview = async (nodeKey: string, url: string) => {
+    stopVoicePreview();
+    setPlayingNodeKey(nodeKey);
+    try {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const arr = await resp.arrayBuffer();
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) {
+        setPlayingNodeKey(null);
+        return;
+      }
+      if (!previewCtxRef.current || previewCtxRef.current.state === 'closed') {
+        previewCtxRef.current = new AudioCtor();
+      }
+      const ctx = previewCtxRef.current;
+      if (ctx.state === 'suspended') {
+        await ctx.resume();
+      }
+      const decoded = await ctx.decodeAudioData(arr.slice(0));
+      const src = ctx.createBufferSource();
+      src.buffer = decoded;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        if (previewSourceRef.current === src) {
+          previewSourceRef.current = null;
+          setPlayingNodeKey(null);
+        }
+      };
+      previewSourceRef.current = src;
+      src.start();
+    } catch {
+      setPlayingNodeKey(null);
+    }
+  };
 
   const activeDialogue =
     dialogues.find((d) => d.id === selectedDialogueId) ?? dialogues[0] ?? null;
@@ -91,7 +244,10 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
   };
 
   const handleCreateDialogue = () => {
-    const baseId = slugifyId(newDialogueName.trim() || `dialogue-${dialogues.length + 1}`, 'dialogue');
+    const baseId = slugifyId(
+      newDialogueName.trim() || `dialogue-${dialogues.length + 1}`,
+      'dialogue',
+    );
     let id = baseId;
     let suffix = 2;
     while (dialogues.some((d) => d.id === id)) {
@@ -221,7 +377,25 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
     });
   };
 
+  const handleVoiceFile = async (dlgId: string, nid: string, file: File | undefined) => {
+    if (!file || !onUploadNodeVoice) return;
+    const nodeKey = `${dlgId}:${nid}`;
+    setUploadingNodeKey(nodeKey);
+    try {
+      await onUploadNodeVoice({
+        dialogueId: dlgId,
+        nodeId: nid,
+        file,
+        voiceId: voiceIdByNode[nodeKey]?.trim() || 'af_heart',
+        license: voiceLicByNode[nodeKey] ?? 'Apache-2.0',
+      });
+    } finally {
+      setUploadingNodeKey(null);
+    }
+  };
+
   const nodeIds = activeDialogue ? Object.keys(activeDialogue.nodes) : [];
+  const bakeVoicesCommand = `npx charter-worlds bake-voices ${project.id} --voice af_heart`;
 
   return (
     <div className="subcard" style={{ marginTop: 12 }}>
@@ -240,7 +414,9 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
         </span>
       </div>
 
-      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, marginBottom: 8 }}>
+      <label
+        style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5, marginBottom: 8 }}
+      >
         <input
           type="checkbox"
           checked={project.rpg?.enabled === true}
@@ -325,6 +501,15 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
             const node = activeDialogue.nodes[nid]!;
             const choices = node.choices ?? [];
             const isEntry = nid === activeDialogue.entryNodeId;
+            const nodeKey = `${activeDialogue.id}:${nid}`;
+            const linkedStem = node.voiceCueId ? voiceStemById.get(node.voiceCueId) : undefined;
+            const stemUrl = linkedStem
+              ? voiceAssetUrl(project.id, linkedStem.relativePath, linkedStem.sha256)
+              : null;
+            const selectedVoiceId = voiceIdByNode[nodeKey] ?? linkedStem?.voiceId ?? 'af_heart';
+            const selectedVoiceLic =
+              voiceLicByNode[nodeKey] ?? linkedStem?.provenance?.license ?? 'Apache-2.0';
+
             return (
               <div
                 key={nid}
@@ -346,7 +531,8 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                   }}
                 >
                   <span style={{ fontSize: 11.5, fontWeight: 600 }}>
-                    Node <code>{nid}</code> {isEntry ? <span className="pill sky">entry</span> : null}
+                    Node <code>{nid}</code>{' '}
+                    {isEntry ? <span className="pill sky">entry</span> : null}
                   </span>
                   <div style={{ display: 'flex', gap: 4 }}>
                     <button
@@ -391,7 +577,7 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
 
                 <div className="field-group" style={{ marginBottom: 5 }}>
                   <label className="field-label" htmlFor={`dlg-txt-${activeDialogue.id}-${nid}`}>
-                    Dialogue Line
+                    Dialogue Line (supports {'{emotion}'} / [pause:350ms] tags)
                   </label>
                   <textarea
                     id={`dlg-txt-${activeDialogue.id}-${nid}`}
@@ -409,10 +595,191 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                   />
                 </div>
 
+                {/* Per-Node Voice Stem Assignment & Preview */}
+                <div
+                  style={{
+                    padding: 5,
+                    marginBottom: 6,
+                    borderRadius: 4,
+                    border: '1px solid var(--border)',
+                    background: 'rgba(255, 255, 255, 0.02)',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 4,
+                      marginBottom: 4,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <span style={{ fontSize: 10.5, fontWeight: 600 }}>
+                      Voice Stem (.mp3 / .wav &le; 512 KiB)
+                    </span>
+                    {linkedStem && (
+                      <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                        {stemUrl && (
+                          <button
+                            type="button"
+                            className="emerald sm"
+                            aria-label={
+                              playingNodeKey === nodeKey
+                                ? `Stop voice preview for ${nid}`
+                                : `Preview voice stem for ${nid}`
+                            }
+                            onClick={() => {
+                              if (playingNodeKey === nodeKey) {
+                                stopVoicePreview();
+                              } else {
+                                void playVoicePreview(nodeKey, stemUrl);
+                              }
+                            }}
+                          >
+                            {playingNodeKey === nodeKey ? '■ Stop' : '▶ Preview'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="ghost sm"
+                          aria-label={`Unlink voice stem from ${nid}`}
+                          onClick={() => {
+                            if (playingNodeKey === nodeKey) stopVoicePreview();
+                            updateDialogue(activeDialogue.id, (cur) => ({
+                              ...cur,
+                              nodes: {
+                                ...cur.nodes,
+                                [nid]: { ...cur.nodes[nid]!, voiceCueId: undefined },
+                              },
+                            }));
+                          }}
+                        >
+                          Unlink
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {linkedStem && (
+                    <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginBottom: 4 }}>
+                      <span className="pill emerald">
+                        {(linkedStem.byteLength / 1024).toFixed(1)} KiB
+                      </span>
+                      <span className="pill">{linkedStem.voiceId}</span>
+                      <span className="pill">
+                        {linkedStem.mimeType === 'audio/mpeg' ? 'mp3' : 'wav'}
+                      </span>
+                      {linkedStem.provenance && (
+                        <span className="pill sky">{linkedStem.provenance.license}</span>
+                      )}
+                    </div>
+                  )}
+
+                  {onUploadNodeVoice && (
+                    <>
+                      <div
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: '1fr 1fr',
+                          gap: 4,
+                          marginBottom: 4,
+                        }}
+                      >
+                        <div>
+                          <label
+                            className="field-label"
+                            htmlFor={`dlg-voice-id-${activeDialogue.id}-${nid}`}
+                          >
+                            Kokoro Voice ID
+                          </label>
+                          <select
+                            id={`dlg-voice-id-${activeDialogue.id}-${nid}`}
+                            value={selectedVoiceId}
+                            onChange={(e) =>
+                              setVoiceIdByNode((prev) => ({
+                                ...prev,
+                                [nodeKey]: e.target.value,
+                              }))
+                            }
+                          >
+                            {!KOKORO_VOICE_SUGGESTIONS.includes(
+                              selectedVoiceId as (typeof KOKORO_VOICE_SUGGESTIONS)[number],
+                            ) && <option value={selectedVoiceId}>{selectedVoiceId}</option>}
+                            {KOKORO_VOICE_SUGGESTIONS.map((vid) => (
+                              <option key={vid} value={vid}>
+                                {vid}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label
+                            className="field-label"
+                            htmlFor={`dlg-voice-lic-${activeDialogue.id}-${nid}`}
+                          >
+                            SPDX License
+                          </label>
+                          <select
+                            id={`dlg-voice-lic-${activeDialogue.id}-${nid}`}
+                            value={selectedVoiceLic}
+                            onChange={(e) =>
+                              setVoiceLicByNode((prev) => ({
+                                ...prev,
+                                [nodeKey]: e.target.value as SpdxAssetLicense,
+                              }))
+                            }
+                          >
+                            <option value="Apache-2.0">Apache-2.0</option>
+                            <option value="CC0-1.0">CC0-1.0</option>
+                            <option value="CC-BY-4.0">CC-BY-4.0</option>
+                            <option value="MIT">MIT</option>
+                            <option value="PROPRIETARY">PROPRIETARY</option>
+                            <option value="CC-BY-NC-SA-4.0">CC-BY-NC-SA-4.0 (NC)</option>
+                            <option value="UNSPECIFIED">UNSPECIFIED</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <input
+                        ref={(el) => {
+                          voiceInputsRef.current[nodeKey] = el;
+                        }}
+                        type="file"
+                        accept="audio/wav,audio/mpeg,.wav,.mp3"
+                        aria-label={`Upload pre-baked voice audio for node ${nid}`}
+                        tabIndex={-1}
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          void handleVoiceFile(activeDialogue.id, nid, e.target.files?.[0]);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="sm"
+                        disabled={uploadingNodeKey === nodeKey}
+                        onClick={() => voiceInputsRef.current[nodeKey]?.click()}
+                      >
+                        {uploadingNodeKey === nodeKey
+                          ? 'Normalizing -18 LUFS…'
+                          : linkedStem
+                            ? '⬆ Replace Voice (.wav/.mp3)'
+                            : '⬆ Upload Voice (.wav/.mp3)'}
+                      </button>
+                    </>
+                  )}
+                </div>
+
                 {choices.map((ch, cIdx) => {
-                  const reqFlag = getChoiceRequiredFlag(ch);
+                  const condInfo = getChoiceConditionInfo(ch);
                   const setFlag = getChoiceSetFlag(ch);
+                  const barter = getChoiceBarter(ch);
                   const hasSkill = Boolean(ch.skillCheck);
+                  const grantedItemMeta = barter
+                    ? items.find((it) => it.id === barter.giveItemId)
+                    : undefined;
+
                   return (
                     <div
                       key={ch.id}
@@ -496,54 +863,220 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                         </select>
                       </div>
 
+                      {/* Condition (None / has-flag / quantity has-item) + Sets Flag */}
                       <div
                         style={{
                           display: 'grid',
-                          gridTemplateColumns: '1fr 1fr',
+                          gridTemplateColumns: '0.8fr 1.2fr',
                           gap: 5,
                           marginBottom: 4,
                         }}
                       >
-                        <input
-                          type="text"
-                          aria-label={`Choice ${cIdx + 1} required flag on ${nid}`}
-                          placeholder="Requires flag (optional)"
-                          value={reqFlag}
+                        <select
+                          aria-label={`Choice ${cIdx + 1} condition type on ${nid}`}
+                          value={condInfo.kind}
                           onChange={(e) => {
-                            const val = e.target.value.trim();
-                            updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
-                              ...prev,
-                              condition: val
-                                ? { type: 'has-flag', params: { id: val } }
-                                : undefined,
-                            }));
-                          }}
-                        />
-                        <input
-                          type="text"
-                          aria-label={`Choice ${cIdx + 1} sets flag on ${nid}`}
-                          placeholder="Sets flag (optional)"
-                          value={setFlag}
-                          onChange={(e) => {
-                            const val = e.target.value.trim();
+                            const nextKind = e.target.value as ChoiceConditionKind;
                             updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
-                              const others = (prev.effects ?? []).filter(
-                                (ef) => ef.type !== 'set-flag' && ef.type !== 'set-global',
-                              );
-                              const nextEffects = val
-                                ? [...others, { type: 'set-flag', params: { key: val, value: true } }]
-                                : others;
+                              if (nextKind === 'none') {
+                                return { ...prev, condition: undefined };
+                              }
+                              if (nextKind === 'has-item') {
+                                return {
+                                  ...prev,
+                                  condition: {
+                                    type: 'has-item',
+                                    params: { id: items[0]?.id ?? 'item_id' },
+                                  },
+                                };
+                              }
                               return {
                                 ...prev,
-                                effects: nextEffects.length > 0 ? nextEffects : undefined,
+                                condition: { type: 'has-flag', params: { id: 'required_flag' } },
                               };
                             });
                           }}
-                        />
+                        >
+                          <option value="none">No Condition</option>
+                          <option value="has-flag">Requires Flag</option>
+                          <option value="has-item">Requires Item</option>
+                        </select>
+
+                        {condInfo.kind === 'has-flag' ? (
+                          <input
+                            type="text"
+                            aria-label={`Choice ${cIdx + 1} required flag on ${nid}`}
+                            placeholder="flag_id"
+                            value={condInfo.targetId}
+                            onChange={(e) => {
+                              const val = e.target.value.trim();
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                ...prev,
+                                condition: val
+                                  ? { type: 'has-flag', params: { id: val } }
+                                  : undefined,
+                              }));
+                            }}
+                          />
+                        ) : condInfo.kind === 'has-item' ? (
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <select
+                              aria-label={`Choice ${cIdx + 1} required item on ${nid}`}
+                              style={{ flex: 1 }}
+                              value={condInfo.targetId}
+                              onChange={(e) => {
+                                const params: Record<string, string | number | boolean> =
+                                  condInfo.minCount > 1
+                                    ? { id: e.target.value, minCount: condInfo.minCount }
+                                    : { id: e.target.value };
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                  ...prev,
+                                  condition: { type: 'has-item', params },
+                                }));
+                              }}
+                            >
+                              {condInfo.targetId &&
+                                !items.some((it) => it.id === condInfo.targetId) && (
+                                  <option value={condInfo.targetId}>{condInfo.targetId}</option>
+                                )}
+                              {items.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  {it.name}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              aria-label={`Choice ${cIdx + 1} required item count on ${nid}`}
+                              title="Minimum item count (minCount)"
+                              min={1}
+                              max={99}
+                              style={{ width: 48 }}
+                              value={condInfo.minCount}
+                              onChange={(e) => {
+                                const minC = Math.max(
+                                  1,
+                                  Math.min(99, Math.round(Number(e.target.value) || 1)),
+                                );
+                                const params: Record<string, string | number | boolean> =
+                                  minC > 1
+                                    ? { id: condInfo.targetId, minCount: minC }
+                                    : { id: condInfo.targetId };
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                  ...prev,
+                                  condition: { type: 'has-item', params },
+                                }));
+                              }}
+                            />
+                          </div>
+                        ) : (
+                          <input
+                            type="text"
+                            aria-label={`Choice ${cIdx + 1} sets flag on ${nid}`}
+                            placeholder="Sets flag (optional)"
+                            value={setFlag}
+                            onChange={(e) => {
+                              const val = e.target.value.trim();
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type !== 'set-flag' && ef.type !== 'set-global',
+                                );
+                                const nextEffects = val
+                                  ? [...others, { type: 'set-flag', params: { key: val, value: true } }]
+                                  : others;
+                                return {
+                                  ...prev,
+                                  effects: nextEffects.length > 0 ? nextEffects : undefined,
+                                };
+                              });
+                            }}
+                          />
+                        )}
                       </div>
 
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}>
+                      {condInfo.kind !== 'none' && (
+                        <div className="field-group" style={{ marginBottom: 4 }}>
+                          <input
+                            type="text"
+                            aria-label={`Choice ${cIdx + 1} sets flag on ${nid}`}
+                            placeholder="Sets flag on select (optional)"
+                            value={setFlag}
+                            onChange={(e) => {
+                              const val = e.target.value.trim();
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type !== 'set-flag' && ef.type !== 'set-global',
+                                );
+                                const nextEffects = val
+                                  ? [...others, { type: 'set-flag', params: { key: val, value: true } }]
+                                  : others;
+                                return {
+                                  ...prev,
+                                  effects: nextEffects.length > 0 ? nextEffects : undefined,
+                                };
+                              });
+                            }}
+                          />
+                        </div>
+                      )}
+
+                      {/* Merchant Barter-Swap Builder */}
+                      <div style={{ marginBottom: 4 }}>
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: 10.5,
+                            marginRight: 10,
+                          }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={Boolean(barter)}
+                            onChange={(e) =>
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                const others = (prev.effects ?? []).filter(
+                                  (ef) => ef.type.trim().toLowerCase() !== 'barter-swap',
+                                );
+                                if (!e.target.checked) {
+                                  return {
+                                    ...prev,
+                                    effects: others.length > 0 ? others : undefined,
+                                    maxPurchases: undefined,
+                                  };
+                                }
+                                const takeItemId = items[0]?.id ?? 'coin';
+                                const giveItemId = items[1]?.id ?? items[0]?.id ?? 'relic';
+                                return {
+                                  ...prev,
+                                  effects: [
+                                    ...others,
+                                    {
+                                      type: 'barter-swap',
+                                      params: {
+                                        takeItemId,
+                                        takeCount: 1,
+                                        giveItemId,
+                                        giveCount: 1,
+                                      },
+                                    },
+                                  ],
+                                };
+                              })
+                            }
+                          />
+                          Merchant Barter Swap
+                        </label>
+
+                        <label
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 4,
+                            fontSize: 10.5,
+                          }}
+                        >
                           <input
                             type="checkbox"
                             checked={hasSkill}
@@ -558,58 +1091,245 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
                           />
                           Dice check
                         </label>
-                        {ch.skillCheck && (
-                          <>
+                      </div>
+
+                      {barter && (
+                        <div
+                          style={{
+                            padding: 5,
+                            marginBottom: 4,
+                            borderRadius: 4,
+                            border: '1px solid var(--border)',
+                            background: 'rgba(11, 15, 22, 0.45)',
+                          }}
+                        >
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: '1fr 48px',
+                              gap: 4,
+                              marginBottom: 4,
+                            }}
+                          >
+                            <select
+                              aria-label={`Choice ${cIdx + 1} barter cost item on ${nid}`}
+                              value={barter.takeItemId}
+                              onChange={(e) =>
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                  const others = (prev.effects ?? []).filter(
+                                    (ef) => ef.type.trim().toLowerCase() !== 'barter-swap',
+                                  );
+                                  return {
+                                    ...prev,
+                                    effects: [
+                                      ...others,
+                                      {
+                                        type: 'barter-swap',
+                                        params: { ...barter, takeItemId: e.target.value },
+                                      },
+                                    ],
+                                  };
+                                })
+                              }
+                            >
+                              {barter.takeItemId &&
+                                !items.some((it) => it.id === barter.takeItemId) && (
+                                  <option value={barter.takeItemId}>
+                                    Take: {barter.takeItemId}
+                                  </option>
+                                )}
+                              {items.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  Take: {it.name}
+                                </option>
+                              ))}
+                            </select>
                             <input
-                              type="text"
-                              aria-label={`Choice ${cIdx + 1} dice expression on ${nid}`}
-                              style={{ width: 82 }}
-                              value={ch.skillCheck.expression}
+                              type="number"
+                              aria-label={`Choice ${cIdx + 1} barter cost count on ${nid}`}
+                              min={1}
+                              max={99}
+                              value={barter.takeCount}
+                              onChange={(e) => {
+                                const takeCount = Math.max(
+                                  1,
+                                  Math.min(99, Math.round(Number(e.target.value) || 1)),
+                                );
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                  const others = (prev.effects ?? []).filter(
+                                    (ef) => ef.type.trim().toLowerCase() !== 'barter-swap',
+                                  );
+                                  return {
+                                    ...prev,
+                                    effects: [
+                                      ...others,
+                                      {
+                                        type: 'barter-swap',
+                                        params: { ...barter, takeCount },
+                                      },
+                                    ],
+                                  };
+                                });
+                              }}
+                            />
+                          </div>
+
+                          <div
+                            style={{
+                              display: 'grid',
+                              gridTemplateColumns: '1fr 48px',
+                              gap: 4,
+                              marginBottom: 4,
+                            }}
+                          >
+                            <select
+                              aria-label={`Choice ${cIdx + 1} barter grant item on ${nid}`}
+                              value={barter.giveItemId}
+                              onChange={(e) =>
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                  const others = (prev.effects ?? []).filter(
+                                    (ef) => ef.type.trim().toLowerCase() !== 'barter-swap',
+                                  );
+                                  return {
+                                    ...prev,
+                                    effects: [
+                                      ...others,
+                                      {
+                                        type: 'barter-swap',
+                                        params: { ...barter, giveItemId: e.target.value },
+                                      },
+                                    ],
+                                  };
+                                })
+                              }
+                            >
+                              {barter.giveItemId &&
+                                !items.some((it) => it.id === barter.giveItemId) && (
+                                  <option value={barter.giveItemId}>
+                                    Give: {barter.giveItemId}
+                                  </option>
+                                )}
+                              {items.map((it) => (
+                                <option key={it.id} value={it.id}>
+                                  Give: {it.name}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="number"
+                              aria-label={`Choice ${cIdx + 1} barter grant count on ${nid}`}
+                              min={1}
+                              max={99}
+                              value={barter.giveCount}
+                              onChange={(e) => {
+                                const giveCount = Math.max(
+                                  1,
+                                  Math.min(99, Math.round(Number(e.target.value) || 1)),
+                                );
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => {
+                                  const others = (prev.effects ?? []).filter(
+                                    (ef) => ef.type.trim().toLowerCase() !== 'barter-swap',
+                                  );
+                                  return {
+                                    ...prev,
+                                    effects: [
+                                      ...others,
+                                      {
+                                        type: 'barter-swap',
+                                        params: { ...barter, giveCount },
+                                      },
+                                    ],
+                                  };
+                                });
+                              }}
+                            />
+                          </div>
+
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <label
+                              style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}
+                              htmlFor={`dlg-stock-${activeDialogue.id}-${nid}-${cIdx}`}
+                            >
+                              Stock Cap:
+                            </label>
+                            <input
+                              id={`dlg-stock-${activeDialogue.id}-${nid}-${cIdx}`}
+                              type="number"
+                              min={1}
+                              max={999}
+                              placeholder={grantedItemMeta?.unique ? '1 (unique)' : '∞'}
+                              style={{ width: 72 }}
+                              value={ch.maxPurchases ?? ''}
+                              onChange={(e) => {
+                                const raw = e.target.value.trim();
+                                const parsed = raw ? Math.max(1, Math.min(999, Math.round(Number(raw)))) : undefined;
+                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                  ...prev,
+                                  maxPurchases:
+                                    parsed !== undefined && Number.isFinite(parsed)
+                                      ? parsed
+                                      : undefined,
+                                }));
+                              }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                      {ch.skillCheck && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <input
+                            type="text"
+                            aria-label={`Choice ${cIdx + 1} dice expression on ${nid}`}
+                            style={{ width: 82 }}
+                            value={ch.skillCheck.expression}
+                            onChange={(e) =>
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                ...prev,
+                                skillCheck: prev.skillCheck
+                                  ? { ...prev.skillCheck, expression: e.target.value }
+                                  : undefined,
+                              }))
+                            }
+                          />
+                          <input
+                            type="number"
+                            aria-label={`Choice ${cIdx + 1} DC on ${nid}`}
+                            style={{ width: 54 }}
+                            min={1}
+                            max={100}
+                            value={ch.skillCheck.dc}
+                            onChange={(e) => {
+                              const dc = Number(e.target.value);
+                              if (!Number.isFinite(dc)) return;
+                              updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
+                                ...prev,
+                                skillCheck: prev.skillCheck
+                                  ? {
+                                      ...prev.skillCheck,
+                                      dc: Math.max(1, Math.min(100, Math.round(dc))),
+                                    }
+                                  : undefined,
+                              }));
+                            }}
+                          />
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}>
+                            <input
+                              type="checkbox"
+                              checked={ch.skillCheck.retryable}
                               onChange={(e) =>
                                 updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
                                   ...prev,
                                   skillCheck: prev.skillCheck
-                                    ? { ...prev.skillCheck, expression: e.target.value }
+                                    ? { ...prev.skillCheck, retryable: e.target.checked }
                                     : undefined,
                                 }))
                               }
                             />
-                            <input
-                              type="number"
-                              aria-label={`Choice ${cIdx + 1} DC on ${nid}`}
-                              style={{ width: 54 }}
-                              min={1}
-                              max={100}
-                              value={ch.skillCheck.dc}
-                              onChange={(e) => {
-                                const dc = Number(e.target.value);
-                                if (!Number.isFinite(dc)) return;
-                                updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
-                                  ...prev,
-                                  skillCheck: prev.skillCheck
-                                    ? { ...prev.skillCheck, dc: Math.max(1, Math.min(100, Math.round(dc))) }
-                                    : undefined,
-                                }));
-                              }}
-                            />
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5 }}>
-                              <input
-                                type="checkbox"
-                                checked={ch.skillCheck.retryable}
-                                onChange={(e) =>
-                                  updateChoice(activeDialogue.id, nid, cIdx, (prev) => ({
-                                    ...prev,
-                                    skillCheck: prev.skillCheck
-                                      ? { ...prev.skillCheck, retryable: e.target.checked }
-                                      : undefined,
-                                  }))
-                                }
-                              />
-                              Retryable
-                            </label>
-                          </>
-                        )}
-                      </div>
+                            Retryable
+                          </label>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -618,6 +1338,46 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
           })}
         </>
       )}
+
+      {/* Copyable offline Kokoro bake-voices CLI helper */}
+      <div
+        style={{
+          marginTop: 8,
+          padding: 6,
+          borderRadius: 5,
+          border: '1px solid var(--border)',
+          background: 'rgba(255, 255, 255, 0.02)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 6,
+            marginBottom: 4,
+          }}
+        >
+          <span style={{ fontSize: 10.5, fontWeight: 600 }}>
+            CLI Offline Voice Bake (-18 LUFS Kokoro)
+          </span>
+          <button
+            type="button"
+            className="sm"
+            onClick={() => {
+              void navigator.clipboard?.writeText(bakeVoicesCommand).then(() => {
+                setCopiedBakeCmd(true);
+                window.setTimeout(() => setCopiedBakeCmd(false), 1800);
+              });
+            }}
+          >
+            {copiedBakeCmd ? 'Copied!' : 'Copy bake-voices CLI'}
+          </button>
+        </div>
+        <div className="mono-box" style={{ fontSize: 10.5, padding: '4px 6px' }}>
+          {bakeVoicesCommand}
+        </div>
+      </div>
 
       {(errorFindings.length > 0 || warningFindings.length > 0) && (
         <div style={{ marginTop: 8 }}>
