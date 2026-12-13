@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. v0.3.0)'
+        description: 'Release tag to publish (e.g. v1.0.0-rc.1 or v1.0.0)'
         required: false
         type: string
 
@@ -20,7 +20,7 @@ jobs:
   publish:
     name: Publish to npm + Attested GitHub Release (OIDC)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
@@ -48,6 +48,13 @@ jobs:
           PKG_VERSION=$(node -p "require('./package.json').version")
           echo "name=${PKG_NAME}" >> "$GITHUB_OUTPUT"
           echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          if [[ "${PKG_VERSION}" == *-* ]]; then
+            echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "npm_dist_tag=next" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "npm_dist_tag=latest" >> "$GITHUB_OUTPUT"
+          fi
           if [[ "${RELEASE_TAG}" == v* ]]; then
             TAG_VERSION="${RELEASE_TAG#v}"
             echo "Tag: ${RELEASE_TAG} -> ${TAG_VERSION} | Package: ${PKG_VERSION}"
@@ -66,12 +73,23 @@ jobs:
       - name: Verify lint, build, types, tests, and CLI
         run: npm run verify
 
+      - name: Build landing page & Starlight handbook
+        working-directory: site
+        run: |
+          npm ci --no-fund --no-audit
+          npm audit --audit-level=high
+          npm run build
+
+      - name: Verify Handbook links, Pagefind, CLI, 30 audit codes & serializer parity
+        run: npm run verify:docs
+
       - name: Verify reproducible build
         run: node scripts/verify-reproducible-build.mjs
 
       - name: Pack tarball, generate CycloneDX SBOM, and compute SHA256SUMS
+        env:
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
         run: |
-          PKG_VERSION="${{ steps.pkg.outputs.version }}"
           npm pack
           test -f "charter-worlds-${PKG_VERSION}.tgz"
           node scripts/generate-prod-sbom.mjs > "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
@@ -88,18 +106,25 @@ jobs:
             SHA256SUMS
 
       - name: Stage Sigstore provenance bundle asset
+        env:
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
+          ATTEST_BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
         run: |
-          PKG_VERSION="${{ steps.pkg.outputs.version }}"
-          cp "${{ steps.attest.outputs.bundle-path }}" "charter-worlds-${PKG_VERSION}.sigstore.json"
+          cp "${ATTEST_BUNDLE_PATH}" "charter-worlds-${PKG_VERSION}.sigstore.json"
           ls -lh "charter-worlds-${PKG_VERSION}.tgz" "charter-worlds-${PKG_VERSION}.sbom.cdx.json" SHA256SUMS "charter-worlds-${PKG_VERSION}.sigstore.json"
 
       - name: Publish to npm with provenance (OIDC trusted publisher)
+        env:
+          PKG_NAME: ${{ steps.pkg.outputs.name }}
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
         run: |
-          PKG_NAME="${{ steps.pkg.outputs.name }}"
-          PKG_VERSION="${{ steps.pkg.outputs.version }}"
           if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
             echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
+          elif [[ "${PKG_VERSION}" == *-* ]]; then
+            echo "Publishing SemVer pre-release ${PKG_NAME}@${PKG_VERSION} to npm dist-tag @next (preserving @latest)."
+            npm publish --provenance --access public --tag next
           else
+            echo "Publishing stable release ${PKG_NAME}@${PKG_VERSION} to npm dist-tag @latest."
             npm publish --provenance --access public
           fi
 
@@ -107,27 +132,45 @@ jobs:
         if: startsWith(env.RELEASE_TAG, 'v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PKG_VERSION: ${{ steps.pkg.outputs.version }}
         run: |
-          PKG_VERSION="${{ steps.pkg.outputs.version }}"
           ASSETS=(
             "charter-worlds-${PKG_VERSION}.tgz"
             "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
             "SHA256SUMS"
             "charter-worlds-${PKG_VERSION}.sigstore.json"
           )
+          IS_PRERELEASE="false"
+          if [[ "${PKG_VERSION}" == *-* ]]; then
+            IS_PRERELEASE="true"
+          fi
           if ! gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
-            echo "Creating draft GitHub Release ${RELEASE_TAG} (atomic draft-publish for Immutable Releases)."
-            gh release create "${RELEASE_TAG}" \
-              --draft \
-              --title "charter-worlds ${RELEASE_TAG}" \
-              --generate-notes \
-              --verify-tag
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              echo "Creating draft GitHub Pre-Release ${RELEASE_TAG} (atomic draft-publish for Immutable Releases)."
+              gh release create "${RELEASE_TAG}" \
+                --draft \
+                --prerelease \
+                --title "charter-worlds ${RELEASE_TAG}" \
+                --generate-notes \
+                --verify-tag
+            else
+              echo "Creating draft GitHub Release ${RELEASE_TAG} (atomic draft-publish for Immutable Releases)."
+              gh release create "${RELEASE_TAG}" \
+                --draft \
+                --title "charter-worlds ${RELEASE_TAG}" \
+                --generate-notes \
+                --verify-tag
+            fi
           fi
           IS_DRAFT=$(gh release view "${RELEASE_TAG}" --json isDraft --jq '.isDraft')
           if [ "${IS_DRAFT}" = "true" ]; then
             echo "Uploading attested assets to draft release ${RELEASE_TAG} and publishing atomically."
             gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
-            gh release edit "${RELEASE_TAG}" --draft=false
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              gh release edit "${RELEASE_TAG}" --draft=false --prerelease=true
+            else
+              gh release edit "${RELEASE_TAG}" --draft=false --latest
+            fi
           else
             echo "GitHub Release ${RELEASE_TAG} is already published/sealed; skipping asset upload."
           fi

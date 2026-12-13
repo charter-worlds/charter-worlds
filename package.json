@@ -1,6 +1,6 @@
 {
   "name": "charter-worlds",
-  "version": "0.12.0",
+  "version": "1.0.0-rc.1",
   "license": "MIT",
   "author": "mcp-tool-shop <64996768+mcp-tool-shop@users.noreply.github.com>",
   "description": "Local-first 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, author standees, props, combat, quests, saves & -18 LUFS voices, publish a sub-27 KiB Web Player, and export Godot 4, Unity 6, UE5 & glTF packs",

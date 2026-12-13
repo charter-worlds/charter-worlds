@@ -5,6 +5,8 @@ description: Install Charter Worlds, scaffold The Chapel Threshold Living RPG Sh
 
 This guide takes you from zero to walking, editing, and exporting a multi-room 3D Gaussian Splatting RPG in under five minutes — completely offline (`$0.00`, zero API keys, zero external model downloads required).
 
+> **Release Channels:** Stable `@latest` on npm is `0.12.0` (`npx charter-worlds`). To test the **`v1.0.0-rc.1`** release candidate during its 7-day stabilization soak, substitute `npx charter-worlds@next` for `npx charter-worlds`.
+
 ---
 
 ## Prerequisites

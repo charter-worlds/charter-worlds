@@ -1,0 +1,225 @@
+name: Stabilization Soak
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+    inputs:
+      dist_tag:
+        description: 'Published npm dist-tag to smoke test in clean-room /tmp (e.g. next or latest)'
+        required: false
+        default: 'next'
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deep-fuzz-and-memory-soak:
+    name: deep-fuzz-and-memory-soak (Node ${{ matrix.node-version }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [22, 24]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build client, player, and server bundles
+        run: npm run build
+
+      - name: Build landing page & Starlight handbook
+        working-directory: site
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+
+      - name: Compute daily UTC fuzz seed
+        run: |
+          CW_FUZZ_SEED=$(date -u +%Y%m%d)
+          echo "CW_FUZZ_SEED=${CW_FUZZ_SEED}" >> "$GITHUB_ENV"
+          echo "Daily soak seed: ${CW_FUZZ_SEED}"
+
+      - name: Run extended fast-check fuzzing suites (600 runs per property)
+        env:
+          CHARTER_FUZZ_RUNS: '600'
+        run: npx vitest run test/fuzz/
+
+      - name: Run 1,000-payload adversarial parser DoS & 500-session memory leak soak
+        run: node --expose-gc scripts/run-soak-checks.mjs --seed "${CW_FUZZ_SEED}" --parser-iterations 1000 --sessions 500 --require-gc --json-out /tmp/cw-soak-receipt.json
+
+      - name: Verify cross-platform reproducible build
+        run: node scripts/verify-reproducible-build.mjs
+
+      - name: Verify Handbook links, Pagefind, CLI, 30 audit codes & serializer parity
+        run: npm run verify:docs
+
+      - name: Write deep fuzz & memory soak receipt to step summary
+        env:
+          NODE_VER: ${{ matrix.node-version }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync("/tmp/cw-soak-receipt.json", "utf8"));
+            const p = r.parserSoak;
+            const m = r.memorySoak;
+            const lines = [
+              `### Deep Fuzz & Memory Soak (Node ${process.env.NODE_VER})`,
+              "",
+              "| Check | Result | Metric |",
+              "| :--- | :--- | :--- |",
+              `| Daily Seed | OK | \`${process.env.CW_FUZZ_SEED}\` (\`CHARTER_FUZZ_RUNS=600\`) |`,
+              `| Adversarial Parser DoS | ${p.ok ? "PASS" : "FAIL"} | \`${p.rejectedCount}/${p.totalPayloads}\` typed rejections, \`0\` crashes, \`${p.totalDurationMs} ms\` |`,
+              `| 500-Session Memory Leak | ${m.ok ? "PASS" : "FAIL"} | \`${m.sessionCount}\` sessions, heap \`${m.baselineHeapMiB} -> ${m.finalHeapMiB} MiB\` (\`${m.heapGrowthMiB} MiB < ${m.maxHeapGrowthMiB} MiB\`), \`stateHash=${m.deterministicStateHash}\` |`,
+              `| Reproducible Build & Docs | PASS | \`REPRODUCIBLE_BUILD_OK\` & \`VERIFY_SITE_DOCS_OK\` |`,
+              "",
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '
+
+  four-runtime-and-live-surface-soak:
+    name: four-runtime-and-live-surface-soak (${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: chromium
+            os: ubuntu-24.04
+          - browser: firefox
+            os: ubuntu-24.04
+          - browser: webkit
+            os: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build client, player, and server bundles
+        run: npm run build
+
+      - name: Build landing page & Starlight handbook for dual-theme axe-core audit
+        if: matrix.browser == 'chromium'
+        working-directory: site
+        run: |
+          npm ci --no-fund --no-audit
+          npm run build
+
+      - name: Install Playwright Chromium and OS libraries
+        if: matrix.browser == 'chromium'
+        run: ./node_modules/.bin/playwright install --with-deps chromium
+
+      - name: Run headless Chromium + 80 dual-theme axe-core WCAG 2.1 AA E2E smoke
+        if: matrix.browser == 'chromium'
+        run: npm run test:e2e
+
+      - name: Install Playwright Firefox, Xvfb, and Mesa software WebGL2 libraries
+        if: matrix.browser == 'firefox'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+          ./node_modules/.bin/playwright install --with-deps firefox
+
+      - name: Run headless Firefox WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        if: matrix.browser == 'firefox'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser firefox
+
+      - name: Install Playwright WebKit
+        if: matrix.browser == 'webkit'
+        run: ./node_modules/.bin/playwright install webkit
+
+      - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        if: matrix.browser == 'webkit'
+        run: ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
+
+      - name: Clean-room published npm tarball smoke test
+        if: matrix.browser == 'chromium'
+        env:
+          DIST_TAG: ${{ inputs.dist_tag || 'next' }}
+        run: |
+          set -euo pipefail
+          RESOLVED_TAG="${DIST_TAG}"
+          RESOLVED_VERSION=""
+          if VIEW_OUT=$(npm view "charter-worlds@${DIST_TAG}" version 2>/dev/null) && [ -n "${VIEW_OUT}" ]; then
+            RESOLVED_VERSION="${VIEW_OUT}"
+          elif [ "${DIST_TAG}" = "next" ]; then
+            echo "::notice::charter-worlds@next is not yet published on npm; falling back to @latest prior to RC tag push."
+            RESOLVED_TAG="latest"
+            RESOLVED_VERSION=$(npm view "charter-worlds@latest" version)
+          else
+            echo "::error::Requested npm dist-tag charter-worlds@${DIST_TAG} does not exist."
+            exit 1
+          fi
+          echo "Clean-room npm smoke: charter-worlds@${RESOLVED_VERSION} (@${RESOLVED_TAG})"
+          rm -rf /tmp/cw-soak-npm
+          mkdir -p /tmp/cw-soak-npm
+          cd /tmp/cw-soak-npm
+          npx --yes "charter-worlds@${RESOLVED_VERSION}" --version
+          npx --yes "charter-worlds@${RESOLVED_VERSION}" init ./world --demo --living --json
+          npx --yes "charter-worlds@${RESOLVED_VERSION}" export player ./world --out ./player-out --commercial-only
+          test -f ./player-out/index.html
+          npx --yes "charter-worlds@${RESOLVED_VERSION}" export engine ./world --target gltf --out ./gltf-out --commercial-only
+          test -f ./gltf-out/world.cw.json
+          rm -rf /tmp/cw-soak-npm
+          echo "SOAK_NPM_RESOLVED=${RESOLVED_VERSION} (@${RESOLVED_TAG})" >> "$GITHUB_ENV"
+
+      - name: Verify live GitHub Pages surfaces return HTTP 200
+        if: matrix.browser == 'chromium'
+        run: |
+          set -euo pipefail
+          for URL in \
+            "https://charter-worlds.github.io/charter-worlds/" \
+            "https://charter-worlds.github.io/charter-worlds/handbook/" \
+            "https://charter-worlds.github.io/charter-worlds/demo/"; do
+            CODE=$(curl --fail --silent --show-error --location --max-time 20 -o /dev/null -w "%{http_code}" "${URL}")
+            echo "${URL} -> HTTP ${CODE}"
+            if [ "${CODE}" != "200" ]; then
+              echo "::error::Expected HTTP 200 for ${URL}, got ${CODE}"
+              exit 1
+            fi
+          done
+          {
+            echo "### 4-Runtime & Live Surface Soak (Chromium)"
+            echo ""
+            echo "| Surface | Status |"
+            echo "| :--- | :--- |"
+            echo "| Clean-room npm smoke | PASS (\`charter-worlds@${SOAK_NPM_RESOLVED}\`) |"
+            echo "| Live Landing / Handbook / Demo | PASS (\`HTTP 200\` × 3) |"
+            echo "| 80 Dual-Theme axe-core + 4-Runtime Parity | PASS |"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -5,6 +5,20 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc.1] - 2026-12-13
+
+### Added
+- **Frozen `v1.0` Contracts, Forward-Tolerant `1.x` Reader & 4-Runtime Determinism (`PR 13A`, [#51](https://github.com/charter-worlds/charter-worlds/pull/51)):**
+  - Froze the five durable `1.x` contracts (`WalkWorldProject` `1.x` forward-tolerant reader with prototype-safe bounded `.passthrough()` preservation and non-blocking `SCHEMA_NEWER_MINOR_VERSION` Town Audit warning, `cw_schema_version: "1.0"` multi-engine exports, byte-reproducible `.cwbundle.tgz`, closed `.cwsave.json` / `CW1.` save envelopes, and public `exports` + CLI exit codes).
+  - Committed permanent golden `v0.9.0`–`v0.12.0` compatibility fixtures (`test/fixtures/compat/`), locked 64-hex `contentPackHash` + 32-hex `stateHash` determinism and bidirectional `CW1.` cross-decode across all 4 JS runtimes (Node, Chromium V8, Firefox SpiderMonkey, and macOS WebKit JSC), clean-room `skipLibCheck: false` `.d.ts` compile tests (Browser + NodeNext), a `localeCompare` source-guard ban, and dedicated Phase 12 Split-Run `CW1.` Metamorphic Invariance + Auditor Soundness Oracle `fast-check` fuzzing (`test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts`).
+- **Comprehensive 4-Section 14-Page Starlight Handbook, Zero-Drift Docs Gate & Floor-Grounded `/demo/` Props (`PR 13B`, [#52](https://github.com/charter-worlds/charter-worlds/pull/52)):**
+  - Authored a complete 4-section, 14-page Starlight Handbook (`site/src/content/docs/handbook/`), refreshed the Landing Page, and standardized vulnerability reporting exclusively on GitHub Private Vulnerability Reporting (`SECURITY.md` and `handbook/security.md`).
+  - Added automated zero-drift CI gate `scripts/verify-site-docs.mjs` (`npm run verify:docs`, linear `O(n)` `scanHtmlTags()` HTML scanner with `0` CodeQL alerts) validating all `15` built HTML pages (`832` links, `403` `#fragment` anchors), `14/14` sidebar + Pagefind completeness, bi-directional CLI `--help` parity, `30/30` `TownAuditFindingCode` coverage, live GLB `extras` & `world.cw.json` serializer parity, and ```` ```json ```` code fences, paired with `80` dual-theme (`dark` + `light`) `@axe-core/playwright` WCAG 2.1 AA audits (`50` Studio/Player + `30` Landing/Handbook, `0` violations).
+  - Grounded `standeeVisual`-backed 3D props onto the `WalkGrid` floor with elevated `[E]` chips (`worldHeightMeters + 0.12 m`), calibrated zero-intrusion open-floor coordinates in `scripts/overlay-pages-demo.mjs`, and upgraded synthesized showcase furniture (`512x256`) & character (`256x384`) WebP sprites flush to the bottom edge.
+- **Pre-Release-Safe Release Flow, Automated Daily 7-Day Stabilization Soak & `v1.0.0-rc.1` Prep (`PR 13C`):**
+  - Hardened `.github/workflows/release.yml` with `npm run verify:docs`, zero inline `${{ ... }}` expressions in `run:` blocks, and automatic SemVer pre-release routing (`npm publish --provenance --access public --tag next` + Immutable GitHub Pre-Release `--prerelease` for `*-*` tags, preserving `charter-worlds@0.12.0` untouched on `@latest`).
+  - Added automated daily UTC stabilization soak workflow `.github/workflows/soak.yml` (`cron: '17 7 * * *'`, Node `22` & `24`, `CHARTER_FUZZ_RUNS=600` with daily `CW_FUZZ_SEED`, 3-browser 4-runtime + `80`-audit E2E, clean-room published npm tarball smoke test in `/tmp/cw-soak-npm`, and live GitHub Pages `HTTP 200` checks) backed by `scripts/run-soak-checks.mjs` (`1,000`-payload adversarial parser DoS soak across all 5 parsers + `500`-session `--expose-gc` `CharterRpgSession` memory-leak & determinism soak `< 32 MiB`) and zero-`src/`-diff `1.0.0-rc.1` release candidate preparation.
+
 ## [0.12.0] - 2026-12-13
 
 ### Added
