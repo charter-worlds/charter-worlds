@@ -1012,7 +1012,13 @@ export async function createLazyPlayerRpgController(params: {
             lastClipboardCode = code;
             let copied = false;
             try {
-              if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              // Opaque sandboxed iframes (window.origin === 'null', e.g. itch.io embeds) always block
+              // navigator.clipboard.writeText via Permissions-Policy; skip to avoid console violation noise.
+              if (
+                window.origin !== 'null' &&
+                navigator.clipboard &&
+                typeof navigator.clipboard.writeText === 'function'
+              ) {
                 await navigator.clipboard.writeText(code);
                 copied = true;
               }

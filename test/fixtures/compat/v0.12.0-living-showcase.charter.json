@@ -1,0 +1,1412 @@
+{
+  "schemaVersion": "0.12.0",
+  "id": "cloister-chapel-demo",
+  "name": "The Chapel Threshold",
+  "genre": "dark gothic mystery",
+  "tones": [
+    "atmospheric",
+    "mysterious",
+    "reverent"
+  ],
+  "artPresetId": "storybook-gouache",
+  "artDirectionPrompt": "Hand-painted nocturnal storybook gouache architecture, moonlit damp limestone, warm amber lantern light, zero modern text",
+  "startingRoomId": "cloister-courtyard",
+  "districts": [
+    {
+      "id": "cloister-grounds",
+      "name": "Cloister Grounds",
+      "architecturePrompt": "weathered pale limestone arches, flagstones, wrought iron lanterns",
+      "moodPrompt": "quiet moonlit monastic courtyard overlooking a weathered stone chapel",
+      "controllingFaction": "cloister-order",
+      "safety": "tense",
+      "tags": [
+        "cloister",
+        "moonlit"
+      ]
+    }
+  ],
+  "rooms": [
+    {
+      "id": "cloister-courtyard",
+      "name": "Cloister Courtyard",
+      "scaleKind": "courtyard",
+      "districtId": "cloister-grounds",
+      "graphRect": {
+        "gridX": 0,
+        "gridY": 0,
+        "gridWidth": 12,
+        "gridHeight": 10
+      },
+      "povOpeningClause": "First-person POV standing on moonlit cobblestones inside a quiet stone cloister courtyard",
+      "architectureAndMaterials": "Central pale flagstone walk framed by arcaded limestone walls, mossy stone well on the left, cold iron brazier, and a bolted chapel archway ahead with a warm glowing lantern pedestal beside it",
+      "ambient": {
+        "timeOfDay": "night",
+        "lightingPrompt": "cool silver moonlight over wet stone with warm amber lantern glow to the right",
+        "weatherPrompt": "calm mist drifting low across flagstones",
+        "foleyAudioCues": [
+          "gentle night breeze through cypress needles",
+          "soft footsteps across damp courtyard flagstones"
+        ]
+      },
+      "landmarks": [
+        {
+          "id": "cloister-well",
+          "name": "Mossy Cloister Well",
+          "visualPrompt": "circular weathered limestone well with peaked timber canopy to the left",
+          "distanceHint": "midground"
+        },
+        {
+          "id": "chapel-arch-landmark",
+          "name": "Chapel Archway",
+          "visualPrompt": "tall pointed stone archway with iron-banded oak doors straight ahead",
+          "distanceHint": "far"
+        }
+      ],
+      "occupants": [
+        {
+          "id": "sister-mara",
+          "name": "Sister Mara",
+          "role": "npc",
+          "appearancePrompt": "monastic keeper in a slate-indigo habit and silver veil holding a brass lantern",
+          "waitForTrigger": true,
+          "greetingDialogue": "The Oathbound Sentinel guards the crypt steps within the nave.",
+          "dialogueId": "dlg-sister-mara",
+          "engineEntityId": "sister-mara",
+          "combatStats": {
+            "maxHp": 14,
+            "maxStamina": 6,
+            "might": 2,
+            "agility": 3,
+            "will": 5
+          },
+          "aiProfile": "passive",
+          "faction": "cloister-order"
+        },
+        {
+          "id": "brother-anselm",
+          "name": "Brother Anselm",
+          "role": "companion",
+          "appearancePrompt": "weathered friar in a russet cloak leaning on a carved oak lantern staff",
+          "waitForTrigger": true,
+          "greetingDialogue": "Light the courtyard brazier and show me the Votive Seal — I will walk with you.",
+          "dialogueId": "dlg-brother-anselm",
+          "engineEntityId": "brother-anselm",
+          "combatStats": {
+            "maxHp": 14,
+            "maxStamina": 6,
+            "might": 2,
+            "agility": 3,
+            "will": 4
+          },
+          "aiProfile": "follower",
+          "faction": "player-party"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "lantern-pedestal",
+          "name": "Lantern Pedestal",
+          "visualPrompt": "carved stone pedestal bearing an iron reliquary and warm wrought-iron lantern",
+          "distanceHint": "midground",
+          "actionKey": "KeyE",
+          "actionLabel": "Lantern Pedestal",
+          "inspectText": "Inside the iron reliquary rest the Nave Key, a Sanctified Lantern (+2 Will), two Monastery Tonics (+6 HP), and the Votive Seal.",
+          "iconKind": "key"
+        },
+        {
+          "id": "courtyard-brazier",
+          "name": "Courtyard Brazier",
+          "visualPrompt": "wrought-iron vigil brazier standing cold on the western flagstones",
+          "distanceHint": "midground",
+          "actionKey": "KeyE",
+          "actionLabel": "Courtyard Brazier",
+          "inspectText": "The cold iron bowl awaits a sanctified flame to wake the cloister watch.",
+          "iconKind": "inspect"
+        }
+      ],
+      "neural": {
+        "bakedSplat": {
+          "relativePath": "splats/cloister-courtyard.spz",
+          "format": "spz",
+          "byteLength": 115117,
+          "sha256": "a1233ee41da550e53708001238331677b87d00ded8607631e46b34c43c551a6c",
+          "gaussianCount": 20383,
+          "spawnPose": {
+            "position": [
+              0,
+              1.6,
+              3.2
+            ],
+            "yawDeg": 0,
+            "moveRadiusMeters": 4.5
+          },
+          "entryPoses": {
+            "chapel-nave": {
+              "position": [
+                0,
+                1.6,
+                -2.5
+              ],
+              "yawDeg": 180,
+              "moveRadiusMeters": 4.5
+            }
+          },
+          "portalAnchors": {
+            "courtyard--nave": {
+              "position": [
+                0,
+                1.55,
+                -4.25
+              ],
+              "label": "Chapel Archway",
+              "triggerRadiusMeters": 0.9,
+              "walkThroughEnabled": true
+            }
+          },
+          "hotspotAnchors": {
+            "lantern-pedestal": {
+              "position": [
+                1.45,
+                1.45,
+                -1.2
+              ],
+              "propMachine": {
+                "initialState": "closed",
+                "states": [
+                  {
+                    "id": "closed",
+                    "label": "Lantern Pedestal (Iron Reliquary)",
+                    "inspectText": "An iron reliquary rests beside the lantern bail, holding the Nave Key, Sanctified Lantern, two Monastery Tonics, and the Votive Seal.",
+                    "visible": true,
+                    "spriteLayerIndex": 0
+                  },
+                  {
+                    "id": "opened",
+                    "label": "Lantern Pedestal (Opened)",
+                    "inspectText": "The iron reliquary stands open beneath the steady amber lantern. The chapel archway is unlocked.",
+                    "visible": true,
+                    "spriteLayerIndex": 1
+                  }
+                ],
+                "transitions": [
+                  {
+                    "id": "open-reliquary",
+                    "fromState": "closed",
+                    "toState": "opened",
+                    "actionLabel": "Take Nave Key & Reliquary Supplies",
+                    "setsFlags": [
+                      "nave_key"
+                    ],
+                    "grantsItems": [
+                      "sanctified-lantern",
+                      "monastery-tonic",
+                      "monastery-tonic",
+                      "votive-seal"
+                    ],
+                    "narration": "You slip the Nave Key free and gather the Sanctified Lantern (+2 Will), two Monastery Tonics (+6 HP), and the Votive Seal. Open Bag (I) to equip the lantern."
+                  }
+                ]
+              },
+              "standeeVisual": {
+                "kind": "prop-strip",
+                "relativePath": "sprites/lantern-pedestal.webp",
+                "widthPx": 256,
+                "heightPx": 128,
+                "byteLength": 3300,
+                "sha256": "1cdea463ea66c953c0cbbc44b70fba96b918382b6cf038ebda951d86aa1c2748",
+                "frameCount": 2,
+                "worldHeightMeters": 1.25,
+                "worldWidthMeters": 0.85,
+                "premultipliedAlpha": false,
+                "provenance": {
+                  "license": "MIT",
+                  "commercialUseAllowed": true,
+                  "attribution": "Procedural MIT 2-frame Lantern Pedestal prop-strip generated by Charter Worlds",
+                  "generatorId": "charter-living-demo-synth",
+                  "createdAt": "2026-12-13T00:00:00.000Z"
+                }
+              }
+            },
+            "courtyard-brazier": {
+              "position": [
+                -1.35,
+                0.95,
+                -1.45
+              ],
+              "propMachine": {
+                "initialState": "unlit",
+                "states": [
+                  {
+                    "id": "unlit",
+                    "label": "Courtyard Brazier (Unlit)",
+                    "inspectText": "Cold char fills the wrought-iron vigil brazier. Fetch the Sanctified Lantern from the Lantern Pedestal to kindle it.",
+                    "visible": true,
+                    "spriteLayerIndex": 0
+                  },
+                  {
+                    "id": "lit",
+                    "label": "Courtyard Brazier (Blazing)",
+                    "inspectText": "Warm golden fire dances across the courtyard flagstones. Brother Anselm nods in solemn approval.",
+                    "visible": true,
+                    "spriteLayerIndex": 1
+                  }
+                ],
+                "transitions": [
+                  {
+                    "id": "kindle-brazier",
+                    "fromState": "unlit",
+                    "toState": "lit",
+                    "actionLabel": "Kindle Courtyard Brazier",
+                    "requiresItems": [
+                      "sanctified-lantern"
+                    ],
+                    "setsFlags": [
+                      "brazier_lit"
+                    ],
+                    "narration": "You touch the Sanctified Lantern to the cold oil. Amber flame leaps across the cloister stones — speak with Brother Anselm."
+                  }
+                ]
+              },
+              "standeeVisual": {
+                "kind": "prop-strip",
+                "relativePath": "sprites/courtyard-brazier.webp",
+                "widthPx": 256,
+                "heightPx": 128,
+                "byteLength": 3036,
+                "sha256": "7b605f5a31e9337c5631528dcf49163c2f785a8b7405e70742a7d542b392cc50",
+                "frameCount": 2,
+                "worldHeightMeters": 1.1,
+                "worldWidthMeters": 0.82,
+                "premultipliedAlpha": false,
+                "provenance": {
+                  "license": "MIT",
+                  "commercialUseAllowed": true,
+                  "attribution": "Procedural MIT 2-frame Courtyard Brazier prop-strip generated by Charter Worlds",
+                  "generatorId": "charter-living-demo-synth",
+                  "createdAt": "2026-12-13T00:00:00.000Z"
+                }
+              }
+            }
+          },
+          "occupantAnchors": {
+            "sister-mara": {
+              "position": [
+                -1.55,
+                0,
+                1.1
+              ],
+              "facingYawDeg": 35,
+              "collisionRadiusMeters": 0.3,
+              "interactRadiusMeters": 2.2,
+              "dialogueId": "dlg-sister-mara",
+              "standeeVisual": {
+                "kind": "cutout-1dir",
+                "relativePath": "sprites/sister-mara.webp",
+                "widthPx": 128,
+                "heightPx": 256,
+                "byteLength": 3332,
+                "sha256": "0afeaef5be4afc108652e77f646580d365f06358654f828daa7c0c2a845979b5",
+                "frameCount": 1,
+                "worldHeightMeters": 1.68,
+                "worldWidthMeters": 0.72,
+                "premultipliedAlpha": false,
+                "provenance": {
+                  "license": "MIT",
+                  "commercialUseAllowed": true,
+                  "attribution": "Procedural MIT Sister Mara standee generated by Charter Worlds",
+                  "generatorId": "charter-living-demo-synth",
+                  "createdAt": "2026-12-13T00:00:00.000Z"
+                }
+              },
+              "solid": true,
+              "label": "Sister Mara"
+            },
+            "brother-anselm": {
+              "position": [
+                1.55,
+                0,
+                1.15
+              ],
+              "facingYawDeg": -35,
+              "collisionRadiusMeters": 0.3,
+              "interactRadiusMeters": 2.2,
+              "dialogueId": "dlg-brother-anselm",
+              "standeeVisual": {
+                "kind": "cutout-1dir",
+                "relativePath": "sprites/brother-anselm.webp",
+                "widthPx": 128,
+                "heightPx": 256,
+                "byteLength": 3416,
+                "sha256": "70c611ba2daf6caae0d4842aa7bb927532be6788bd8b6ba32a407b6585cd9690",
+                "frameCount": 1,
+                "worldHeightMeters": 1.76,
+                "worldWidthMeters": 0.76,
+                "premultipliedAlpha": false,
+                "provenance": {
+                  "license": "MIT",
+                  "commercialUseAllowed": true,
+                  "attribution": "Procedural MIT Brother Anselm standee generated by Charter Worlds",
+                  "generatorId": "charter-living-demo-synth",
+                  "createdAt": "2026-12-13T00:00:00.000Z"
+                }
+              },
+              "solid": true,
+              "label": "Brother Anselm"
+            }
+          },
+          "walkGrid": {
+            "version": 1,
+            "cellSizeMeters": 0.1,
+            "width": 103,
+            "height": 104,
+            "originX": -5.15,
+            "originY": -0.03,
+            "originZ": -5.35,
+            "heightStepMeters": 0.002,
+            "rleBase64": "////AAIABQD//2AAAgAJAP//XAACAA0A//9ZAAIADwD//zAAAgAUAP//EQACABUA//8RAAIAFAD//wgAAgAUAP//EQACABUA//8RAAIAFAD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAIAP//BAACABYAHAABAAIAGQAcAAEAAgAiAP//CAACAAYA//8IAAIAFAAcAAEAAgAZABwAAQACABYA//8FAAIABwD//wgAAgAFAP//CgACABMAHAABAAIAGQAcAAEAAgAVAP//BwACAAYA//8KAAIAAwD//woAAgATABwAAQACABkAHAABAAIAFAD//wkAAgADAP//DAACAAMA//8KAAIAEwAcAAEAAgACAP//AQACABYAHAABAAIAFAD//wkAAgADAP//DAACAAMA//8MAAIAEQAcAAEAAgABAP//AwACABIA//8DABwAAQACABEA//8NAAIAAgD//woAAgAFAP//DQACABEA//8FAAIAEAD//wQAAgASAP//DQACAAQA//8IAAIABQD//w4AAgAPAP//BgACAA4A//8GABwAAQACABAA//8NAAIABQD//wgAAgAGAP//DgACAA4A//8HAAIADAD//wgAAgAPAP//DgACAAUA//8IAAIABwD//w0AAgAOAP//BwACAA0A//8IAAIADQD//w4AAgAGAP//CAACAA0A//8GAAIADwD//wYAAgAPAP//BgACAA8A//8FAAIAAgD//wUAAgAHAP//CAACAA4A//8EAAIAEQD//wQAAgARAP//BAACABEA//8EAAIADgD//wgAAgAiABwAAQACAAEA//8CAAIAEwD//wIAAgABABwAAQACABEA//8CAAIADwD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACABkAHAABAAIAIgD//wgAAgAiABwAAQACAAEA//8DAAIAEQD//wMAAgABABwAAQACACIA//8IAAIAEAD//wEAAgADAP//CAACAAYAHAABAP//BAACABEA//8DAAIAAQD//wQAAgAOAP//AgACAA8A//8KAAIADQD//w8AAgAEAP//BgACABAA//8JAAIADAD//wQAAgAMAP//DAACAAsA//8SAAIAAwD//wcAAgAOAP//CgACAAsA//8FAAIADAD//wwAAgAKAP//EwACAAIA//8IAAIADQD//wsAAgALAP//BgACAAsA//8KAAIADAD//xQAAgABAP//CAACAA0A//8KAAIADAD//wYAAgANAP//CAACAA0A//8TAAIAAgD//wYAAgAPAP//BQA1AAEAAgAPAP//BgACAA0A//8IAAIADgD//xIAAgACABwAAQD//wQAAgAQAP//BQACABIA//8CAAIADwD//wgAAgAQAP//EAACAAIAHAABAP//AwACABIA//8DAA8AAQAcAAEAAgAiAP//CAACABAA//8QAAIAAgAcAAEAAgABAP//AQACABYADwABABwAAQACACIA//8IAAIAEAD//xAAAgACABwAAQACABkAHAABAAIAIgD//wgAAgAKAP//BAACAAIA//8QAAIAAgAcAAEAAgAZABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACAAIA//8QAAIAAgAcAAEAAgAZABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACAAMA//8OAAIAAwAcAAEAAgAZABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACAAMA//8OAAIAAwAcAAEAAgAZABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACAAQA//8MAAIABAAcAAEAAgAZABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACAAYA//8IAAIABgAcAAEAAgAZABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACABQAHAABAAIAGQAcAAEAAgAUAP//BAACAAoA//8IAAIACgD//wQAAgAUABwAAQACABkAHAABAAIAFAD//wQAAgAKAP//CAACAAoA//8EAAIAFAAcAAEAAgAZABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACABQAHAABAAIAGQAcAAEAAgAUAP//BAACAAoA//8IAAIACgD//wQAAgAUABwAAQAPAAEAAgAYABwAAQACABQA//8EAAIACgD//wgAAgAKAP//BAACABQAHAABAAIAAQD//wIAAgASAP//BAACABUA//8EAAIACgD//wgAAgAKAP//BAACAAEA//8CAAIAEgD//wQAAgAQAP//BgACABAA//8IAAIACgD//wgAAgAKAP//CAACABAA//8GAAIADgD//wgAAgAOAP//CQACAAoA//8IAAIACgD//wkAAgAOAP//CAACAAwA//8JAAIADQD//woAAgAKAP//CgACAAgA//8KAAIADQD//wgAAgAMAP//CQACAA0A//8KAAIACAD//wwAAgAIAP//CgACAA4A//8GAAIADgD//wcAAgAPAP//CQACAAgA//8MAAIACAD//wkAAgAPAP//BQACABEA//8FAAIAEAD//wsAAgAFAP//CgACAAcA//8HAAIAAQD//wMAAgAQABwAAQD//wMAAgATAP//AwAcAAEAAgAUAP//CQACAAUA//8IAAIABQD//wkAAgAUABwAAQACABgAHAACAAIAFAD//woAAgAEAP//CAACAAUA//8IAAIAFQAcAAEAAgAZABwAAQACABQA//8KAAIABAD//wgAAgAEAP//CgACABQAHAABAAIAGQAcAAEAAgAUAP//CgACAAQA//8IAAIABAD//woAAgAUABwAAQACABkAHAABAAIAFAD//woAAgAEAP//CAACAAQA//8KAAIAFAAcAAEAAgAZABwAAQACABQA//8KAAIABAD//wgAAgAEAP//CgACABQAHAABAAIAGQAcAAEAAgAUAP//CgACAAQA//8IAAIABAD//woAAgAUABwAAQACABkAHAABAAIAFQD//wgAAgAFAP//CAACAAUA//8IAAIAFQAcAAEAAgAZABwAAQACABYA//8GAAIABgD//wgAAgAGAP//BwACABUAHAABAAIAGQAcAAEAAgAiAP//CAACAAcA//8EAAIAFwAcAAEAAgAZABwAAQACACIA//8IAAIAIgAcAAEAAgAZABwAAQACACIA//8IAAIAIgAcAAEAAgAZABwAAQACACIA//8IAAIAIgAcAAEAAgABAP//AgACABMA//8DABwAAQACACIA//8IAAIADwD//wMAAgAQABwAAQD//wQAAgARAP//BAAcAAEAAgARAP//AgACAA8A//8IAAIADgD//wUAAgAPAP//BgACAA8A//8GAAIAEAD//wQAAgAOAP//CAACAA0A//8HAAIADgD//wYAAgAOAP//BwACAA8A//8GAAIADQD//wgAAgAMAP//CAACAA4A//8HAAIADQD//wgAAgANAP//CAACAAwA//8IAAIADAD//wgAAgAOAP//CAACAAwA//8IAAIADQD//wgAAgAMAP//CAACAA4A//8FAAIADwD//wcAAgANAP//BwACAA8A//8GAAIADQD//wgAAgAOAP//BAACABEA//8FAAIADwD//wUAHAABAAIAEAD//wQAAgAOAP//CgACAA0A//8DAAIAEAAcAAEAAgABAP//AgACABIA//8EABwAAQACABEA//8CAAIADQD//wwAAgAgABwAAQACABYA//8CAAIAAQAcAAEAAgAgAP//DAACACAAHAABAAIAGQAcAAEAAgAgAP//CgACACIAHAABAAIAGQAcAAEAAgAiAP//CAACACIAHAABAAIAGQAcAAEAAgAiAP//CAACACIAHAABAAIAGQAcAAEAAgAiAP//CAACACIAHAABAAIAGQAcAAEAAgAiAP//CAACACIAHAABAAIAGQAcAAEAAgAiAP//CAACACIAHAABAAIAGQAcAAEAAgAiAP//CAACACIAHAABAAIAGQAcAAEAAgAiAP//CAACACIAHAABAAIAGQAcAAEAAgAiAP//BwI=",
+            "sourceTransformHash": "bc0b4675b4ad8438",
+            "reachableCellCount": 7397
+          },
+          "atmosphere": {
+            "exposure": 1.05,
+            "tint": [
+              0.97,
+              0.99,
+              1.05
+            ],
+            "fogColor": [
+              0.05,
+              0.08,
+              0.14
+            ],
+            "fogDensity": 0.032
+          },
+          "provenance": {
+            "generatorId": "charter-synthetic-demo",
+            "bakedAt": "2026-12-13T00:00:00.000Z",
+            "license": "MIT",
+            "commercialUseAllowed": true,
+            "attribution": "Procedural MIT 3DGS Cloister Courtyard generated by Charter Worlds"
+          }
+        },
+        "causalRules": []
+      }
+    },
+    {
+      "id": "chapel-nave",
+      "name": "Chapel Nave",
+      "scaleKind": "interior-room",
+      "districtId": "cloister-grounds",
+      "graphRect": {
+        "gridX": 16,
+        "gridY": 0,
+        "gridWidth": 12,
+        "gridHeight": 10
+      },
+      "povOpeningClause": "First-person POV stepping into the vaulted limestone Chapel Nave illuminated by twin candle braziers",
+      "architectureAndMaterials": "Weathered dark-oak pews flanking a damp flagstone aisle, moonlight lancet windows along both walls, crimson-draped Vesper Altar ahead, and narrow steps descending left toward the crypt",
+      "ambient": {
+        "timeOfDay": "night",
+        "lightingPrompt": "warm golden candle braziers contrasting cool silver moonlight through tall lancets",
+        "foleyAudioCues": [
+          "quiet reverberant stone hall air",
+          "soft footsteps along chapel flagstones"
+        ]
+      },
+      "landmarks": [
+        {
+          "id": "rose-window",
+          "name": "Pointed Rose Window",
+          "visualPrompt": "amber and cobalt stained-glass rose window glowing high behind the stone altar",
+          "distanceHint": "far"
+        }
+      ],
+      "occupants": [
+        {
+          "id": "hollow-acolyte",
+          "name": "Hollow Acolyte",
+          "role": "hostile",
+          "appearancePrompt": "tattered ash-violet acolyte clutching a smoking iron censer and curved dagger",
+          "waitForTrigger": true,
+          "greetingDialogue": "The hollow figure hisses from the west aisle, steel gleaming in candlelight.",
+          "engineEntityId": "hollow-acolyte",
+          "combatStats": {
+            "maxHp": 9,
+            "maxStamina": 6,
+            "might": 4,
+            "agility": 3,
+            "will": 2
+          },
+          "aiProfile": "aggressive",
+          "faction": "crypt-wardens",
+          "engageOnEntry": false
+        },
+        {
+          "id": "oathbound-sentinel",
+          "name": "Oathbound Sentinel",
+          "role": "hostile",
+          "appearancePrompt": "tall armored iron guardian in a crimson tabard gripping a long steel halberd before the crypt steps",
+          "waitForTrigger": true,
+          "greetingDialogue": "Halt at the north steps. Show the Abbot’s Charter with trusted witness, or prove your claim in steel.",
+          "dialogueId": "dlg-oathbound-sentinel",
+          "engineEntityId": "oathbound-sentinel",
+          "combatStats": {
+            "maxHp": 14,
+            "maxStamina": 6,
+            "might": 5,
+            "agility": 3,
+            "will": 4
+          },
+          "aiProfile": "territorial",
+          "faction": "crypt-wardens",
+          "engageOnEntry": false,
+          "defeatSetsFlag": "crypt_sentinel_cleared"
+        }
+      ],
+      "interactables": [
+        {
+          "id": "altar-ledger",
+          "name": "Vesper Altar",
+          "visualPrompt": "crimson-draped stone altar bearing a wax-sealed sexton ledger between brass candelabras",
+          "distanceHint": "midground",
+          "actionKey": "KeyE",
+          "actionLabel": "Vesper Altar",
+          "inspectText": "A wax-sealed ledger rests upon the Vesper Altar. Focusing your Will (boosted by the Sanctified Lantern) may reveal the Abbot’s hidden Charter.",
+          "iconKind": "lore"
+        }
+      ],
+      "neural": {
+        "bakedSplat": {
+          "relativePath": "splats/chapel-nave.spz",
+          "format": "spz",
+          "byteLength": 109107,
+          "sha256": "9b9898ad4b04b6a93c222a9a7708841304b60d865a0fc18ee6c149a279bb437d",
+          "gaussianCount": 21833,
+          "spawnPose": {
+            "position": [
+              0,
+              1.6,
+              3.2
+            ],
+            "yawDeg": 0,
+            "moveRadiusMeters": 4.2
+          },
+          "entryPoses": {
+            "crypt-threshold": {
+              "position": [
+                -2,
+                1.6,
+                -2.1
+              ],
+              "yawDeg": -140,
+              "moveRadiusMeters": 4.2
+            }
+          },
+          "portalAnchors": {
+            "courtyard--nave": {
+              "position": [
+                0,
+                1.5,
+                4.15
+              ],
+              "label": "Return to Cloister Courtyard",
+              "triggerRadiusMeters": 0.9,
+              "walkThroughEnabled": true
+            },
+            "nave--crypt": {
+              "position": [
+                -2.6,
+                1.35,
+                -3.5
+              ],
+              "label": "Descend to Crypt Threshold",
+              "triggerRadiusMeters": 0.9,
+              "walkThroughEnabled": true
+            }
+          },
+          "hotspotAnchors": {
+            "altar-ledger": {
+              "position": [
+                0.25,
+                1.35,
+                -3.85
+              ],
+              "propMachine": {
+                "initialState": "sealed",
+                "states": [
+                  {
+                    "id": "sealed",
+                    "label": "Vesper Altar (Sealed Ledger)",
+                    "inspectText": "The wax-sealed sexton ledger guards a recessed compartment. Equip the Sanctified Lantern (+2 Will) in Bag (I) to steady your reading.",
+                    "visible": true,
+                    "spriteLayerIndex": 0
+                  },
+                  {
+                    "id": "revealed",
+                    "label": "Vesper Altar (Charter Revealed)",
+                    "inspectText": "The brass candelabras flare gently over the unfurled Abbot’s Charter and the recovered Vesper Charm.",
+                    "visible": true,
+                    "spriteLayerIndex": 1
+                  }
+                ],
+                "transitions": [
+                  {
+                    "id": "decipher-vesper-altar",
+                    "fromState": "sealed",
+                    "toState": "revealed",
+                    "actionLabel": "Decipher Vesper Altar Ledger (1d20+will vs DC 6)",
+                    "setsFlags": [
+                      "ledger_read"
+                    ],
+                    "grantsItems": [
+                      "abbots-charter",
+                      "vesper-charm"
+                    ],
+                    "skillCheck": {
+                      "expression": "1d20+will",
+                      "dc": 6,
+                      "retryable": true
+                    },
+                    "narration": "Guided by steady resolve, you lift the false folio and recover the Abbot’s Charter and Vesper Charm (+2 Agility, +1 Will, +2 Stamina)."
+                  }
+                ]
+              },
+              "standeeVisual": {
+                "kind": "prop-strip",
+                "relativePath": "sprites/altar-ledger.webp",
+                "widthPx": 256,
+                "heightPx": 128,
+                "byteLength": 4016,
+                "sha256": "ce999873ad6b133e1a11f134460255669923e94445d10c00f31d47c402843e82",
+                "frameCount": 2,
+                "worldHeightMeters": 1.15,
+                "worldWidthMeters": 0.96,
+                "premultipliedAlpha": false,
+                "provenance": {
+                  "license": "MIT",
+                  "commercialUseAllowed": true,
+                  "attribution": "Procedural MIT 2-frame Vesper Altar prop-strip generated by Charter Worlds",
+                  "generatorId": "charter-living-demo-synth",
+                  "createdAt": "2026-12-13T00:00:00.000Z"
+                }
+              }
+            }
+          },
+          "occupantAnchors": {
+            "hollow-acolyte": {
+              "position": [
+                -2.05,
+                0,
+                0.35
+              ],
+              "facingYawDeg": 45,
+              "collisionRadiusMeters": 0.3,
+              "interactRadiusMeters": 2.2,
+              "standeeVisual": {
+                "kind": "cutout-1dir",
+                "relativePath": "sprites/hollow-acolyte.webp",
+                "widthPx": 128,
+                "heightPx": 256,
+                "byteLength": 3098,
+                "sha256": "04d4b49ea809980abe1e14ef508ecf7a6a0f02c87502bad06e222048bdf7d75d",
+                "frameCount": 1,
+                "worldHeightMeters": 1.72,
+                "worldWidthMeters": 0.74,
+                "premultipliedAlpha": false,
+                "provenance": {
+                  "license": "MIT",
+                  "commercialUseAllowed": true,
+                  "attribution": "Procedural MIT Hollow Acolyte standee generated by Charter Worlds",
+                  "generatorId": "charter-living-demo-synth",
+                  "createdAt": "2026-12-13T00:00:00.000Z"
+                }
+              },
+              "solid": true,
+              "label": "Hollow Acolyte"
+            },
+            "oathbound-sentinel": {
+              "position": [
+                -2.45,
+                0,
+                -3.1
+              ],
+              "facingYawDeg": 30,
+              "collisionRadiusMeters": 0.3,
+              "interactRadiusMeters": 2.4,
+              "dialogueId": "dlg-oathbound-sentinel",
+              "standeeVisual": {
+                "kind": "cutout-1dir",
+                "relativePath": "sprites/oathbound-sentinel.webp",
+                "widthPx": 128,
+                "heightPx": 256,
+                "byteLength": 2574,
+                "sha256": "9c75fee728539d1a60a1eb65b4f2576c29619bc3618fc9eb64d4f05a587577b8",
+                "frameCount": 1,
+                "worldHeightMeters": 1.92,
+                "worldWidthMeters": 0.84,
+                "premultipliedAlpha": false,
+                "provenance": {
+                  "license": "MIT",
+                  "commercialUseAllowed": true,
+                  "attribution": "Procedural MIT Oathbound Sentinel standee generated by Charter Worlds",
+                  "generatorId": "charter-living-demo-synth",
+                  "createdAt": "2026-12-13T00:00:00.000Z"
+                }
+              },
+              "solid": true,
+              "label": "Oathbound Sentinel"
+            }
+          },
+          "walkGrid": {
+            "version": 1,
+            "cellSizeMeters": 0.1,
+            "width": 91,
+            "height": 112,
+            "originX": -4.55,
+            "originY": -0.03,
+            "originZ": -5.88,
+            "heightStepMeters": 0.002,
+            "rleBase64": "//8mAgIABQD//wEAAgAFAP//AQACAAYA//8BAAIABQD//wEAAgAGAP//AQACAAYA//8BAAIABQD//wEAAgAGAP//AQACAAUA//8BAAIABgD//wEAAgAMAP//AQACAAUA//8IAAIABQD//wEAAgAFAP//AgACAAUA//8BAAIAGQD//wIAAgALAP//AgACABIA//8BAAIABQD//wgAAgBTAP//CAACAFMA//8IAAIAUwD//wgAAgAbAP//HQACABsA//8KAAIAGQD//x0AAgAIAH8AAQACABAA//8MAAIAEAB/AAEAAgAIAP//HQACAAcAfwACAAIAEAD//woAAgAFAP//AgACAAoAfwAEAAIAAwB/AAIA//8fAH8AAgACAAQAfwADAAIAEQD//wgAAgAaAP//HwACAAcAfwABAAIAEgD//wgAAgAbAP//HQACABsA//8IAAIAGwD//x0AAgAbAP//CAACAFMA//8IAAIAHwBOAAEAAgAGAE4AAQACAAUATgABAAIABgBOAAEAAgAMAE4AAQACABIA//8IAAIAGABOAAMAAgADAE4AAwACAAQATgADAAIAAwBOAAMAAgADAE4ABAACAAMATgADAAIABABOAAMAAgARAP//CAACABgATgACAAIABQBOAAEAAgAFAE4AAgACAAUATgACAAIABQBOAAEAAgAFAE4AAgACAAUATgABAAIAEgD//wgAAgBTAP//CAACACEAHAARAAIAIQD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACACEAHAARAAIAIQD//wgAAgAgAA8AAQAcABEADwABAAIAIAD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACACEAHAARAAIAIQD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACAB8A//8BABwAEwACABoA//8BAAIABQD//wgAAgAfAP//AQAcABMAAgAaAP//AQACAAUA//8KAAIAHwAcABEAAgAfAP//DAACAB8AHAARAAIAAwD//wIAAgAWAP//AgACAAIA//8KAAIAIQAcABEAAgADAP//GgACAAQA//8IAAIAIQAcABEAAgADAP//GgACAAQA//8IAAIAIQAcABEAAgADAP//GgACAAQA//8IAAIAIQAcAAsA//8CABwABAAPAAEAAgACAP//GgACAAQA//8IAAIAIQAcABEAAgADAP//GgACAAQA//8IAAIAIQAcABEAAgAhAP//CAACACEAHAARAAIAIQD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACABIA//8BAAIADgAcABIAAgAgAP//CAACAAQA//8CAAIADAD//wEAAgAJAP//AgACAAIAHAATAAIAAgD//wIAAgAWAP//AgACAAQA//8IAAIABAD//xoAAgADABwAEQACAAMA//8aAAIABAD//wgAAgAEAP//GgACAAMAHAARAAIAAwD//xoAAgAEAP//CAACAAQA//8aAAIAAwAcABEAAgADAP//GgACAAQA//8IAAIABAD//xoAAgADABwAEQACAAMA//8aAAIABAD//wgAAgAEAP//GgACAAMAHAARAAIAAwD//xoAAgAEAP//CAACACAAHAASAA8AAQACABMA//8CAAIACwD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACACEAHAARAAIAIQD//wgAAgAhABwAEQACACEA//8KAAIAAgD//wIAAgAWAP//AgACAAMAHAARAAIAAwD//wIAAgAWAP//AgACAAIA//8MAAIAAgD//xoAAgACABwAEwACAAIA//8FAIwAAQD//wUAjAABAP//DgACAAIA//8KAAIABAD//xoAAgACABwAEwACAAIA//8EABUBAwD//wMAFQEDAP//DQACAAQA//8IAAIABAD//xoAAgADABwAEQACAAMA//8LABUBAQD//w4AAgAEAP//CAACAAQA//8aAAIAAwAcABEAAgADAP//GgACAAQA//8IAAIABAD//xoAAgADABwAEQACAAMA//8aAAIABAD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACABIA//8BAAIADgAcABIAAgAgAP//CAACABIA//8BAAIADgAcABEAAgAhAP//CAACACEAHAARAAIAIQD//wgAAgAEAP//AgACABYA//8CAAIAAwAcABEAAgADAP//AgACABYA//8CAAIABAD//wgAAgAEAP//GgACAAMAHAARAAIAAwD//xoAAgAEAP//CAACAAQA//8aAAIAAwAcABEAAgADAP//GgACAAQA//8IAAIABAD//xoAAgACABwAEwACAAIA//8aAAIABAD//wgAAgAEAP//GgACAAIAHAATAAIAAgD//xoAAgAEAP//CAACAAQA//8aAAIAAwAcABEAAgADAP//GgACAAQA//8IAAIAIQAcABEAAgAhAP//CAACACEAHAARAAIAIQD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACACAAHAATAAIAGgD//wIAAgAEAP//CAACAAQA//8CAAIAFgD//wIAAgACABwAEwACAAIA//8CAAIAFgD//wIAAgAEAP//CgACAAIA//8aAAIAAwAcABEAAgADAP//GgACAAIA//8MAAIAAgD//xoAAgADABwAEQACAAMA//8aAAIAAgD//woAAgAEAP//GgACAAMAHAARAAIAAwD//xoAAgAEAP//CAACAAQA//8aAAIAAwAcABEAAgADAP//GgACAAQA//8IAAIABAD//xoAAgADABwAEQACAAMA//8aAAIABAD//wgAAgAgAA8AAQAcABEAAgAUAP//AgACAAsA//8IAAIAIQAcABEAAgAhAP//CAACACEAHAARAAIAIQD//wgAAgAhABwAEQACACEA//8IAAIAIQAcABEAAgAhAP//CAACACEAHAAHAAIAAwAcAAcAAgAhAP//CAACAAUA//8BAAIAGgAcAAUAAgAJABwABQACACAA//8IAAIABQD//wEAAgAaABwABAACAAsAHAAEAAIAIAD//wgAAgAhABwAAgACAA0AHAACAAIAIQD//wgAAgAhABwAAQACAA8AHAABAAIAIQD//wgAAgBTAP//CAACAFMA//8IAAIAUwD//wgAAgBTAP//CgACAE8A//8MAAIATwD//woAAgBTAP//KQACABEA//9LAAIADwD//0wAAgAPAP//TQACAA0A//9PAAIACwD//1IAAgAHAP//OwE=",
+            "sourceTransformHash": "bc0b4675b4ad8438",
+            "reachableCellCount": 6645
+          },
+          "atmosphere": {
+            "exposure": 1.06,
+            "tint": [
+              1.04,
+              1,
+              0.95
+            ],
+            "fogColor": [
+              0.08,
+              0.06,
+              0.07
+            ],
+            "fogDensity": 0.024
+          },
+          "provenance": {
+            "generatorId": "charter-synthetic-demo",
+            "bakedAt": "2026-12-13T00:00:00.000Z",
+            "license": "MIT",
+            "commercialUseAllowed": true,
+            "attribution": "Procedural MIT 3DGS Chapel Nave generated by Charter Worlds"
+          }
+        },
+        "causalRules": []
+      }
+    },
+    {
+      "id": "crypt-threshold",
+      "name": "Crypt Threshold",
+      "scaleKind": "interior-room",
+      "districtId": "cloister-grounds",
+      "graphRect": {
+        "gridX": 32,
+        "gridY": 0,
+        "gridWidth": 12,
+        "gridHeight": 10
+      },
+      "povOpeningClause": "First-person POV descending damp limestone steps into the quiet vaulted Crypt Threshold",
+      "architectureAndMaterials": "Cold blue-slate ashlar archway framing a warm amber hanging lantern and a dark iron-bound reliquary resting on a weathered stone plinth",
+      "ambient": {
+        "timeOfDay": "underground",
+        "lightingPrompt": "single warm hanging lantern reflecting off damp slate stonework",
+        "foleyAudioCues": [
+          "slow water drip echoing in stone crypt",
+          "cool subterranean draft along damp steps"
+        ]
+      },
+      "landmarks": [
+        {
+          "id": "crypt-arch",
+          "name": "Slate Vault Archway",
+          "visualPrompt": "beveled blue-slate stone arch framing the recessed reliquary niche",
+          "distanceHint": "midground"
+        }
+      ],
+      "occupants": [],
+      "interactables": [
+        {
+          "id": "sealed-reliquary",
+          "name": "Sealed Reliquary",
+          "visualPrompt": "iron-bound reliquary chest stamped with an intact lantern wax crest",
+          "distanceHint": "midground",
+          "actionKey": "KeyE",
+          "actionLabel": "Sealed Reliquary",
+          "inspectText": "The iron-bound reliquary rests unbroken beneath the north vault, its three-lantern crest glowing warm in the crypt air. Return to Sister Mara in the Cloister Courtyard for your epilogue.",
+          "setsFlag": "reliquary_noted",
+          "iconKind": "clue"
+        }
+      ],
+      "neural": {
+        "canonicalAnchor": {
+          "relativePath": "anchors/crypt-threshold.jpg",
+          "mimeType": "image/jpeg",
+          "width": 1280,
+          "height": 720,
+          "byteLength": 19971,
+          "sha256": "8786ab1644c61c3e838ed26763d1bd9e06d5d8596f751e7d48748275dd984067",
+          "architecturalOnly": true,
+          "provenance": {
+            "kind": "still-pregen",
+            "providerId": "charter-synthetic-demo",
+            "capturedAt": "2026-12-13T00:00:00.000Z",
+            "synthIdWatermarked": false,
+            "license": "MIT",
+            "commercialUseAllowed": true,
+            "attribution": "Procedural MIT raw-RGB Crypt Threshold anchor generated by Charter Worlds"
+          }
+        },
+        "causalRules": []
+      }
+    }
+  ],
+  "exits": [
+    {
+      "id": "courtyard--nave",
+      "fromRoomId": "cloister-courtyard",
+      "toRoomId": "chapel-nave",
+      "bidirectional": true,
+      "kind": "archway",
+      "visualPortalPrompt": "pointed limestone archway with bolted iron-banded oak chapel doors",
+      "transitionLabel": "Chapel Archway",
+      "transitionNarration": "The Nave Key turns with a heavy iron click. You step through the stone archway into the candlelit Chapel Nave.",
+      "requiresFlag": "nave_key",
+      "lockedMessage": "The iron chapel latch is cold and bolted. Inspect the Lantern Pedestal beside the arch."
+    },
+    {
+      "id": "nave--crypt",
+      "fromRoomId": "chapel-nave",
+      "toRoomId": "crypt-threshold",
+      "bidirectional": true,
+      "kind": "stairs",
+      "visualPortalPrompt": "narrow damp limestone stairs descending beneath the north transept",
+      "transitionLabel": "Descend to Crypt Threshold",
+      "transitionNarration": "Cold stone steps wind beneath the north transept into the quiet Crypt Threshold.",
+      "requiresFlag": "crypt_sentinel_cleared",
+      "lockedMessage": "The Oathbound Sentinel bars the crypt steps. Parley with the Abbot’s Charter and Brother Anselm’s trust, or confront the Sentinel."
+    }
+  ],
+  "buildings": [
+    {
+      "id": "old-chapel",
+      "name": "Old Cloister Chapel",
+      "exteriorRoomId": "cloister-courtyard",
+      "interiorRoomId": "chapel-nave",
+      "entryExitId": "courtyard--nave",
+      "facadeVisualPrompt": "pointed stone archway with bolted oak doors and warm amber rose oculus"
+    }
+  ],
+  "hubs": [],
+  "rpg": {
+    "enabled": true,
+    "seed": 2026,
+    "rulesetId": "standard-v1",
+    "playerName": "Warden",
+    "playerCombatStats": {
+      "maxHp": 16,
+      "maxStamina": 8,
+      "might": 4,
+      "agility": 4,
+      "will": 3
+    },
+    "startingInventory": [],
+    "startingFlags": [],
+    "savePersistence": "opt-in-browser",
+    "dialogues": [
+      {
+        "id": "dlg-sister-mara",
+        "speakers": [
+          "sister-mara"
+        ],
+        "entryNodeId": "greet",
+        "nodes": {
+          "greet": {
+            "id": "greet",
+            "speaker": "Sister Mara",
+            "text": [
+              {
+                "text": "{calm} Peace be with you, Warden. The Oathbound Sentinel bars the crypt stairs inside the nave. Gather supplies from the Lantern Pedestal, kindle the brazier for Brother Anselm, and cross the Crypt Threshold.{/calm}",
+                "condition": {
+                  "type": "not-flag",
+                  "params": {
+                    "id": "reliquary_noted"
+                  }
+                }
+              },
+              {
+                "text": "{serious} You have reached the Sealed Reliquary beneath the nave. Tell me how the passage was won.{/serious}",
+                "condition": {
+                  "type": "has-flag",
+                  "params": {
+                    "id": "reliquary_noted"
+                  }
+                }
+              }
+            ],
+            "choices": [
+              {
+                "id": "report-peaceful",
+                "text": "Report peaceful passage under the Abbot’s Charter",
+                "nextNodeId": "epilogue_peace",
+                "condition": {
+                  "type": "has-flag",
+                  "params": {
+                    "id": "pacified:oathbound-sentinel"
+                  }
+                },
+                "effects": [
+                  {
+                    "type": "adjust-attitude",
+                    "params": {
+                      "entityId": "sister-mara",
+                      "trust": 0.35,
+                      "admiration": 0.25
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "report-combat",
+                "text": "Report that the Oathbound Sentinel fell in combat",
+                "nextNodeId": "epilogue_blood",
+                "condition": {
+                  "type": "min-fear",
+                  "params": {
+                    "entityId": "brother-anselm",
+                    "value": 0.1
+                  }
+                },
+                "effects": [
+                  {
+                    "type": "adjust-attitude",
+                    "params": {
+                      "entityId": "sister-mara",
+                      "fear": 0.35,
+                      "trust": -0.15
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "ask-guidance",
+                "text": "Ask about the Sentinel and the Vesper Altar",
+                "nextNodeId": "guidance"
+              },
+              {
+                "id": "leave-mara",
+                "text": "Continue the watch",
+                "nextNodeId": "farewell"
+              }
+            ],
+            "effects": [
+              {
+                "type": "set-flag",
+                "params": {
+                  "key": "mara_quest_offered",
+                  "value": true
+                }
+              }
+            ],
+            "voiceId": "bf_emma"
+          },
+          "guidance": {
+            "id": "guidance",
+            "speaker": "Sister Mara",
+            "text": "{whisper} Two paths open the crypt stairs: earn Brother Anselm’s trust and decipher the Vesper Altar with the Sanctified Lantern equipped to parley in peace, or arm yourself with Anselm’s mace and confront the Sentinel directly.{/whisper}",
+            "choices": [
+              {
+                "id": "back-greet",
+                "text": "Return",
+                "nextNodeId": "greet"
+              }
+            ],
+            "voiceId": "bf_emma"
+          },
+          "epilogue_peace": {
+            "id": "epilogue_peace",
+            "speaker": "Sister Mara",
+            "text": [
+              {
+                "text": "{happy} Not a drop of blood spilled upon the chapel flags! Brother Anselm vouches for your restraint, the Sentinel keeps watch in peace, and the cloister remembers mercy above iron.{/happy}",
+                "condition": {
+                  "type": "has-flag",
+                  "params": {
+                    "id": "reliquary_noted"
+                  }
+                }
+              },
+              {
+                "text": "{happy} The Sentinel stands down in peace — descend to the Sealed Reliquary in the Crypt Threshold whenever you are ready.{/happy}",
+                "condition": {
+                  "type": "not-flag",
+                  "params": {
+                    "id": "reliquary_noted"
+                  }
+                }
+              }
+            ],
+            "voiceId": "bf_emma"
+          },
+          "epilogue_blood": {
+            "id": "epilogue_blood",
+            "speaker": "Sister Mara",
+            "text": [
+              {
+                "text": "{serious} Brother Anselm returned pale from the nave — steel rang where hymns should hold. The Sealed Reliquary is accounted for, yet the cloister will long remember the bloodshed.{/serious}",
+                "condition": {
+                  "type": "has-flag",
+                  "params": {
+                    "id": "reliquary_noted"
+                  }
+                }
+              },
+              {
+                "text": "{serious} The Sentinel has fallen by steel. Descend and inspect the Sealed Reliquary before the nave grows colder.{/serious}",
+                "condition": {
+                  "type": "not-flag",
+                  "params": {
+                    "id": "reliquary_noted"
+                  }
+                }
+              }
+            ],
+            "voiceId": "bf_emma"
+          },
+          "farewell": {
+            "id": "farewell",
+            "speaker": "Sister Mara",
+            "text": "{calm} Keep your lantern bright, Warden.{/calm}",
+            "voiceId": "bf_emma"
+          }
+        }
+      },
+      {
+        "id": "dlg-brother-anselm",
+        "speakers": [
+          "brother-anselm"
+        ],
+        "entryNodeId": "greet",
+        "nodes": {
+          "greet": {
+            "id": "greet",
+            "speaker": "Brother Anselm",
+            "text": "{calm} The night mist sits heavy on these stones. Kindle the Courtyard Brazier or present the Votive Seal from the Lantern Pedestal, and I will stand witness beside you inside the nave.{/calm}",
+            "choices": [
+              {
+                "id": "present-votive-seal",
+                "text": "Present the Votive Seal and vow to guard the cloister",
+                "nextNodeId": "blessed",
+                "condition": {
+                  "type": "has-item",
+                  "params": {
+                    "id": "votive-seal"
+                  }
+                },
+                "effects": [
+                  {
+                    "type": "remove-item",
+                    "params": {
+                      "itemId": "votive-seal",
+                      "count": 1
+                    }
+                  },
+                  {
+                    "type": "adjust-attitude",
+                    "params": {
+                      "entityId": "brother-anselm",
+                      "trust": 0.3,
+                      "familiarity": 0.25
+                    }
+                  },
+                  {
+                    "type": "give-item",
+                    "params": {
+                      "itemId": "wardens-mace",
+                      "count": 1
+                    }
+                  },
+                  {
+                    "type": "give-item",
+                    "params": {
+                      "itemId": "cloister-hauberk",
+                      "count": 1
+                    }
+                  }
+                ],
+                "maxPurchases": 1
+              },
+              {
+                "id": "witness-brazier",
+                "text": "Point to the lit Courtyard Brazier",
+                "nextNodeId": "brazier_praise",
+                "condition": {
+                  "type": "has-flag",
+                  "params": {
+                    "id": "brazier_lit"
+                  }
+                },
+                "effects": [
+                  {
+                    "type": "adjust-attitude",
+                    "params": {
+                      "entityId": "brother-anselm",
+                      "trust": 0.15,
+                      "admiration": 0.15
+                    }
+                  }
+                ],
+                "maxPurchases": 1
+              },
+              {
+                "id": "leave-anselm",
+                "text": "Walk with me when I enter the nave",
+                "nextNodeId": "farewell"
+              }
+            ],
+            "voiceId": "bm_george"
+          },
+          "blessed": {
+            "id": "blessed",
+            "speaker": "Brother Anselm",
+            "text": "{happy} You bear the Votive Seal with steady hands. Take the Warden's Mace (+3 Might) and Cloister Hauberk (+4 Max HP) — equip them in Bag (I), and my word will vouch for you before the Sentinel.{/happy}",
+            "voiceId": "bm_george"
+          },
+          "brazier_praise": {
+            "id": "brazier_praise",
+            "speaker": "Brother Anselm",
+            "text": "{happy} The vigil fire burns again! The Order sees your faith — you have earned my trust.{/happy}",
+            "voiceId": "bm_george"
+          },
+          "farewell": {
+            "id": "farewell",
+            "speaker": "Brother Anselm",
+            "text": "{calm} Step into the nave whenever you are ready; I follow at your shoulder.{/calm}",
+            "voiceId": "bm_george"
+          }
+        }
+      },
+      {
+        "id": "dlg-oathbound-sentinel",
+        "speakers": [
+          "oathbound-sentinel"
+        ],
+        "entryNodeId": "challenge",
+        "nodes": {
+          "challenge": {
+            "id": "challenge",
+            "speaker": "Oathbound Sentinel",
+            "text": [
+              {
+                "text": "{serious} Halt before the north steps! None descend to the Crypt Threshold without the Abbot’s Charter and trusted witness — or victory in trial of iron.{/serious}",
+                "condition": {
+                  "type": "not-flag",
+                  "params": {
+                    "id": "pacified:oathbound-sentinel"
+                  }
+                }
+              },
+              {
+                "text": "{calm} The Abbot’s Charter holds, Warden. The steps to the Crypt Threshold lie open to you in peace.{/calm}",
+                "condition": {
+                  "type": "has-flag",
+                  "params": {
+                    "id": "pacified:oathbound-sentinel"
+                  }
+                }
+              }
+            ],
+            "choices": [
+              {
+                "id": "present-charter",
+                "text": "Present the Abbot's Charter",
+                "nextNodeId": "charter_check",
+                "condition": {
+                  "type": "has-item",
+                  "params": {
+                    "id": "abbots-charter"
+                  }
+                }
+              },
+              {
+                "id": "draw-weapon",
+                "text": "Draw weapon — [Confront]",
+                "nextNodeId": "fight",
+                "condition": {
+                  "type": "not-flag",
+                  "params": {
+                    "id": "pacified:oathbound-sentinel"
+                  }
+                },
+                "effects": [
+                  {
+                    "type": "start-encounter",
+                    "params": {
+                      "targetId": "oathbound-sentinel"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "step-back",
+                "text": "Step back from the crypt stairs",
+                "nextNodeId": "withdraw"
+              }
+            ],
+            "voiceId": "am_fenrir"
+          },
+          "charter_check": {
+            "id": "charter_check",
+            "speaker": "Oathbound Sentinel",
+            "text": "{serious} The wax seal is genuine, yet parchment alone is easily stolen. Will Brother Anselm vouch for your trust with the Order?{/serious}",
+            "choices": [
+              {
+                "id": "invoke-charter",
+                "text": "Invoke the Abbot's Charter (Trust >= 0.25 with Brother Anselm)",
+                "nextNodeId": "parley_passed",
+                "condition": {
+                  "type": "min-trust",
+                  "params": {
+                    "entityId": "brother-anselm",
+                    "value": 0.25
+                  }
+                },
+                "effects": [
+                  {
+                    "type": "pacify-hostile",
+                    "params": {
+                      "entityId": "oathbound-sentinel"
+                    }
+                  },
+                  {
+                    "type": "set-flag",
+                    "params": {
+                      "key": "crypt_sentinel_cleared",
+                      "value": true
+                    }
+                  },
+                  {
+                    "type": "set-flag",
+                    "params": {
+                      "key": "crypt_pass_peaceful",
+                      "value": true
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "confront-from-charter",
+                "text": "Settle this by steel instead — [Confront]",
+                "nextNodeId": "fight",
+                "effects": [
+                  {
+                    "type": "start-encounter",
+                    "params": {
+                      "targetId": "oathbound-sentinel"
+                    }
+                  }
+                ]
+              },
+              {
+                "id": "return-challenge",
+                "text": "Withdraw and earn Brother Anselm’s trust first",
+                "nextNodeId": "challenge"
+              }
+            ],
+            "voiceId": "am_fenrir"
+          },
+          "parley_passed": {
+            "id": "parley_passed",
+            "speaker": "Oathbound Sentinel",
+            "text": "{calm} Brother Anselm’s witness suffices. I lower my halberd — descend to the Crypt Threshold in peace, Warden.{/calm}",
+            "voiceId": "am_fenrir"
+          },
+          "fight": {
+            "id": "fight",
+            "speaker": "Oathbound Sentinel",
+            "text": "{urgent} Then prove your right to the crypt in iron!{/urgent}",
+            "voiceId": "am_fenrir"
+          },
+          "withdraw": {
+            "id": "withdraw",
+            "speaker": "Oathbound Sentinel",
+            "text": "{serious} My vigil endures.{/serious}",
+            "voiceId": "am_fenrir"
+          }
+        }
+      }
+    ],
+    "items": [
+      {
+        "id": "sanctified-lantern",
+        "name": "Sanctified Lantern",
+        "description": "A consecrated brass storm-lantern that steadies Will (+2) and kindles cloister braziers.",
+        "unique": true,
+        "equipment": {
+          "slot": "tool",
+          "rarity": "uncommon",
+          "statModifiers": {
+            "will": 2
+          }
+        }
+      },
+      {
+        "id": "monastery-tonic",
+        "name": "Monastery Tonic",
+        "description": "Bitter herbal restorative distilled in the cloister still (+6 HP).",
+        "stackable": true,
+        "usable": {
+          "consumeOnUse": true,
+          "resourceDeltas": {
+            "hp": 6
+          },
+          "useText": "You drink the Monastery Tonic and recover 6 HP."
+        }
+      },
+      {
+        "id": "votive-seal",
+        "name": "Votive Seal",
+        "description": "Stamped beeswax token entrusted to keepers of the cloister watch.",
+        "unique": true
+      },
+      {
+        "id": "wardens-mace",
+        "name": "Warden's Mace",
+        "description": "Flanged iron chapel mace consecrated for defending the cloister (+3 Might).",
+        "unique": true,
+        "equipment": {
+          "slot": "weapon",
+          "rarity": "rare",
+          "statModifiers": {
+            "might": 3
+          }
+        }
+      },
+      {
+        "id": "cloister-hauberk",
+        "name": "Cloister Hauberk",
+        "description": "Riveted mail tunic worn beneath monastic wool (+4 Max HP).",
+        "unique": true,
+        "equipment": {
+          "slot": "armor",
+          "rarity": "rare",
+          "resourceModifiers": {
+            "maxHp": 4
+          }
+        }
+      },
+      {
+        "id": "abbots-charter",
+        "name": "Abbot's Charter",
+        "description": "Wax-sealed parchment granting peaceful descent beneath the Chapel Nave to trusted wardens.",
+        "unique": true
+      },
+      {
+        "id": "vesper-charm",
+        "name": "Vesper Charm",
+        "description": "Silver bell-charm from the Vesper Altar (+2 Agility, +1 Will, +2 Max Stamina).",
+        "unique": true,
+        "equipment": {
+          "slot": "trinket",
+          "rarity": "rare",
+          "statModifiers": {
+            "agility": 2,
+            "will": 1
+          },
+          "resourceModifiers": {
+            "maxStamina": 2
+          }
+        }
+      }
+    ],
+    "quests": [
+      {
+        "id": "cross-crypt-threshold",
+        "name": "Cross the Crypt Threshold",
+        "description": "Unlock the Chapel Archway, resolve the Oathbound Sentinel by tactical combat or peaceful parley, and inspect the Sealed Reliquary in the Crypt Threshold.",
+        "stages": [
+          {
+            "id": "unlock-nave",
+            "name": "Unlock the Chapel Archway",
+            "objectives": [
+              "Retrieve the Nave Key and supplies from the Lantern Pedestal in Cloister Courtyard."
+            ],
+            "triggers": [
+              {
+                "event": "flag-set",
+                "effect": {
+                  "type": "advance",
+                  "params": {}
+                },
+                "params": {
+                  "flag": "nave_key"
+                }
+              }
+            ],
+            "nextStage": "pass-sentinel"
+          },
+          {
+            "id": "pass-sentinel",
+            "name": "Resolve the Oathbound Sentinel",
+            "objectives": [
+              "Defeat the Oathbound Sentinel in tactical combat or parley peacefully with the Abbot’s Charter and Brother Anselm’s trust."
+            ],
+            "triggers": [
+              {
+                "event": "flag-set",
+                "effect": {
+                  "type": "advance",
+                  "params": {}
+                },
+                "params": {
+                  "flag": "crypt_sentinel_cleared"
+                }
+              }
+            ],
+            "nextStage": "inspect-reliquary"
+          },
+          {
+            "id": "inspect-reliquary",
+            "name": "Inspect the Sealed Reliquary",
+            "objectives": [
+              "Descend into the Crypt Threshold and inspect the Sealed Reliquary."
+            ],
+            "triggers": [
+              {
+                "event": "flag-set",
+                "effect": {
+                  "type": "advance",
+                  "params": {}
+                },
+                "params": {
+                  "flag": "reliquary_noted"
+                }
+              }
+            ]
+          }
+        ],
+        "triggers": [
+          {
+            "event": "flag-set",
+            "effect": {
+              "type": "offer",
+              "params": {}
+            },
+            "params": {
+              "flag": "mara_quest_offered"
+            }
+          }
+        ],
+        "rewards": [
+          {
+            "type": "set-flag",
+            "params": {
+              "key": "crypt_threshold_crossed",
+              "value": true
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

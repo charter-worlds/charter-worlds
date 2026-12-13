@@ -813,4 +813,18 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
     );
     expect(playerHtml).not.toContain('media-src');
   });
+
+  it('bans locale-dependent String.prototype.localeCompare across src/ for 4-runtime determinism', () => {
+    const srcFiles = collectFilesRecursive(
+      resolve(process.cwd(), 'src'),
+      new Set(['.ts', '.tsx', '.js', '.mjs']),
+    );
+    for (const file of srcFiles) {
+      const content = readFileSync(file, 'utf8');
+      expect(
+        content,
+        `Locale-dependent .localeCompare() is banned in src/ (found in ${file}); use UTF-16 code-unit comparison (a < b ? -1 : a > b ? 1 : 0).`,
+      ).not.toMatch(/\.localeCompare\s*\(/);
+    }
+  });
 });

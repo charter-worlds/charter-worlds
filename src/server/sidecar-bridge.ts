@@ -673,7 +673,7 @@ export class ActiveSidecarSession {
         tags: Array.isArray(e.tags) ? e.tags.map(String) : [],
       });
     }
-    return out.sort((a, b) => a.id.localeCompare(b.id));
+    return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   private getPlayerVitals(): RpgSessionState['playerVitals'] {

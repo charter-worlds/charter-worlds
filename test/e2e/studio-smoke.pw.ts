@@ -29,6 +29,8 @@ import sharp from 'sharp';
 import { ProjectStore } from '../../src/server/project-store.js';
 import { decodeSafeUstar } from '../../src/server/tar-bundle.js';
 import { synthesizeDeterministicSpeechWav } from '../../src/server/voice-audio.js';
+import { CharterRpgSession } from '../../src/shared/rpg-session.js';
+import { decodeClipboardSaveCode } from '../../src/shared/snapshot-codec.js';
 
 type BrowserEngine = 'chromium' | 'firefox' | 'webkit';
 
@@ -2459,13 +2461,92 @@ async function run(): Promise<void> {
     );
     const livingCw1Code = await savesB.locator('#cw-save-code-input').inputValue();
     assert.ok(livingCw1Code.startsWith('CW1.'), 'Expected valid CW1. clipboard save code on Route B');
+
+    // PR 13A — 4-Runtime Byte-Exact stateHash + Bidirectional CW1. Cross-Decode Parity (Node <-> Chromium/Firefox/WebKit):
+    // Never compare compressed CW1. base64 bytes across WebKit libz vs V8/Firefox zlib; assert exact canonical stateHash parity!
+    const EXPECTED_ROUTE_B_PACK_HASH =
+      '1b9a0a5f0c35ff6a41873de2d3164a2ad95a58433ec0ee029a43e392d8b38ffb';
+    const EXPECTED_ROUTE_B_LIVE_STATE_HASH = '12af060c758a9b889ec21ce8fb538f13';
+    const EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH = 'c3476d44d86812678a092cc38241a94b';
+    const EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH = 'df1b52a12b9b188029f2a24fa8272d41';
+    const EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH = 'af7e27f6ca964a9869a31204126d6609';
+
+    const livingDemoProject = new ProjectStore({
+      worldsDir: join(livingDemoInitDir, 'worlds'),
+    }).getProject('cloister-chapel-demo');
+    assert.ok(livingDemoProject, 'Expected initialized cloister-chapel-demo project for Node parity check');
+
+    // Direction 1 (Browser -> Node): Decode browser-exported CW1. in Node & assert exact Route B stateHash parity
+    const browserRouteBDecoded = await decodeClipboardSaveCode(livingCw1Code, {
+      expectedWorldId: livingDemoProject.id,
+      expectedContentPackHash: EXPECTED_ROUTE_B_PACK_HASH,
+    });
+    assert.equal(
+      browserRouteBDecoded.snapshot.stateHash,
+      EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH,
+      `4-runtime parity mismatch (${browserEngine} -> Node Route B snapshot stateHash)`,
+    );
+    const nodeHydratedFromBrowser = CharterRpgSession.create(livingDemoProject)!;
+    await nodeHydratedFromBrowser.importClipboardCode(livingCw1Code);
+    assert.equal(
+      nodeHydratedFromBrowser.getStateHash(),
+      EXPECTED_ROUTE_B_LIVE_STATE_HASH,
+      `4-runtime parity mismatch (${browserEngine} -> Node Route B live stateHash)`,
+    );
+    nodeHydratedFromBrowser.dispose();
+
+    // Direction 2 (Node -> Browser -> Node): Run Route B in Node, encode CW1. with Node zlib,
+    // load that Node-encoded CW1. into the opaque sandboxed browser iframe, advance deterministic steps,
+    // and verify the browser's post-epilogue stateHash matches Node byte-for-byte!
+    const nodeRefSession = CharterRpgSession.create(livingDemoProject)!;
+    const nodeCourtyard = livingDemoProject.rooms.find((r) => r.id === 'cloister-courtyard')!;
+    const nodeNave = livingDemoProject.rooms.find((r) => r.id === 'chapel-nave')!;
+    const nodeCrypt = livingDemoProject.rooms.find((r) => r.id === 'crypt-threshold')!;
+    nodeRefSession.inspectHotspot(
+      'cloister-courtyard',
+      nodeCourtyard.interactables.find((i) => i.id === 'lantern-pedestal')!,
+    );
+    nodeRefSession.equipItem('sanctified-lantern');
+    nodeRefSession.inspectHotspot(
+      'cloister-courtyard',
+      nodeCourtyard.interactables.find((i) => i.id === 'courtyard-brazier')!,
+    );
+    nodeRefSession.startDialogueForOccupant('brother-anselm', 'cloister-courtyard');
+    nodeRefSession.chooseDialogueOption('present-votive-seal');
+    nodeRefSession.closeDialogue();
+    nodeRefSession.startDialogueForOccupant('sister-mara', 'cloister-courtyard');
+    nodeRefSession.closeDialogue();
+    nodeRefSession.moveToRoom('chapel-nave');
+    nodeRefSession.executeHotspotTransition(
+      'chapel-nave',
+      nodeNave.interactables.find((i) => i.id === 'altar-ledger')!,
+      'decipher-vesper-altar',
+    );
+    nodeRefSession.startDialogueForOccupant('oathbound-sentinel', 'chapel-nave');
+    nodeRefSession.chooseDialogueOption('present-charter');
+    nodeRefSession.chooseDialogueOption('invoke-charter');
+    nodeRefSession.closeDialogue();
+    nodeRefSession.moveToRoom('crypt-threshold');
+    nodeRefSession.inspectHotspot(
+      'crypt-threshold',
+      nodeCrypt.interactables.find((i) => i.id === 'sealed-reliquary')!,
+    );
+    assert.equal(nodeRefSession.getStateHash(), EXPECTED_ROUTE_B_LIVE_STATE_HASH);
+    const nodeEncodedRouteBCw1 = await nodeRefSession.exportClipboardCode({
+      position: [0, 1.65, 0],
+      yawDeg: 0,
+      pitchDeg: 0,
+    });
+    nodeRefSession.dispose();
+
     const routeBCspViolations = await routeBPage.evaluate(
       () => ((window as unknown as Record<string, unknown>).__charterCspViolations as CspViolationRecord[] | undefined) ?? [],
     );
     assert.deepEqual(routeBCspViolations, [], 'Expected 0 CSP violations on PR 12D Route B');
     await routeBContext.close();
 
-    // Import Route B CW1. code inside sandboxed iframe -> verify Crypt Threshold restored -> return to Sister Mara peaceful epilogue!
+    // Import Node-encoded Route B CW1. code inside sandboxed iframe -> verify Crypt Threshold restored ->
+    // advance deterministic traversal + Sister Mara peaceful epilogue -> verify post-epilogue stateHash parity!
     const livingSandboxPage = await context.newPage();
     if (browserEngine === 'webkit') {
       await livingSandboxPage.addInitScript(() => {
@@ -2505,7 +2586,7 @@ async function run(): Promise<void> {
     await lsFrame.locator('#rpg-saves-btn').click();
     const lsSaves = lsFrame.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
     await lsSaves.waitFor({ state: 'visible', timeout: 15_000 });
-    await lsSaves.locator('#cw-save-code-input').fill(livingCw1Code);
+    await lsSaves.locator('#cw-save-code-input').fill(nodeEncodedRouteBCw1);
     await lsSaves.getByRole('button', { name: /Load CW1\. Code/i }).click();
     await lsFrame.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 15_000 });
     await lsFrame.locator('#room-badge').getByText(/Crypt Threshold/i).waitFor({ timeout: 15_000 });
@@ -2521,6 +2602,43 @@ async function run(): Promise<void> {
     await maraSandboxDlg.waitFor({ state: 'visible', timeout: 10_000 });
     await maraSandboxDlg.getByText(/Report peaceful passage/i).click();
     await maraSandboxDlg.getByText(/mercy above iron/i).waitFor({ timeout: 10_000 });
+    await maraSandboxDlg.getByRole('button', { name: /Close/i }).click();
+    await lsFrame.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Export post-epilogue CW1. from sandboxed browser engine & assert byte-exact stateHash parity against Node!
+    await lsFrame.locator('#rpg-saves-btn').click();
+    const lsSavesPost = lsFrame.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
+    await lsSavesPost.waitFor({ state: 'visible', timeout: 15_000 });
+    await lsSavesPost.locator('#cw-save-code-input').fill('');
+    await lsSavesPost.getByRole('button', { name: /Copy CW1\. Code/i }).click();
+    let browserPostEpilogueCw1 = '';
+    const postDeadline = Date.now() + 15_000;
+    while (Date.now() < postDeadline) {
+      browserPostEpilogueCw1 = await lsSavesPost.locator('#cw-save-code-input').inputValue();
+      if (browserPostEpilogueCw1.startsWith('CW1.')) break;
+      await livingSandboxPage.waitForTimeout(50);
+    }
+    assert.ok(
+      browserPostEpilogueCw1.startsWith('CW1.'),
+      'Expected post-epilogue CW1. clipboard save code from sandboxed browser',
+    );
+    const postEpilogueDecoded = await decodeClipboardSaveCode(browserPostEpilogueCw1, {
+      expectedWorldId: livingDemoProject.id,
+      expectedContentPackHash: EXPECTED_ROUTE_B_PACK_HASH,
+    });
+    assert.equal(
+      postEpilogueDecoded.snapshot.stateHash,
+      EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH,
+      `4-runtime parity mismatch (Node -> ${browserEngine} -> Node post-epilogue snapshot stateHash)`,
+    );
+    const nodePostEpilogue = CharterRpgSession.create(livingDemoProject)!;
+    await nodePostEpilogue.importClipboardCode(browserPostEpilogueCw1);
+    assert.equal(
+      nodePostEpilogue.getStateHash(),
+      EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH,
+      `4-runtime parity mismatch (Node -> ${browserEngine} -> Node post-epilogue live stateHash)`,
+    );
+    nodePostEpilogue.dispose();
     await livingSandboxPage.close();
 
     assert.deepEqual(livingHttpErrors, [], `Expected 0 HTTP 404/error responses on PR 12D Living Showcase: ${JSON.stringify(livingHttpErrors)}`);
@@ -2767,6 +2885,9 @@ async function run(): Promise<void> {
           phase11dStudioAuthoringAndExportsVerified: true,
           phase12bEncounterHudLoadoutAndAudioVerified: true,
           phase12dLivingShowcaseTwoRouteVerified: true,
+          phase13aFourRuntimeStateHashParityVerified: true,
+          routeBStateHash: browserRouteBDecoded.snapshot.stateHash,
+          postEpilogueStateHash: postEpilogueDecoded.snapshot.stateHash,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,
