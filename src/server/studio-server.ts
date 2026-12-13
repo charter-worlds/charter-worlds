@@ -1189,12 +1189,12 @@ export async function createStudioServer(
         } catch (err) {
           if (err instanceof VoiceAudioError) {
             const status =
-              err.code === 'VOICE_STEM_TOO_LARGE' || err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+              err.code === 'DIALOGUE_NODE_NOT_FOUND'
+                ? 404
+                : err.code === 'VOICE_STEM_TOO_LARGE' || err.code === 'PAYLOAD_TOO_LARGE'
+                  ? 413
+                  : 400;
             sendJson(res, status, { error: err.code, message: err.message });
-            return;
-          }
-          if (err instanceof Error && /Dialogue node .* not found/i.test(err.message)) {
-            sendJson(res, 404, { error: 'DIALOGUE_NODE_NOT_FOUND', message: err.message });
             return;
           }
           throw err;

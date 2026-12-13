@@ -867,11 +867,19 @@ export class ProjectStore {
 
     let boundDialogueText = '';
     if (params.dialogueId && params.nodeId) {
+      const forbiddenKey =
+        params.nodeId === '__proto__' ||
+        params.nodeId === 'constructor' ||
+        params.nodeId === 'prototype';
       const dlg = project.rpg.dialogues.find((d) => d.id === params.dialogueId);
-      const node = dlg?.nodes[params.nodeId];
+      const hasOwnNode =
+        !forbiddenKey &&
+        Boolean(dlg && Object.prototype.hasOwnProperty.call(dlg.nodes, params.nodeId));
+      const node = hasOwnNode && dlg ? dlg.nodes[params.nodeId] : undefined;
       if (!dlg || !node) {
         rmSync(destPath, { force: true });
-        throw new Error(
+        throw new VoiceAudioError(
+          'DIALOGUE_NODE_NOT_FOUND',
           `Dialogue node "${params.dialogueId}:${params.nodeId}" not found in project "${project.id}"`,
         );
       }

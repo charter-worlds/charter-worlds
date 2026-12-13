@@ -16,7 +16,8 @@ import {
 export type VoiceAudioErrorCode =
   | 'INVALID_VOICE_AUDIO'
   | 'VOICE_STEM_TOO_LARGE'
-  | 'PAYLOAD_TOO_LARGE';
+  | 'PAYLOAD_TOO_LARGE'
+  | 'DIALOGUE_NODE_NOT_FOUND';
 
 export class VoiceAudioError extends Error {
   readonly code: VoiceAudioErrorCode;

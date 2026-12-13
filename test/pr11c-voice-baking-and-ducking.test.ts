@@ -167,6 +167,8 @@ describe('PR 11C Voice Caption Sanitization, Content Keys & Audio DSP', () => {
     ).toBe('Stay quiet! Roll [2d6] for Doctor Vane.');
     expect(stripVoiceMarkupForCaption('[ding] The lantern ignites.')).toBe('The lantern ignites.');
     expect(stripVoiceMarkupForCaption("<sub alias='Captain'>Capt.</sub> Vance")).toBe('Captain Vance');
+    expect(stripVoiceMarkupForCaption('<sp<speak>eak>Nested</speak> <unclosed')).toBe('Nested <unclosed');
+    expect(stripVoiceMarkupForCaption('<img src=x onerror=alert(1)>')).toBe('<img src=x onerror=alert(1)>');
     expect(stripVoiceMarkupForCaption('')).toBe('');
     // Default v & lufs in content key
     expect(
@@ -943,6 +945,18 @@ describe('PR 11C Declared `voices/*` Packaging, SPDX Gates & Studio Voice Routes
       },
     );
     expect(missingNode.status).toBe(404);
+
+    // Prototype-polluting nodeId (__proto__) fails closed with 404 without touching Object.prototype
+    const protoNode = await fetch(
+      `${srv.url}/api/projects/voiced-chapel/dialogues/warden-talk/nodes/__proto__/voice`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Charter-Token': srv.csrfToken },
+        body: JSON.stringify({ base64Data: quietWav.toString('base64') }),
+      },
+    );
+    expect(protoNode.status).toBe(404);
+    expect(({} as Record<string, unknown>).voiceCueId).toBeUndefined();
   });
 });
 
