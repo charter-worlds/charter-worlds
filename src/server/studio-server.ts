@@ -1034,6 +1034,132 @@ export async function createStudioServer(
         return;
       }
 
+      // 8a-0. Hotspot Prop-Strip Sprite Upload:
+      //       POST /api/projects/:id/rooms/:roomId/hotspots/:interactableId/sprite
+      const hotspotSpriteUploadMatch = pathname.match(
+        /^\/api\/projects\/([^/]+)\/rooms\/([^/]+)\/hotspots\/([^/]+)\/sprite$/,
+      );
+      if (method === 'POST' && hotspotSpriteUploadMatch) {
+        const [, projectId, roomId, rawInteractableId] = hotspotSpriteUploadMatch;
+        const interactableId = decodeURIComponent(rawInteractableId!);
+        const existingProject = store.getProject(projectId!);
+        if (!existingProject) {
+          sendJson(res, 404, { error: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+          return;
+        }
+        const targetRoom = existingProject.rooms.find((r) => r.id === roomId);
+        if (!targetRoom) {
+          sendJson(res, 404, { error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+          return;
+        }
+        if (!targetRoom.interactables.some((ia) => ia.id === interactableId)) {
+          sendJson(res, 404, { error: 'HOTSPOT_NOT_FOUND', message: 'Interactable hotspot not found.' });
+          return;
+        }
+        if (!targetRoom.neural.bakedSplat) {
+          sendJson(res, 409, {
+            error: 'SPLAT_REQUIRED',
+            message: 'Upload a baked 3DGS splat for this room before attaching a prop standee sprite.',
+          });
+          return;
+        }
+
+        const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+        let rawBuf: Buffer;
+        let kind: StandeeSpriteKind | undefined;
+        let frameCount: number | undefined;
+        let stateId: string | undefined;
+        let license: SpdxAssetLicense | undefined;
+        let commercialUseAllowed: boolean | undefined;
+        let attribution: string | undefined;
+        let worldHeightMeters: number | undefined;
+        let worldWidthMeters: number | undefined;
+
+        if (contentType.includes('application/json')) {
+          const body = (await readJsonBody(req, Math.ceil(SPRITE_UPLOAD_MAX_BYTES * 1.4))) as {
+            base64Data?: string;
+            kind?: StandeeSpriteKind;
+            frameCount?: number;
+            stateId?: string;
+            license?: SpdxAssetLicense;
+            commercialUseAllowed?: boolean;
+            attribution?: string;
+            worldHeightMeters?: number;
+            worldWidthMeters?: number;
+          };
+          if (!body.base64Data || typeof body.base64Data !== 'string') {
+            sendJson(res, 400, {
+              error: 'INVALID_SPRITE',
+              message: 'base64Data is required for JSON prop sprite upload.',
+            });
+            return;
+          }
+          const stripped = body.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+          rawBuf = Buffer.from(stripped, 'base64');
+          kind = body.kind;
+          if (typeof body.frameCount === 'number' && Number.isFinite(body.frameCount)) {
+            frameCount = Math.round(body.frameCount);
+          }
+          stateId = typeof body.stateId === 'string' ? body.stateId : undefined;
+          license = body.license;
+          commercialUseAllowed = body.commercialUseAllowed;
+          attribution = body.attribution;
+          worldHeightMeters = body.worldHeightMeters;
+          worldWidthMeters = body.worldWidthMeters;
+        } else {
+          rawBuf = await readRawBody(req, SPRITE_UPLOAD_MAX_BYTES);
+          const qKind = urlObj.searchParams.get('kind');
+          if (
+            qKind === 'prop-strip' ||
+            qKind === 'cutout-1dir' ||
+            qKind === 'turnaround-4dir' ||
+            qKind === 'turnaround-8dir'
+          ) {
+            kind = qKind;
+          }
+          const qFrames = urlObj.searchParams.get('frameCount');
+          if (qFrames !== null && Number.isFinite(Number(qFrames))) {
+            frameCount = Math.round(Number(qFrames));
+          }
+          stateId = urlObj.searchParams.get('stateId') ?? undefined;
+          const qLic = urlObj.searchParams.get('license');
+          if (qLic) license = qLic as SpdxAssetLicense;
+          const qH = urlObj.searchParams.get('worldHeightMeters');
+          const qW = urlObj.searchParams.get('worldWidthMeters');
+          if (qH !== null && Number.isFinite(Number(qH))) worldHeightMeters = Number(qH);
+          if (qW !== null && Number.isFinite(Number(qW))) worldWidthMeters = Number(qW);
+        }
+
+        try {
+          const saved = await store.saveHotspotSprite({
+            projectId: projectId!,
+            roomId: roomId!,
+            interactableId,
+            stateId,
+            buffer: rawBuf,
+            kind: kind ?? 'prop-strip',
+            frameCount,
+            license,
+            commercialUseAllowed,
+            attribution,
+            worldHeightMeters,
+            worldWidthMeters,
+          });
+          sendJson(res, 200, {
+            ...saved,
+            compiledRooms: compileProjectDiagnostics(saved.project, store),
+          });
+        } catch (err) {
+          if (err instanceof SpriteCodecError) {
+            const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+            sendJson(res, status, { error: err.code, message: err.message });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
       const spriteGetMatch = pathname.match(/^\/api\/projects\/([^/]+)\/sprites\/([^/]+)$/);
       if (method === 'GET' && spriteGetMatch) {
         const [, projectId, filename] = spriteGetMatch;
@@ -1047,6 +1173,7 @@ export async function createStudioServer(
               if (a.standeeVisual?.relativePath === expectedRel) return true;
             }
             for (const p of Object.values(sp.hotspotAnchors ?? {})) {
+              if (p.standeeVisual?.relativePath === expectedRel) return true;
               for (const st of p.propMachine?.states ?? []) {
                 if (st.standeeVisual?.relativePath === expectedRel) return true;
               }

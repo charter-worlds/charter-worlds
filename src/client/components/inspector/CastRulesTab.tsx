@@ -11,9 +11,11 @@ import type {
   RoomLandmark,
   RoomNode,
   RoomOccupant,
+  SpdxAssetLicense,
   WalkWorldProject,
 } from '../../../shared/schema.js';
 import { DialogueAuthoringPanel } from '../DialogueAuthoringPanel.js';
+import { ItemsAndQuestsPanel } from '../ItemsAndQuestsPanel.js';
 
 export interface CastRulesTabProps {
   project: WalkWorldProject;
@@ -23,6 +25,14 @@ export interface CastRulesTabProps {
   onUpdateRoom(updater: (r: RoomNode) => RoomNode): void;
   onAddInteractable(): void;
   onAddOccupant(): void;
+  onUploadNodeVoice?: (params: {
+    dialogueId: string;
+    nodeId: string;
+    file: File;
+    voiceId?: string;
+    speed?: number;
+    license?: SpdxAssetLicense;
+  }) => Promise<void>;
 }
 
 export const CastRulesTab: React.FC<CastRulesTabProps> = ({
@@ -33,6 +43,7 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
   onUpdateRoom,
   onAddInteractable,
   onAddOccupant,
+  onUploadNodeVoice,
 }) => {
   const dialogues = project.rpg?.dialogues ?? [];
   const addLandmark = () => {
@@ -234,7 +245,13 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
         </div>
       ))}
 
-      <DialogueAuthoringPanel project={project} onChangeProject={onChangeProject} />
+      <DialogueAuthoringPanel
+        project={project}
+        onChangeProject={onChangeProject}
+        onUploadNodeVoice={onUploadNodeVoice}
+      />
+
+      <ItemsAndQuestsPanel project={project} onChangeProject={onChangeProject} />
 
       <div className="subcard-header" style={{ marginTop: 12 }}>
         <span>Causal Rules ({room.neural.causalRules.length})</span>

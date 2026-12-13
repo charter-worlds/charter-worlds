@@ -556,6 +556,33 @@ export function buildRoomCollisionGlb(
           ? {
               propInitialState: pin.propMachine.initialState,
               propStates: pin.propMachine.states.map((s) => s.id),
+              propMachine: {
+                initialState: pin.propMachine.initialState,
+                states: pin.propMachine.states.map((s) => ({
+                  id: s.id,
+                  ...(s.label ? { label: s.label } : {}),
+                  visible: s.visible !== false,
+                  ...(s.spriteLayerIndex !== undefined
+                    ? { spriteLayerIndex: s.spriteLayerIndex }
+                    : {}),
+                  ...(s.collisionRadiusMeters !== undefined
+                    ? { collisionRadiusMeters: s.collisionRadiusMeters }
+                    : {}),
+                  ...(s.standeeVisual?.relativePath
+                    ? {
+                        standeeSpritePath: s.standeeVisual.relativePath,
+                        standeeKind: s.standeeVisual.kind,
+                        frameCount: s.standeeVisual.frameCount,
+                      }
+                    : {}),
+                })),
+                ...(pin.standeeVisual
+                  ? {
+                      standeeKind: pin.standeeVisual.kind,
+                      frameCount: pin.standeeVisual.frameCount,
+                    }
+                  : {}),
+              },
             }
           : {}),
         ...(pin.rpgTrigger
@@ -568,7 +595,13 @@ export function buildRoomCollisionGlb(
             }
           : {}),
         ...(pin.standeeVisual?.relativePath
-          ? { standeeSpritePath: pin.standeeVisual.relativePath }
+          ? {
+              standeeSpritePath: pin.standeeVisual.relativePath,
+              standeeKind: pin.standeeVisual.kind,
+              frameCount: pin.standeeVisual.frameCount,
+              worldWidthMeters: pin.standeeVisual.worldWidthMeters,
+              worldHeightMeters: pin.standeeVisual.worldHeightMeters,
+            }
           : {}),
       },
     });

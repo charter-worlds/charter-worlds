@@ -73,6 +73,14 @@ export interface AnchorsTabProps {
     kind: StandeeKindOption;
     license: SpdxAssetLicense;
   }): Promise<void>;
+  onUploadHotspotSprite?(params: {
+    roomId: string;
+    interactableId: string;
+    file: File;
+    kind: 'prop-strip' | 'cutout-1dir';
+    frameCount: number;
+    license: SpdxAssetLicense;
+  }): Promise<void>;
   onUploadAnchor(
     roomId: string,
     slot: ClientAnchorSlot,
@@ -103,6 +111,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   onAddInteractable,
   onAddOccupant,
   onUploadOccupantSprite,
+  onUploadHotspotSprite,
   onUploadAnchor,
   onDeleteAnchor,
   onUploadSplat,
@@ -995,10 +1004,12 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           onUploadOccupantSprite={onUploadOccupantSprite}
         />
         <HotspotAuthoringPanel
+          project={project}
           room={room}
           getCurrentSplatPose={getCurrentSplatPose}
           onPatchRoom={onUpdateRoom}
           onAddInteractable={onAddInteractable}
+          onUploadHotspotSprite={onUploadHotspotSprite}
         />
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button

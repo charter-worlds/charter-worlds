@@ -37,7 +37,7 @@ The `charter-worlds` local authoring Studio and CLI (`package.json` `"dependenci
 
 ---
 
-## Optional Peer Dependency (`@google/genai`)
+## Optional Peer Dependencies (`@google/genai` & `@mcptoolshop/voice-soundboard-core`)
 
-- `@google/genai` (**Apache-2.0**) is declared as an **optional `peerDependency`** (`peerDependenciesMeta: { "@google/genai": { "optional": true } }`) and is **not** installed by default on offline `npm install` / `npx charter-worlds` runs.
-- It is loaded dynamically only if a user explicitly installs `@google/genai`, configures `GEMINI_API_KEY`, and opts into a paid `genie-4` cloud burst.
+- `@google/genai` (**Apache-2.0**) is declared as an **optional `peerDependency`** (`peerDependenciesMeta: { "@google/genai": { "optional": true } }`) and is **not** installed by default on offline `npm install` / `npx charter-worlds` runs. It is loaded dynamically only if a user explicitly installs `@google/genai`, configures `GEMINI_API_KEY`, and opts into a paid `genie-4` cloud burst.
+- `@mcptoolshop/voice-soundboard-core` (**MIT**) is declared as an **optional `peerDependency`** (`peerDependenciesMeta: { "@mcptoolshop/voice-soundboard-core": { "optional": true } }`) and is **not** installed by default or bundled into `dist/player/` or the production CycloneDX SBOM. It is invoked exclusively by the offline CLI subcommand `charter-worlds bake-voices` when installed locally to bake `-18 LUFS` Kokoro voice stems (`Apache-2.0` default voice license).

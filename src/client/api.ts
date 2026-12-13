@@ -5,6 +5,7 @@
 // Never accesses GEMINI_API_KEY; attaches per-boot X-Charter-Token CSRF header on mutations.
 
 import type { WorldModelCapabilities, WorldSeedPayload } from '../adapters/world-model-adapter.js';
+import type { RpgVoiceStem } from '../shared/living-schema.js';
 import type { PromptLintResult } from '../shared/prompt-compiler.js';
 import type {
   RpgSessionState,
@@ -427,6 +428,125 @@ export async function uploadOccupantSprite(params: {
   const data = (await resp.json()) as (ProjectBundleResponse & {
     standeeVisual: StandeeVisual;
     qualityUsed: number;
+  }) & {
+    error?: string;
+    message?: string;
+  };
+  if (!resp.ok) {
+    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
+  }
+  return data;
+}
+
+export async function uploadHotspotSprite(params: {
+  projectId: string;
+  roomId: string;
+  interactableId: string;
+  bytes: Uint8Array | Blob;
+  kind?: 'prop-strip' | 'cutout-1dir';
+  frameCount?: number;
+  stateId?: string;
+  license?: SpdxAssetLicense;
+  worldHeightMeters?: number;
+  worldWidthMeters?: number;
+}): Promise<ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }> {
+  const qs = new URLSearchParams();
+  if (params.kind) qs.set('kind', params.kind);
+  if (params.frameCount !== undefined) qs.set('frameCount', String(params.frameCount));
+  if (params.stateId) qs.set('stateId', params.stateId);
+  if (params.license) qs.set('license', params.license);
+  if (params.worldHeightMeters !== undefined) {
+    qs.set('worldHeightMeters', String(params.worldHeightMeters));
+  }
+  if (params.worldWidthMeters !== undefined) {
+    qs.set('worldWidthMeters', String(params.worldWidthMeters));
+  }
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const headers = new Headers({ 'Content-Type': 'application/octet-stream' });
+  if (cachedCsrfToken) {
+    headers.set('X-Charter-Token', cachedCsrfToken);
+  }
+  let body: BodyInit;
+  if (params.bytes instanceof Blob) {
+    body = params.bytes;
+  } else if (
+    params.bytes.byteOffset === 0 &&
+    params.bytes.byteLength === params.bytes.buffer.byteLength &&
+    params.bytes.buffer instanceof ArrayBuffer
+  ) {
+    body = params.bytes.buffer;
+  } else {
+    body = params.bytes.slice();
+  }
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/hotspots/${encodeURIComponent(params.interactableId)}/sprite${query}`,
+    { method: 'POST', headers, body },
+  );
+  const data = (await resp.json()) as (ProjectBundleResponse & {
+    standeeVisual: StandeeVisual;
+    qualityUsed: number;
+  }) & {
+    error?: string;
+    message?: string;
+  };
+  if (!resp.ok) {
+    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
+  }
+  return data;
+}
+
+export function voiceAssetUrl(
+  projectId: string,
+  relativePath?: string | null,
+  sha256?: string,
+): string | null {
+  if (!relativePath) return null;
+  const filename = relativePath.replace(/^voices\//, '');
+  if (!filename || filename.includes('/')) return null;
+  const suffix = sha256 ? `?h=${sha256.slice(0, 8)}` : '';
+  return `/api/projects/${encodeURIComponent(projectId)}/voices/${encodeURIComponent(filename)}${suffix}`;
+}
+
+export async function uploadDialogueNodeVoice(params: {
+  projectId: string;
+  dialogueId: string;
+  nodeId: string;
+  bytes: Uint8Array | Blob;
+  voiceId?: string;
+  speed?: number;
+  captionText?: string;
+  license?: SpdxAssetLicense;
+}): Promise<ProjectBundleResponse & { voiceStem: RpgVoiceStem }> {
+  const qs = new URLSearchParams();
+  if (params.voiceId) qs.set('voiceId', params.voiceId);
+  if (params.speed !== undefined) qs.set('speed', String(params.speed));
+  if (params.captionText) qs.set('captionText', params.captionText);
+  if (params.license) qs.set('license', params.license);
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const contentType =
+    params.bytes instanceof Blob && params.bytes.type ? params.bytes.type : 'application/octet-stream';
+  const headers = new Headers({ 'Content-Type': contentType });
+  if (cachedCsrfToken) {
+    headers.set('X-Charter-Token', cachedCsrfToken);
+  }
+  let body: BodyInit;
+  if (params.bytes instanceof Blob) {
+    body = params.bytes;
+  } else if (
+    params.bytes.byteOffset === 0 &&
+    params.bytes.byteLength === params.bytes.buffer.byteLength &&
+    params.bytes.buffer instanceof ArrayBuffer
+  ) {
+    body = params.bytes.buffer;
+  } else {
+    body = params.bytes.slice();
+  }
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(params.projectId)}/dialogues/${encodeURIComponent(params.dialogueId)}/nodes/${encodeURIComponent(params.nodeId)}/voice${query}`,
+    { method: 'POST', headers, body },
+  );
+  const data = (await resp.json()) as (ProjectBundleResponse & {
+    voiceStem: RpgVoiceStem;
   }) & {
     error?: string;
     message?: string;

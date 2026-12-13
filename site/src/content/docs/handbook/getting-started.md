@@ -1,6 +1,6 @@
 ---
 title: Getting Started
-description: Scaffold the 3-room MIT demo with charter-worlds init --demo, bake local Apache-2.0 rooms with --max-splats, walk with HiDPI WebGL2 and capture-aware WalkGrid collision, author in Studio, and export playable packs to Web, Godot 4, Unity 6, UE5, or glTF / Blender 5.3 in Charter Worlds v0.8.0.
+description: Scaffold the 3-room MIT demo with charter-worlds init --demo, author Living Worlds items, quests, multi-state props & -18 LUFS voices, bake Apache-2.0 rooms, and export playable packs to Web, Godot 4, Unity 6, UE5, or glTF / Blender 5.3 in Charter Worlds v0.11.0.
 sidebar:
   order: 1
 ---
@@ -50,7 +50,7 @@ npm run test:coverage
 node scripts/verify-reproducible-build.mjs
 ```
 
-To run the full `23`-audit headless Chromium + `@axe-core/playwright` E2E suite (Studio + COLMAP Pose Import + WalkGrid + Atmosphere/Crop + Engine Export + subpath Player + 3-room `/charter-worlds/demo/` walkthrough):
+To run the full `37`-audit headless Playwright + `@axe-core/playwright` E2E suite (Studio Items/Quests/Barter/Voices/PropStateMachine + COLMAP Pose Import + WalkGrid + Engine Export + subpath RPG Player with Bag/Quests/Props/Saves/Voices + sandboxed iframe fallback + 3-room `/charter-worlds/demo/` walkthrough):
 
 ```bash
 ./node_modules/.bin/playwright install chromium

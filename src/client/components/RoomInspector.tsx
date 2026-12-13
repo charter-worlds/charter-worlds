@@ -57,6 +57,22 @@ interface RoomInspectorProps {
     kind: StandeeKindOption;
     license: SpdxAssetLicense;
   }): Promise<void>;
+  onUploadHotspotSprite?(params: {
+    roomId: string;
+    interactableId: string;
+    file: File;
+    kind: 'prop-strip' | 'cutout-1dir';
+    frameCount: number;
+    license: SpdxAssetLicense;
+  }): Promise<void>;
+  onUploadNodeVoice?(params: {
+    dialogueId: string;
+    nodeId: string;
+    file: File;
+    voiceId?: string;
+    speed?: number;
+    license?: SpdxAssetLicense;
+  }): Promise<void>;
   onImportPoses?(roomId: string, file: File): Promise<void>;
   getCurrentSplatPose?(): SplatSpawnPose | null;
 }
@@ -74,6 +90,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   onUploadSplat,
   onDeleteSplat,
   onUploadOccupantSprite,
+  onUploadHotspotSprite,
+  onUploadNodeVoice,
   onImportPoses,
   getCurrentSplatPose,
 }) => {
@@ -231,6 +249,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             onUpdateRoom={updateRoom}
             onAddInteractable={addInteractable}
             onAddOccupant={addOccupant}
+            onUploadNodeVoice={onUploadNodeVoice}
           />
         )}
 
@@ -247,6 +266,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             onAddInteractable={addInteractable}
             onAddOccupant={addOccupant}
             onUploadOccupantSprite={onUploadOccupantSprite}
+            onUploadHotspotSprite={onUploadHotspotSprite}
             onUploadAnchor={onUploadAnchor}
             onDeleteAnchor={onDeleteAnchor}
             onUploadSplat={onUploadSplat}

@@ -4,25 +4,44 @@
 // Strictly prop-driven 3D Hotspot & Standalone Player Exploration Flag authoring sub-panel.
 
 import React from 'react';
-import type { HotspotIconKind, RoomInteractable, RoomNode } from '../../shared/schema.js';
+import type {
+  HotspotAnchor3D,
+  HotspotIconKind,
+  RoomInteractable,
+  RoomNode,
+  SpdxAssetLicense,
+  WalkWorldProject,
+} from '../../shared/schema.js';
 import {
   DEFAULT_SPLAT_SPAWN_POSE,
   computePortalAheadPosition,
   type SplatSpawnPose,
 } from '../../shared/splat-math.js';
+import { PropMachineAuthoringPanel } from './PropMachineAuthoringPanel.js';
 
 export interface HotspotAuthoringPanelProps {
+  project: WalkWorldProject;
   room: RoomNode;
   getCurrentSplatPose?: () => SplatSpawnPose | null;
   onPatchRoom: (updater: (room: RoomNode) => RoomNode) => void;
   onAddInteractable: () => void;
+  onUploadHotspotSprite?: (params: {
+    roomId: string;
+    interactableId: string;
+    file: File;
+    kind: 'prop-strip' | 'cutout-1dir';
+    frameCount: number;
+    license: SpdxAssetLicense;
+  }) => Promise<void>;
 }
 
 export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
+  project,
   room,
   getCurrentSplatPose,
   onPatchRoom,
   onAddInteractable,
+  onUploadHotspotSprite,
 }) => {
   const bakedSplat = room.neural.bakedSplat;
   const hotspotAnchors = bakedSplat?.hotspotAnchors ?? {};
@@ -43,8 +62,12 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
       const splat = r.neural.bakedSplat;
       if (!splat) return r;
       const nextMap = { ...(splat.hotspotAnchors ?? {}) };
-      if (pos) nextMap[id] = { position: pos };
-      else delete nextMap[id];
+      if (pos) {
+        const existing = nextMap[id];
+        nextMap[id] = existing ? { ...existing, position: pos } : { position: pos };
+      } else {
+        delete nextMap[id];
+      }
       return {
         ...r,
         neural: {
@@ -52,6 +75,30 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
           bakedSplat: {
             ...splat,
             hotspotAnchors: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+          },
+        },
+      };
+    });
+  };
+
+  const updateHotspotAnchor = (
+    id: string,
+    updater: (prev: HotspotAnchor3D) => HotspotAnchor3D,
+  ) => {
+    onPatchRoom((r) => {
+      const splat = r.neural.bakedSplat;
+      const cur = splat?.hotspotAnchors?.[id];
+      if (!splat || !cur) return r;
+      return {
+        ...r,
+        neural: {
+          ...r.neural,
+          bakedSplat: {
+            ...splat,
+            hotspotAnchors: {
+              ...splat.hotspotAnchors,
+              [id]: updater(cur),
+            },
           },
         },
       };
@@ -159,7 +206,7 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
                         <button
                           type="button"
                           className="sm"
-                          aria-label={`Clear 3D pin for ${ia.name}`}
+                          aria-label={`Clear Pin for ${ia.name}`}
                           onClick={() => setHotspotPin(ia.id, undefined)}
                         >
                           Clear Pin
@@ -261,62 +308,72 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
               </div>
 
               {pin && (
-                <div
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
-                    gap: 5,
-                  }}
-                >
-                  <div>
-                    <label className="field-label" htmlFor={`hs-x-${ia.id}`}>
-                      Pin X (m)
-                    </label>
-                    <input
-                      id={`hs-x-${ia.id}`}
-                      type="number"
-                      step={0.1}
-                      value={pin.position[0]}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (!Number.isFinite(v)) return;
-                        setHotspotPin(ia.id, [v, pin.position[1], pin.position[2]]);
-                      }}
-                    />
+                <>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                      gap: 5,
+                    }}
+                  >
+                    <div>
+                      <label className="field-label" htmlFor={`hs-x-${ia.id}`}>
+                        Pin X (m)
+                      </label>
+                      <input
+                        id={`hs-x-${ia.id}`}
+                        type="number"
+                        step={0.1}
+                        value={pin.position[0]}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v)) return;
+                          setHotspotPin(ia.id, [v, pin.position[1], pin.position[2]]);
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor={`hs-y-${ia.id}`}>
+                        Pin Y (m)
+                      </label>
+                      <input
+                        id={`hs-y-${ia.id}`}
+                        type="number"
+                        step={0.1}
+                        value={pin.position[1]}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v)) return;
+                          setHotspotPin(ia.id, [pin.position[0], v, pin.position[2]]);
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label className="field-label" htmlFor={`hs-z-${ia.id}`}>
+                        Pin Z (m)
+                      </label>
+                      <input
+                        id={`hs-z-${ia.id}`}
+                        type="number"
+                        step={0.1}
+                        value={pin.position[2]}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (!Number.isFinite(v)) return;
+                          setHotspotPin(ia.id, [pin.position[0], pin.position[1], v]);
+                        }}
+                      />
+                    </div>
                   </div>
-                  <div>
-                    <label className="field-label" htmlFor={`hs-y-${ia.id}`}>
-                      Pin Y (m)
-                    </label>
-                    <input
-                      id={`hs-y-${ia.id}`}
-                      type="number"
-                      step={0.1}
-                      value={pin.position[1]}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (!Number.isFinite(v)) return;
-                        setHotspotPin(ia.id, [pin.position[0], v, pin.position[2]]);
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label className="field-label" htmlFor={`hs-z-${ia.id}`}>
-                      Pin Z (m)
-                    </label>
-                    <input
-                      id={`hs-z-${ia.id}`}
-                      type="number"
-                      step={0.1}
-                      value={pin.position[2]}
-                      onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (!Number.isFinite(v)) return;
-                        setHotspotPin(ia.id, [pin.position[0], pin.position[1], v]);
-                      }}
-                    />
-                  </div>
-                </div>
+                  <PropMachineAuthoringPanel
+                    project={project}
+                    room={room}
+                    interactable={ia}
+                    pin={pin}
+                    onUpdatePin={(updater) => updateHotspotAnchor(ia.id, updater)}
+                    onUploadHotspotSprite={onUploadHotspotSprite}
+                  />
+                </>
               )}
             </div>
           );

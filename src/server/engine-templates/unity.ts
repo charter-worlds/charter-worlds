@@ -130,6 +130,10 @@ public class CharterRoomTriggers : MonoBehaviour
         public string inspectText;
         public string setsFlag;
         public string requiresFlag;
+        public string propInitialState;
+        public string spriteFile;
+        public string standeeKind;
+        public int frameCount = 1;
     }
 
     [Serializable]

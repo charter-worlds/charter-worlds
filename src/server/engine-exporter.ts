@@ -99,7 +99,34 @@ export interface EngineWorldRoomManifest {
     readonly setsFlag?: string;
     readonly requiresFlag?: string;
     readonly propInitialState?: string;
+    readonly propStates?: Array<{
+      readonly id: string;
+      readonly label?: string;
+      readonly visible: boolean;
+      readonly spriteLayerIndex?: number;
+      readonly collisionRadiusMeters?: number;
+      readonly spriteFile?: string;
+      readonly standeeKind?: string;
+      readonly frameCount?: number;
+    }>;
+    readonly propMachine?: {
+      readonly initialState: string;
+      readonly states: Array<{
+        readonly id: string;
+        readonly label?: string;
+        readonly visible: boolean;
+        readonly spriteLayerIndex?: number;
+        readonly collisionRadiusMeters?: number;
+        readonly spriteFile?: string;
+        readonly standeeKind?: string;
+        readonly frameCount?: number;
+      }>;
+      readonly standeeKind?: string;
+      readonly frameCount?: number;
+    };
     readonly spriteFile?: string;
+    readonly standeeKind?: string;
+    readonly frameCount?: number;
   }>;
   readonly occupants: Array<{
     readonly occupantId: string;
@@ -148,6 +175,12 @@ export interface EngineWorldManifest {
     readonly speed: number;
     readonly mimeType: 'audio/mpeg' | 'audio/wav';
     readonly captionText: string;
+  }>;
+  readonly questsSummary?: Array<{
+    readonly id: string;
+    readonly name: string;
+    readonly activeFromStart: boolean;
+    readonly stageCount: number;
   }>;
   readonly rooms: EngineWorldRoomManifest[];
   readonly auditSummary: {
@@ -342,6 +375,26 @@ export function exportEnginePack(
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([interactableId, pin]) => {
         const ia = interactableById.get(interactableId);
+        const mappedPropStates = pin.propMachine
+          ? pin.propMachine.states.map((st) => ({
+              id: st.id,
+              ...(st.label ? { label: st.label } : {}),
+              visible: st.visible !== false,
+              ...(st.spriteLayerIndex !== undefined
+                ? { spriteLayerIndex: st.spriteLayerIndex }
+                : {}),
+              ...(st.collisionRadiusMeters !== undefined
+                ? { collisionRadiusMeters: st.collisionRadiusMeters }
+                : {}),
+              ...(st.standeeVisual?.relativePath
+                ? {
+                    spriteFile: st.standeeVisual.relativePath,
+                    standeeKind: st.standeeVisual.kind,
+                    frameCount: st.standeeVisual.frameCount,
+                  }
+                : {}),
+            }))
+          : undefined;
         return {
           interactableId,
           name: ia?.name ?? interactableId,
@@ -354,8 +407,29 @@ export function exportEnginePack(
           ...(ia?.inspectText ? { inspectText: ia.inspectText } : {}),
           ...(ia?.setsFlag ? { setsFlag: ia.setsFlag } : {}),
           ...(ia?.requiresFlag ? { requiresFlag: ia.requiresFlag } : {}),
-          ...(pin.propMachine ? { propInitialState: pin.propMachine.initialState } : {}),
-          ...(pin.standeeVisual?.relativePath ? { spriteFile: pin.standeeVisual.relativePath } : {}),
+          ...(pin.propMachine && mappedPropStates
+            ? {
+                propInitialState: pin.propMachine.initialState,
+                propStates: mappedPropStates,
+                propMachine: {
+                  initialState: pin.propMachine.initialState,
+                  states: mappedPropStates,
+                  ...(pin.standeeVisual
+                    ? {
+                        standeeKind: pin.standeeVisual.kind,
+                        frameCount: pin.standeeVisual.frameCount,
+                      }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(pin.standeeVisual?.relativePath
+            ? {
+                spriteFile: pin.standeeVisual.relativePath,
+                standeeKind: pin.standeeVisual.kind,
+                frameCount: pin.standeeVisual.frameCount,
+              }
+            : {}),
         };
       });
 
@@ -476,6 +550,16 @@ export function exportEnginePack(
     );
   }
 
+  const questsSummary =
+    project.rpg?.enabled && (project.rpg.quests?.length ?? 0) > 0
+      ? project.rpg.quests.map((q) => ({
+          id: q.id,
+          name: q.name,
+          activeFromStart: Boolean(q.activeFromStart),
+          stageCount: q.stages.length,
+        }))
+      : [];
+
   const manifest: EngineWorldManifest = {
     formatVersion: 1,
     cwSchemaVersion: CW_SCHEMA_VERSION,
@@ -491,6 +575,7 @@ export function exportEnginePack(
     spriteFiles,
     ...(voiceFiles.length > 0 ? { voiceFiles } : {}),
     ...(exportedVoiceStems.length > 0 ? { voiceStems: exportedVoiceStems } : {}),
+    ...(questsSummary.length > 0 ? { questsSummary } : {}),
     rooms: roomManifests,
     auditSummary: {
       solvable: audit.solvable,

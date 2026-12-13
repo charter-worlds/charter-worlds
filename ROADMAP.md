@@ -49,12 +49,18 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 ### `v0.9.0` — Google Colab Compute Units Room & Town Baking
 - **CLI-Only Colab Baking (`charter-worlds bake --colab`, `#37`–`#38`):** Powered by `@mcptoolshop/colab-compute` (`0 B` in `dist/player/`, never imported by `studio-server.ts`) with T4 `fp16` auto-detection, non-billing `doctor --bake --colab`, `--colab-cap <cu>` spend ceilings, `2× T4` horizontal multi-room town sharding (`--batch <room=dir>`), `HTTP 412`/`503` auto-degrade, and guaranteed VM teardown in `finally`.
 
+### `v0.10.0` — Living Worlds: 3D Standees, Branching Dialogue & Embedded Browser `@ai-rpg-engine`
+- Additive `schemaVersion: '1.0.0'` `occupantAnchors`, `propMachine`, and `project.rpg` AST, 5-pass polynomial `town-audit.ts`, hardened zero-Zod deterministic snapshot serializer, bucket-interleaved `TEXTURE_2D_ARRAY` 1/4/8-direction WebGL2/Canvas2D standees, lazy `dist/player/assets/rpg-engine-*.js` runtime (`0 B` on pure non-RPG walkthrough exports), Studio in-process Play Mode, and frozen `cw_schema_version: "1.0"` `CW_Occupant_*` / `CW_Hotspot_*` multi-engine markers.
+
+### `v0.11.0` — Inventory, Quests, Multi-State Props, 4-Tier Save Slots & Baked Kokoro Voices
+- `inventory-core` (declarative consumables, `unique`, atomic `give`) + `quest-core` (pack-scoped `gameId`, bounded `charter.quest.reconcile` out-of-order catch-up) + transactional dialogue `barter-swap` (`minCount`, `maxPurchases`) + multi-state 3D `prop-strip` props (`1..8` frames, dynamic per-state collision, ghost-chip suppression).
+- Strictly lazy WCAG 2.1 AA `Bag (I)`, `Quests (J)`, `Prop Choice`, and `Saves` drawers paired with 4-tier sandboxed `SaveSlotManager` (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` codes, zero storage touches on walkthrough/`ephemeral` worlds) while holding core Web Player at `26.21 KiB` gz9.
+- CLI-only `charter-worlds bake-voices` via optional peer `@mcptoolshop/voice-soundboard-core` (ITU-R BS.1770-4 `-18 LUFS` normalization, mono `.mp3`/`.wav` `<= 512 KiB`, SPDX gating), WebAudio ambient ducking + global Mute compliance, single-announce WCAG captions, Studio `ItemsAndQuestsPanel` / `PropMachineAuthoringPanel` / voice upload & preview UI, and additive `cw_schema_version: "1.0"` multi-engine export parity.
+
 ---
 
-## Active Roadmap — Living Worlds (`v0.10.0` → `v1.0.0`)
+## Active Roadmap — Living Worlds (`v0.12.0` → `v1.0.0`)
 
-- **Phase 10 (`v0.10.0`) — In-World Characters, Branching Dialogue & Embedded Browser `@ai-rpg-engine`:** Additive `schemaVersion: '1.0.0'` `occupantAnchors`, `propMachine`, and `project.rpg` AST, 5-pass polynomial `town-audit.ts`, hardened zero-Zod deterministic snapshot serializer, bucket-interleaved `TEXTURE_2D_ARRAY` 1/4/8-direction WebGL2/Canvas2D standees, lazy `dist/player/assets/rpg-engine-*.js` runtime (`0 B` on non-RPG walkthrough exports), Studio in-process Play Mode, and frozen `cw_schema_version: "1.0"` `CW_Occupant_*` / `CW_Hotspot_*` multi-engine markers.
-- **Phase 11 (`v0.11.0`) — Inventory, Multi-State Props, Quests, Seeded Skill Checks & Pre-Baked Kokoro Voices:** `inventory-core` + `quest-core` + `zone-state`, deterministic `@mcptoolshop/roll` skill checks bound to `engine.rng`, optional CLI/Studio `voice bake` via `@mcptoolshop/voice-soundboard-core` (mono `.mp3`, `-18 LUFS`, WebAudio `GainNode` ducking + WCAG captions), and 4-tier sandboxed save/load (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.<base64url>`).
 - **Phase 12 (`v0.12.0`) — Encounters, Turn-Based Combat, NPC Cognition & *The Chapel Threshold* Living Showcase:** `combat-core` + `cognition-core` + `equipment` + `campaign-memory` + upgrading the live dual-360° `/demo/` showcase (build-time SHA-256 HF overlay, `connect-src 'self'`).
 - **Phase 13 (`v1.0.0-rc.1` → `v1.0.0`) — Zero-Feature Soak, Audit & Public `v1.0.0` Freeze.**
 

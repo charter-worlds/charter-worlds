@@ -1,6 +1,6 @@
 ---
 title: CLI, Server & Protocol Reference
-description: Complete CLI subcommands, Studio HTTP sprite/splat/RPG endpoints, WebSocket frames, and frozen cw_schema_version 1.0 TypeScript exports in Charter Worlds v0.10.0.
+description: Complete CLI subcommands (including bake-voices), Studio HTTP sprite/prop/voice/splat/RPG endpoints, WebSocket frames, and frozen cw_schema_version 1.0 TypeScript exports in Charter Worlds v0.11.0.
 sidebar:
   order: 5
 ---
@@ -13,8 +13,9 @@ Usage:
   charter-worlds init <dir> [--demo] [--force]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
-  charter-worlds doctor --bake [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-cap <cu>] [--colab-workers <n>] [--batch <room=dir>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -79,7 +80,10 @@ Fatal CLI errors write single-line JSON (`{ code, message, hint, retryable }`) t
 | `/api/projects/import-bundle` | `POST` | Import `.cwbundle.tgz` with `256 MiB` gzip-bomb cap, regular-file tar check, SHA-256 verification, and atomic commit (`X-Charter-Token` required) |
 | `/api/projects/:id/rooms/:roomId/anchor` | `POST`, `DELETE` | Upload/compress `<= 44 KB` canonical/variant JPEG anchors |
 | `/api/projects/:id/rooms/:roomId/occupants/:occupantId/sprite` | `POST` | Upload PNG/WebP/JPEG (`<= 4 MiB`), border-dilate straight RGBA (`premultipliedAlpha: false`), and compress `<= 128 KiB` WebP standee (`?kind=cutout-1dir\|turnaround-4dir\|turnaround-8dir&license=<SPDX>`, `X-Charter-Token` required) |
-| `/api/projects/:id/sprites/:filename` | `GET` | Serve declared project standee `.webp` sprites (`image/webp`, strictly allowlisted against project `standeeVisual` refs) |
+| `/api/projects/:id/rooms/:roomId/hotspots/:interactableId/sprite` | `POST` | Upload `1–8` frame `prop-strip` or `cutout-1dir` PNG/WebP/JPEG (`<= 4 MiB`), enforce `widthPx % frameCount === 0` alignment and `<= 128 KiB` dilated WebP (`?kind=prop-strip&frameCount=<1..8>&stateId=<opt>&license=<SPDX>`, `X-Charter-Token` required) |
+| `/api/projects/:id/sprites/:filename` | `GET` | Serve declared project occupant or hotspot prop standee `.webp` sprites (`image/webp`, strictly allowlisted against project `standeeVisual` refs) |
+| `/api/projects/:id/dialogues/:dialogueId/nodes/:nodeId/voice` | `POST` | Upload pre-baked `.wav` (auto-normalized to `-18 LUFS` / `<= 512 KiB`) or `.mp3` (`<= 512 KiB`) voice stem and link to dialogue node (`?voiceId=<id>&license=<SPDX>`, `X-Charter-Token` required) |
+| `/api/projects/:id/voices/:filename` | `GET` | Serve declared project voice `.mp3`/`.wav` stems (strictly allowlisted against `project.rpg.voiceStems[]`) |
 | `/api/projects/:id/rooms/:roomId/splat` | `GET`, `POST`, `DELETE` | Serve (`ETag` + `X-Splat-Format`), upload `.spz` (`<= 96 MiB`) or stream-compact binary-LE `.ply` (`<= 256 MiB`, `?compact=auto\|spz\|keep-ply`, `429` busy / `408` timeout), or remove baked 3DGS clouds |
 | `/api/projects/:id/rooms/:roomId/import-poses` | `POST` | Parse COLMAP `images.{bin,txt}` or `capture.json` (`<= 16 MiB`, `X-Charter-Token` required) and derive `captureEnvelope` + `camera0Pose` |
 | `/api/projects/:id/export/split` | `GET` | Export `@ai-rpg-engine/content-schema` `4.5.0` split pack + `sha256:` manifest |

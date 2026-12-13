@@ -530,6 +530,9 @@ export function collectExportProjectAssets(
       }
       if (splat.hotspotAnchors) {
         for (const pin of Object.values(splat.hotspotAnchors)) {
+          if (pin.standeeVisual && !includeStandeeSprite(pin.standeeVisual)) {
+            delete pin.standeeVisual;
+          }
           if (pin.propMachine) {
             for (const st of pin.propMachine.states) {
               if (st.standeeVisual && !includeStandeeSprite(st.standeeVisual)) {
