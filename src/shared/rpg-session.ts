@@ -1987,14 +1987,24 @@ export class CharterRpgSession {
   // --- Deterministic `@mcptoolshop/roll` Skill Checks Bound to `engine.store.rng` ---
 
   performSkillCheck(expression: string, dc: number): SkillCheckOutcome {
-    const rolled = roll(expression, (min, max) => this.engine.store.rng.int(min, max));
+    const world = this.engine.store.state;
+    const player = world.entities[this.playerId];
+    const resolvedExpression = player
+      ? expression.replace(/\b(might|agility|will)\b/gi, (tok) => {
+          const statKey = tok.toLowerCase() as 'might' | 'agility' | 'will';
+          return String(resolveEntityCombatStat(player, statKey, world, 3));
+        })
+      : expression;
+    const rolled = roll(resolvedExpression, (min, max) => this.engine.store.rng.int(min, max));
     const passed = rolled.total >= dc;
+    const exprLabel =
+      resolvedExpression === expression ? expression : `${expression} (${resolvedExpression})`;
     const outcome: SkillCheckOutcome = {
-      expression,
+      expression: resolvedExpression,
       dc,
       total: rolled.total,
       passed,
-      summary: `Check ${expression} vs DC ${dc} -> ${rolled.total} (${passed ? 'Pass' : 'Fail'})`,
+      summary: `Check ${exprLabel} vs DC ${dc} -> ${rolled.total} (${passed ? 'Pass' : 'Fail'})`,
     };
     this.lastSkillCheck = outcome;
     return outcome;

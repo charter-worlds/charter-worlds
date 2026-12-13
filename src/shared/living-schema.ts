@@ -273,6 +273,7 @@ export const RpgDialogueNodeSchema = z.object({
   effects: z.array(RpgEffectDefinitionSchema).max(32).optional(),
   nextNodeId: z.string().min(1).max(80).optional(),
   voiceCueId: z.string().min(1).max(80).optional(),
+  voiceId: z.string().min(1).max(80).optional(),
 });
 export type RpgDialogueNode = z.infer<typeof RpgDialogueNodeSchema>;
 

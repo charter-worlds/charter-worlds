@@ -11,12 +11,14 @@ on:
       - 'src/shared/**'
       - 'src/server/anchor-codec.ts'
       - 'src/server/cli.ts'
+      - 'src/server/demo-living.ts'
       - 'src/server/demo-splats.ts'
       - 'src/server/engine-exporter.ts'
       - 'src/server/engine-templates/**'
       - 'src/server/player-exporter.ts'
       - 'src/server/project-init.ts'
       - 'src/server/splat-baker.ts'
+      - 'src/server/sprite-codec.ts'
       - 'scripts/overlay-pages-demo.mjs'
       - 'vite.player.config.ts'
       - 'package-lock.json'
@@ -66,9 +68,9 @@ jobs:
           path: .cache/demo-showcase
           key: demo-showcase-b1978e50-9a87b686
 
-      - name: Generate and export live interactive demo into site/dist/demo
+      - name: Generate and export live interactive Living Showcase demo into site/dist/demo
         run: |
-          node dist/server/cli.js init /tmp/cw-demo --demo --force
+          node dist/server/cli.js init /tmp/cw-demo --demo --living --force
           node scripts/overlay-pages-demo.mjs --workspace /tmp/cw-demo --cache-dir .cache/demo-showcase
           node dist/server/cli.js export player cloister-chapel-demo --data-dir /tmp/cw-demo --out site/dist/demo --commercial-only
           rm -rf /tmp/cw-demo
@@ -76,6 +78,16 @@ jobs:
           grep -q "Content-Security-Policy" site/dist/demo/index.html
           grep -q "connect-src 'self'" site/dist/demo/index.html
           test -f site/dist/demo/project.charter.json
+          test -f site/dist/demo/rpg/content-pack.json
+          ls site/dist/demo/assets/rpg-engine-*.js >/dev/null
+          test -f site/dist/demo/sprites/sister-mara.webp
+          test -f site/dist/demo/sprites/brother-anselm.webp
+          test -f site/dist/demo/sprites/hollow-acolyte.webp
+          test -f site/dist/demo/sprites/oathbound-sentinel.webp
+          test -f site/dist/demo/sprites/lantern-pedestal.webp
+          test -f site/dist/demo/sprites/courtyard-brazier.webp
+          test -f site/dist/demo/sprites/altar-ledger.webp
+          test ! -d site/dist/demo/voices
           test -f site/dist/demo/splats/cloister-courtyard.spz
           test -f site/dist/demo/splats/chapel-nave.spz
           test "$(wc -c < site/dist/demo/splats/cloister-courtyard.spz)" -gt 1000000

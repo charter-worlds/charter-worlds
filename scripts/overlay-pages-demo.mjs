@@ -73,6 +73,20 @@ export const DEMO_SHOWCASE_ROOMS = Object.freeze([
         position: [3.25, 1.58, -1.6],
       },
     },
+    livingHotspotPositions: {
+      'lantern-pedestal': [3.25, 1.58, -1.6],
+      'courtyard-brazier': [-1.45, 0.95, -1.55],
+    },
+    livingOccupantAnchors: {
+      'sister-mara': {
+        position: [-1.65, 0, 0.95],
+        facingYawDeg: 35,
+      },
+      'brother-anselm': {
+        position: [1.75, 0, 1.15],
+        facingYawDeg: -35,
+      },
+    },
     atmosphere: {
       exposure: 1.08,
       tint: [1, 1, 1.02],
@@ -213,6 +227,19 @@ export const DEMO_SHOWCASE_ROOMS = Object.freeze([
     hotspotAnchors: {
       'altar-ledger': {
         position: [0, 1.38, -3.72],
+      },
+    },
+    livingHotspotPositions: {
+      'altar-ledger': [0, 1.38, -3.72],
+    },
+    livingOccupantAnchors: {
+      'hollow-acolyte': {
+        position: [-1.95, 0, 0.45],
+        facingYawDeg: 45,
+      },
+      'oathbound-sentinel': {
+        position: [-3.55, 0, -3.15],
+        facingYawDeg: 65,
       },
     },
     atmosphere: {
@@ -430,24 +457,67 @@ async function loadSharedModules() {
   const splatCodecPath = join(distSharedDir, 'splat-codec.js');
   const walkGridPath = join(distSharedDir, 'walk-grid.js');
   const schemaPath = join(distSharedDir, 'schema.js');
+  const townAuditPath = join(distSharedDir, 'town-audit.js');
 
-  if (!existsSync(splatCodecPath) || !existsSync(walkGridPath) || !existsSync(schemaPath)) {
+  if (
+    !existsSync(splatCodecPath) ||
+    !existsSync(walkGridPath) ||
+    !existsSync(schemaPath) ||
+    !existsSync(townAuditPath)
+  ) {
     throw new Error(
       `Compiled dist/shared modules not found at "${distSharedDir}". Run "npm run build" first.`,
     );
   }
 
-  const [splatCodec, walkGrid, schema] = await Promise.all([
+  const [splatCodec, walkGrid, schema, townAudit] = await Promise.all([
     import(pathToFileURL(splatCodecPath).href),
     import(pathToFileURL(walkGridPath).href),
     import(pathToFileURL(schemaPath).href),
+    import(pathToFileURL(townAuditPath).href),
   ]);
 
   return {
     decodeSplatBytes: splatCodec.decodeSplatBytes,
     extractWalkGrid: walkGrid.extractWalkGrid,
     WalkWorldProjectSchema: schema.WalkWorldProjectSchema,
+    auditTownReachability: townAudit.auditTownReachability,
   };
+}
+
+function mergeLivingHotspotAnchors(existingHotspots, spec) {
+  if (!existingHotspots || Object.keys(existingHotspots).length === 0) {
+    return spec.hotspotAnchors;
+  }
+  const merged = {};
+  const calibrated = spec.livingHotspotPositions ?? {};
+  for (const [iaId, anchor] of Object.entries(existingHotspots)) {
+    const pos = calibrated[iaId] ?? spec.hotspotAnchors?.[iaId]?.position ?? anchor.position;
+    merged[iaId] = {
+      ...anchor,
+      position: [...pos],
+    };
+  }
+  return merged;
+}
+
+function mergeLivingOccupantAnchors(existingOccupants, spec) {
+  if (!existingOccupants || Object.keys(existingOccupants).length === 0) {
+    return undefined;
+  }
+  const merged = {};
+  const calibrated = spec.livingOccupantAnchors ?? {};
+  for (const [occId, anchor] of Object.entries(existingOccupants)) {
+    const patch = calibrated[occId];
+    merged[occId] = patch
+      ? {
+          ...anchor,
+          position: [...patch.position],
+          ...(patch.facingYawDeg !== undefined ? { facingYawDeg: patch.facingYawDeg } : {}),
+        }
+      : { ...anchor };
+  }
+  return merged;
 }
 
 function readVerifiedCacheFile(cacheFilePath, expectedSha256, expectedByteLength) {
@@ -493,11 +563,13 @@ export async function overlayPagesDemo({
     );
   }
 
-  const { decodeSplatBytes, extractWalkGrid, WalkWorldProjectSchema } =
-    deps ?? (await loadSharedModules());
+  const shared = deps ?? (await loadSharedModules());
+  const { decodeSplatBytes, extractWalkGrid, WalkWorldProjectSchema } = shared;
+  const auditTownReachability = shared.auditTownReachability ?? null;
 
   const existingRaw = JSON.parse(readFileSync(projectJsonPath, 'utf8'));
   const existingProject = WalkWorldProjectSchema.parse(existingRaw);
+  const isLivingRpg = Boolean(existingProject.rpg && existingProject.rpg.enabled !== false);
 
   const resolvedCacheDir = cacheDir ? resolve(cacheDir) : '';
   if (resolvedCacheDir) {
@@ -592,6 +664,13 @@ export async function overlayPagesDemo({
       return room;
     }
     const { spec, bytes, gaussianCount, walkGrid } = prepared;
+    const prevSplat = room.neural.bakedSplat;
+    const mergedHotspots = isLivingRpg
+      ? mergeLivingHotspotAnchors(prevSplat?.hotspotAnchors, spec)
+      : spec.hotspotAnchors;
+    const mergedOccupants = isLivingRpg
+      ? mergeLivingOccupantAnchors(prevSplat?.occupantAnchors, spec)
+      : undefined;
     return {
       ...room,
       neural: {
@@ -606,7 +685,8 @@ export async function overlayPagesDemo({
           entryPoses: spec.entryPoses,
           transform: spec.transform,
           portalAnchors: spec.portalAnchors,
-          hotspotAnchors: spec.hotspotAnchors,
+          ...(mergedOccupants ? { occupantAnchors: mergedOccupants } : {}),
+          hotspotAnchors: mergedHotspots,
           walkGrid,
           cropBox: spec.cropBox,
           atmosphere: spec.atmosphere,
@@ -629,6 +709,25 @@ export async function overlayPagesDemo({
     rooms: updatedRooms,
   });
 
+  const effectiveAuditor =
+    auditTownReachability ?? (isLivingRpg ? (await loadSharedModules()).auditTownReachability : null);
+  let auditSummary = null;
+  if (effectiveAuditor) {
+    const audit = effectiveAuditor(validatedProject);
+    const errors = audit.findings.filter((f) => f.severity === 'error');
+    if (!audit.solvable || errors.length > 0) {
+      throw new Error(
+        `Overlaid project failed town reachability audit (${errors.map((e) => `${e.code}: ${e.message}`).join('; ')})`,
+      );
+    }
+    auditSummary = {
+      solvable: audit.solvable,
+      errorCount: errors.length,
+      warningCount: audit.findings.filter((f) => f.severity === 'warning').length,
+      completableQuests: audit.completableQuests,
+    };
+  }
+
   // Phase 3: Commit verified .spz files and validated project.charter.json atomically
   for (const prepared of preparedByRoomId.values()) {
     const targetSpzPath = join(projectDir, prepared.spec.relativePath);
@@ -646,6 +745,8 @@ export async function overlayPagesDemo({
     workspaceDir: resolvedWorkspace,
     cacheDir: resolvedCacheDir || null,
     projectId: validatedProject.id,
+    living: isLivingRpg,
+    ...(auditSummary ? { audit: auditSummary } : {}),
     rooms: roomSummaries,
   };
 }

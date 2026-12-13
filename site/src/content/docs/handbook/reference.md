@@ -1,6 +1,6 @@
 ---
 title: CLI, Server & Protocol Reference
-description: Complete CLI subcommands (including bake-voices), Studio HTTP sprite/prop/voice/splat/RPG endpoints, WebSocket frames, and frozen cw_schema_version 1.0 TypeScript exports in Charter Worlds v0.11.0.
+description: Complete CLI subcommands (including init --demo --living and bake-voices), Studio HTTP sprite/prop/voice/splat/RPG endpoints, WebSocket frames, and frozen cw_schema_version 1.0 TypeScript exports in Charter Worlds v0.12.0.
 sidebar:
   order: 5
 ---
@@ -10,7 +10,7 @@ sidebar:
 ```text
 Usage:
   charter-worlds [options]
-  charter-worlds init <dir> [--demo] [--force]
+  charter-worlds init <dir> [--demo] [--living] [--force] [--json]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
   charter-worlds inspect colmap <dir> [--json]
   charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
@@ -34,7 +34,9 @@ Options:
 
 Init Options:
   --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
+  --living                 With --demo, scaffold The Chapel Threshold Living RPG Showcase (7 MIT WebP standees & 2-frame props, combat, parley, quests, equipment)
   --force                  Overwrite an existing project JSON inside <dir>
+  --json                   Emit machine-readable JSON init summary (default output format)
 
 Local Apache-2.0 Bake & COLMAP Inspection Options:
   --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid

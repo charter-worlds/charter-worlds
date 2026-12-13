@@ -311,6 +311,7 @@ async function run(): Promise<void> {
   const voicedDataDir = mkdtempSync(join(tmpdir(), 'charter-e2e-voiced-'));
   const subpathRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-subpath-'));
   const demoInitDir = mkdtempSync(join(tmpdir(), 'charter-e2e-demo-init-'));
+  const livingDemoInitDir = mkdtempSync(join(tmpdir(), 'charter-e2e-living-demo-init-'));
   const enginePacksRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-engine-packs-'));
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
@@ -1553,6 +1554,34 @@ async function run(): Promise<void> {
       'utf8',
     );
 
+    // PR 12D: Scaffold & export The Chapel Threshold Living Showcase (`init --demo --living`) + sandbox host
+    const livingDemoExportDir = join(subpathRoot, 'charter-worlds/living-demo');
+    execFileSync(
+      process.execPath,
+      [CLI_PATH, 'init', livingDemoInitDir, '--demo', '--living', '--force', '--json'],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    execFileSync(
+      process.execPath,
+      [
+        CLI_PATH,
+        'export',
+        'player',
+        'cloister-chapel-demo',
+        '--data-dir',
+        livingDemoInitDir,
+        '--out',
+        livingDemoExportDir,
+        '--commercial-only',
+      ],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    writeFileSync(
+      join(subpathRoot, 'sandbox-living-host.html'),
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Living Showcase Sandbox Host</title></head><body style="margin:0"><iframe id="sandboxed-living-player" title="Sandboxed Living Showcase Player" sandbox="${sandboxAttr}" src="./charter-worlds/living-demo/index.html" width="1280" height="720"></iframe></body></html>`,
+      'utf8',
+    );
+
     staticServer = await startPreloadedStaticServer(subpathRoot);
     const subpathUrl = `${staticServer.url}/demo-town/index.html`;
     const phase6DemoSubpathUrl = `${staticServer.url}/charter-worlds/demo/index.html`;
@@ -2133,6 +2162,371 @@ async function run(): Promise<void> {
     assert.deepEqual(combatPageErrors, [], 'Expected 0 page errors on PR 12B combat player');
     await combatPage.close();
 
+    // 7E. PR 12D: Two-Route 3-Browser E2E on Exported `init --demo --living` (The Chapel Threshold)
+    const livingDemoUrl = `${staticServer.url}/charter-worlds/living-demo/index.html`;
+    const livingConsoleErrors: string[] = [];
+    const livingPageErrors: string[] = [];
+    const livingHttpErrors: string[] = [];
+
+    // --- Route A: Out-of-order quest, Bag (I) equip, Defeat -> [1] Rewind recovery, Tactical Combat Victory, Crypt Threshold ---
+    const routeAContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await routeAContext.addInitScript(() => {
+      const win = window as unknown as Record<string, unknown>;
+      win.__charterCspViolations = [];
+      document.addEventListener('securitypolicyviolation', (ev) => {
+        (win.__charterCspViolations as Array<Record<string, unknown>>).push({
+          violatedDirective: ev.violatedDirective,
+          blockedURI: ev.blockedURI,
+        });
+      });
+    });
+    const routeAPage = await routeAContext.newPage();
+    routeAPage.on('console', (msg) => {
+      if (msg.type() === 'error') livingConsoleErrors.push(`routeA: ${msg.text()}`);
+    });
+    routeAPage.on('pageerror', (err) => livingPageErrors.push(`routeA: ${err.message}`));
+    routeAPage.on('response', (resp) => {
+      if (resp.status() >= 400) livingHttpErrors.push(`routeA HTTP ${resp.status()} ${resp.url()}`);
+    });
+    const routeAResp = await routeAPage.goto(livingDemoUrl, { waitUntil: 'networkidle' });
+    assert.ok(routeAResp && routeAResp.ok(), `Expected HTTP 200 on ${livingDemoUrl}`);
+    await routeAPage.getByRole('button', { name: /Enter The Chapel Threshold/i }).click();
+    await routeAPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 10_000 });
+    await routeAPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 20_000 });
+    await runAxe(routeAPage, 'PR 12D Living Showcase Cloister Courtyard 3DGS + standees + 2-frame props');
+
+    // Open Lantern Pedestal (2-frame prop-strip) -> sets nave_key + grants Lantern, 2x Tonic, Votive Seal
+    const livingLanternA = routeAPage.locator('.hotspot-pin[data-hotspot-id="lantern-pedestal"]');
+    await livingLanternA.waitFor({ state: 'visible', timeout: 15_000 });
+    await livingLanternA.click();
+    await routeAPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('KeyE');
+    await routeAPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Present Votive Seal to Brother Anselm -> grants Warden's Mace + Cloister Hauberk
+    const anselmPinA = routeAPage.locator('.occupant-pin[data-occupant-id="brother-anselm"]');
+    await anselmPinA.waitFor({ state: 'visible', timeout: 15_000 });
+    await anselmPinA.click();
+    await routeAPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('Digit1');
+    await routeAPage.locator('#rpg-dialogue-drawer').getByText(/Warden's Mace/i).waitFor({ timeout: 10_000 });
+    await routeAPage.keyboard.press('Escape');
+    await routeAPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Speak with Sister Mara AFTER taking nave_key -> offers quest & reconciles stage 1 -> stage 2
+    const maraPinA = routeAPage.locator('.occupant-pin[data-occupant-id="sister-mara"]');
+    await maraPinA.waitFor({ state: 'visible', timeout: 15_000 });
+    await maraPinA.click();
+    await routeAPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('Escape');
+    await routeAPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Enter Chapel Nave -> verify Crypt Threshold exit is locked by Oathbound Sentinel
+    await routeAPage.locator('#exit-bar button', { hasText: /Chapel Archway/i }).click();
+    await routeAPage.waitForFunction(
+      () => /Chapel Nave/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await routeAPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 20_000 });
+    const cryptExitBtnA = routeAPage.locator('#exit-bar button', { hasText: /Crypt Threshold/i });
+    assert.equal(
+      await cryptExitBtnA.evaluate((el) => el.classList.contains('locked')),
+      true,
+      'Expected nave--crypt exit locked until Oathbound Sentinel is resolved',
+    );
+
+    // 1. Test Defeat -> [1] Rewind Before Encounter recovery (unequipped, drink 1x tonic, then guard to defeat)
+    const livingSentinelA = routeAPage.locator('.occupant-pin[data-occupant-id="oathbound-sentinel"]');
+    await livingSentinelA.waitFor({ state: 'visible', timeout: 15_000 });
+    await livingSentinelA.click();
+    await routeAPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('Digit1'); // Draw weapon — [Confront]
+    const encHudA = routeAPage.locator('#rpg-encounter-hud[role="dialog"]:not([hidden])');
+    await encHudA.waitFor({ state: 'visible', timeout: 10_000 });
+    let drankInTestDefeat = false;
+    for (let step = 0; step < 22; step++) {
+      if (await encHudA.locator('[data-enc-verb="rewind"]').isVisible()) break;
+      if (!drankInTestDefeat && step === 1) {
+        await routeAPage.keyboard.press('Digit4');
+        const tonicBtn = encHudA.locator('.cw-enc-item-btn[data-item-id="monastery-tonic"]');
+        await tonicBtn.waitFor({ state: 'visible', timeout: 5_000 });
+        await tonicBtn.click();
+        drankInTestDefeat = true;
+      } else {
+        await routeAPage.keyboard.press('Digit2');
+      }
+      await routeAPage.waitForTimeout(80);
+    }
+    await encHudA.locator('[data-enc-verb="rewind"]').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('Digit1'); // [1] Rewind Before Encounter
+    await routeAPage.locator('#rpg-encounter-hud').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Verify Bag (I) restored 2x Monastery Tonic & equip Sanctified Lantern + Warden's Mace + Cloister Hauberk
+    await routeAPage.keyboard.press('KeyI');
+    const bagA = routeAPage.locator('#rpg-bag-drawer[role="dialog"]:not([hidden])');
+    await bagA.waitFor({ state: 'visible', timeout: 10_000 });
+    await bagA.getByText(/Monastery Tonic ×2/i).waitFor({ timeout: 10_000 });
+    await bagA.getByRole('button', { name: 'Equip Sanctified Lantern' }).click();
+    await bagA.getByRole('button', { name: "Equip Warden's Mace" }).click();
+    await bagA.getByRole('button', { name: 'Equip Cloister Hauberk' }).click();
+    await routeAPage.keyboard.press('Escape');
+    await routeAPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Decipher Vesper Altar (boosted by +2 Will from Sanctified Lantern) & equip Vesper Charm
+    const altarPinA = routeAPage.locator('.hotspot-pin[data-hotspot-id="altar-ledger"]');
+    await altarPinA.waitFor({ state: 'visible', timeout: 15_000 });
+    await altarPinA.click();
+    await routeAPage.locator('#rpg-prop-drawer[role="dialog"]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('Digit1');
+    await routeAPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('KeyE');
+    await routeAPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    await routeAPage.keyboard.press('KeyI');
+    await bagA.waitFor({ state: 'visible', timeout: 10_000 });
+    await bagA.getByRole('button', { name: 'Equip Vesper Charm' }).click();
+    await bagA.getByText(/Might 7 \(4\+3\)/i).waitFor({ timeout: 10_000 });
+    await bagA.getByText(/Will 6 \(3\+3\)/i).waitFor({ timeout: 10_000 });
+    await routeAPage.keyboard.press('Escape');
+    await routeAPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // 2. Defeat Oathbound Sentinel & Hollow Acolyte in tactical combat via keyboard controls
+    await livingSentinelA.click();
+    const sentDlgA = routeAPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])');
+    await sentDlgA.waitFor({ state: 'visible', timeout: 10_000 });
+    await sentDlgA.getByRole('button', { name: /Confront Oathbound Sentinel/i }).click();
+    await encHudA.waitFor({ state: 'visible', timeout: 10_000 });
+    await runAxe(routeAPage, 'PR 12D Living Showcase Tactical Combat Encounter HUD');
+
+    for (let turn = 0; turn < 20; turn++) {
+      if (await encHudA.locator('[data-enc-verb="continue"]').isVisible()) break;
+      const strikeDisabled =
+        (await encHudA.locator('[data-enc-verb="attack"]').getAttribute('aria-disabled')) === 'true';
+      if (strikeDisabled) {
+        await routeAPage.keyboard.press('Digit2');
+      } else {
+        await routeAPage.keyboard.press('Digit1');
+      }
+      await routeAPage.waitForTimeout(80);
+    }
+    await encHudA.locator('[data-enc-verb="continue"]').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('Enter');
+    await routeAPage.locator('#rpg-encounter-hud').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Verify nave--crypt unblocked, defeated Sentinel hidden, enter Crypt Threshold & inspect Sealed Reliquary
+    assert.equal(
+      await cryptExitBtnA.evaluate((el) => el.classList.contains('locked')),
+      false,
+      'Expected nave--crypt unlocked after defeating Oathbound Sentinel',
+    );
+    assert.equal(
+      await routeAPage.locator('.occupant-pin[data-occupant-id="oathbound-sentinel"]').count(),
+      0,
+      'Expected defeated Oathbound Sentinel standee hidden',
+    );
+    await cryptExitBtnA.click();
+    await routeAPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
+    await routeAPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await routeAPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeAPage.keyboard.press('KeyE');
+    await routeAPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
+    await runAxe(routeAPage, 'PR 12D Living Showcase Crypt Threshold 2D anchor after combat victory');
+
+    // Verify quest completed in Quests (J)
+    await routeAPage.keyboard.press('KeyJ');
+    const qDrawerA = routeAPage.locator('#rpg-quests-drawer[role="dialog"]:not([hidden])');
+    await qDrawerA.waitFor({ state: 'visible', timeout: 10_000 });
+    await qDrawerA.getByText(/Cross the Crypt Threshold/i).waitFor({ timeout: 10_000 });
+    await qDrawerA.getByText('Completed', { exact: true }).waitFor({ timeout: 10_000 });
+    await routeAPage.keyboard.press('Escape');
+    const routeACspViolations = await routeAPage.evaluate(
+      () => ((window as unknown as Record<string, unknown>).__charterCspViolations as CspViolationRecord[] | undefined) ?? [],
+    );
+    assert.deepEqual(routeACspViolations, [], 'Expected 0 CSP violations on PR 12D Route A');
+    await routeAContext.close();
+
+    // --- Route B: Courtyard trust + Lantern + Vesper Altar roll + Peaceful Parley + CW1. Sandboxed Save/Load + Peaceful Epilogue ---
+    const routeBContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    await routeBContext.addInitScript(() => {
+      const win = window as unknown as Record<string, unknown>;
+      win.__charterCspViolations = [];
+      document.addEventListener('securitypolicyviolation', (ev) => {
+        (win.__charterCspViolations as Array<Record<string, unknown>>).push({
+          violatedDirective: ev.violatedDirective,
+          blockedURI: ev.blockedURI,
+        });
+      });
+    });
+    const routeBPage = await routeBContext.newPage();
+    routeBPage.on('console', (msg) => {
+      if (msg.type() === 'error') livingConsoleErrors.push(`routeB: ${msg.text()}`);
+    });
+    routeBPage.on('pageerror', (err) => livingPageErrors.push(`routeB: ${err.message}`));
+    routeBPage.on('response', (resp) => {
+      if (resp.status() >= 400) livingHttpErrors.push(`routeB HTTP ${resp.status()} ${resp.url()}`);
+    });
+    const routeBResp = await routeBPage.goto(livingDemoUrl, { waitUntil: 'networkidle' });
+    assert.ok(routeBResp && routeBResp.ok(), `Expected HTTP 200 on ${livingDemoUrl} (Route B)`);
+    await routeBPage.getByRole('button', { name: /Enter The Chapel Threshold/i }).click();
+    await routeBPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 10_000 });
+    await routeBPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 20_000 });
+
+    // Open Lantern Pedestal -> Equip Sanctified Lantern (Will 5) -> Kindle Courtyard Brazier -> Present Votive Seal to Anselm (Trust >= 0.30)
+    await routeBPage.locator('.hotspot-pin[data-hotspot-id="lantern-pedestal"]').click();
+    await routeBPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('KeyE');
+    await routeBPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    await routeBPage.keyboard.press('KeyI');
+    const bagB = routeBPage.locator('#rpg-bag-drawer[role="dialog"]:not([hidden])');
+    await bagB.waitFor({ state: 'visible', timeout: 10_000 });
+    await bagB.getByRole('button', { name: 'Equip Sanctified Lantern' }).click();
+    await bagB.getByText(/Will 5 \(3\+2\)/i).waitFor({ timeout: 10_000 });
+    await routeBPage.keyboard.press('Escape');
+    await routeBPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    await routeBPage.locator('.hotspot-pin[data-hotspot-id="courtyard-brazier"]').click();
+    await routeBPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('KeyE');
+    await routeBPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    await routeBPage.locator('.occupant-pin[data-occupant-id="brother-anselm"]').click();
+    await routeBPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('Digit1'); // Present Votive Seal -> Trust +0.30
+    await routeBPage.keyboard.press('Escape');
+    await routeBPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Offer quest from Sister Mara
+    await routeBPage.locator('.occupant-pin[data-occupant-id="sister-mara"]').click();
+    await routeBPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('Escape');
+    await routeBPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Enter Chapel Nave -> Decipher Vesper Altar -> Parley peacefully past Oathbound Sentinel (`pacify-hostile`)
+    await routeBPage.locator('#exit-bar button', { hasText: /Chapel Archway/i }).click();
+    await routeBPage.waitForFunction(
+      () => /Chapel Nave/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await routeBPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 20_000 });
+
+    await routeBPage.locator('.hotspot-pin[data-hotspot-id="altar-ledger"]').click();
+    await routeBPage.locator('#rpg-prop-drawer[role="dialog"]:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('Digit1');
+    await routeBPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('KeyE');
+    await routeBPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    const livingSentinelB = routeBPage.locator('.occupant-pin[data-occupant-id="oathbound-sentinel"]');
+    await livingSentinelB.waitFor({ state: 'visible', timeout: 15_000 });
+    await livingSentinelB.click();
+    const sentDlgB = routeBPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])');
+    await sentDlgB.waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('Digit1'); // Present Abbot's Charter
+    await sentDlgB.getByText(/Invoke the Abbot's Charter/i).waitFor({ timeout: 10_000 });
+    await routeBPage.keyboard.press('Digit1'); // Invoke Charter -> pacify-hostile!
+    await sentDlgB.getByText(/descend to the Crypt Threshold in peace/i).waitFor({ timeout: 10_000 });
+    await runAxe(routeBPage, 'PR 12D Living Showcase Peaceful Parley Dialogue');
+    await routeBPage.keyboard.press('Escape');
+    await routeBPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    // Pacified Sentinel remains visible & Crypt Threshold is unblocked -> inspect Sealed Reliquary -> export CW1. code
+    assert.equal(
+      await routeBPage.locator('.occupant-pin[data-occupant-id="oathbound-sentinel"]').count(),
+      1,
+      'Expected pacified Oathbound Sentinel standee to remain visible at peace',
+    );
+    const cryptExitBtnB = routeBPage.locator('#exit-bar button', { hasText: /Crypt Threshold/i });
+    assert.equal(
+      await cryptExitBtnB.evaluate((el) => el.classList.contains('locked')),
+      false,
+      'Expected nave--crypt unlocked after peaceful parley',
+    );
+    await cryptExitBtnB.click();
+    await routeBPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
+    await routeBPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await routeBPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
+    await routeBPage.keyboard.press('KeyE');
+    await routeBPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
+
+    await routeBPage.locator('#rpg-saves-btn').click();
+    const savesB = routeBPage.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
+    await savesB.waitFor({ state: 'visible', timeout: 15_000 });
+    await savesB.getByRole('button', { name: /Copy CW1\. Code/i }).click();
+    await routeBPage.waitForFunction(
+      () => (document.getElementById('cw-save-code-input') as HTMLTextAreaElement | null)?.value.startsWith('CW1.'),
+      { timeout: 15_000 },
+    );
+    const livingCw1Code = await savesB.locator('#cw-save-code-input').inputValue();
+    assert.ok(livingCw1Code.startsWith('CW1.'), 'Expected valid CW1. clipboard save code on Route B');
+    const routeBCspViolations = await routeBPage.evaluate(
+      () => ((window as unknown as Record<string, unknown>).__charterCspViolations as CspViolationRecord[] | undefined) ?? [],
+    );
+    assert.deepEqual(routeBCspViolations, [], 'Expected 0 CSP violations on PR 12D Route B');
+    await routeBContext.close();
+
+    // Import Route B CW1. code inside sandboxed iframe -> verify Crypt Threshold restored -> return to Sister Mara peaceful epilogue!
+    const livingSandboxPage = await context.newPage();
+    if (browserEngine === 'webkit') {
+      await livingSandboxPage.addInitScript(() => {
+        if (window.self !== window.top) {
+          for (const prop of ['localStorage', 'indexedDB'] as const) {
+            try {
+              Object.defineProperty(window, prop, {
+                configurable: true,
+                get() {
+                  throw new DOMException('The operation is insecure.', 'SecurityError');
+                },
+              });
+            } catch {
+              // ignore
+            }
+          }
+        }
+      });
+    }
+    livingSandboxPage.on('console', (msg) => {
+      if (msg.type() === 'error') livingConsoleErrors.push(`sandbox: ${msg.text()}`);
+    });
+    livingSandboxPage.on('pageerror', (err) => livingPageErrors.push(`sandbox: ${err.message}`));
+    livingSandboxPage.on('response', (resp) => {
+      if (resp.status() >= 400) livingHttpErrors.push(`sandbox HTTP ${resp.status()} ${resp.url()}`);
+    });
+    const livingSandboxResp = await livingSandboxPage.goto(
+      `${staticServer.url}/sandbox-living-host.html`,
+      { waitUntil: 'networkidle' },
+    );
+    assert.ok(livingSandboxResp && livingSandboxResp.ok(), 'Expected HTTP 200 on sandbox-living-host.html');
+    const lsFrame = livingSandboxPage.frameLocator('#sandboxed-living-player');
+    await lsFrame.getByRole('button', { name: /Enter The Chapel Threshold/i }).waitFor({ timeout: 15_000 });
+    await lsFrame.getByRole('button', { name: /Enter The Chapel Threshold/i }).click();
+    await lsFrame.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 10_000 });
+    await lsFrame.locator('#rpg-saves-btn').waitFor({ state: 'visible', timeout: 15_000 });
+    await lsFrame.locator('#rpg-saves-btn').click();
+    const lsSaves = lsFrame.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
+    await lsSaves.waitFor({ state: 'visible', timeout: 15_000 });
+    await lsSaves.locator('#cw-save-code-input').fill(livingCw1Code);
+    await lsSaves.getByRole('button', { name: /Load CW1\. Code/i }).click();
+    await lsFrame.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 15_000 });
+    await lsFrame.locator('#room-badge').getByText(/Crypt Threshold/i).waitFor({ timeout: 15_000 });
+    // Traverse back Crypt Threshold -> Chapel Nave -> Cloister Courtyard -> Sister Mara peaceful epilogue!
+    await lsFrame.locator('#exit-bar button', { hasText: /Chapel Nave/i }).click();
+    await lsFrame.locator('#room-badge').getByText(/Chapel Nave/i).waitFor({ timeout: 15_000 });
+    await lsFrame.locator('#exit-bar button', { hasText: /Cloister Courtyard/i }).click();
+    await lsFrame.locator('#room-badge').getByText(/Cloister Courtyard/i).waitFor({ timeout: 15_000 });
+    const maraSandboxPin = lsFrame.locator('.occupant-pin[data-occupant-id="sister-mara"]');
+    await maraSandboxPin.waitFor({ state: 'visible', timeout: 15_000 });
+    await maraSandboxPin.click();
+    const maraSandboxDlg = lsFrame.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])');
+    await maraSandboxDlg.waitFor({ state: 'visible', timeout: 10_000 });
+    await maraSandboxDlg.getByText(/Report peaceful passage/i).click();
+    await maraSandboxDlg.getByText(/mercy above iron/i).waitFor({ timeout: 10_000 });
+    await livingSandboxPage.close();
+
+    assert.deepEqual(livingHttpErrors, [], `Expected 0 HTTP 404/error responses on PR 12D Living Showcase: ${JSON.stringify(livingHttpErrors)}`);
+    assert.deepEqual(livingConsoleErrors, [], `Expected 0 console errors on PR 12D Living Showcase: ${JSON.stringify(livingConsoleErrors)}`);
+    assert.deepEqual(livingPageErrors, [], `Expected 0 page errors on PR 12D Living Showcase: ${JSON.stringify(livingPageErrors)}`);
+
     // 7C. Phase 8B + Showcase PR 1: Mobile Retina Touch Viewport (390x844, dpr=2, hasTouch: true; omit unsupported isMobile on Firefox)
     const mobileConsoleErrors: string[] = [];
     const mobilePageErrors: string[] = [];
@@ -2372,6 +2766,7 @@ async function run(): Promise<void> {
           phase11cVoiceBakingDuckingAndCaptionsVerified: true,
           phase11dStudioAuthoringAndExportsVerified: true,
           phase12bEncounterHudLoadoutAndAudioVerified: true,
+          phase12dLivingShowcaseTwoRouteVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,
@@ -2426,6 +2821,7 @@ async function run(): Promise<void> {
     rmSync(voicedDataDir, { recursive: true, force: true });
     rmSync(subpathRoot, { recursive: true, force: true });
     rmSync(demoInitDir, { recursive: true, force: true });
+    rmSync(livingDemoInitDir, { recursive: true, force: true });
     rmSync(enginePacksRoot, { recursive: true, force: true });
   }
 }

@@ -14,6 +14,9 @@ import {
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import {
+  buildLivingDemoAssets,
+} from './demo-living.js';
+import {
   generateDemoCourtyardSpz,
   generateDemoNaveSpz,
   generateSyntheticCryptAnchorJpeg,
@@ -51,12 +54,13 @@ export class ProjectInitError extends Error {
 export interface InitCharterWorkspaceOptions {
   targetDir: string;
   demo?: boolean;
+  living?: boolean;
   force?: boolean;
 }
 
 export interface InitCharterWorkspaceResult {
   action: 'init';
-  mode: 'demo' | 'starter';
+  mode: 'demo' | 'demo-living' | 'starter';
   targetDir: string;
   projectId: string;
   projectName: string;
@@ -64,6 +68,8 @@ export interface InitCharterWorkspaceResult {
   roomCount: number;
   splatCount: number;
   anchorCount: number;
+  spriteCount?: number;
+  living?: boolean;
   discoverableCount: number;
   solvable: boolean;
   filesWritten: string[];
@@ -458,7 +464,14 @@ export async function initCharterWorkspace(
   options: InitCharterWorkspaceOptions,
 ): Promise<InitCharterWorkspaceResult> {
   const demo = Boolean(options.demo);
+  const living = Boolean(options.living);
   const force = Boolean(options.force);
+  if (living && !demo) {
+    throw new ProjectInitError(
+      'INIT_INVALID_PROJECT',
+      '--living requires --demo (Living Showcase is built on top of the 3-room cloister-chapel-demo).',
+    );
+  }
   const targetAbs = resolve(options.targetDir);
   mkdirSync(targetAbs, { recursive: true });
   const targetReal = realpathSync(targetAbs);
@@ -480,6 +493,37 @@ export async function initCharterWorkspace(
     filesWritten.push(relPath);
     return dest;
   };
+
+  if (demo && living) {
+    const built = await buildLivingDemoAssets();
+    writeContained(DEMO_COURTYARD_SPLAT_REL, built.courtyardSpz);
+    writeContained(DEMO_NAVE_SPLAT_REL, built.naveSpz);
+    writeContained(DEMO_CRYPT_ANCHOR_REL, built.cryptAnchorJpeg);
+    for (const spr of built.sprites) {
+      writeContained(`worlds/${DEMO_PROJECT_ID}/${spr.relativePath}`, spr.buffer);
+    }
+    const projectJsonPath = writeContained(
+      DEMO_PROJECT_JSON_REL,
+      JSON.stringify(built.project, null, 2) + '\n',
+    );
+    const audit = auditTownReachability(built.project);
+    return {
+      action: 'init',
+      mode: 'demo-living',
+      living: true,
+      targetDir: targetReal,
+      projectId: built.project.id,
+      projectName: built.project.name,
+      projectJsonPath,
+      roomCount: built.project.rooms.length,
+      splatCount: 2,
+      anchorCount: 1,
+      spriteCount: built.sprites.length,
+      discoverableCount: audit.discoverableCount,
+      solvable: audit.solvable,
+      filesWritten,
+    };
+  }
 
   if (demo) {
     const built = await buildInteractiveDemoAssets();
