@@ -9,8 +9,9 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { buildRoomCollisionGlb } from '../shared/glb-writer.js';
+import { CW_SCHEMA_VERSION, buildRoomCollisionGlb } from '../shared/glb-writer.js';
 import { inferRoomAcousticProfile, type RoomAcousticProfile } from '../shared/player-state.js';
+import { compileContentPack } from '../shared/rpg-compile.js';
 import type { BundleOmittedAsset, RoomNode } from '../shared/schema.js';
 import {
   DEFAULT_SPLAT_SPAWN_POSE,
@@ -97,6 +98,24 @@ export interface EngineWorldRoomManifest {
     readonly inspectText?: string;
     readonly setsFlag?: string;
     readonly requiresFlag?: string;
+    readonly propInitialState?: string;
+    readonly spriteFile?: string;
+  }>;
+  readonly occupants: Array<{
+    readonly occupantId: string;
+    readonly entityId: string;
+    readonly name: string;
+    readonly role: string;
+    readonly position: [number, number, number];
+    readonly facingYawDeg: number;
+    readonly collisionRadiusMeters: number;
+    readonly interactRadiusMeters: number;
+    readonly solid: boolean;
+    readonly dialogueId?: string;
+    readonly spriteFile?: string;
+    readonly frameCount: 1 | 4 | 8;
+    readonly worldWidthMeters: number;
+    readonly worldHeightMeters: number;
   }>;
   readonly exits: Array<{
     readonly id: string;
@@ -110,6 +129,7 @@ export interface EngineWorldRoomManifest {
 
 export interface EngineWorldManifest {
   readonly formatVersion: 1;
+  readonly cwSchemaVersion: typeof CW_SCHEMA_VERSION;
   readonly target: EngineExportTarget;
   readonly projectId: string;
   readonly name: string;
@@ -118,6 +138,8 @@ export interface EngineWorldManifest {
   readonly exportedAt: string;
   readonly commercialOnly: boolean;
   readonly omittedAssets: BundleOmittedAsset[];
+  readonly rpgPackFile?: string;
+  readonly spriteFiles: string[];
   readonly rooms: EngineWorldRoomManifest[];
   readonly auditSummary: {
     readonly solvable: boolean;
@@ -186,6 +208,7 @@ export function exportEnginePack(
     );
     const exitById = new Map(roomExits.map((e) => [e.id, e]));
     const interactableById = new Map(room.interactables.map((ia) => [ia.id, ia]));
+    const occupantById = new Map(room.occupants.map((occ) => [occ.id, occ]));
 
     let splatFile: string | undefined;
     let collisionGlbFile: string | undefined;
@@ -322,6 +345,36 @@ export function exportEnginePack(
           ...(ia?.inspectText ? { inspectText: ia.inspectText } : {}),
           ...(ia?.setsFlag ? { setsFlag: ia.setsFlag } : {}),
           ...(ia?.requiresFlag ? { requiresFlag: ia.requiresFlag } : {}),
+          ...(pin.propMachine ? { propInitialState: pin.propMachine.initialState } : {}),
+          ...(pin.standeeVisual?.relativePath ? { spriteFile: pin.standeeVisual.relativePath } : {}),
+        };
+      });
+
+    const occupants = Object.entries(splat?.occupantAnchors ?? {})
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([occupantId, anchor]) => {
+        const occ = occupantById.get(occupantId);
+        const dialogueId = anchor.dialogueId ?? occ?.dialogueId;
+        const vis = anchor.standeeVisual;
+        return {
+          occupantId,
+          entityId: occ?.engineEntityId ?? occupantId,
+          name: anchor.label?.trim() || occ?.name || occupantId,
+          role: occ?.role ?? 'npc',
+          position: [anchor.position[0], anchor.position[1], anchor.position[2]] as [
+            number,
+            number,
+            number,
+          ],
+          facingYawDeg: anchor.facingYawDeg,
+          collisionRadiusMeters: anchor.collisionRadiusMeters,
+          interactRadiusMeters: anchor.interactRadiusMeters,
+          solid: anchor.solid !== false,
+          ...(dialogueId ? { dialogueId } : {}),
+          ...(vis?.relativePath ? { spriteFile: vis.relativePath } : {}),
+          frameCount: vis?.frameCount ?? 1,
+          worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
+          worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
         };
       });
 
@@ -350,6 +403,7 @@ export function exportEnginePack(
       },
       portals,
       hotspots,
+      occupants,
       exits: roomExits.map((e) => ({
         id: e.id,
         targetRoomId: e.fromRoomId === room.id ? e.toRoomId : e.fromRoomId,
@@ -361,8 +415,45 @@ export function exportEnginePack(
     });
   }
 
+  // Bundle declared standee sprites (SPDX commercial-only / strip-nc already enforced by collectExportProjectAssets)
+  const spriteFiles: string[] = [];
+  for (const [assetPath, entry] of collected.assetEntries) {
+    if (assetPath.startsWith('sprites/')) {
+      byPath.set(assetPath, entry.data);
+      spriteFiles.push(assetPath);
+    }
+  }
+  spriteFiles.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  // Optional compiled @ai-rpg-engine/content-schema 4.5.0 ContentPack when RPG mode is enabled
+  let rpgPackFile: string | undefined;
+  const compiledRpg = compileContentPack(project);
+  if (compiledRpg) {
+    rpgPackFile = 'rpg/content-pack.json';
+    byPath.set(
+      rpgPackFile,
+      Buffer.from(
+        JSON.stringify(
+          {
+            cwSchemaVersion: CW_SCHEMA_VERSION,
+            worldId: compiledRpg.worldId,
+            startingRoomId: compiledRpg.startingRoomId,
+            seed: compiledRpg.seed,
+            rulesetId: compiledRpg.rulesetId,
+            contentPackHash: compiledRpg.contentPackHash,
+            contentPack: compiledRpg.contentPack,
+          },
+          null,
+          2,
+        ) + '\n',
+        'utf8',
+      ),
+    );
+  }
+
   const manifest: EngineWorldManifest = {
     formatVersion: 1,
+    cwSchemaVersion: CW_SCHEMA_VERSION,
     target,
     projectId: project.id,
     name: project.name,
@@ -371,6 +462,8 @@ export function exportEnginePack(
     exportedAt,
     commercialOnly: Boolean(options.commercialOnly),
     omittedAssets: collected.manifest.omittedAssets,
+    ...(rpgPackFile ? { rpgPackFile } : {}),
+    spriteFiles,
     rooms: roomManifests,
     auditSummary: {
       solvable: audit.solvable,
@@ -384,7 +477,10 @@ export function exportEnginePack(
   };
 
   byPath.set('world.cw.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8'));
-  byPath.set('IMPORT.md', Buffer.from(buildImportGuideMarkdown(target, project, roomManifests), 'utf8'));
+  byPath.set(
+    'IMPORT.md',
+    Buffer.from(buildImportGuideMarkdown(target, project, roomManifests, manifest), 'utf8'),
+  );
 
   if (target === 'godot') {
     byPath.set('charter_collision_post_import.gd', Buffer.from(buildGodotPostImportScript(), 'utf8'));

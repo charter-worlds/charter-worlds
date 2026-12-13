@@ -13,7 +13,7 @@ import {
 import type { ExitEdge, RoomNode, WalkWorldProject } from '../../shared/schema.js';
 import { resolveDirectionalSplatPose, type SplatSpawnPose } from '../../shared/splat-math.js';
 import { decodeWalkGrid, type DecodedWalkGrid } from '../../shared/walk-grid-runtime.js';
-import { fetchRoomSplatBytes } from '../api.js';
+import { fetchRoomSplatBytes, spriteAssetUrl } from '../api.js';
 import type { LocalFoleySynth } from '../foley-synth.js';
 import {
   PortalOverlayController,
@@ -169,12 +169,16 @@ export function useBakedSplatViewport({
 
   const roomStandeeEntries = useMemo(() => {
     if (!isBakedSplatActive || !bakedSplat) return [];
-    return buildRoomStandeeEntries(room);
+    return buildRoomStandeeEntries(
+      room,
+      (relPath) => spriteAssetUrl(project.id, relPath) ?? relPath,
+    );
   }, [
     bakedSplat,
     bakedSplat?.occupantAnchors,
     bakedSplat?.hotspotAnchors,
     isBakedSplatActive,
+    project.id,
     room,
   ]);
 

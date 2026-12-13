@@ -9,19 +9,25 @@ This document clarifies the third-party license boundary for direct runtime depe
 ## Exported Outputs (`dist/player/` & Multi-Engine Packs)
 
 - **Zero `sharp` / `libvips` bytes:** Exported standalone Web Players (`charter-worlds export player`) and multi-engine asset packs (`charter-worlds export engine --target godot|unity|ue5|gltf`) contain **no `sharp`, `libvips`, `React`, or `@google/genai` code**.
-- **Pure permissive runtime:** Exported Web Player HTML/JS/CSS, `room.collision.glb`, runtime trigger glue scripts (`CharterRoomController.gd`, `Scripts/CharterRoomTriggers.cs`, `import_charter_world.py`), and `init --demo` assets are strictly **MIT** (and locally baked rooms via `charter-worlds bake` are **Apache-2.0** when using `facebook/map-anything-apache` + `Brush v0.3.0`).
+- **Pure permissive runtime:** Exported Web Player HTML/JS/CSS (including the optional lazy-loaded MIT `@ai-rpg-engine/*` + `@mcptoolshop/roll` chunk emitted only when RPG mode is enabled; `0 B` on pure walkthroughs), `room.collision.glb` (`cw_schema_version: "1.0"`), runtime trigger glue scripts (`CharterRoomController.gd`, `Scripts/CharterRoomTriggers.cs`, `import_charter_world.py`), and `init --demo` assets are strictly **MIT** (and locally baked rooms via `charter-worlds bake` are **Apache-2.0** when using `facebook/map-anything-apache` + `Brush v0.3.0`).
 
 ---
 
 ## Server & CLI Direct Runtime Dependencies
 
-The `charter-worlds` local authoring Studio and CLI (`package.json` `"dependencies"`) rely on three direct runtime packages:
+The `charter-worlds` local authoring Studio and CLI (`package.json` `"dependencies"`) rely on nine direct permissive runtime packages:
 
-| Package | License | Role in Server / CLI |
+| Package | License | Role in Server / CLI / Optional Browser RPG |
 |---|---|---|
+| [`@ai-rpg-engine/core`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Deterministic browser-pure RPG simulation runtime (lazy-loaded on RPG-enabled worlds) |
+| [`@ai-rpg-engine/content-schema`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Canonical `4.5.0` RPG content-pack schema & validation |
+| [`@ai-rpg-engine/modules`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Dialogue, traversal, inventory, and quest ruleset modules |
+| [`@ai-rpg-engine/character-profile`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | MIT | Deterministic player & occupant stat/profile helpers |
+| [`@mcptoolshop/roll`](https://github.com/mcp-tool-shop-org/roll) | MIT | Pure deterministic dice expression evaluator for RPG dialogue & prop skill checks |
+| [`@mcptoolshop/colab-compute`](https://github.com/mcp-tool-shop-org/colab-compute) | MIT | CLI-only Google Colab Compute Units room & batch town baking (`bake --colab`) |
 | [`ws`](https://github.com/websockets/ws) | MIT | Loopback WebSocket stage relay (`/api/stage`) |
 | [`zod`](https://github.com/colinhacks/zod) | MIT | Runtime schema validation (`z.config({ jitless: true })`) |
-| [`sharp`](https://github.com/lovell/sharp) | Apache-2.0 | Server/CLI 16:9 JPEG anchor compression (`src/server/anchor-codec.ts`) and demo anchor encoding (`src/server/demo-splats.ts`) |
+| [`sharp`](https://github.com/lovell/sharp) | Apache-2.0 | Server/CLI 16:9 JPEG anchor compression (`anchor-codec.ts`), straight-RGBA dilated WebP standee encoding (`sprite-codec.ts`), and demo anchor encoding (`demo-splats.ts`) |
 
 ### `sharp` & `libvips` (`LGPL-3.0-or-later`) Redistributor Notice
 

@@ -13,6 +13,7 @@ import type {
   RoomOccupant,
   WalkWorldProject,
 } from '../../../shared/schema.js';
+import { DialogueAuthoringPanel } from '../DialogueAuthoringPanel.js';
 
 export interface CastRulesTabProps {
   project: WalkWorldProject;
@@ -21,6 +22,7 @@ export interface CastRulesTabProps {
   onChangeProject(next: WalkWorldProject): void;
   onUpdateRoom(updater: (r: RoomNode) => RoomNode): void;
   onAddInteractable(): void;
+  onAddOccupant(): void;
 }
 
 export const CastRulesTab: React.FC<CastRulesTabProps> = ({
@@ -30,7 +32,9 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
   onChangeProject,
   onUpdateRoom,
   onAddInteractable,
+  onAddOccupant,
 }) => {
+  const dialogues = project.rpg?.dialogues ?? [];
   const addLandmark = () => {
     const lm: RoomLandmark = {
       id: `lm-${Date.now().toString(36)}`,
@@ -39,20 +43,6 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
       distanceHint: 'far',
     };
     onUpdateRoom((r) => ({ ...r, landmarks: [...r.landmarks, lm] }));
-  };
-
-  const addOccupant = () => {
-    const id = `occ-${Date.now().toString(36)}`;
-    const occ: RoomOccupant = {
-      id,
-      name: 'New Character',
-      role: 'npc',
-      appearancePrompt: 'a traveler in a weathered wool cloak carrying a small brass lantern',
-      waitForTrigger: true,
-      greetingDialogue: 'Careful along these flagstones after dusk.',
-      engineEntityId: id,
-    };
-    onUpdateRoom((r) => ({ ...r, occupants: [...r.occupants, occ] }));
   };
 
   const addRule = () => {
@@ -73,7 +63,7 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
     <>
       <div className="subcard-header">
         <span>Occupants ({room.occupants.length})</span>
-        <button type="button" className="sm" onClick={addOccupant}>
+        <button type="button" className="sm" onClick={onAddOccupant}>
           + Occupant
         </button>
       </div>
@@ -86,7 +76,27 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
               className="ghost sm"
               aria-label={`Remove occupant ${occ.name}`}
               onClick={() =>
-                onUpdateRoom((r) => ({ ...r, occupants: r.occupants.filter((_, i) => i !== idx) }))
+                onUpdateRoom((r) => {
+                  const nextOccupants = r.occupants.filter((_, i) => i !== idx);
+                  const splat = r.neural.bakedSplat;
+                  if (!splat?.occupantAnchors || !(occ.id in splat.occupantAnchors)) {
+                    return { ...r, occupants: nextOccupants };
+                  }
+                  const nextAnchors = { ...splat.occupantAnchors };
+                  delete nextAnchors[occ.id];
+                  return {
+                    ...r,
+                    occupants: nextOccupants,
+                    neural: {
+                      ...r.neural,
+                      bakedSplat: {
+                        ...splat,
+                        occupantAnchors:
+                          Object.keys(nextAnchors).length > 0 ? nextAnchors : undefined,
+                      },
+                    },
+                  };
+                })
               }
             >
               ✕
@@ -161,6 +171,51 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
               }
             />
           </div>
+          <div className="field-group">
+            <label className="field-label" htmlFor={`occ-cast-dlg-${occ.id}`}>
+              Bound Dialogue Graph
+            </label>
+            <select
+              id={`occ-cast-dlg-${occ.id}`}
+              value={occ.dialogueId ?? ''}
+              onChange={(e) => {
+                const nextDlgId = e.target.value || undefined;
+                onUpdateRoom((r) => {
+                  const nextOccupants = r.occupants.map((o, i) =>
+                    i === idx ? { ...o, dialogueId: nextDlgId } : o,
+                  );
+                  const splat = r.neural.bakedSplat;
+                  if (!splat?.occupantAnchors?.[occ.id]) {
+                    return { ...r, occupants: nextOccupants };
+                  }
+                  return {
+                    ...r,
+                    occupants: nextOccupants,
+                    neural: {
+                      ...r.neural,
+                      bakedSplat: {
+                        ...splat,
+                        occupantAnchors: {
+                          ...splat.occupantAnchors,
+                          [occ.id]: {
+                            ...splat.occupantAnchors[occ.id]!,
+                            dialogueId: nextDlgId,
+                          },
+                        },
+                      },
+                    },
+                  };
+                });
+              }}
+            >
+              <option value="">None (greeting line only)</option>
+              {dialogues.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.id} ({Object.keys(d.nodes).length} nodes)
+                </option>
+              ))}
+            </select>
+          </div>
           <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11.5 }}>
             <input
               type="checkbox"
@@ -178,6 +233,8 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
           </label>
         </div>
       ))}
+
+      <DialogueAuthoringPanel project={project} onChangeProject={onChangeProject} />
 
       <div className="subcard-header" style={{ marginTop: 12 }}>
         <span>Causal Rules ({room.neural.causalRules.length})</span>

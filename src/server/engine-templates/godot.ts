@@ -35,6 +35,36 @@ func _walk_node(node: Node) -> void:
 \t\tvar owner_root := node.owner if node.owner != null else node
 \t\tarea.owner = owner_root
 \t\tshape_node.owner = owner_root
+\telif node is Node3D and node.name.begins_with("CW_Occupant_"):
+\t\tvar extras: Variant = node.get_meta("extras", {})
+\t\tvar interact_r := float(extras.get("interactRadiusMeters", 1.8)) if extras is Dictionary else 1.8
+\t\tvar area := Area3D.new()
+\t\tarea.name = node.name + "_Trigger"
+\t\tvar shape_node := CollisionShape3D.new()
+\t\tvar sphere := SphereShape3D.new()
+\t\tsphere.radius = maxf(0.4, interact_r)
+\t\tshape_node.shape = sphere
+\t\tarea.add_child(shape_node)
+\t\tnode.add_child(area)
+\t\tvar owner_root := node.owner if node.owner != null else node
+\t\tarea.owner = owner_root
+\t\tshape_node.owner = owner_root
+\t\tvar is_solid := bool(extras.get("solid", true)) if extras is Dictionary else true
+\t\tvar col_r := float(extras.get("collisionRadiusMeters", 0.30)) if extras is Dictionary else 0.30
+\t\tvar world_h := float(extras.get("worldHeightMeters", 1.72)) if extras is Dictionary else 1.72
+\t\tif is_solid and col_r > 0.0:
+\t\t\tvar body := StaticBody3D.new()
+\t\t\tbody.name = node.name + "_Body"
+\t\t\tvar col_shape := CollisionShape3D.new()
+\t\t\tvar cyl := CylinderShape3D.new()
+\t\t\tcyl.radius = col_r
+\t\t\tcyl.height = maxf(0.5, world_h)
+\t\t\tcol_shape.shape = cyl
+\t\t\tcol_shape.position = Vector3(0.0, cyl.height * 0.5, 0.0)
+\t\t\tbody.add_child(col_shape)
+\t\t\tnode.add_child(body)
+\t\t\tbody.owner = owner_root
+\t\t\tcol_shape.owner = owner_root
 `.replace(/\r\n/g, '\n');
 }
 
@@ -48,6 +78,7 @@ extends Node3D
 
 signal portal_entered(exit_id: String, target_room_id: String, label: String, requires_flag: String)
 signal hotspot_inspected(interactable_id: String, hotspot_name: String, inspect_text: String, sets_flag: String)
+signal occupant_interacted(occupant_id: String, occupant_name: String, dialogue_id: String)
 
 @export_file("*.json") var world_manifest_path: String = "world.cw.json"
 @export var room_id: String = ""
@@ -59,8 +90,10 @@ var _manifest: Dictionary = {}
 var _room_data: Dictionary = {}
 var _portals_by_id: Dictionary = {}
 var _hotspots_by_id: Dictionary = {}
+var _occupants_by_id: Dictionary = {}
 var _portal_cooldown_until_ms: int = 0
 var _active_hotspot_ids: Array[String] = []
+var _active_occupant_ids: Array[String] = []
 var _wired_area_ids: Dictionary = {}
 
 func _ready() -> void:
@@ -94,6 +127,9 @@ func _resolve_room_data() -> void:
 \tfor hotspot in _room_data.get("hotspots", []):
 \t\tif hotspot is Dictionary and hotspot.has("interactableId"):
 \t\t\t_hotspots_by_id[str(hotspot["interactableId"])] = hotspot
+\tfor occupant in _room_data.get("occupants", []):
+\t\tif occupant is Dictionary and occupant.has("occupantId"):
+\t\t\t_occupants_by_id[str(occupant["occupantId"])] = occupant
 
 func _infer_room_id(node: Node) -> String:
 \tif node.name.begins_with("CW_Room_"):
@@ -123,6 +159,16 @@ func _wire_triggers(node: Node) -> void:
 \t\t\t\t_wired_area_ids[iid] = true
 \t\t\t\tarea.body_entered.connect(_on_hotspot_body_entered.bind(interactable_id))
 \t\t\t\tarea.body_exited.connect(_on_hotspot_body_exited.bind(interactable_id))
+\t\telif node.name.begins_with("CW_Occupant_"):
+\t\t\tvar occupant_id := node.name.substr(12)
+\t\t\tvar occ_meta: Dictionary = _occupants_by_id.get(occupant_id, {})
+\t\t\tvar radius := float(occ_meta.get("interactRadiusMeters", 1.8))
+\t\t\tvar area := _ensure_trigger_area(node as Node3D, radius)
+\t\t\tvar iid := area.get_instance_id()
+\t\t\tif not _wired_area_ids.has(iid):
+\t\t\t\t_wired_area_ids[iid] = true
+\t\t\t\tarea.body_entered.connect(_on_occupant_body_entered.bind(occupant_id))
+\t\t\t\tarea.body_exited.connect(_on_occupant_body_exited.bind(occupant_id))
 \tfor child in node.get_children():
 \t\t_wire_triggers(child)
 
@@ -178,10 +224,33 @@ func _on_hotspot_body_exited(body: Node, interactable_id: String) -> void:
 \t\treturn
 \t_active_hotspot_ids.erase(interactable_id)
 
+func _on_occupant_body_entered(body: Node, occupant_id: String) -> void:
+\tif not _is_player_body(body):
+\t\treturn
+\tif not _active_occupant_ids.has(occupant_id):
+\t\t_active_occupant_ids.append(occupant_id)
+
+func _on_occupant_body_exited(body: Node, occupant_id: String) -> void:
+\tif not _is_player_body(body):
+\t\treturn
+\t_active_occupant_ids.erase(occupant_id)
+
 func _unhandled_input(event: InputEvent) -> void:
 \tif event is InputEventKey and event.pressed and not event.echo and event.keycode == interact_key:
-\t\tif inspect_active_hotspot():
+\t\tif interact_active_occupant() or inspect_active_hotspot():
 \t\t\tget_viewport().set_input_as_handled()
+
+func interact_active_occupant() -> bool:
+\tif _active_occupant_ids.is_empty():
+\t\treturn false
+\tvar occupant_id: String = _active_occupant_ids[_active_occupant_ids.size() - 1]
+\tvar occ: Dictionary = _occupants_by_id.get(occupant_id, {})
+\toccupant_interacted.emit(
+\t\toccupant_id,
+\t\tstr(occ.get("name", occupant_id)),
+\t\tstr(occ.get("dialogueId", ""))
+\t)
+\treturn true
 
 func inspect_active_hotspot() -> bool:
 \tif _active_hotspot_ids.is_empty():

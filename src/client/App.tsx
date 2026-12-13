@@ -10,7 +10,7 @@ import type {
   RpgVisualBeat,
   WorkerProbeResult,
 } from '../shared/rpg-types.js';
-import type { WalkWorldProject } from '../shared/schema.js';
+import type { SpdxAssetLicense, WalkWorldProject } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
 import type { SplatSpawnPose } from '../shared/splat-math.js';
 import { auditTownReachability } from '../shared/town-audit.js';
@@ -36,6 +36,7 @@ import {
   startRpgSession,
   stopRpgSession,
   submitRpgAction,
+  uploadOccupantSprite,
   uploadRoomAnchor,
   uploadRoomSplat,
   type BootstrapResponse,
@@ -44,6 +45,7 @@ import {
   type ProjectSummary,
   type RoomCompiledDiagnostic,
 } from './api.js';
+import type { StandeeKindOption } from './components/CharacterAuthoringPanel.js';
 import { RoomInspector } from './components/RoomInspector.js';
 import { TownGraphPane } from './components/TownGraphPane.js';
 import { WalkableStage } from './components/WalkableStage.js';
@@ -393,6 +395,38 @@ export const App: React.FC = () => {
     setCompiledRooms(res.compiledRooms);
     await refreshSummaries();
     showToast(`Removed baked 3DGS splat from ${roomId}.`);
+  };
+
+  const handleUploadOccupantSprite = async (params: {
+    roomId: string;
+    occupantId: string;
+    file: File;
+    kind: StandeeKindOption;
+    license: SpdxAssetLicense;
+  }) => {
+    if (!project) return;
+    try {
+      if (dirty) {
+        await saveProject(project);
+        setDirty(false);
+      }
+      const res = await uploadOccupantSprite({
+        projectId: project.id,
+        roomId: params.roomId,
+        occupantId: params.occupantId,
+        bytes: params.file,
+        kind: params.kind,
+        license: params.license,
+      });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      showToast(
+        `Uploaded dilated WebP standee (${(res.standeeVisual.byteLength / 1024).toFixed(1)} KiB · ${res.standeeVisual.widthPx}×${res.standeeVisual.heightPx} · Q${res.qualityUsed}).`,
+      );
+    } catch (err) {
+      showToast(`Sprite upload failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   const handleImportPoses = async (roomId: string, file: File) => {
@@ -979,6 +1013,7 @@ export const App: React.FC = () => {
           onDeleteAnchor={handleDeleteAnchor}
           onUploadSplat={handleUploadSplat}
           onDeleteSplat={handleDeleteSplat}
+          onUploadOccupantSprite={handleUploadOccupantSprite}
           onImportPoses={handleImportPoses}
           getCurrentSplatPose={readCurrentSplatPose}
         />
@@ -1107,6 +1142,13 @@ export const App: React.FC = () => {
           if (anchor && (!anchor.provenance.commercialUseAllowed || anchor.provenance.license === 'CC-BY-NC-SA-4.0')) {
             ncReasons.push(`anchor (${anchor.provenance.license})`);
           }
+          for (const occAnchor of Object.values(splat?.occupantAnchors ?? {})) {
+            const prov = occAnchor.standeeVisual?.provenance;
+            if (prov && (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0')) {
+              ncReasons.push(`sprite (${prov.license})`);
+              break;
+            }
+          }
           return {
             room,
             splat,
@@ -1121,6 +1163,10 @@ export const App: React.FC = () => {
         const totalPortals = rows.reduce((sum, r) => sum + r.placedPortals, 0);
         const totalHotspots = project.rooms.reduce(
           (sum, r) => sum + Object.keys(r.neural.bakedSplat?.hotspotAnchors ?? {}).length,
+          0,
+        );
+        const totalCharacters = project.rooms.reduce(
+          (sum, r) => sum + Object.keys(r.neural.bakedSplat?.occupantAnchors ?? {}).length,
           0,
         );
         const ncRoomCount = rows.filter((r) => r.ncReasons.length > 0).length;
@@ -1144,6 +1190,7 @@ export const App: React.FC = () => {
                   {bakedCount}/{rows.length} Rooms Baked (3DGS)
                 </span>
                 <span className="pill sky">{totalPortals} 3D Doorway Portals</span>
+                <span className="pill sky">{totalCharacters} 3D Characters</span>
                 <span className="pill sky">{totalHotspots} 3D Hotspots</span>
                 <span className={`pill ${reachability.solvable ? 'emerald' : 'warn'}`}>
                   {reachability.solvable

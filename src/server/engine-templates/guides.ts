@@ -4,13 +4,30 @@
 // Target-specific IMPORT.md guide builders for Godot 4, Unity 6, UE5, and glTF packs.
 
 import type { WalkWorldProject } from '../../shared/schema.js';
-import type { EngineExportTarget, EngineWorldRoomManifest } from '../engine-exporter.js';
+import type {
+  EngineExportTarget,
+  EngineWorldManifest,
+  EngineWorldRoomManifest,
+} from '../engine-exporter.js';
 
 export function buildImportGuideMarkdown(
   target: EngineExportTarget,
   project: WalkWorldProject,
   rooms: readonly EngineWorldRoomManifest[],
+  manifest?: Pick<EngineWorldManifest, 'cwSchemaVersion' | 'rpgPackFile' | 'spriteFiles'>,
 ): string {
+  const schemaVer = manifest?.cwSchemaVersion ?? '1.0';
+  const extraLivingLines = [
+    manifest?.rpgPackFile
+      ? `- \`${manifest.rpgPackFile}\` — Compiled \`@ai-rpg-engine/content-schema\` 4.5.0 RPG ContentPack (zones, entities, dialogues, items, quests).`
+      : null,
+    manifest?.spriteFiles && manifest.spriteFiles.length > 0
+      ? `- \`sprites/*\` (${manifest.spriteFiles.length} file(s)) — Straight-RGBA border-dilated WebP standee sprites referenced by \`CW_Occupant_*\` / \`world.cw.json\`.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const livingBlock = extraLivingLines ? `\n${extraLivingLines}` : '';
   const bakedRooms = rooms.filter((r) => Boolean(r.splatFile));
   const roomList =
     bakedRooms.length > 0
@@ -27,12 +44,12 @@ export function buildImportGuideMarkdown(
   if (target === 'godot') {
     return `# Charter Worlds -> Godot 4 Import Guide (${project.name})
 
-## Pack Contents
-- \`world.cw.json\` — Room metadata, spawn/entry poses, portals, hotspots, acoustics, atmosphere, and exact \`bakedCentroidRub\` offsets.
+## Pack Contents (cw_schema_version: "${schemaVer}")
+- \`world.cw.json\` — Room metadata, spawn/entry poses, portals, hotspots, occupants, acoustics, atmosphere, and exact \`bakedCentroidRub\` offsets.
 - \`rooms/<id>.ply\` — Destructively normalized SH0-honest 3DGS splats in canonical COLMAP **RDF** (\`+X\` Right, \`+Y\` Down, \`+Z\` Forward, meters).
-- \`rooms/<id>.collision.glb\` — Co-registered glTF 2.0 RH \`+Y\`-up collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial markers (\`CW_Spawn\`, \`CW_Entry_*\`, \`CW_Portal_*\`, \`CW_Hotspot_*\`).
-- \`charter_collision_post_import.gd\` — Built-in Godot 4 \`EditorScenePostImport\` script (zero 3rd-party dependencies).
-- \`CharterRoomController.gd\` — Ready-to-attach \`Node3D\` runtime trigger controller reading \`world.cw.json\` and emitting \`portal_entered\` (with cooldown hysteresis) and \`hotspot_inspected\` (\`[E]\`) signals (zero 3rd-party dependencies).
+- \`rooms/<id>.collision.glb\` — Co-registered glTF 2.0 RH \`+Y\`-up collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial markers (\`CW_Spawn\`, \`CW_Entry_*\`, \`CW_Portal_*\`, \`CW_Hotspot_*\`, \`CW_Occupant_*\`, all stamped \`cw_schema_version: "${schemaVer}"\`).
+- \`charter_collision_post_import.gd\` — Built-in Godot 4 \`EditorScenePostImport\` script (zero 3rd-party dependencies; attaches \`Area3D\` triggers and solid occupant \`StaticBody3D\` cylinders).
+- \`CharterRoomController.gd\` — Ready-to-attach \`Node3D\` runtime trigger controller reading \`world.cw.json\` and emitting \`portal_entered\`, \`occupant_interacted\` (\`[E]\`), and \`hotspot_inspected\` (\`[E]\`) signals (zero 3rd-party dependencies).${livingBlock}
 
 ## Rooms Included
 ${roomList}
@@ -51,12 +68,12 @@ ${roomList}
   if (target === 'unity') {
     return `# Charter Worlds -> Unity 6 Import Guide (${project.name})
 
-## Pack Contents
-- \`world.cw.json\` — Room metadata, spawns, portals, hotspots, acoustics, atmosphere, and SH0 provenance.
+## Pack Contents (cw_schema_version: "${schemaVer}")
+- \`world.cw.json\` — Room metadata, spawns, portals, hotspots, occupants, acoustics, atmosphere, and SH0 provenance.
 - \`StreamingAssets/CharterWorlds/<id>.spz\` — Destructively normalized SH0-honest Niantic **SPZ v3** (\`RUB\` \`+X\` Right, \`+Y\` Up, \`-Z\` Forward, meters).
-- \`Collisions/<id>.collision.glb\` — Co-registered glTF 2.0 RH \`+Y\`-up collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial marker nodes.
+- \`Collisions/<id>.collision.glb\` — Co-registered glTF 2.0 RH \`+Y\`-up collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial marker nodes (\`CW_Spawn\`, \`CW_Portal_*\`, \`CW_Hotspot_*\`, \`CW_Occupant_*\`, \`cw_schema_version: "${schemaVer}"\`).
 - \`Editor/CharterWorldSetup.cs\` — Compile-safe \`#if UNITY_EDITOR\` setup script using ONLY \`UnityEngine\` + \`UnityEditor\` (zero 3rd-party splat assembly references).
-- \`Scripts/CharterRoomTriggers.cs\` — Pure \`UnityEngine\` runtime \`MonoBehaviour\` reading \`world.cw.json\` and wiring \`OnTriggerEnter\` portal transitions (with cooldown hysteresis) and \`[E]\` hotspot \`UnityEvent\`s (zero 3rd-party splat package \`using\` directives).
+- \`Scripts/CharterRoomTriggers.cs\` — Pure \`UnityEngine\` runtime \`MonoBehaviour\` reading \`world.cw.json\` and wiring \`OnTriggerEnter\` portal transitions, \`[E]\` \`onOccupantInteracted\`, and \`onHotspotInspected\` \`UnityEvent\`s (zero 3rd-party splat package \`using\` directives).${livingBlock}
 
 ## Rooms Included
 ${roomList}
@@ -74,11 +91,11 @@ ${roomList}
   if (target === 'ue5') {
     return `# Charter Worlds -> Unreal Engine 5 Import Guide (${project.name})
 
-## Pack Contents
-- \`world.cw.json\` — Room metadata, spawns, portals, hotspots, acoustics, atmosphere, and SH0 provenance.
+## Pack Contents (cw_schema_version: "${schemaVer}")
+- \`world.cw.json\` — Room metadata, spawns, portals, hotspots, occupants, acoustics, atmosphere, and SH0 provenance.
 - \`rooms/<id>.ply\` — Destructively normalized SH0-honest 3DGS splats in canonical COLMAP **RDF meters** (NEVER pre-scaled x100 or pre-rotated to \`+Z\`-up — UE5 3DGS plugins convert meters -> cm and \`Y -> Z\` natively on import), with \`alpha < 0.02\` pruned to prevent UE5 TSR ghosting.
-- \`rooms/<id>.collision.glb\` — Co-registered glTF 2.0 collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial marker nodes.
-- \`import_charter_world.py\` — Built-in UE5 Editor Python script (uses ONLY \`unreal\`, \`json\`, \`os\`). Imports collision GLBs and spawns a \`PlayerStart\` at \`CW_Spawn\` plus tagged \`TriggerBox\` actors (\`cw:portal:<to>\`, \`cw:hotspot:<id>\`) at every \`CW_*\` marker.
+- \`rooms/<id>.collision.glb\` — Co-registered glTF 2.0 collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial marker nodes (\`CW_Spawn\`, \`CW_Portal_*\`, \`CW_Hotspot_*\`, \`CW_Occupant_*\`, \`cw_schema_version: "${schemaVer}"\`).
+- \`import_charter_world.py\` — Built-in UE5 Editor Python script (uses ONLY \`unreal\`, \`json\`, \`os\`). Imports collision GLBs and spawns a \`PlayerStart\` at \`CW_Spawn\` plus tagged \`TriggerBox\` actors (\`cw:portal:<to>\`, \`cw:hotspot:<id>\`, \`cw:occupant:<id>\`, \`cw:dialogue:<id>\`) at every \`CW_*\` marker.${livingBlock}
 
 ## Rooms Included
 ${roomList}
@@ -98,10 +115,10 @@ ${roomList}
 
   return `# Charter Worlds -> glTF 2.0 (KHR_gaussian_splatting) Import Guide (${project.name})
 
-## Pack Contents
-- \`world.cw.json\` — Room metadata, spawns, portals, hotspots, acoustics, atmosphere, and SH0 provenance.
+## Pack Contents (cw_schema_version: "${schemaVer}")
+- \`world.cw.json\` — Room metadata, spawns, portals, hotspots, occupants, acoustics, atmosphere, and SH0 provenance.
 - \`rooms/<id>.splat.glb\` — Ratified Khronos **\`KHR_gaussian_splatting\`** binary glTF 2.0 (\`RUB\` RH \`+Y\`-up meters, \`(x, y, z, w)\` \`ROTATION\`, linear \`SCALE\`, post-sigmoid \`OPACITY\`, \`SH_DEGREE_0_COEF_0\`, plus normalized \`COLOR_0\` fallback; declared in \`extensionsUsed\` only).
-- \`rooms/<id>.collision.glb\` — Co-registered glTF 2.0 collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial marker nodes in the exact same vertex coordinate frame.
+- \`rooms/<id>.collision.glb\` — Co-registered glTF 2.0 collision (\`CW_Floor_Nav\`, \`CW_Wall_Collider\`) and spatial marker nodes (\`CW_Spawn\`, \`CW_Portal_*\`, \`CW_Hotspot_*\`, \`CW_Occupant_*\`, \`cw_schema_version: "${schemaVer}"\`) in the exact same vertex coordinate frame.${livingBlock}
 
 ## Rooms Included
 ${roomList}

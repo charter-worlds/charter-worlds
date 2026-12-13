@@ -17,6 +17,8 @@ import type {
   BundleManifest,
   BundleOmittedAsset,
   CaptureEnvelope,
+  SpdxAssetLicense,
+  StandeeVisual,
   WalkWorldProject,
 } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
@@ -304,6 +306,71 @@ export function anchorImageUrl(projectId: string, ref?: AnchorImageRef | null): 
   if (!ref) return null;
   const filename = ref.relativePath.replace(/^anchors\//, '');
   return `/api/projects/${encodeURIComponent(projectId)}/anchors/${encodeURIComponent(filename)}?h=${ref.sha256.slice(0, 8)}`;
+}
+
+export function spriteAssetUrl(
+  projectId: string,
+  relativePath?: string | null,
+  sha256?: string,
+): string | null {
+  if (!relativePath) return null;
+  const filename = relativePath.replace(/^sprites\//, '');
+  if (!filename || filename.includes('/')) return null;
+  const suffix = sha256 ? `?h=${sha256.slice(0, 8)}` : '';
+  return `/api/projects/${encodeURIComponent(projectId)}/sprites/${encodeURIComponent(filename)}${suffix}`;
+}
+
+export async function uploadOccupantSprite(params: {
+  projectId: string;
+  roomId: string;
+  occupantId: string;
+  bytes: Uint8Array | Blob;
+  kind?: 'cutout-1dir' | 'turnaround-4dir' | 'turnaround-8dir';
+  license?: SpdxAssetLicense;
+  worldHeightMeters?: number;
+  worldWidthMeters?: number;
+}): Promise<ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }> {
+  const qs = new URLSearchParams();
+  if (params.kind) qs.set('kind', params.kind);
+  if (params.license) qs.set('license', params.license);
+  if (params.worldHeightMeters !== undefined) {
+    qs.set('worldHeightMeters', String(params.worldHeightMeters));
+  }
+  if (params.worldWidthMeters !== undefined) {
+    qs.set('worldWidthMeters', String(params.worldWidthMeters));
+  }
+  const query = qs.toString() ? `?${qs.toString()}` : '';
+  const headers = new Headers({ 'Content-Type': 'application/octet-stream' });
+  if (cachedCsrfToken) {
+    headers.set('X-Charter-Token', cachedCsrfToken);
+  }
+  let body: BodyInit;
+  if (params.bytes instanceof Blob) {
+    body = params.bytes;
+  } else if (
+    params.bytes.byteOffset === 0 &&
+    params.bytes.byteLength === params.bytes.buffer.byteLength &&
+    params.bytes.buffer instanceof ArrayBuffer
+  ) {
+    body = params.bytes.buffer;
+  } else {
+    body = params.bytes.slice();
+  }
+  const resp = await fetch(
+    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/occupants/${encodeURIComponent(params.occupantId)}/sprite${query}`,
+    { method: 'POST', headers, body },
+  );
+  const data = (await resp.json()) as (ProjectBundleResponse & {
+    standeeVisual: StandeeVisual;
+    qualityUsed: number;
+  }) & {
+    error?: string;
+    message?: string;
+  };
+  if (!resp.ok) {
+    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
+  }
+  return data;
 }
 
 export function roomSplatUrl(projectId: string, roomId: string, ref?: BakedSplatRef | null): string | null {

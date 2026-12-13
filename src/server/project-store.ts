@@ -18,7 +18,16 @@ import {
 import { resolve } from 'node:path';
 import { resolveContainedPath } from './path-guard.js';
 import { encodeAnchorJpeg } from './anchor-codec.js';
+import {
+  encodeStandeeSpriteWebp,
+  type StandeeSpriteKind,
+} from './sprite-codec.js';
 import { selectDefaultArtPreset } from '../shared/art-presets.js';
+import {
+  DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
+  DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
+  type StandeeVisual,
+} from '../shared/living-schema.js';
 import {
   ANCHOR_MAX_BYTES,
   WalkWorldProjectSchema,
@@ -47,6 +56,7 @@ import {
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SAFE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.jpg$/;
 const SAFE_SPLAT_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.(ply|spz)$/;
+const SAFE_SPRITE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.(webp|png)$/;
 
 export type AnchorSlot =
   | 'canonical'
@@ -124,6 +134,10 @@ export class ProjectStore {
 
   private splatsDir(id: string): string {
     return resolveContainedPath(this.worldsDirReal, `${assertSafeId(id, 'projectId')}/splats`);
+  }
+
+  private spritesDir(id: string): string {
+    return resolveContainedPath(this.worldsDirReal, `${assertSafeId(id, 'projectId')}/sprites`);
   }
 
   private uniqueId(base: string): string {
@@ -629,5 +643,125 @@ export class ProjectStore {
       format: splat.format,
       sha256: splat.sha256,
     };
+  }
+
+  async saveOccupantSprite(params: {
+    projectId: string;
+    roomId: string;
+    occupantId: string;
+    buffer: Buffer;
+    kind?: StandeeSpriteKind;
+    license?: SpdxAssetLicense;
+    commercialUseAllowed?: boolean;
+    attribution?: string;
+    generatorId?: string;
+    worldHeightMeters?: number;
+    worldWidthMeters?: number;
+  }): Promise<{
+    project: WalkWorldProject;
+    standeeVisual: StandeeVisual;
+    qualityUsed: number;
+  }> {
+    const project = this.getProject(params.projectId);
+    if (!project) throw new Error(`Project "${params.projectId}" not found`);
+    const room = project.rooms.find((r) => r.id === params.roomId);
+    if (!room) throw new Error(`Room "${params.roomId}" not found in project "${params.projectId}"`);
+    const occ = room.occupants.find((o) => o.id === params.occupantId);
+    if (!occ) {
+      throw new Error(`Occupant "${params.occupantId}" not found in room "${params.roomId}"`);
+    }
+    const splat = room.neural.bakedSplat;
+    if (!splat) {
+      throw new Error('SPLAT_REQUIRED');
+    }
+
+    const encoded = await encodeStandeeSpriteWebp(params.buffer, { kind: params.kind });
+    const safeProjectId = assertSafeId(project.id, 'projectId');
+    const safeRoom = slugifyId(params.roomId, 'room');
+    const safeOcc = slugifyId(params.occupantId, 'occ');
+    const filename = `${safeRoom}-${safeOcc}-${encoded.sha256.slice(0, 8)}.webp`;
+
+    const sDir = this.spritesDir(project.id);
+    mkdirSync(sDir, { recursive: true });
+    const destPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/sprites/${filename}`,
+    );
+    const tmpPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/sprites/${filename}.${process.pid}.${Date.now()}.tmp`,
+    );
+    try {
+      writeFileSync(tmpPath, encoded.buffer);
+      renameSync(tmpPath, destPath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
+
+    const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
+    const resolvedCommercial =
+      params.commercialUseAllowed ??
+      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+
+    const existingAnchor = splat.occupantAnchors?.[occ.id];
+    const worldHeightMeters =
+      params.worldHeightMeters !== undefined && Number.isFinite(params.worldHeightMeters)
+        ? Math.max(0.25, Math.min(4.0, params.worldHeightMeters))
+        : (existingAnchor?.standeeVisual?.worldHeightMeters ?? 1.72);
+    const worldWidthMeters =
+      params.worldWidthMeters !== undefined && Number.isFinite(params.worldWidthMeters)
+        ? Math.max(0.15, Math.min(1.6, params.worldWidthMeters))
+        : (existingAnchor?.standeeVisual?.worldWidthMeters ?? 0.72);
+
+    const standeeVisual: StandeeVisual = {
+      kind: encoded.kind,
+      relativePath: `sprites/${filename}`,
+      widthPx: encoded.widthPx,
+      heightPx: encoded.heightPx,
+      byteLength: encoded.byteLength,
+      sha256: encoded.sha256,
+      frameCount: encoded.frameCount,
+      worldHeightMeters,
+      worldWidthMeters,
+      premultipliedAlpha: false,
+      provenance: {
+        license: resolvedLicense,
+        commercialUseAllowed: resolvedCommercial,
+        ...(params.attribution?.trim() ? { attribution: params.attribution.trim() } : {}),
+        ...(params.generatorId?.trim() ? { generatorId: params.generatorId.trim() } : {}),
+        createdAt: new Date().toISOString(),
+      },
+    };
+
+    splat.occupantAnchors = {
+      ...(splat.occupantAnchors ?? {}),
+      [occ.id]: {
+        position: existingAnchor?.position ?? [0, 0, -1.5],
+        facingYawDeg: existingAnchor?.facingYawDeg ?? 0,
+        collisionRadiusMeters:
+          existingAnchor?.collisionRadiusMeters ?? DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
+        interactRadiusMeters:
+          existingAnchor?.interactRadiusMeters ?? DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
+        solid: existingAnchor?.solid ?? true,
+        ...(existingAnchor?.dialogueId ? { dialogueId: existingAnchor.dialogueId } : {}),
+        ...(existingAnchor?.label ? { label: existingAnchor.label } : {}),
+        standeeVisual,
+      },
+    };
+
+    const saved = this.saveProject(project);
+    return { project: saved, standeeVisual, qualityUsed: encoded.qualityUsed };
+  }
+
+  readSpriteBuffer(projectId: string, filename: string): Buffer | null {
+    if (!SAFE_ID_RE.test(projectId) || !SAFE_SPRITE_FILENAME_RE.test(filename)) return null;
+    const diskPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${projectId}/sprites/${filename}`,
+      { mustExist: true },
+    );
+    if (!diskPath) return null;
+    return readFileSync(diskPath);
   }
 }

@@ -439,7 +439,7 @@ describe('PR 7C Studio Server Read-Only engine.zip Endpoint & Zero Player Bundle
     );
     expect(resGltf.status).toBe(200);
     expect(resGltf.headers.get('x-engine-target')).toBe('gltf');
-    expect(Number(resGltf.headers.get('x-engine-files'))).toBe(4); // splat.glb, collision.glb, world.cw.json, IMPORT.md
+    expect(Number(resGltf.headers.get('x-engine-files'))).toBe(5); // splat.glb, collision.glb, world.cw.json, IMPORT.md, rpg/content-pack.json
   });
 
   it('keeps splat-baker.ts, engine-exporter.ts, and KHR_gaussian_splatting strictly out of dist/player/', () => {
