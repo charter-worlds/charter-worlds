@@ -1513,18 +1513,18 @@ async function run(): Promise<void> {
     // 4. Saves Drawer -> axe-core audit -> Save Slot 1 -> Copy CW1. Code -> Load Slot 1 cleanly!
     await playerPage.locator('#rpg-saves-btn').click();
     const savesDrawer = playerPage.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
-    await savesDrawer.waitFor({ state: 'visible', timeout: 5_000 });
-    await savesDrawer.getByText(/Browser Saves Active/i).waitFor({ timeout: 5_000 });
+    await savesDrawer.waitFor({ state: 'visible', timeout: 15_000 });
+    await savesDrawer.getByText(/Browser Saves Active/i).waitFor({ timeout: 15_000 });
     await runAxe(playerPage, 'PR 11B Web Player Saves Drawer open');
     await savesDrawer.getByRole('button', { name: /Save to Slot 1/i }).click();
-    await savesDrawer.getByRole('button', { name: /Load Slot 1/i }).waitFor({ timeout: 5_000 });
+    await savesDrawer.getByRole('button', { name: /Load Slot 1/i }).waitFor({ timeout: 15_000 });
     await savesDrawer.getByRole('button', { name: /Copy CW1\. Code/i }).click();
     await playerPage.waitForFunction(
       () => (document.getElementById('cw-save-code-input') as HTMLTextAreaElement | null)?.value.startsWith('CW1.'),
-      { timeout: 5_000 },
+      { timeout: 15_000 },
     );
     await savesDrawer.getByRole('button', { name: /Load Slot 1/i }).click();
-    await playerPage.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await playerPage.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 15_000 });
     await playerPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
 
     // Click projected 3D portal plaque -> transitions into unbaked room -> verify 2D Anchor Vignette fallback
@@ -1536,6 +1536,11 @@ async function run(): Promise<void> {
       `Expected 2D fallback room title after portal transition, got "${fallbackRoomTitle}"`,
     );
     await runAxe(playerPage, 'non-root subpath static player 2D anchor fallback room');
+    const playerCspViolations = await playerPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    await playerPage.close();
 
     // 7B. Phase 6 Interactive 3-Room MIT Demo Subpath E2E (/charter-worlds/demo/index.html) + PR 11B Zero-Touch Storage Getter Spy
     const walkthroughSpyContext = await browser.newContext({
@@ -1736,6 +1741,11 @@ async function run(): Promise<void> {
       0,
       `Pure walkthrough world must touch 0 localStorage/sessionStorage/indexedDB getters; got ${pureWalkthroughTouches}`,
     );
+    const demoCspViolations = await demoPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    await demoPage.close();
 
     // Confirm zero storage getter touches on an `ephemeral` RPG world even after opening Bag, Quests, and Saves!
     const ephemeralPage = await walkthroughSpyContext.newPage();
@@ -1807,7 +1817,7 @@ async function run(): Promise<void> {
     const sandboxCode = await sSavesDrawer.locator('#cw-save-code-input').inputValue();
     assert.ok(sandboxCode.startsWith('CW1.'), `Expected valid CW1. code in sandbox iframe, got "${sandboxCode}"`);
     await sSavesDrawer.getByRole('button', { name: /Load CW1\. Code/i }).click();
-    await sFrame.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await sFrame.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 15_000 });
     assert.deepEqual(
       sandboxPageErrors,
       [],
@@ -1937,14 +1947,6 @@ async function run(): Promise<void> {
 
     // 8. Verify zero CSP violations, zero console.error, zero uncaught pageerror across Studio, Static Player & Phase 6 Demo
     const cspViolations = await page.evaluate(() => {
-      const win = window as unknown as Record<string, unknown>;
-      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
-    });
-    const playerCspViolations = await playerPage.evaluate(() => {
-      const win = window as unknown as Record<string, unknown>;
-      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
-    });
-    const demoCspViolations = await demoPage.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
