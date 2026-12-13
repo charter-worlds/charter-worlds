@@ -352,13 +352,31 @@ describe('Zero-jsdom SVG Town Map renderer (src/player/town-map.ts)', () => {
 describe('SplatWorkerDecoderPool & scheduleNeighborPrefetch (src/client/splat-worker-cache.ts)', () => {
   const samplePly = generateSyntheticChapelSplatPly(7);
 
-  it('falls back cleanly to in-thread decodeSplatBytes when Worker is absent', async () => {
+  it('falls back cleanly to in-thread decodeSplatBytes when Worker is absent or origin is opaque null', async () => {
     vi.resetModules();
     stubGlobal('Worker', undefined);
-    const mod = await import('../src/client/splat-worker-cache.js');
+    let mod = await import('../src/client/splat-worker-cache.js');
     const cloud = await mod.decodeSplatOffThread(samplePly, 'ply', { maxSplats: 128 });
     expect(cloud.count).toBeGreaterThan(0);
     expect(cloud.count).toBeLessThanOrEqual(128);
+
+    // Opaque sandboxed iframe (window.origin === 'null'): skips Worker construction cleanly
+    vi.resetModules();
+    let constructed = false;
+    stubGlobal('window', { origin: 'null' });
+    stubGlobal(
+      'Worker',
+      class OpaqueGuardWorker {
+        constructor() {
+          constructed = true;
+        }
+      },
+    );
+    mod = await import('../src/client/splat-worker-cache.js');
+    const opaqueCloud = await mod.decodeSplatOffThread(samplePly, 'ply', { maxSplats: 64 });
+    expect(constructed).toBe(false);
+    expect(opaqueCloud.count).toBeGreaterThan(0);
+    expect(opaqueCloud.count).toBeLessThanOrEqual(64);
   });
 
   it('handles happy Worker transferable decode, unknown message IDs, and ok:false worker rejections', async () => {
