@@ -8,9 +8,12 @@ import {
   OccupantAiProfileSchema,
   OccupantAnchor3DSchema,
   OccupantCombatStatsSchema,
+  PROJECT_UNKNOWN_KEYS_MAX_BYTES,
   ProjectRpgConfigSchema,
   PropStateMachineSchema,
   StandeeVisualSchema,
+  assertNoForbiddenObjectKeys,
+  validatePassthroughExtensionKeys,
 } from './living-schema.js';
 
 export * from './living-schema.js';
@@ -22,6 +25,52 @@ export const ANCHOR_MAX_BYTES = 44_000;
 export const WEBRTC_SCTP_MAX_BYTES = 65_536;
 export const ANCHOR_WIDTH = 1280 as const;
 export const ANCHOR_HEIGHT = 720 as const;
+export const CURRENT_PROJECT_SCHEMA_VERSION = '1.0.0' as const;
+export const SUPPORTED_PROJECT_SCHEMA_VERSION_RE = /^(?:0\.(?:9|10|11|12)\.\d+|1\.\d+\.\d+)$/;
+
+export interface ParsedSemverTriple {
+  readonly major: number;
+  readonly minor: number;
+  readonly patch: number;
+}
+
+/** Parses a strict `MAJOR.MINOR.PATCH` string (no prerelease suffix) into integer components. */
+export function parseProjectSchemaVersion(version: string): ParsedSemverTriple | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
+}
+
+/** True when `version` is a newer `1.x` minor (e.g. `1.1.0`) opened by a `1.0.x` reader. */
+export function isNewerSupportedProjectMinor(version: string): boolean {
+  const parsed = parseProjectSchemaVersion(version);
+  return Boolean(parsed && parsed.major === 1 && parsed.minor > 0);
+}
+
+/**
+ * Forward-tolerant `1.x` project schemaVersion validator:
+ * - Accepts legacy `0.9.x`–`0.12.x` plus any `1.<minor>.<patch>` string.
+ * - Defaults newly constructed projects to `'1.0.0'`.
+ * - Rejects `major >= 2` with an actionable upgrade error.
+ */
+export const ProjectSchemaVersionSchema = z
+  .string()
+  .default(CURRENT_PROJECT_SCHEMA_VERSION)
+  .superRefine((val, ctx) => {
+    if (SUPPORTED_PROJECT_SCHEMA_VERSION_RE.test(val)) return;
+    const parsed = parseProjectSchemaVersion(val);
+    if (parsed && parsed.major >= 2) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Project schemaVersion "${val}" requires Charter Worlds v${parsed.major}.x or newer (this release supports 0.9.x–0.12.x and 1.x). Upgrade charter-worlds before opening this project.`,
+      });
+      return;
+    }
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Unsupported project schemaVersion "${val}" (expected 0.9.x–0.12.x or 1.x.y).`,
+    });
+  });
 export const DEFAULT_NEGATIVE_PROMPT_HINTS = [
   'readable text signs',
   'clocks',
@@ -170,12 +219,24 @@ export const SafeFlagIdSchema = z
 export const HotspotIconKindSchema = z.enum(['inspect', 'clue', 'key', 'lore']);
 export type HotspotIconKind = z.infer<typeof HotspotIconKindSchema>;
 
-export const HotspotAnchor3DSchema = z.object({
-  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-  propMachine: PropStateMachineSchema.optional(),
-  rpgTrigger: HotspotRpgTriggerSchema.optional(),
-  standeeVisual: StandeeVisualSchema.optional(),
-});
+const HOTSPOT_ANCHOR_3D_KNOWN_KEYS = new Set([
+  'position',
+  'propMachine',
+  'rpgTrigger',
+  'standeeVisual',
+]);
+
+export const HotspotAnchor3DSchema = z
+  .object({
+    position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+    propMachine: PropStateMachineSchema.optional(),
+    rpgTrigger: HotspotRpgTriggerSchema.optional(),
+    standeeVisual: StandeeVisualSchema.optional(),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    validatePassthroughExtensionKeys(val, HOTSPOT_ANCHOR_3D_KNOWN_KEYS, ctx);
+  });
 export type HotspotAnchor3D = z.infer<typeof HotspotAnchor3DSchema>;
 
 export const PortalAnchor3DSchema = z.object({
@@ -323,30 +384,36 @@ export const BakedSplatRefSchema = z.object({
 });
 export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;
 
-export const BundleManifestFileEntrySchema = z.object({
-  path: z.string().min(1),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-  byteLength: z.number().int().nonnegative(),
-  license: SpdxAssetLicenseSchema,
-  commercialUseAllowed: z.boolean(),
-});
+export const BundleManifestFileEntrySchema = z
+  .object({
+    path: z.string().min(1),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+    byteLength: z.number().int().nonnegative(),
+    license: SpdxAssetLicenseSchema,
+    commercialUseAllowed: z.boolean(),
+  })
+  .strict();
 export type BundleManifestFileEntry = z.infer<typeof BundleManifestFileEntrySchema>;
 
-export const BundleOmittedAssetSchema = z.object({
-  path: z.string().min(1),
-  reason: z.string().min(1),
-  license: SpdxAssetLicenseSchema,
-});
+export const BundleOmittedAssetSchema = z
+  .object({
+    path: z.string().min(1),
+    reason: z.string().min(1),
+    license: SpdxAssetLicenseSchema,
+  })
+  .strict();
 export type BundleOmittedAsset = z.infer<typeof BundleOmittedAssetSchema>;
 
-export const BundleManifestSchema = z.object({
-  schemaVersion: z.literal(1),
-  projectId: z.string().min(1),
-  exportedAt: z.string().min(1),
-  commercialOnly: z.boolean(),
-  files: z.array(BundleManifestFileEntrySchema),
-  omittedAssets: z.array(BundleOmittedAssetSchema),
-});
+export const BundleManifestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    projectId: z.string().min(1),
+    exportedAt: z.string().min(1),
+    commercialOnly: z.boolean(),
+    files: z.array(BundleManifestFileEntrySchema),
+    omittedAssets: z.array(BundleOmittedAssetSchema),
+  })
+  .strict();
 export type BundleManifest = z.infer<typeof BundleManifestSchema>;
 
 export const CausalRuleSpecSchema = z.object({
@@ -358,24 +425,47 @@ export const CausalRuleSpecSchema = z.object({
 });
 export type CausalRuleSpec = z.infer<typeof CausalRuleSpecSchema>;
 
-export const RoomOccupantSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  role: z.enum(['npc', 'merchant', 'guard', 'hostile', 'companion']),
-  appearancePrompt: z.string().min(1),
-  waitForTrigger: z.boolean(),
-  greetingDialogue: z.string().optional(),
-  dialogueId: z.string().min(1).max(80).optional(),
-  engineEntityId: z.string().optional(),
-  /** Phase 12 additive combat/cognition metadata (strictly optional for v0.9-v0.11 compatibility). */
-  combatStats: OccupantCombatStatsSchema.optional(),
-  aiProfile: OccupantAiProfileSchema.optional(),
-  faction: z.string().trim().min(1).max(64).optional(),
-  engageOnEntry: z.boolean().optional(),
-  aggroRadiusMeters: z.number().finite().min(0.5).max(20).optional(),
-  defeatSetsFlag: SafeFlagIdSchema.optional(),
-  lootItemIds: z.array(z.string().min(1).max(80)).max(16).optional(),
-});
+const ROOM_OCCUPANT_KNOWN_KEYS = new Set([
+  'id',
+  'name',
+  'role',
+  'appearancePrompt',
+  'waitForTrigger',
+  'greetingDialogue',
+  'dialogueId',
+  'engineEntityId',
+  'combatStats',
+  'aiProfile',
+  'faction',
+  'engageOnEntry',
+  'aggroRadiusMeters',
+  'defeatSetsFlag',
+  'lootItemIds',
+]);
+
+export const RoomOccupantSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    role: z.enum(['npc', 'merchant', 'guard', 'hostile', 'companion']),
+    appearancePrompt: z.string().min(1),
+    waitForTrigger: z.boolean(),
+    greetingDialogue: z.string().optional(),
+    dialogueId: z.string().min(1).max(80).optional(),
+    engineEntityId: z.string().optional(),
+    /** Phase 12 additive combat/cognition metadata (strictly optional for v0.9-v0.11 compatibility). */
+    combatStats: OccupantCombatStatsSchema.optional(),
+    aiProfile: OccupantAiProfileSchema.optional(),
+    faction: z.string().trim().min(1).max(64).optional(),
+    engageOnEntry: z.boolean().optional(),
+    aggroRadiusMeters: z.number().finite().min(0.5).max(20).optional(),
+    defeatSetsFlag: SafeFlagIdSchema.optional(),
+    lootItemIds: z.array(z.string().min(1).max(80)).max(16).optional(),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    validatePassthroughExtensionKeys(val, ROOM_OCCUPANT_KNOWN_KEYS, ctx);
+  });
 export type RoomOccupant = z.infer<typeof RoomOccupantSchema>;
 
 export const RoomLandmarkSchema = z.object({
@@ -406,35 +496,55 @@ export const RoomInteractableSchema = z.object({
 });
 export type RoomInteractable = z.infer<typeof RoomInteractableSchema>;
 
-export const RoomNodeSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  scaleKind: z.enum(['interior-room', 'street', 'courtyard', 'corridor', 'clearing']),
-  districtId: z.string().optional(),
-  graphRect: z.object({
-    gridX: z.number().finite(),
-    gridY: z.number().finite(),
-    gridWidth: z.number().positive(),
-    gridHeight: z.number().positive(),
-  }),
-  povOpeningClause: z.string().min(1),
-  architectureAndMaterials: z.string().min(1),
-  ambient: AmbientSpecSchema,
-  landmarks: z.array(RoomLandmarkSchema),
-  occupants: z.array(RoomOccupantSchema),
-  interactables: z.array(RoomInteractableSchema),
-  neural: z.object({
-    canonicalAnchor: AnchorImageRefSchema.optional(),
-    architecturalAnchor: AnchorImageRefSchema.optional(),
-    entryAnchors: z.record(z.string(), AnchorImageRefSchema).optional(),
-    variantAnchors: z.record(z.string(), AnchorImageRefSchema).optional(),
-    bakedSplat: BakedSplatRefSchema.optional(),
-    causalRules: z.array(CausalRuleSpecSchema),
-    negativePromptHints: z.array(z.string().min(1)).optional(),
-    manualPromptOverride: z.string().optional(),
-    lockOverride: z.boolean().optional(),
-  }),
-});
+const ROOM_NODE_KNOWN_KEYS = new Set([
+  'id',
+  'name',
+  'scaleKind',
+  'districtId',
+  'graphRect',
+  'povOpeningClause',
+  'architectureAndMaterials',
+  'ambient',
+  'landmarks',
+  'occupants',
+  'interactables',
+  'neural',
+]);
+
+export const RoomNodeSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    scaleKind: z.enum(['interior-room', 'street', 'courtyard', 'corridor', 'clearing']),
+    districtId: z.string().optional(),
+    graphRect: z.object({
+      gridX: z.number().finite(),
+      gridY: z.number().finite(),
+      gridWidth: z.number().positive(),
+      gridHeight: z.number().positive(),
+    }),
+    povOpeningClause: z.string().min(1),
+    architectureAndMaterials: z.string().min(1),
+    ambient: AmbientSpecSchema,
+    landmarks: z.array(RoomLandmarkSchema),
+    occupants: z.array(RoomOccupantSchema),
+    interactables: z.array(RoomInteractableSchema),
+    neural: z.object({
+      canonicalAnchor: AnchorImageRefSchema.optional(),
+      architecturalAnchor: AnchorImageRefSchema.optional(),
+      entryAnchors: z.record(z.string(), AnchorImageRefSchema).optional(),
+      variantAnchors: z.record(z.string(), AnchorImageRefSchema).optional(),
+      bakedSplat: BakedSplatRefSchema.optional(),
+      causalRules: z.array(CausalRuleSpecSchema),
+      negativePromptHints: z.array(z.string().min(1)).optional(),
+      manualPromptOverride: z.string().optional(),
+      lockOverride: z.boolean().optional(),
+    }),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    validatePassthroughExtensionKeys(val, ROOM_NODE_KNOWN_KEYS, ctx);
+  });
 export type RoomNode = z.infer<typeof RoomNodeSchema>;
 
 export const ExitEdgeSchema = z.object({
@@ -471,9 +581,40 @@ export const HubSpecSchema = z.object({
 });
 export type HubSpec = z.infer<typeof HubSpecSchema>;
 
+const WALK_WORLD_PROJECT_KNOWN_KEYS = new Set([
+  'schemaVersion',
+  'id',
+  'name',
+  'genre',
+  'tones',
+  'artPresetId',
+  'artDirectionPrompt',
+  'startingRoomId',
+  'districts',
+  'rooms',
+  'exits',
+  'buildings',
+  'hubs',
+  'rpg',
+  'importedFrom',
+]);
+
+function countPassthroughUnknownBytes(obj: Record<string, unknown>, known: ReadonlySet<string>): number {
+  let bytes = 0;
+  for (const key of Object.getOwnPropertyNames(obj)) {
+    if (known.has(key)) continue;
+    try {
+      bytes += key.length + 4 + (JSON.stringify(obj[key])?.length ?? 0);
+    } catch {
+      bytes += PROJECT_UNKNOWN_KEYS_MAX_BYTES + 1;
+    }
+  }
+  return bytes;
+}
+
 export const WalkWorldProjectSchema = z
   .object({
-    schemaVersion: z.literal('1.0.0'),
+    schemaVersion: ProjectSchemaVersionSchema,
     id: z.string().min(1),
     name: z.string().min(1),
     genre: z.string().min(1),
@@ -503,7 +644,108 @@ export const WalkWorldProjectSchema = z
       })
       .optional(),
   })
+  .passthrough()
   .superRefine((proj, ctx) => {
+    let aggregateUnknownBytes = validatePassthroughExtensionKeys(
+      proj,
+      WALK_WORLD_PROJECT_KNOWN_KEYS,
+      ctx,
+    );
+    for (const room of proj.rooms) {
+      aggregateUnknownBytes += countPassthroughUnknownBytes(room, ROOM_NODE_KNOWN_KEYS);
+      for (const occ of room.occupants) {
+        aggregateUnknownBytes += countPassthroughUnknownBytes(occ, ROOM_OCCUPANT_KNOWN_KEYS);
+      }
+      const splat = room.neural.bakedSplat;
+      if (splat?.hotspotAnchors) {
+        for (const anchor of Object.values(splat.hotspotAnchors)) {
+          aggregateUnknownBytes += countPassthroughUnknownBytes(anchor, HOTSPOT_ANCHOR_3D_KNOWN_KEYS);
+        }
+      }
+      if (splat?.occupantAnchors) {
+        for (const anchor of Object.values(splat.occupantAnchors)) {
+          aggregateUnknownBytes += countPassthroughUnknownBytes(
+            anchor,
+            new Set([
+              'position',
+              'facingYawDeg',
+              'collisionRadiusMeters',
+              'interactRadiusMeters',
+              'dialogueId',
+              'standeeVisual',
+              'solid',
+              'label',
+            ]),
+          );
+        }
+      }
+    }
+    if (proj.rpg) {
+      aggregateUnknownBytes += countPassthroughUnknownBytes(
+        proj.rpg,
+        new Set([
+          'enabled',
+          'seed',
+          'rulesetId',
+          'playerName',
+          'playerStats',
+          'playerCombatStats',
+          'playerTags',
+          'startingInventory',
+          'startingFlags',
+          'savePersistence',
+          'dialogues',
+          'items',
+          'quests',
+          'voiceStems',
+          'provenance',
+        ]),
+      );
+      for (const item of proj.rpg.items) {
+        aggregateUnknownBytes += countPassthroughUnknownBytes(
+          item,
+          new Set([
+            'id',
+            'name',
+            'description',
+            'slot',
+            'rarity',
+            'stackable',
+            'unique',
+            'usable',
+            'equipment',
+            'initialSupply',
+            'statModifiers',
+            'resourceModifiers',
+            'grantedTags',
+            'grantedVerbs',
+            'requiredTags',
+          ]),
+        );
+      }
+      for (const quest of proj.rpg.quests) {
+        aggregateUnknownBytes += countPassthroughUnknownBytes(
+          quest,
+          new Set([
+            'id',
+            'name',
+            'description',
+            'activeFromStart',
+            'stages',
+            'triggers',
+            'rewards',
+            'failConditions',
+          ]),
+        );
+      }
+    }
+    if (aggregateUnknownBytes > PROJECT_UNKNOWN_KEYS_MAX_BYTES) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `Total preserved unknown 1.x extension fields (${aggregateUnknownBytes} bytes) exceed maximum project budget (${PROJECT_UNKNOWN_KEYS_MAX_BYTES} bytes).`,
+      });
+    }
+
     const roomIds = new Set(proj.rooms.map((r) => r.id));
     if (!roomIds.has(proj.startingRoomId)) {
       ctx.addIssue({
@@ -531,6 +773,16 @@ export const WalkWorldProjectSchema = z
     }
   });
 export type WalkWorldProject = z.infer<typeof WalkWorldProjectSchema>;
+
+/**
+ * Parses and validates an untrusted project JSON object: rejects any own `__proto__`,
+ * `constructor`, or `prototype` key at any depth BEFORE Zod parsing, then preserves safe
+ * forward-compatible `1.x` unknown fields losslessly up to `PROJECT_UNKNOWN_KEYS_MAX_BYTES`.
+ */
+export function parseWalkWorldProject(input: unknown): WalkWorldProject {
+  assertNoForbiddenObjectKeys(input);
+  return WalkWorldProjectSchema.parse(input);
+}
 
 // Strict-In Sidecar submitAction Contract (@ai-rpg-engine/sidecar v3.12.0 protocol.ts)
 // protocol.ts rejects ANY unlisted top-level key with INVALID_PARAMS.

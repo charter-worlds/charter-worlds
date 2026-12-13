@@ -1690,7 +1690,7 @@ export class CharterRpgSession {
         tags: Array.isArray(e.tags) ? [...e.tags] : [],
       });
     }
-    return out.sort((a, b) => a.id.localeCompare(b.id));
+    return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
 
   getPlayerVitals(): { hp?: number; maxHp?: number; stamina?: number; maxStamina?: number } {

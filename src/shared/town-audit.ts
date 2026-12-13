@@ -22,6 +22,10 @@ import {
   type DecodedWalkGrid,
 } from './walk-grid-runtime.js';
 
+function cmpUtf16(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export type TownAuditFindingCode =
   | 'DISCONNECTED_ROOM'
   | 'MISSING_FLAG_PRODUCER'
@@ -51,7 +55,8 @@ export type TownAuditFindingCode =
   | 'OVERTUNED_MANDATORY_ENCOUNTER'
   | 'UNREACHABLE_EQUIPMENT_REQUIREMENT'
   | 'EQUIPPED_ITEM_CONSUMPTION_HAZARD'
-  | 'UNREACHABLE_ATTITUDE_GATE';
+  | 'UNREACHABLE_ATTITUDE_GATE'
+  | 'SCHEMA_NEWER_MINOR_VERSION';
 
 export type TownAuditSeverity = 'error' | 'warning' | 'info';
 
@@ -85,7 +90,7 @@ export interface TownReachabilityAudit {
 }
 
 export type AuditTownProjectInput = Pick<WalkWorldProject, 'startingRoomId' | 'rooms' | 'exits'> &
-  Partial<Pick<WalkWorldProject, 'rpg'>>;
+  Partial<Pick<WalkWorldProject, 'rpg' | 'schemaVersion'>>;
 
 /** Single source of truth for whether an ExitEdge is currently locked given collected discovery flags. */
 export function isExitLocked(
@@ -1550,7 +1555,7 @@ function analyzeHostileWalkGridChokepoints(
     const permanentDiscs: WalkGridDisc[] = [];
     const hostileDiscs: WalkGridDisc[] = [];
 
-    for (const [id, anchor] of Object.entries(splat.occupantAnchors).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [id, anchor] of Object.entries(splat.occupantAnchors).sort(([a], [b]) => cmpUtf16(a, b))) {
       if (anchor.solid === false) continue;
       const radiusMeters = anchor.collisionRadiusMeters ?? 0.3;
       if (!(radiusMeters > 0)) continue;
@@ -1648,7 +1653,7 @@ function analyzeHostileWalkGridChokepoints(
       return { clauses, primaryOccupantId };
     };
 
-    for (const [exitId, portal] of Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [exitId, portal] of Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
       const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
       if (
         hasReachableCellNear(decoded, permVisited, portal.position[0], portal.position[2], reachR) &&
@@ -1667,7 +1672,7 @@ function analyzeHostileWalkGridChokepoints(
       }
     }
 
-    for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
       const reachR = 1.25;
       if (
         hasReachableCellNear(decoded, permVisited, hotspot.position[0], hotspot.position[2], reachR) &&
@@ -1686,7 +1691,7 @@ function analyzeHostileWalkGridChokepoints(
       }
     }
 
-    for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
       if (
         hasReachableCellNear(decoded, permVisited, pose.position[0], pose.position[2], 0.45) &&
         !hasReachableCellNear(decoded, allWithHostilesVisited, pose.position[0], pose.position[2], 0.45)
@@ -1719,7 +1724,7 @@ function auditRoomWalkGridOccupants(
   const solidDiscs: WalkGridDisc[] = [];
 
   if (splat.occupantAnchors) {
-    for (const [id, anchor] of Object.entries(splat.occupantAnchors).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [id, anchor] of Object.entries(splat.occupantAnchors).sort(([a], [b]) => cmpUtf16(a, b))) {
       // Hostiles are conditional obstacles checked via Horn preconditions + UNRESOLVABLE_HOSTILE_CHOKEPOINT
       if (occById.get(id)?.role === 'hostile') continue;
       if (anchor.solid !== false && (anchor.collisionRadiusMeters ?? 0.3) > 0) {
@@ -1736,7 +1741,7 @@ function auditRoomWalkGridOccupants(
 
   // Only stamp a dynamic prop obstacle in chokepoint BFS when EVERY reachable state of that prop blocks!
   if (splat.hotspotAnchors) {
-    for (const [iaId, anchor] of Object.entries(splat.hotspotAnchors).sort(([a], [b]) => a.localeCompare(b))) {
+    for (const [iaId, anchor] of Object.entries(splat.hotspotAnchors).sort(([a], [b]) => cmpUtf16(a, b))) {
       const pm = anchor.propMachine;
       if (!pm || pm.states.length === 0) continue;
       const reached = reachablePropStates.get(`${room.id}:${iaId}`) ?? new Set<string>([pm.initialState]);
@@ -1801,7 +1806,7 @@ function auditRoomWalkGridOccupants(
   const stampedVisited = runWalkGridBfsFromCell(decoded, scratchCells, baseStart[0], baseStart[1]);
 
   // Check every portalAnchor reachable in baseline
-  for (const [exitId, portal] of Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [exitId, portal] of Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
     const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
     if (
       hasReachableCellNear(decoded, baselineVisited, portal.position[0], portal.position[2], reachR) &&
@@ -1818,7 +1823,7 @@ function auditRoomWalkGridOccupants(
   }
 
   // Check every entryPose reachable in baseline
-  for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
     if (
       hasReachableCellNear(decoded, baselineVisited, pose.position[0], pose.position[2], 0.45) &&
       !hasReachableCellNear(decoded, stampedVisited, pose.position[0], pose.position[2], 0.45)
@@ -1833,7 +1838,7 @@ function auditRoomWalkGridOccupants(
   }
 
   // Check every hotspotAnchor reachable in baseline
-  for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+  for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
     const reachR = 1.25;
     if (
       hasReachableCellNear(decoded, baselineVisited, hotspot.position[0], hotspot.position[2], reachR) &&
@@ -2696,7 +2701,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
 
   // Shared consumable contention check (multiple distinct reachable sinks sharing insufficient finite supply)
   for (const [itemId, sites] of [...pass1.reachableConsumptionSites.entries()].sort(([a], [b]) =>
-    a.localeCompare(b),
+    cmpUtf16(a, b),
   )) {
     if (sites.size < 2) continue;
     const supply = pass1.itemSupply.get(itemId);
@@ -2917,7 +2922,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
 
   // Pass 3: Per-Choice XOR Ablation on one-way branching dialogues (strictly polynomial <= B runs)
   let xorRuns = 0;
-  for (const dlg of [...(project.rpg?.dialogues ?? [])].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const dlg of [...(project.rpg?.dialogues ?? [])].sort((a, b) => cmpUtf16(a.id, b.id))) {
     const reachedNodes = pass1.reachableDialogueNodes.get(dlg.id);
     if (!reachedNodes) continue;
     for (const nodeId of [...reachedNodes].sort()) {
@@ -3132,7 +3137,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
   }
 
   // Phase 12 Check 5: Witness-aware UNREACHABLE_ATTITUDE_GATE (Error with 1e-4 float64 quantization tolerance)
-  for (const dlg of [...(project.rpg?.dialogues ?? [])].sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const dlg of [...(project.rpg?.dialogues ?? [])].sort((a, b) => cmpUtf16(a.id, b.id))) {
     const reachedNodes = pass1.reachableDialogueNodes.get(dlg.id);
     if (!reachedNodes || reachedNodes.size === 0) continue;
     const defaultSpeaker = dlg.speakers[0]?.trim() || undefined;
@@ -3203,7 +3208,19 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
-  // 6. Non-blocking info note for pure discovery/lore flags (produced, never gating anything)
+  // 6. Non-blocking advisory when a newer 1.x minor schemaVersion is opened in 1.0.x
+  if (typeof project.schemaVersion === 'string') {
+    const m = /^1\.(\d+)\.(\d+)$/.exec(project.schemaVersion.trim());
+    if (m && Number(m[1]) > 0) {
+      findings.push({
+        code: 'SCHEMA_NEWER_MINOR_VERSION',
+        severity: 'warning',
+        message: `Project declares newer 1.x schemaVersion "${project.schemaVersion}" (this release writes 1.0.0); unknown extension fields are preserved losslessly on save.`,
+      });
+    }
+  }
+
+  // 7. Non-blocking info note for pure discovery/lore flags (produced, never gating anything)
   for (const flag of [...allProducedFlags].sort()) {
     if (!allConsumedFlags.has(flag) && !implicitCombatFlags.has(flag)) {
       findings.push({

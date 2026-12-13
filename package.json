@@ -3,7 +3,7 @@
   "version": "0.12.0",
   "license": "MIT",
   "author": "mcp-tool-shop <64996768+mcp-tool-shop@users.noreply.github.com>",
-  "description": "Walkable neural room & town authoring studio — open-source world models (Zing-0.5 / Iris-5B), 60-120 FPS WebGL2 baked 3DGS (.spz / .ply) rooms, Genie 4 cloud option, and @ai-rpg-engine/sidecar Play Mode",
+  "description": "Local-first 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, author standees, props, combat, quests, saves & -18 LUFS voices, publish a sub-27 KiB Web Player, and export Godot 4, Unity 6, UE5 & glTF packs",
   "homepage": "https://charter-worlds.github.io/charter-worlds/",
   "repository": {
     "type": "git",
@@ -18,13 +18,19 @@
   },
   "keywords": [
     "charter-worlds",
-    "world-model",
-    "walkable-worlds",
-    "room-builder",
-    "town-builder",
-    "ai-rpg-engine",
+    "living-worlds",
+    "3dgs",
     "gaussian-splatting",
-    "genie-4",
+    "spz",
+    "gltf",
+    "walkable-worlds",
+    "web-player",
+    "rpg",
+    "ai-rpg-engine",
+    "godot",
+    "unity",
+    "unreal-engine",
+    "world-model",
     "open-source"
   ],
   "type": "module",
@@ -45,7 +51,8 @@
     "./splat-codec": {
       "types": "./dist/shared/splat-codec.d.ts",
       "default": "./dist/shared/splat-codec.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",

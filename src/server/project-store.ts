@@ -43,11 +43,11 @@ import {
 } from '../shared/voice-text.js';
 import {
   ANCHOR_MAX_BYTES,
-  WalkWorldProjectSchema,
   createBlankRoomProject,
   createStarterTownProject,
   inferAssetLicenseProvenance,
   isLicenseCommerciallyPermissive,
+  parseWalkWorldProject,
   slugifyId,
   type AnchorImageRef,
   type BakedSplatRef,
@@ -223,7 +223,7 @@ export class ProjectStore {
       if (!existsSync(pFile)) continue;
       try {
         const raw = JSON.parse(readFileSync(pFile, 'utf8'));
-        const project = WalkWorldProjectSchema.parse(raw);
+        const project = parseWalkWorldProject(raw);
         const st = statSync(pFile);
         const anchoredRoomCount = project.rooms.filter((r) => Boolean(r.neural.canonicalAnchor)).length;
         summaries.push({
@@ -242,7 +242,9 @@ export class ProjectStore {
       }
     }
 
-    return summaries.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    return summaries.sort((a, b) =>
+      b.updatedAt < a.updatedAt ? -1 : b.updatedAt > a.updatedAt ? 1 : 0,
+    );
   }
 
   getProject(id: string): WalkWorldProject | null {
@@ -253,7 +255,7 @@ export class ProjectStore {
     const pFile = this.projectFile(id);
     if (!existsSync(pFile)) return null;
     const raw = JSON.parse(readFileSync(pFile, 'utf8'));
-    const parsed = WalkWorldProjectSchema.parse(raw);
+    const parsed = parseWalkWorldProject(raw);
     if (!parsed.artPresetId) {
       return {
         ...parsed,
@@ -267,7 +269,7 @@ export class ProjectStore {
   }
 
   saveProject(input: unknown): WalkWorldProject {
-    const project = WalkWorldProjectSchema.parse(input);
+    const project = parseWalkWorldProject(input);
     const dir = this.projectDir(project.id);
     mkdirSync(dir, { recursive: true });
     mkdirSync(this.anchorsDir(project.id), { recursive: true });

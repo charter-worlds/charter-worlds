@@ -123,6 +123,13 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
+export type { AnchorSlot, ProjectStore, ProjectSummary } from './project-store.js';
+export type {
+  Genie4ClientFactory,
+  Genie4SdkLoader,
+  GenieInteractionsClientLike,
+} from './stage-relay.js';
+
 export interface StudioServerOptions {
   host?: string;
   port?: number;
@@ -132,7 +139,9 @@ export interface StudioServerOptions {
   defaultOpenSourceWorkerUrl?: string;
   maxCumulativeSpendUsd?: number;
   dailyRpdLimit?: number;
+  /** @internal Seed fixture path override for local development/tests. */
   chapelFixturePath?: string;
+  /** @internal Seed anchor path override for local development/tests. */
   chapelPhase0AnchorPath?: string;
   staticClientDir?: string;
   staticPlayerDir?: string;
@@ -141,10 +150,15 @@ export interface StudioServerOptions {
   splatIngestTimeoutMs?: number;
   poseImportMaxBytes?: number;
   bundleMaxBytes?: number;
+  /** @internal Injectable Genie 4 client factory for tests. */
   genie4ClientFactory?: Genie4ClientFactory;
+  /** @internal Injectable Genie 4 SDK loader for tests. */
   genie4SdkLoader?: Genie4SdkLoader;
+  /** @internal Test timing override for Genie 4 impulse bursts. */
   genie4ImpulseIntervalMs?: number;
+  /** @internal Test timing override for Genie 4 completion wait. */
   genie4CompleteWaitMs?: number;
+  /** @internal Test cutoff override for Genie 4 frames. */
   genie4MaxCutoffFrames?: number;
 }
 

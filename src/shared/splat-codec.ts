@@ -47,14 +47,14 @@ export interface DecodedSplatCloud {
   boundsMax: [number, number, number];
 }
 
-interface PlyPropertySpec {
+export interface PlyPropertySpec {
   name: string;
   type: string;
   offset: number;
   size: number;
 }
 
-interface ParsedPlyHeader {
+export interface ParsedPlyHeader {
   gaussianCount: number;
   headerEndOffset: number;
   isAscii: boolean;

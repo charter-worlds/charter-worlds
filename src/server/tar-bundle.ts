@@ -11,6 +11,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   BundleManifestSchema,
   WalkWorldProjectSchema,
+  parseWalkWorldProject,
   type AnchorImageRef,
   type BundleManifest,
   type BundleManifestFileEntry,
@@ -774,7 +775,7 @@ export function verifyAndDecodeProjectBundle(
 
   let parsedProject: WalkWorldProject;
   try {
-    parsedProject = WalkWorldProjectSchema.parse(JSON.parse(projectRaw.toString('utf8')));
+    parsedProject = parseWalkWorldProject(JSON.parse(projectRaw.toString('utf8')));
   } catch (err) {
     throw new TarBundleError(
       'INVALID_PROJECT',

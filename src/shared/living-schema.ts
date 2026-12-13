@@ -35,6 +35,178 @@ const LivingSafeFlagIdSchema = z
 export const DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS = 0.3;
 export const DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS = 1.8;
 
+/** Maximum aggregate UTF-8 byte budget for preserved unknown 1.x extension fields per project. */
+export const PROJECT_UNKNOWN_KEYS_MAX_BYTES = 65_536;
+/** Maximum nesting depth allowed inside preserved unknown 1.x extension values. */
+export const PROJECT_UNKNOWN_KEYS_MAX_DEPTH = 12;
+
+const FORBIDDEN_EXTENSION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/**
+ * Recursively walks plain objects and arrays (using `Object.getOwnPropertyNames` so own
+ * `"__proto__"` data properties created by `JSON.parse` are detected) and returns the first
+ * forbidden prototype-pollution key path, or `null` when clean.
+ */
+export function findForbiddenObjectKeyPath(
+  value: unknown,
+  path: readonly string[] = [],
+  depth = 0,
+  visited = new Set<object>(),
+): string[] | null {
+  if (value === null || typeof value !== 'object') return null;
+  if (depth > 32 || visited.has(value)) return null;
+  visited.add(value);
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const found = findForbiddenObjectKeyPath(value[i], [...path, String(i)], depth + 1, visited);
+      if (found) return found;
+    }
+    return null;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_EXTENSION_KEYS.has(key)) {
+      return [...path, key];
+    }
+    const found = findForbiddenObjectKeyPath(
+      (value as Record<string, unknown>)[key],
+      [...path, key],
+      depth + 1,
+      visited,
+    );
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Throws if any object at any depth contains own `__proto__`, `constructor`, or `prototype` keys. */
+export function assertNoForbiddenObjectKeys(value: unknown): void {
+  const badPath = findForbiddenObjectKeyPath(value);
+  if (badPath) {
+    throw new Error(`Forbidden prototype-pollution key "${badPath.join('.')}" in project payload.`);
+  }
+}
+
+function measureAndValidateUnknownValue(
+  value: unknown,
+  path: readonly string[],
+  ctx: z.RefinementCtx,
+  budget: { bytes: number; maxBytes: number },
+  depth: number,
+  visited: Set<object>,
+): void {
+  if (depth > PROJECT_UNKNOWN_KEYS_MAX_DEPTH) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [...path],
+      message: `Unknown 1.x extension value exceeds maximum nesting depth (${PROJECT_UNKNOWN_KEYS_MAX_DEPTH}).`,
+    });
+    return;
+  }
+  if (value === null || typeof value === 'boolean') {
+    budget.bytes += 5;
+  } else if (typeof value === 'number') {
+    if (!Number.isFinite(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...path],
+        message: 'Unknown 1.x extension numbers must be finite.',
+      });
+      return;
+    }
+    budget.bytes += String(value).length;
+  } else if (typeof value === 'string') {
+    budget.bytes += value.length + 2;
+  } else if (typeof value === 'undefined') {
+    return;
+  } else if (typeof value === 'object') {
+    if (visited.has(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...path],
+        message: 'Circular reference inside unknown 1.x extension value.',
+      });
+      return;
+    }
+    visited.add(value);
+    if (Array.isArray(value)) {
+      budget.bytes += 2;
+      for (let i = 0; i < value.length; i++) {
+        budget.bytes += 1;
+        measureAndValidateUnknownValue(value[i], [...path, String(i)], ctx, budget, depth + 1, visited);
+        if (budget.bytes > budget.maxBytes) break;
+      }
+    } else {
+      budget.bytes += 2;
+      for (const k of Object.getOwnPropertyNames(value)) {
+        if (FORBIDDEN_EXTENSION_KEYS.has(k)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, k],
+            message: `Forbidden prototype-pollution key "${k}" inside unknown 1.x extension field.`,
+          });
+          return;
+        }
+        budget.bytes += k.length + 4;
+        measureAndValidateUnknownValue(
+          (value as Record<string, unknown>)[k],
+          [...path, k],
+          ctx,
+          budget,
+          depth + 1,
+          visited,
+        );
+        if (budget.bytes > budget.maxBytes) break;
+      }
+    }
+  } else {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [...path],
+      message: `Unsupported non-JSON value type "${typeof value}" inside unknown 1.x extension field.`,
+    });
+    return;
+  }
+
+  if (budget.bytes > budget.maxBytes) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [...path],
+      message: `Preserved unknown 1.x extension fields exceed maximum byte budget (${budget.maxBytes} bytes).`,
+    });
+  }
+}
+
+/**
+ * Validates all unknown own keys preserved by `.passthrough()` on an authored 1.x schema object:
+ * rejects prototype-pollution keys (`__proto__`, `constructor`, `prototype`), non-JSON / non-finite
+ * values, excessive depth, and payloads exceeding `maxBytes`. Returns accumulated unknown-field bytes.
+ */
+export function validatePassthroughExtensionKeys(
+  obj: Record<string, unknown>,
+  knownKeys: ReadonlySet<string>,
+  ctx: z.RefinementCtx,
+  maxBytes = PROJECT_UNKNOWN_KEYS_MAX_BYTES,
+  basePath: readonly string[] = [],
+): number {
+  const budget = { bytes: 0, maxBytes };
+  const visited = new Set<object>();
+  for (const key of Object.getOwnPropertyNames(obj)) {
+    if (knownKeys.has(key)) continue;
+    if (FORBIDDEN_EXTENSION_KEYS.has(key)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [...basePath, key],
+        message: `Forbidden prototype-pollution key "${key}" in authored project record.`,
+      });
+      continue;
+    }
+    budget.bytes += key.length + 4;
+    measureAndValidateUnknownValue(obj[key], [...basePath, key], ctx, budget, 0, visited);
+    if (budget.bytes > budget.maxBytes) break;
+  }
+  return budget.bytes;
+}
+
 const URL_SCHEME_OR_DRIVE_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 
 /**
@@ -112,27 +284,43 @@ export const StandeeVisualSchema = z
   });
 export type StandeeVisual = z.infer<typeof StandeeVisualSchema>;
 
-export const OccupantAnchor3DSchema = z.object({
-  position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
-  facingYawDeg: z.number().finite().min(-360).max(360).default(0),
-  /** Physical shoulder collision radius in meters (default 0.30 m = 0.60 m diameter). */
-  collisionRadiusMeters: z
-    .number()
-    .finite()
-    .min(0)
-    .max(0.8)
-    .default(DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS),
-  interactRadiusMeters: z
-    .number()
-    .finite()
-    .min(0.4)
-    .max(5.0)
-    .default(DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS),
-  dialogueId: z.string().min(1).max(80).optional(),
-  standeeVisual: StandeeVisualSchema.optional(),
-  solid: z.boolean().default(true),
-  label: z.string().min(1).max(80).optional(),
-});
+const OCCUPANT_ANCHOR_3D_KNOWN_KEYS = new Set([
+  'position',
+  'facingYawDeg',
+  'collisionRadiusMeters',
+  'interactRadiusMeters',
+  'dialogueId',
+  'standeeVisual',
+  'solid',
+  'label',
+]);
+
+export const OccupantAnchor3DSchema = z
+  .object({
+    position: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]),
+    facingYawDeg: z.number().finite().min(-360).max(360).default(0),
+    /** Physical shoulder collision radius in meters (default 0.30 m = 0.60 m diameter). */
+    collisionRadiusMeters: z
+      .number()
+      .finite()
+      .min(0)
+      .max(0.8)
+      .default(DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS),
+    interactRadiusMeters: z
+      .number()
+      .finite()
+      .min(0.4)
+      .max(5.0)
+      .default(DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS),
+    dialogueId: z.string().min(1).max(80).optional(),
+    standeeVisual: StandeeVisualSchema.optional(),
+    solid: z.boolean().default(true),
+    label: z.string().min(1).max(80).optional(),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    validatePassthroughExtensionKeys(val, OCCUPANT_ANCHOR_3D_KNOWN_KEYS, ctx);
+  });
 export type OccupantAnchor3D = z.infer<typeof OccupantAnchor3DSchema>;
 
 export const SkillCheckSpecSchema = z.object({
@@ -359,27 +547,50 @@ export const OccupantCombatStatsSchema = z.object({
 });
 export type OccupantCombatStats = z.infer<typeof OccupantCombatStatsSchema>;
 
-export const RpgItemDefinitionSchema = z.object({
-  id: z.string().min(1).max(80),
-  name: z.string().min(1).max(120),
-  description: z.string().max(1200).optional(),
-  slot: z.string().max(64).optional(),
-  rarity: z.string().max(64).optional(),
-  stackable: z.boolean().optional(),
-  /** Marks a one-of-a-kind item (defaults merchant barter `maxPurchases` to 1). */
-  unique: z.boolean().optional(),
-  /** Declarative `inventory-core` consumable/use effect compiled into a registered `ItemEffect`. */
-  usable: RpgItemUsableSpecSchema.optional(),
-  /** Enforced Phase 12 5-slot equipment spec wired into `@ai-rpg-engine/equipment@4.1.0`. */
-  equipment: EquipmentSpecSchema.optional(),
-  /** Optional bounded supply hint for town-audit item lattice ('inf' for renewable/merchant sources). */
-  initialSupply: z.union([z.number().int().nonnegative().max(9999), z.literal('inf')]).optional(),
-  statModifiers: z.record(z.string(), z.number().finite()).optional(),
-  resourceModifiers: z.record(z.string(), z.number().finite()).optional(),
-  grantedTags: z.array(z.string()).max(32).optional(),
-  grantedVerbs: z.array(z.string()).max(16).optional(),
-  requiredTags: z.array(z.string()).max(32).optional(),
-});
+const RPG_ITEM_KNOWN_KEYS = new Set([
+  'id',
+  'name',
+  'description',
+  'slot',
+  'rarity',
+  'stackable',
+  'unique',
+  'usable',
+  'equipment',
+  'initialSupply',
+  'statModifiers',
+  'resourceModifiers',
+  'grantedTags',
+  'grantedVerbs',
+  'requiredTags',
+]);
+
+export const RpgItemDefinitionSchema = z
+  .object({
+    id: z.string().min(1).max(80),
+    name: z.string().min(1).max(120),
+    description: z.string().max(1200).optional(),
+    slot: z.string().max(64).optional(),
+    rarity: z.string().max(64).optional(),
+    stackable: z.boolean().optional(),
+    /** Marks a one-of-a-kind item (defaults merchant barter `maxPurchases` to 1). */
+    unique: z.boolean().optional(),
+    /** Declarative `inventory-core` consumable/use effect compiled into a registered `ItemEffect`. */
+    usable: RpgItemUsableSpecSchema.optional(),
+    /** Enforced Phase 12 5-slot equipment spec wired into `@ai-rpg-engine/equipment@4.1.0`. */
+    equipment: EquipmentSpecSchema.optional(),
+    /** Optional bounded supply hint for town-audit item lattice ('inf' for renewable/merchant sources). */
+    initialSupply: z.union([z.number().int().nonnegative().max(9999), z.literal('inf')]).optional(),
+    statModifiers: z.record(z.string(), z.number().finite()).optional(),
+    resourceModifiers: z.record(z.string(), z.number().finite()).optional(),
+    grantedTags: z.array(z.string()).max(32).optional(),
+    grantedVerbs: z.array(z.string()).max(16).optional(),
+    requiredTags: z.array(z.string()).max(32).optional(),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    validatePassthroughExtensionKeys(val, RPG_ITEM_KNOWN_KEYS, ctx);
+  });
 export type RpgItemDefinition = z.infer<typeof RpgItemDefinitionSchema>;
 
 export const RpgTriggerDefinitionSchema = z.object({
@@ -408,17 +619,33 @@ export const RpgRewardDefinitionSchema = z.object({
 });
 export type RpgRewardDefinition = z.infer<typeof RpgRewardDefinitionSchema>;
 
-export const RpgQuestDefinitionSchema = z.object({
-  id: z.string().min(1).max(80),
-  name: z.string().min(1).max(120),
-  description: z.string().max(1200).optional(),
-  /** When true, compiler synthesizes a `charter.session.boot` offer trigger so the quest starts active on new game boot. */
-  activeFromStart: z.boolean().optional(),
-  stages: z.array(RpgQuestStageSchema).min(1).max(32),
-  triggers: z.array(RpgTriggerDefinitionSchema).max(32).optional(),
-  rewards: z.array(RpgRewardDefinitionSchema).max(16).optional(),
-  failConditions: z.array(RpgConditionSpecSchema).max(16).optional(),
-});
+const RPG_QUEST_KNOWN_KEYS = new Set([
+  'id',
+  'name',
+  'description',
+  'activeFromStart',
+  'stages',
+  'triggers',
+  'rewards',
+  'failConditions',
+]);
+
+export const RpgQuestDefinitionSchema = z
+  .object({
+    id: z.string().min(1).max(80),
+    name: z.string().min(1).max(120),
+    description: z.string().max(1200).optional(),
+    /** When true, compiler synthesizes a `charter.session.boot` offer trigger so the quest starts active on new game boot. */
+    activeFromStart: z.boolean().optional(),
+    stages: z.array(RpgQuestStageSchema).min(1).max(32),
+    triggers: z.array(RpgTriggerDefinitionSchema).max(32).optional(),
+    rewards: z.array(RpgRewardDefinitionSchema).max(16).optional(),
+    failConditions: z.array(RpgConditionSpecSchema).max(16).optional(),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    validatePassthroughExtensionKeys(val, RPG_QUEST_KNOWN_KEYS, ctx);
+  });
 export type RpgQuestDefinition = z.infer<typeof RpgQuestDefinitionSchema>;
 
 export const RpgVoiceStemSchema = z.object({
@@ -442,28 +669,51 @@ export const RpgRecordProvenanceSchema = z.object({
 });
 export type RpgRecordProvenance = z.infer<typeof RpgRecordProvenanceSchema>;
 
-export const ProjectRpgConfigSchema = z.object({
-  enabled: z.boolean().default(true),
-  seed: z.number().int().default(1),
-  rulesetId: z.string().min(1).max(80).default('standard-v1'),
-  playerName: z.string().min(1).max(80).default('Traveler'),
-  playerStats: z.record(z.string(), z.number().finite()).optional(),
-  playerCombatStats: OccupantCombatStatsSchema.partial().optional(),
-  playerTags: z.array(z.string().min(1).max(64)).max(32).optional(),
-  startingInventory: z.array(z.string().min(1).max(80)).max(64).optional(),
-  startingFlags: z.array(LivingSafeFlagIdSchema).max(64).optional(),
-  savePersistence: z.enum(['ephemeral', 'opt-in-browser']).default('opt-in-browser'),
-  dialogues: z.array(RpgDialogueDefinitionSchema).max(128).default([]),
-  items: z.array(RpgItemDefinitionSchema).max(256).default([]),
-  quests: z.array(RpgQuestDefinitionSchema).max(64).default([]),
-  voiceStems: z.array(RpgVoiceStemSchema).max(512).optional(),
-  provenance: z
-    .object({
-      dialogues: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
-      items: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
-      quests: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
-      occupants: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
-    })
-    .optional(),
-});
+const PROJECT_RPG_CONFIG_KNOWN_KEYS = new Set([
+  'enabled',
+  'seed',
+  'rulesetId',
+  'playerName',
+  'playerStats',
+  'playerCombatStats',
+  'playerTags',
+  'startingInventory',
+  'startingFlags',
+  'savePersistence',
+  'dialogues',
+  'items',
+  'quests',
+  'voiceStems',
+  'provenance',
+]);
+
+export const ProjectRpgConfigSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    seed: z.number().int().default(1),
+    rulesetId: z.string().min(1).max(80).default('standard-v1'),
+    playerName: z.string().min(1).max(80).default('Traveler'),
+    playerStats: z.record(z.string(), z.number().finite()).optional(),
+    playerCombatStats: OccupantCombatStatsSchema.partial().optional(),
+    playerTags: z.array(z.string().min(1).max(64)).max(32).optional(),
+    startingInventory: z.array(z.string().min(1).max(80)).max(64).optional(),
+    startingFlags: z.array(LivingSafeFlagIdSchema).max(64).optional(),
+    savePersistence: z.enum(['ephemeral', 'opt-in-browser']).default('opt-in-browser'),
+    dialogues: z.array(RpgDialogueDefinitionSchema).max(128).default([]),
+    items: z.array(RpgItemDefinitionSchema).max(256).default([]),
+    quests: z.array(RpgQuestDefinitionSchema).max(64).default([]),
+    voiceStems: z.array(RpgVoiceStemSchema).max(512).optional(),
+    provenance: z
+      .object({
+        dialogues: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+        items: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+        quests: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+        occupants: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+      })
+      .optional(),
+  })
+  .passthrough()
+  .superRefine((val, ctx) => {
+    validatePassthroughExtensionKeys(val, PROJECT_RPG_CONFIG_KNOWN_KEYS, ctx);
+  });
 export type ProjectRpgConfig = z.infer<typeof ProjectRpgConfigSchema>;
