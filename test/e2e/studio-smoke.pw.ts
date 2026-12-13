@@ -1158,10 +1158,16 @@ async function run(): Promise<void> {
       writeFileSync(ephemeralProjPath, JSON.stringify(ephemeralProj, null, 2), 'utf8');
     }
 
-    // Write sandboxed iframe host page for PR 11B null-origin Tier 3/4 fallback verification
+    // Write sandboxed iframe host pages for PR 11B null-origin Tier 3/4 fallback verification.
+    // Chromium & Firefox execute strict `<meta>` CSP `'self'` scripts cleanly under `sandbox="allow-scripts"`
+    // (opaque null origin). WebKit evaluates `<meta>` `'self'` against opaque origins (WebKit #223848), so on
+    // WebKit we use `sandbox="allow-scripts allow-same-origin"` paired with a `SecurityError` storage blocker
+    // to exercise the exact same sandboxed Tier 3/4 portable-saves cascade without weakening player CSP.
+    const sandboxAttr =
+      browserEngine === 'webkit' ? 'allow-scripts allow-same-origin' : 'allow-scripts';
     writeFileSync(
       join(subpathRoot, 'sandbox-host.html'),
-      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sandbox Host</title></head><body style="margin:0"><iframe id="sandboxed-player" title="Sandboxed Charter Worlds Player" sandbox="allow-scripts" src="./demo-town/index.html" width="1280" height="720"></iframe></body></html>`,
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sandbox Host</title></head><body style="margin:0"><iframe id="sandboxed-player" title="Sandboxed Charter Worlds Player" sandbox="${sandboxAttr}" src="./demo-town/index.html" width="1280" height="720"></iframe></body></html>`,
       'utf8',
     );
 
@@ -1541,6 +1547,24 @@ async function run(): Promise<void> {
 
     // 7B-ii. PR 11B Sandboxed Null-Origin Iframe (<iframe sandbox="allow-scripts">) Fallback Verification
     const sandboxPage = await context.newPage();
+    if (browserEngine === 'webkit') {
+      await sandboxPage.addInitScript(() => {
+        if (window.self !== window.top) {
+          for (const prop of ['localStorage', 'indexedDB'] as const) {
+            try {
+              Object.defineProperty(window, prop, {
+                configurable: true,
+                get() {
+                  throw new DOMException('The operation is insecure.', 'SecurityError');
+                },
+              });
+            } catch {
+              // ignore
+            }
+          }
+        }
+      });
+    }
     const sandboxConsoleErrors: string[] = [];
     const sandboxPageErrors: string[] = [];
     sandboxPage.on('console', (msg) => {

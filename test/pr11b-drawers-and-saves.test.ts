@@ -945,6 +945,87 @@ describe('PR 11B Hydration Determinism Guard & SNAPSHOT_PACK_MISMATCH Migrator',
     expect(migratedClip.snapshot.contentPackHash).toBe(s2.compiled.contentPackHash);
 
     s2.dispose();
+
+    // 3. Surviving room with WalkGrid + solid occupant + dialogues/quests -> tests auto-spatial snap & flag whitelist
+    const v3 = buildPr11bWorld();
+    v3.id = v1.id;
+    const room0 = v3.rooms[0]!;
+    const rleBuf = Buffer.alloc(4);
+    rleBuf.writeUInt16LE(0, 0);
+    rleBuf.writeUInt16LE(64, 2);
+    room0.neural.bakedSplat!.walkGrid = {
+      version: 1,
+      cellSizeMeters: 0.5,
+      originX: -2,
+      originZ: -2,
+      originY: 0,
+      heightStepMeters: 0.05,
+      width: 8,
+      height: 8,
+      reachableCellCount: 64,
+      rleBase64: rleBuf.toString('base64'),
+      sourceTransformHash: '0'.repeat(16),
+    };
+    room0.neural.bakedSplat!.occupantAnchors = {
+      warden: {
+        position: [0.2, 0, 0.2],
+        facingYawDeg: 0,
+        solid: true,
+        collisionRadiusMeters: 0.35,
+        interactRadiusMeters: 2.0,
+      },
+    };
+    v3.rpg!.dialogues.push({
+      id: 'mig-dlg',
+      speakers: ['warden'],
+      entryNodeId: 'n1',
+      nodes: {
+        n1: {
+          id: 'n1',
+          speaker: 'Warden',
+          text: [{ text: 'Hi', condition: { type: 'has-flag', params: { flag: 'dlg_flag' } } }],
+          choices: [
+            {
+              id: 'c1',
+              text: 'Rep',
+              nextNodeId: 'n1',
+              condition: { type: 'not-flag', params: { flag: 'other_flag' } },
+              skillCheck: { expression: '1d4', dc: 2, retryable: true, failSetsFlags: ['fail_flag'] },
+              effects: [{ type: 'reputation-adjust', params: { factionId: 'abbey', delta: 2 } }],
+            },
+          ],
+        },
+      },
+    });
+    v3.rpg!.quests[0]!.rewards = [{ type: 'set-flag', params: { flag: 'quest_done_flag' } }];
+    v3.rpg!.quests[0]!.stages[0]!.triggers![0]!.condition = {
+      type: 'global-equals',
+      params: { key: 'abbey_entered', value: true },
+    };
+
+    const s3 = CharterRpgSession.create(v3)!;
+    // Save inside room0 on top of solid occupant -> auto-snap on normal importSnapshotJson!
+    const overlapped = s3.exportSnapshot({ position: [0.2, 1.65, 0.2], yawDeg: 0, pitchDeg: 0 });
+    const autoSnapped = s3.importSnapshotJson(overlapped.json);
+    expect(autoSnapped.poseSnapped).toBe(true);
+
+    // Craft older-pack save with duplicate unique item + surviving room0 + reputation_abbey + open dialogue
+    const v3OldObj = JSON.parse(overlapped.json) as Record<string, unknown>;
+    v3OldObj.contentPackHash = 'e'.repeat(64);
+    const wState = (v3OldObj.engineState as { world: { state: Record<string, unknown> } }).world.state;
+    (wState.globals as Record<string, unknown>).reputation_abbey = 4;
+    (wState.globals as Record<string, unknown>).dlg_flag = true;
+    const pEnt = (wState.entities as Record<string, { inventory: unknown[] }>)[s3.playerId]!;
+    pEnt.inventory = ['iron-key', 'iron-key', 'silver-coin', 123, 'unknown-item'];
+    const { computeCanonicalStateHash } = await import('../src/shared/sha256.js');
+    v3OldObj.stateHash = computeCanonicalStateHash(v3OldObj.engineState);
+    const migV3 = s3.migrateSnapshotJson(JSON.stringify(v3OldObj));
+    expect(migV3.roomFallback).toBe(false);
+    expect(migV3.poseSnapped).toBe(true);
+    expect(s3.getItemCount('iron-key')).toBe(1);
+    expect(s3.getGlobals().reputation_abbey).toBe(4);
+    expect(s3.hasFlag('dlg_flag')).toBe(true);
+    s3.dispose();
   });
 });
 
@@ -1239,5 +1320,80 @@ describe('PR 11B Studio In-Process Play Mode Parity (Real 127.0.0.1 HTTP)', () =
     };
     expect(migrateBody.migrated?.flagsKept).toContain('drank_draught');
     expect(migrateBody.migrated?.itemsKept).toContain('sanctum-relic');
+
+    // Exercise additional in-process Studio parity branches: retryable fail, close-prop-prompt, bad use-item,
+    // missing prop target, load rawJson, bad load inputs, and 409 when stopped
+    const failTr = await fetch(`${srv.url}/api/projects/${project.id}/rpg/action`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        verb: 'prop-transition',
+        targetIds: ['locked-shrine'],
+        parameters: { transitionId: 'open-shrine' },
+      }),
+    });
+    expect(failTr.status).toBe(200);
+    expect(((await failTr.json()) as { state: RpgSessionState }).state.activeHotspotPrompt?.interactableId).toBe(
+      'locked-shrine',
+    );
+
+    const closePrompt = await fetch(`${srv.url}/api/projects/${project.id}/rpg/action`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ verb: 'close-prop-prompt' }),
+    });
+    expect(((await closePrompt.json()) as { state: RpgSessionState }).state.activeHotspotPrompt).toBeNull();
+
+    const missingTr = await fetch(`${srv.url}/api/projects/${project.id}/rpg/action`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ verb: 'prop-transition', targetIds: ['no-prop'], parameters: { transitionId: 'x' } }),
+    });
+    expect(missingTr.status).toBe(200);
+
+    const badUse = await fetch(`${srv.url}/api/projects/${project.id}/rpg/action`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ verb: 'use-item', toolId: 'nonexistent-potion' }),
+    });
+    expect(badUse.status).toBe(200);
+
+    const loadJsonOk = await fetch(`${srv.url}/api/projects/${project.id}/rpg/load`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ rawJson: saved.serialized }),
+    });
+    expect(loadJsonOk.status).toBe(200);
+
+    const emptyLoad = await fetch(`${srv.url}/api/projects/${project.id}/rpg/load`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({}),
+    });
+    expect(emptyLoad.status).toBe(400);
+
+    const corruptLoad = await fetch(`${srv.url}/api/projects/${project.id}/rpg/load`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ rawJson: '{not-json' }),
+    });
+    expect(corruptLoad.status).toBe(400);
+
+    const tamperedOld = JSON.parse(oldJson) as Record<string, unknown>;
+    tamperedOld.stateHash = '0'.repeat(32);
+    const badOldRes = await fetch(`${srv.url}/api/projects/${project.id}/rpg/load`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ rawJson: JSON.stringify(tamperedOld) }),
+    });
+    expect(badOldRes.status).toBe(400);
+
+    await fetch(`${srv.url}/api/projects/${project.id}/rpg/stop`, { method: 'POST', headers, body: '{}' });
+    const stoppedLoad = await fetch(`${srv.url}/api/projects/${project.id}/rpg/load`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ rawJson: saved.serialized }),
+    });
+    expect(stoppedLoad.status).toBe(409);
   });
 });
