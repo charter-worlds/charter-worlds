@@ -34,9 +34,9 @@ Charter Worlds is designed as a **single-user, local-first authoring studio, CLI
 | **OSPS Baseline** | **L1 `100%` · L2 `100%`** | `OSPS-BR-07.02` credential policy, `OSPS-VM-05` SCA/SLA governance, `THIRD_PARTY_NOTICES.md`, offline CycloneDX SBOM, SHA-pinned `dependency-review.yml` |
 | **Immutable Releases & Scorecard** | **Consecutive Immutable Releases** | Atomic draft-publish GitHub Immutable Releases (`isImmutable: true`), `Pinned-Dependencies`, `Fuzzing`, `SAST`, `Vulnerabilities`, `CI-Tests`, `Packaging`, `Token-Permissions` |
 | **Static Analysis (CodeQL)** | **`0` open alerts** | `0` open alerts across `actions`, `javascript-typescript`, and `python` workflows |
-| **Unit, Contract & Coverage Gate** | **`367+` tests (`61+` suites) · `92.1%` / `81.07%` V8** | Hard `90% / 80%` CI thresholds plus clean-room `skipLibCheck: false` `.d.ts` compilation (Browser + NodeNext) and `localeCompare` source-guard ban |
-| **Property-Based Fuzzing** | **`13` `fast-check` Suites Pass** | Direct suites under `test/fuzz/*.fuzz.test.ts` (including Split-Run `CW1.` Metamorphic Invariance and Phase 12 `town-audit` soundness oracle; `250` runs/PR + `5,000` weekly) |
-| **4-Runtime Parity & WCAG 2.1 AA CI** | **`0` violations across Chromium · Firefox · WebKit · Node** | Byte-exact `stateHash` + bidirectional `CW1.` parity across Node, Chromium V8, Firefox SpiderMonkey, and macOS WebKit JSC + dual-theme (`dark` & `light`) Starlight Handbook `axe-core` audits |
+| **Unit, Contract & Coverage Gate** | **`373` tests (`63` suites) · `92.1%` / `81.0%` V8** | Hard `90% / 80%` CI thresholds plus clean-room `skipLibCheck: false` `.d.ts` compilation (Browser + NodeNext) and `localeCompare` source-guard ban |
+| **Property-Based Fuzzing & Daily Soak** | **`13` `fast-check` Suites + 7-Day `soak.yml`** | Direct suites under `test/fuzz/*.fuzz.test.ts` (`250` runs/PR, `600` daily UTC soak with `CW_FUZZ_SEED`, `5,000` weekly), `1,000`-payload adversarial parser DoS soak (`scripts/run-soak-checks.mjs`), and `500`-session `--expose-gc` memory-leak & determinism soak (`< 32 MiB`) |
+| **4-Runtime Parity & WCAG 2.1 AA CI** | **`80` dual-theme audits · `0` violations across Chromium · Firefox · WebKit · Node** | Byte-exact `stateHash` + bidirectional `CW1.` parity across Node, Chromium V8, Firefox SpiderMonkey, and macOS WebKit JSC + `80` (`50` Studio/Player + `30` `dark`/`light` Handbook/Landing) `axe-core` audits |
 | **Reproducible Build & Attestations** | **`REPRODUCIBLE_BUILD_OK`** | Cross-platform `scripts/verify-reproducible-build.mjs` across `dist/` and `npm pack`; Node 24 OIDC `npm publish --provenance`, `SHA256SUMS`, and Sigstore attestations |
 | **Multi-Org Gold Governance** | **Open milestone** | Single maintainer organization (bus factor `1`); multi-maintainer governance path documented openly in `GOVERNANCE.md` |
 
@@ -48,9 +48,9 @@ Charter Worlds is designed as a **single-user, local-first authoring studio, CLI
 # 1. Verify npm registry signatures & OIDC provenance
 npm audit signatures
 
-# 2. Verify GitHub Release Sigstore SLSA build provenance
-gh attestation verify charter-worlds-0.12.0.tgz --repo charter-worlds/charter-worlds
-gh attestation verify charter-worlds-0.12.0.sbom.cdx.json --repo charter-worlds/charter-worlds
+# 2. Verify GitHub Release Sigstore SLSA build provenance (replace version for @latest 0.12.0 or @next 1.0.0-rc.1)
+gh attestation verify charter-worlds-1.0.0-rc.1.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0-rc.1.sbom.cdx.json --repo charter-worlds/charter-worlds
 
 # 3. Verify SHA-256 release checksums
 sha256sum -c SHA256SUMS

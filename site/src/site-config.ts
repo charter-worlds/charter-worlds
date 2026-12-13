@@ -12,7 +12,7 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v0.12.0 · Living Showcase · MIT',
+    badge: 'v1.0.0-rc.1 (@next) · v0.12.0 (@latest) · MIT',
     headline: 'Living 3DGS worlds,',
     headlineAccent: 'baked, populated & shipped anywhere.',
     description:
@@ -25,7 +25,8 @@ export const config: SiteConfig = {
       { label: 'Bake Voices', code: 'charter-worlds bake-voices ./my-world --format auto' },
       { label: 'Web Player', code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only' },
       { label: 'Export glTF', code: 'charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only' },
-      { label: 'Verify', code: 'gh attestation verify charter-worlds-0.12.0.tgz --repo charter-worlds/charter-worlds' },
+      { label: 'Try v1.0 RC', code: 'npx charter-worlds@next init ./my-world --demo --living' },
+      { label: 'Verify', code: 'gh attestation verify charter-worlds-1.0.0-rc.1.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -33,7 +34,7 @@ export const config: SiteConfig = {
     {
       kind: 'features',
       id: 'features',
-      title: 'Why Charter Worlds v0.12.0 (Living Showcase)',
+      title: 'Why Charter Worlds v1.0 (RC1 Stabilization)',
       subtitle: 'One cohesive capture-to-RPG-to-engine loop: bake commercial-safe 3DGS rooms, author standees, multi-state props, tactical encounters, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier saves, and -18 LUFS voices, walk HiDPI WebGL2 worlds at 60 FPS, and ship frozen schema 1.0 packs anywhere.',
       features: [
         {
@@ -50,7 +51,7 @@ export const config: SiteConfig = {
         },
         {
           title: 'HiDPI `26.71 KiB` Web Player, OSPS L1/L2 100% & 3-Browser CI',
-          desc: 'ResizeObserver Retina WebGL2 Player (<= 27.5 KiB core gz9, 50 WCAG 2.1 AA axe audits across Chromium/Firefox/WebKit incl. 4-runtime Node/V8/SpiderMonkey/JSC stateHash & opaque sandboxed iframe CW1. parity), 0 CodeQL alerts, 367 tests across 61 suites (92.1% / 81.07% V8), 13 fast-check fuzz suites, and 45-component offline CycloneDX SBOM.',
+          desc: 'ResizeObserver Retina WebGL2 Player (<= 27.5 KiB core gz9, 80 dual-theme WCAG 2.1 AA axe audits across Chromium/Firefox/WebKit incl. 4-runtime Node/V8/SpiderMonkey/JSC stateHash & opaque sandboxed iframe CW1. parity), 0 CodeQL alerts, 373 tests across 63 suites (92.1% / 81.0% V8), 13 fast-check fuzz suites + daily 7-day stabilization soak, and 45-component offline CycloneDX SBOM.',
         },
       ],
     },

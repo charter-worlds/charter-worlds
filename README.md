@@ -29,6 +29,8 @@ Bake commercial-safe Apache-2.0 3D Gaussian Splatting rooms locally from handhel
 
 *Play the live dual-360° Apache-2.0/MIT **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** in WebGL2 (`huggingface.co/datasets/charter-worlds/demo-showcase` @ immutable SHA `f2b1fdbc`), scaffold the offline Living RPG Showcase with `npx charter-worlds init ./my-world --demo --living`, or scaffold a pure zero-RPG walkthrough with `npx charter-worlds init ./my-world --demo`.*
 
+> **Release Channels:** Stable `@latest` on npm is `0.12.0` (`npx charter-worlds`). The **`v1.0.0-rc.1`** release candidate (undergoing automated 7-day stabilization soak ahead of zero-`src/`-diff `v1.0.0` GA) is available via **`npx charter-worlds@next`**.
+
 ---
 
 ## Key Capabilities
