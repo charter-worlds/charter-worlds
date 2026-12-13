@@ -44,11 +44,16 @@ export interface UseBakedSplatViewportOptions {
   fromRoomId?: string;
   isBakedSplatActive: boolean;
   connectedExits: ConnectedExitView[];
+  rpgActive?: boolean;
+  rpgGlobals?: Record<string, string | number | boolean>;
   keysHeldRef: React.MutableRefObject<Set<LocomotionControl>>;
   foleyRef: React.MutableRefObject<LocalFoleySynth | null>;
   splatCanvasRef: React.MutableRefObject<HTMLCanvasElement | null>;
   onNavigateRoom(targetRoomId: string, viaExit?: ExitEdge): void;
   onHandleExitClick(targetId: string, exit: ExitEdge): void;
+  onRpgPortalClick?(targetRoomId: string, exit?: ExitEdge): void;
+  onRpgHotspotClick?(interactableId: string): void;
+  onRpgOccupantClick?(occupantId: string): void;
   onRegisterSplatPoseReader?(reader: (() => SplatSpawnPose | null) | null): void;
   onToast(msg: string): void;
 }
@@ -59,11 +64,16 @@ export function useBakedSplatViewport({
   fromRoomId,
   isBakedSplatActive,
   connectedExits,
+  rpgActive,
+  rpgGlobals,
   keysHeldRef,
   foleyRef,
   splatCanvasRef,
   onNavigateRoom,
   onHandleExitClick,
+  onRpgPortalClick,
+  onRpgHotspotClick,
+  onRpgOccupantClick,
   onRegisterSplatPoseReader,
   onToast,
 }: UseBakedSplatViewportOptions) {
@@ -114,12 +124,12 @@ export function useBakedSplatViewport({
         triggerRadiusMeters: anchor.triggerRadiusMeters,
         walkThroughEnabled: anchor.walkThroughEnabled,
         transitionNarration: exit.transitionNarration,
-        locked: Boolean(exit.requiresFlag),
+        locked: Boolean(exit.requiresFlag && !(rpgActive && rpgGlobals?.[exit.requiresFlag])),
         lockedMessage: exit.lockedMessage,
       });
     }
     return items;
-  }, [bakedSplat?.portalAnchors, connectedExits, isBakedSplatActive]);
+  }, [bakedSplat?.portalAnchors, connectedExits, isBakedSplatActive, rpgActive, rpgGlobals]);
 
   const hotspotOverlayItems = useMemo<HotspotOverlayItem[]>(() => {
     if (!isBakedSplatActive || !bakedSplat?.hotspotAnchors) return [];
@@ -132,11 +142,11 @@ export function useBakedSplatViewport({
         label: ia.actionLabel?.trim() || ia.name,
         iconKind: ia.iconKind,
         position: [pin.position[0], pin.position[1], pin.position[2]],
-        locked: Boolean(ia.requiresFlag),
+        locked: Boolean(ia.requiresFlag && !(rpgActive && rpgGlobals?.[ia.requiresFlag])),
       });
     }
     return items;
-  }, [bakedSplat?.hotspotAnchors, isBakedSplatActive, room.interactables]);
+  }, [bakedSplat?.hotspotAnchors, isBakedSplatActive, room.interactables, rpgActive, rpgGlobals]);
 
   const occupantOverlayItems = useMemo<OccupantOverlayItem[]>(() => {
     if (!isBakedSplatActive || !bakedSplat?.occupantAnchors) return [];
@@ -188,12 +198,20 @@ export function useBakedSplatViewport({
   const latestCallbacksRef = useRef({
     onNavigateRoom,
     onHandleExitClick,
+    onRpgPortalClick,
+    onRpgHotspotClick,
+    onRpgOccupantClick,
     onToast,
+    rpgActive: Boolean(rpgActive),
   });
   latestCallbacksRef.current = {
     onNavigateRoom,
     onHandleExitClick,
+    onRpgPortalClick,
+    onRpgHotspotClick,
+    onRpgOccupantClick,
     onToast,
+    rpgActive: Boolean(rpgActive),
   };
 
   const portalItemsRef = useRef(portalOverlayItems);
@@ -238,6 +256,10 @@ export function useBakedSplatViewport({
     const ctrl = new PortalOverlayController(host, {
       onActivatePortal: (portal) => {
         const match = connectedExitsRef.current.find((c) => c.exit.id === portal.exitId);
+        if (latestCallbacksRef.current.rpgActive && latestCallbacksRef.current.onRpgPortalClick) {
+          latestCallbacksRef.current.onRpgPortalClick(portal.targetRoomId, match?.exit);
+          return;
+        }
         if (match) {
           latestCallbacksRef.current.onHandleExitClick(match.targetId, match.exit);
         } else {
@@ -248,16 +270,24 @@ export function useBakedSplatViewport({
         foleyRef.current?.playThresholdLatch();
         latestCallbacksRef.current.onToast(
           portal.lockedMessage?.trim() ||
-            `Doorway "${portal.label}" requires a discovery flag in standalone Player mode.`,
+            `Doorway "${portal.label}" requires a discovery flag.`,
         );
       },
       onActivateHotspot: (hotspot) => {
+        if (latestCallbacksRef.current.rpgActive && latestCallbacksRef.current.onRpgHotspotClick) {
+          latestCallbacksRef.current.onRpgHotspotClick(hotspot.interactableId);
+          return;
+        }
         const ia = roomInteractablesRef.current.find((i) => i.id === hotspot.interactableId);
         const body = ia?.inspectText?.trim() || ia?.visualPrompt || hotspot.label;
         const flagNote = ia?.setsFlag ? ` [sets flag: ${ia.setsFlag}]` : '';
         latestCallbacksRef.current.onToast(`${hotspot.label}: ${body}${flagNote}`);
       },
       onActivateOccupant: (occupant) => {
+        if (latestCallbacksRef.current.rpgActive && latestCallbacksRef.current.onRpgOccupantClick) {
+          latestCallbacksRef.current.onRpgOccupantClick(occupant.occupantId);
+          return;
+        }
         const occ = roomOccupantsRef.current.find((o) => o.id === occupant.occupantId);
         const line = occ?.greetingDialogue?.trim() || `${occupant.label} stands nearby.`;
         latestCallbacksRef.current.onToast(`${occupant.label}: ${line}`);

@@ -17,7 +17,13 @@ import {
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { BundleManifest, BundleOmittedAsset, WalkWorldProject } from '../shared/schema.js';
+import { compileContentPack } from '../shared/rpg-compile.js';
+import type {
+  BundleManifest,
+  BundleManifestFileEntry,
+  BundleOmittedAsset,
+  WalkWorldProject,
+} from '../shared/schema.js';
 import { SECURITY_HEADERS, resolveContainedPath } from './path-guard.js';
 import { ProjectStore } from './project-store.js';
 import {
@@ -135,9 +141,15 @@ function collectPlayerDistEntries(playerDistReal: string): ZipEntryInput[] {
   return entries;
 }
 
+const RPG_CHUNK_PATH_RE = /^assets\/rpg-engine-.*\.js$/;
+
 /**
  * Exports a self-contained static Web Player folder (`--out`) and/or itch.io-ready PKZIP archive (`--zip`)
  * with `index.html` at root and relative `./` asset URLs.
+ *
+ * Pure walkthrough worlds (`compileContentPack(project) === null`) strictly omit `assets/rpg-engine-*.js`
+ * and `rpg/` so exported bundles carry zero RPG runtime bytes. RPG-enabled worlds include
+ * `assets/rpg-engine-*.js` and `rpg/content-pack.json` with verified SHA-256 entries in `bundle-manifest.json`.
  */
 export function exportStaticPlayer(
   store: ProjectStore,
@@ -150,8 +162,12 @@ export function exportStaticPlayer(
     exportedAt: options.exportedAt,
   });
 
+  const compiledRpg = compileContentPack(collected.project);
   const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
-  const playerEntries = collectPlayerDistEntries(playerDistReal);
+  const playerEntries = collectPlayerDistEntries(playerDistReal).filter((entry) => {
+    if (compiledRpg !== null) return true;
+    return !RPG_CHUNK_PATH_RE.test(entry.path) && !entry.path.startsWith('rpg/');
+  });
 
   const byPath = new Map<string, Buffer>();
   for (const entry of playerEntries) {
@@ -159,6 +175,47 @@ export function exportStaticPlayer(
   }
   for (const entry of collected.entries) {
     byPath.set(entry.path, entry.data);
+  }
+
+  let finalManifest: BundleManifest = collected.manifest;
+  if (compiledRpg !== null) {
+    const rpgPackPath = 'rpg/content-pack.json';
+    const rpgPackBuf = Buffer.from(JSON.stringify(compiledRpg, null, 2) + '\n', 'utf8');
+    byPath.set(rpgPackPath, rpgPackBuf);
+
+    const extraManifestFiles: BundleManifestFileEntry[] = [
+      {
+        path: rpgPackPath,
+        sha256: sha256Hex(rpgPackBuf),
+        byteLength: rpgPackBuf.byteLength,
+        license: 'MIT',
+        commercialUseAllowed: true,
+      },
+    ];
+    for (const entry of playerEntries) {
+      if (RPG_CHUNK_PATH_RE.test(entry.path)) {
+        const buf = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
+        extraManifestFiles.push({
+          path: entry.path,
+          sha256: sha256Hex(buf),
+          byteLength: buf.byteLength,
+          license: 'MIT',
+          commercialUseAllowed: true,
+        });
+      }
+    }
+
+    const mergedFiles = [...collected.manifest.files, ...extraManifestFiles].sort((a, b) =>
+      a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+    );
+    finalManifest = {
+      ...collected.manifest,
+      files: mergedFiles,
+    };
+    byPath.set(
+      'bundle-manifest.json',
+      Buffer.from(JSON.stringify(finalManifest, null, 2) + '\n', 'utf8'),
+    );
   }
 
   const allEntries: ZipEntryInput[] = [...byPath.entries()]
@@ -203,8 +260,8 @@ export function exportStaticPlayer(
     zipBuffer: options.returnZipBuffer ? zipBuffer : undefined,
     zipSha256,
     zipBytes,
-    manifest: collected.manifest,
-    omittedAssets: collected.manifest.omittedAssets,
+    manifest: finalManifest,
+    omittedAssets: finalManifest.omittedAssets,
   };
 }
 
@@ -312,6 +369,13 @@ export async function startPlayerServer(
       if (!latest) return null;
       return Buffer.from(JSON.stringify(latest, null, 2) + '\n', 'utf8');
     }
+    if (relPath === 'rpg/content-pack.json') {
+      const latest = projectStore.getProject(projectId);
+      if (!latest) return null;
+      const compiled = compileContentPack(latest);
+      if (!compiled) return null;
+      return Buffer.from(JSON.stringify(compiled, null, 2) + '\n', 'utf8');
+    }
     if (relPath.startsWith('anchors/')) {
       const latest = projectStore.getProject(projectId);
       if (!latest) return null;
@@ -364,6 +428,7 @@ export async function startPlayerServer(
 
     if (
       relPath === 'project.charter.json' ||
+      relPath === 'rpg/content-pack.json' ||
       relPath.startsWith('anchors/') ||
       relPath.startsWith('splats/')
     ) {

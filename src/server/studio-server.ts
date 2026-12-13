@@ -45,10 +45,15 @@ import {
   verifyCsrfToken,
 } from './path-guard.js';
 import { exportEnginePack, isEngineExportTarget } from './engine-exporter.js';
+import { InProcessRpgManager } from './in-process-rpg.js';
 import { buildSignedPhase2Bundle } from './phase2-manifest.js';
 import { exportStaticPlayer } from './player-exporter.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
-import { SidecarManager, SidecarNotFoundError } from './sidecar-bridge.js';
+import {
+  SidecarManager,
+  SidecarNotFoundError,
+  resolveAiRpgEngineCliPath,
+} from './sidecar-bridge.js';
 import { SpendGuard, getPacificDateKey } from './spend-guard.js';
 import {
   attachStageRelay,
@@ -268,6 +273,7 @@ export async function createStudioServer(
     chapelPhase0AnchorPath: options.chapelPhase0AnchorPath,
   });
   const sidecarManager = new SidecarManager(resolve(options.worldsDir, '../.sidecar-sessions'));
+  const inProcessRpgManager = new InProcessRpgManager();
   let relayRef: ReturnType<typeof attachStageRelay> | null = null;
   await store.ensureSeededWorlds();
 
@@ -625,7 +631,7 @@ export async function createStudioServer(
         return;
       }
 
-      // 5c. Phase 2 Live @ai-rpg-engine/sidecar Play Mode Endpoints
+      // 5c. Phase 2 / PR 10C Live @ai-rpg-engine Play Mode Endpoints (In-Process + optional external sidecar)
       const rpgStartMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/start$/);
       if (method === 'POST' && rpgStartMatch) {
         const project = store.getProject(rpgStartMatch[1]!);
@@ -637,15 +643,35 @@ export async function createStudioServer(
           hostPackId?: string;
           seed?: number;
           startRoomId?: string;
+          mode?: 'in-process' | 'sidecar' | 'auto';
         };
+        const explicitCliEnv = Boolean(process.env.AI_RPG_ENGINE_CLI_PATH?.trim());
+        const useInProcess =
+          body.mode === 'in-process' ||
+          (body.mode !== 'sidecar' &&
+            !explicitCliEnv &&
+            !existsSync(resolveAiRpgEngineCliPath()));
+
+        if (useInProcess) {
+          await sidecarManager.stop();
+          const state = inProcessRpgManager.start({
+            project,
+            seed: body.seed,
+            startRoomId: body.startRoomId,
+          });
+          sendJson(res, 200, state);
+          return;
+        }
+
         try {
+          inProcessRpgManager.stop();
           const state = await sidecarManager.start({
             project,
             hostPackId: body.hostPackId,
             seed: body.seed,
             startRoomId: body.startRoomId,
           });
-          sendJson(res, 200, state);
+          sendJson(res, 200, { ...state, runtimeMode: 'sidecar' });
         } catch (err) {
           if (err instanceof SidecarNotFoundError) {
             sendJson(res, 503, {
@@ -663,66 +689,102 @@ export async function createStudioServer(
 
       const rpgStateMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/state$/);
       if (method === 'GET' && rpgStateMatch) {
-        sendJson(res, 200, sidecarManager.getStateForProject(rpgStateMatch[1]!));
+        const targetId = rpgStateMatch[1]!;
+        const inProc = inProcessRpgManager.getActive();
+        if (inProc && inProc.projectId === targetId) {
+          sendJson(res, 200, inProc.getState());
+          return;
+        }
+        sendJson(res, 200, sidecarManager.getStateForProject(targetId));
         return;
       }
 
       const rpgActionMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/action$/);
       if (method === 'POST' && rpgActionMatch) {
-        const active = sidecarManager.getActive();
-        if (!active || active.projectId !== rpgActionMatch[1]) {
+        const targetId = rpgActionMatch[1]!;
+        const inProc = inProcessRpgManager.getActive();
+        const activeSidecar = sidecarManager.getActive();
+        if (inProc && inProc.projectId === targetId) {
+          const latestProject = store.getProject(targetId);
+          if (latestProject) inProc.updateProjectSnapshot(latestProject);
+          const body = (await readJsonBody(req)) as StrictSidecarSubmitActionParams & {
+            nativeAudioOutput?: boolean;
+          };
+          const { nativeAudioOutput, ...actionParams } = body;
+          const result = inProc.submitAction(actionParams, Boolean(nativeAudioOutput));
+          sendJson(res, 200, result);
+          return;
+        }
+        if (!activeSidecar || activeSidecar.projectId !== targetId) {
           sendJson(res, 409, {
             error: 'RPG_SESSION_NOT_ACTIVE',
-            message: 'No active RPG sidecar session for this project. Call /rpg/start first.',
+            message: 'No active RPG session for this project. Call /rpg/start first.',
           });
           return;
         }
-        const latestProject = store.getProject(rpgActionMatch[1]!);
-        if (latestProject) active.updateProjectSnapshot(latestProject);
+        const latestProject = store.getProject(targetId);
+        if (latestProject) activeSidecar.updateProjectSnapshot(latestProject);
         const body = (await readJsonBody(req)) as StrictSidecarSubmitActionParams & {
           nativeAudioOutput?: boolean;
         };
         const { nativeAudioOutput, ...actionParams } = body;
-        const result = await active.submitAction(actionParams, Boolean(nativeAudioOutput));
+        const result = await activeSidecar.submitAction(actionParams, Boolean(nativeAudioOutput));
         sendJson(res, 200, result);
         return;
       }
 
       const rpgAdvanceMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/advance$/);
       if (method === 'POST' && rpgAdvanceMatch) {
-        const active = sidecarManager.getActive();
-        if (!active || active.projectId !== rpgAdvanceMatch[1]) {
+        const targetId = rpgAdvanceMatch[1]!;
+        const inProc = inProcessRpgManager.getActive();
+        const activeSidecar = sidecarManager.getActive();
+        if (inProc && inProc.projectId === targetId) {
+          const latestProject = store.getProject(targetId);
+          if (latestProject) inProc.updateProjectSnapshot(latestProject);
+          const body = (await readJsonBody(req)) as { rounds?: number; nativeAudioOutput?: boolean };
+          const result = inProc.advance(body.rounds ?? 1, Boolean(body.nativeAudioOutput));
+          sendJson(res, 200, result);
+          return;
+        }
+        if (!activeSidecar || activeSidecar.projectId !== targetId) {
           sendJson(res, 409, {
             error: 'RPG_SESSION_NOT_ACTIVE',
-            message: 'No active RPG sidecar session for this project.',
+            message: 'No active RPG session for this project.',
           });
           return;
         }
-        const latestProject = store.getProject(rpgAdvanceMatch[1]!);
-        if (latestProject) active.updateProjectSnapshot(latestProject);
+        const latestProject = store.getProject(targetId);
+        if (latestProject) activeSidecar.updateProjectSnapshot(latestProject);
         const body = (await readJsonBody(req)) as { rounds?: number; nativeAudioOutput?: boolean };
-        const result = await active.advance(body.rounds ?? 1, Boolean(body.nativeAudioOutput));
+        const result = await activeSidecar.advance(body.rounds ?? 1, Boolean(body.nativeAudioOutput));
         sendJson(res, 200, result);
         return;
       }
 
       const rpgSaveMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/save$/);
       if (method === 'POST' && rpgSaveMatch) {
-        const active = sidecarManager.getActive();
-        if (!active || active.projectId !== rpgSaveMatch[1]) {
+        const targetId = rpgSaveMatch[1]!;
+        const inProc = inProcessRpgManager.getActive();
+        const activeSidecar = sidecarManager.getActive();
+        if (inProc && inProc.projectId === targetId) {
+          sendJson(res, 200, inProc.save());
+          return;
+        }
+        if (!activeSidecar || activeSidecar.projectId !== targetId) {
           sendJson(res, 409, {
             error: 'RPG_SESSION_NOT_ACTIVE',
-            message: 'No active RPG sidecar session for this project.',
+            message: 'No active RPG session for this project.',
           });
           return;
         }
-        const checkpoint = await active.save();
+        const checkpoint = await activeSidecar.save();
         sendJson(res, 200, checkpoint);
         return;
       }
 
       const rpgStopMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/stop$/);
       if (method === 'POST' && rpgStopMatch) {
+        inProcessRpgManager.stop();
         await sidecarManager.stop();
         sendJson(res, 200, { stopped: true });
         return;
@@ -1237,6 +1299,7 @@ export async function createStudioServer(
     port: actualPort,
     url: `http://${host}:${actualPort}`,
     close: async () => {
+      inProcessRpgManager.stop();
       await sidecarManager.close();
       await relay.close();
       await new Promise<void>((resolveClose, rejectClose) => {

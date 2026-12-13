@@ -70,8 +70,46 @@ export interface RpgVisualBeat {
   narrationEntries: RpgNarrationEntry[];
 }
 
+export interface DialogueChoiceSkillCheckHint {
+  expression: string;
+  dc: number;
+  retryable: boolean;
+  alreadyFailed: boolean;
+}
+
+export interface DialogueChoiceView {
+  id: string;
+  index: number;
+  text: string;
+  skillCheck?: DialogueChoiceSkillCheckHint;
+}
+
+export interface SkillCheckOutcome {
+  expression: string;
+  dc: number;
+  total: number;
+  passed: boolean;
+  summary: string;
+}
+
+export interface ActiveDialogueView {
+  dialogueId: string;
+  nodeId: string;
+  speakerId: string;
+  speakerName: string;
+  lines: string[];
+  choices: DialogueChoiceView[];
+  canContinue: boolean;
+  isLeaf: boolean;
+  voiceCueId?: string;
+  lastCheck: SkillCheckOutcome | null;
+  flagsChanged: string[];
+  itemsGranted: string[];
+}
+
 export interface RpgSessionState {
   active: boolean;
+  runtimeMode?: 'in-process' | 'sidecar';
   sessionId?: string;
   projectId?: string;
   hostPackId?: string;
@@ -93,6 +131,11 @@ export interface RpgSessionState {
   availableActions: RpgAvailableActionChip[];
   narrationLog: RpgNarrationEntry[];
   packIntake: RpgPackIntakeSummary;
+  globals?: Record<string, string | number | boolean>;
+  inventory?: string[];
+  activeDialogue?: ActiveDialogueView | null;
+  lastSkillCheck?: SkillCheckOutcome | null;
+  propStates?: Record<string, string>;
   stderrTail?: string[];
 }
 

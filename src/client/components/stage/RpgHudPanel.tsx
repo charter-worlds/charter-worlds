@@ -36,13 +36,32 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
       <div className="rpg-hud-bar">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <span className="pill emerald">
-            <span className="dot" /> PLAY MODE · SIDECAR
+            <span className="dot" />{' '}
+            {rpgState.runtimeMode === 'in-process'
+              ? 'PLAY MODE · IN-PROCESS'
+              : 'PLAY MODE · SIDECAR'}
           </span>
           <span className="pill">Tick #{rpgState.tick}</span>
           <span className="pill" style={{ fontFamily: 'var(--font-mono)' }} title={rpgState.stateHash}>
             Hash {rpgState.stateHash.slice(0, 8)}
           </span>
           {rpgState.hostPackId && <span className="pill sky">Host: {rpgState.hostPackId}</span>}
+          {rpgState.globals && Object.keys(rpgState.globals).length > 0 && (
+            <span
+              className="pill emerald"
+              title={Object.entries(rpgState.globals)
+                .filter(([, v]) => Boolean(v))
+                .map(([k, v]) => `${k}=${String(v)}`)
+                .join(', ')}
+            >
+              Flags: {Object.values(rpgState.globals).filter((v) => Boolean(v)).length}
+            </span>
+          )}
+          {rpgState.inventory && rpgState.inventory.length > 0 && (
+            <span className="pill" title={rpgState.inventory.join(', ')}>
+              Items: {rpgState.inventory.length}
+            </span>
+          )}
           {rpgState.playerVitals.hp !== undefined && (
             <span className="pill accent">
               HP {rpgState.playerVitals.hp}
