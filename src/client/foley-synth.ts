@@ -1,36 +1,88 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
 // src/client/foley-synth.ts
-// Lightweight $0 local WebAudio broadband physical Foley fallback (room acoustic filter + footsteps + door/inspect cues).
-// Automatically used whenever adapter.capabilities.nativeAudioOutput === false (Stub, local workers, standalone Player).
+// Lightweight $0 local WebAudio broadband physical Foley fallback (room acoustic filter + footsteps + door/inspect cues)
+// with shared outputMuteGain + ambient duckGain bus for optional lazy VoiceStemPlayer speech playback.
 
 import {
   ACOUSTIC_PROFILE_SPECS,
   type RoomAcousticProfile,
 } from '../shared/player-state.js';
 
+export interface FoleyAudioBus {
+  readonly ctx: AudioContext;
+  readonly output: GainNode;
+}
+
+const DUCK_GAIN_ACTIVE = 0.28;
+const DUCK_RAMP_SEC = 0.18;
+const MUTE_RAMP_SEC = 0.025;
+
 export class LocalFoleySynth {
   private ctx: AudioContext | null = null;
+  private outputMuteGain: GainNode | null = null;
   private masterGain: GainNode | null = null;
+  private duckGain: GainNode | null = null;
   private ambientFilter: BiquadFilterNode | null = null;
   private ambientSource: AudioBufferSourceNode | null = null;
   private activeProfile: RoomAcousticProfile = 'stone-hall';
   private muted = true;
+  private ambientDucked = false;
 
   private ensureContext(): AudioContext | null {
     if (typeof globalThis === 'undefined' || typeof globalThis.AudioContext === 'undefined') {
       return null;
     }
     if (!this.ctx) {
-      this.ctx = new globalThis.AudioContext();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0;
-      this.masterGain.connect(this.ctx.destination);
+      const ctx = new globalThis.AudioContext();
+      this.ctx = ctx;
+
+      const outMute = ctx.createGain();
+      outMute.gain.value = this.muted ? 0 : 1;
+      outMute.connect(ctx.destination);
+      this.outputMuteGain = outMute;
+
+      const master = ctx.createGain();
+      master.gain.value = 0;
+      master.connect(outMute);
+      this.masterGain = master;
+
+      const duck = ctx.createGain();
+      duck.gain.value = this.ambientDucked ? DUCK_GAIN_ACTIVE : 1.0;
+      duck.connect(master);
+      this.duckGain = duck;
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+    const state = this.ctx.state as string;
+    if (state === 'suspended' || state === 'interrupted') {
+      void this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  /**
+   * Returns the shared WebAudio context and global `outputMuteGain` node so lazy `VoiceStemPlayer`
+   * speech stems route through global Mute (`outputMuteGain -> destination`) while bypassing
+   * the `<= 0.14` ambient `masterGain` ceiling.
+   */
+  getAudioBus(): FoleyAudioBus | null {
+    const ctx = this.ensureContext();
+    if (!ctx || !this.outputMuteGain) return null;
+    return { ctx, output: this.outputMuteGain };
+  }
+
+  /** Smoothly ducks ambient room bed (`1.0 <-> 0.28` over `180 ms`, zero `cancelAndHoldAtTime`). */
+  setAmbientDuck(ducked: boolean): void {
+    this.ambientDucked = ducked;
+    if (!this.ctx || !this.duckGain) return;
+    const now = this.ctx.currentTime;
+    const g = this.duckGain.gain;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(g.value, now);
+    g.linearRampToValueAtTime(ducked ? DUCK_GAIN_ACTIVE : 1.0, now + DUCK_RAMP_SEC);
+  }
+
+  isAmbientDucked(): boolean {
+    return this.ambientDucked;
   }
 
   getAcousticProfile(): RoomAcousticProfile {
@@ -56,10 +108,24 @@ export class LocalFoleySynth {
 
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (this.ctx && this.outputMuteGain) {
+      const now = this.ctx.currentTime;
+      const g = this.outputMuteGain.gain;
+      g.cancelScheduledValues(now);
+      g.setValueAtTime(g.value, now);
+      g.linearRampToValueAtTime(muted ? 0 : 1, now + MUTE_RAMP_SEC);
+    }
     if (muted) {
       this.fadeAmbient(0, 0.25);
     } else {
       this.startAmbientLoop();
+      if (this.ctx && this.outputMuteGain) {
+        const now = this.ctx.currentTime;
+        const g = this.outputMuteGain.gain;
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(g.value, now);
+        g.linearRampToValueAtTime(1, now + MUTE_RAMP_SEC);
+      }
       const spec = ACOUSTIC_PROFILE_SPECS[this.activeProfile] ?? ACOUSTIC_PROFILE_SPECS['stone-hall'];
       this.fadeAmbient(Math.min(0.14, spec.gain), 0.25);
     }
@@ -79,7 +145,7 @@ export class LocalFoleySynth {
 
   private startAmbientLoop(): void {
     const ctx = this.ensureContext();
-    if (!ctx || !this.masterGain || this.ambientSource) return;
+    if (!ctx || !this.duckGain || this.ambientSource) return;
 
     // 3-second soft pink/brown filtered air noise (zero melody/music — pure broadband draft Foley)
     const length = ctx.sampleRate * 3;
@@ -102,7 +168,7 @@ export class LocalFoleySynth {
     src.buffer = buffer;
     src.loop = true;
     src.connect(filter);
-    filter.connect(this.masterGain);
+    filter.connect(this.duckGain);
     src.start();
     this.ambientFilter = filter;
     this.ambientSource = src;
@@ -191,7 +257,9 @@ export class LocalFoleySynth {
     }
     this.ambientSource = null;
     this.ambientFilter = null;
-    this.ctx = null;
+    this.duckGain = null;
     this.masterGain = null;
+    this.outputMuteGain = null;
+    this.ctx = null;
   }
 }

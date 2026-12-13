@@ -22,12 +22,24 @@ import {
   encodeStandeeSpriteWebp,
   type StandeeSpriteKind,
 } from './sprite-codec.js';
+import {
+  VoiceAudioError,
+  inspectVoiceAudioBytes,
+  normalizeWavToLufsFallback,
+  resampleMonoWav,
+} from './voice-audio.js';
 import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import {
   DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
   DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
+  type RpgVoiceStem,
   type StandeeVisual,
 } from '../shared/living-schema.js';
+import {
+  VOICE_STEM_MAX_BYTES,
+  computeVoiceStemContentKey,
+  stripVoiceMarkupForCaption,
+} from '../shared/voice-text.js';
 import {
   ANCHOR_MAX_BYTES,
   WalkWorldProjectSchema,
@@ -57,6 +69,7 @@ const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const SAFE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.jpg$/;
 const SAFE_SPLAT_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.(ply|spz)$/;
 const SAFE_SPRITE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.(webp|png)$/;
+const SAFE_VOICE_FILENAME_RE = /^[a-z0-9][a-z0-9._-]{0,127}\.(mp3|wav)$/;
 
 export type AnchorSlot =
   | 'canonical'
@@ -138,6 +151,10 @@ export class ProjectStore {
 
   private spritesDir(id: string): string {
     return resolveContainedPath(this.worldsDirReal, `${assertSafeId(id, 'projectId')}/sprites`);
+  }
+
+  private voicesDir(id: string): string {
+    return resolveContainedPath(this.worldsDirReal, `${assertSafeId(id, 'projectId')}/voices`);
   }
 
   private uniqueId(base: string): string {
@@ -759,6 +776,195 @@ export class ProjectStore {
     const diskPath = resolveContainedPath(
       this.worldsDirReal,
       `${projectId}/sprites/${filename}`,
+      { mustExist: true },
+    );
+    if (!diskPath) return null;
+    return readFileSync(diskPath);
+  }
+
+  saveVoiceStem(params: {
+    projectId: string;
+    stemId: string;
+    buffer: Buffer;
+    voiceId?: string;
+    speed?: number;
+    captionText?: string;
+    contentKeySha256?: string;
+    dialogueId?: string;
+    nodeId?: string;
+    normalizeWav?: boolean;
+    license?: SpdxAssetLicense;
+    commercialUseAllowed?: boolean;
+    attribution?: string;
+    generatorId?: string;
+  }): {
+    project: WalkWorldProject;
+    voiceStem: RpgVoiceStem;
+  } {
+    const project = this.getProject(params.projectId);
+    if (!project) throw new Error(`Project "${params.projectId}" not found`);
+
+    const cleanStemId = slugifyId(params.stemId, 'voice').slice(0, 80);
+    const voiceId = (params.voiceId ?? 'custom-upload').trim().slice(0, 80) || 'custom-upload';
+    const rawSpeed = params.speed ?? 1.0;
+    const speed = Number.isFinite(rawSpeed) ? Math.max(0.5, Math.min(2.0, rawSpeed)) : 1.0;
+
+    // Validate raw magic bytes first (allowing slightly larger pre-downsample WAV uploads up to 2 MiB if normalizing)
+    const preMaxBytes = params.normalizeWav !== false ? 2 * 1024 * 1024 : VOICE_STEM_MAX_BYTES;
+    const initialInfo = inspectVoiceAudioBytes(params.buffer, { maxBytes: preMaxBytes });
+
+    let finalBuffer = params.buffer;
+    if (initialInfo.mimeType === 'audio/wav' && params.normalizeWav !== false) {
+      finalBuffer = normalizeWavToLufsFallback(finalBuffer);
+      if (finalBuffer.byteLength > VOICE_STEM_MAX_BYTES) {
+        finalBuffer = resampleMonoWav(finalBuffer, 16_000);
+      }
+    }
+
+    const finalInfo = inspectVoiceAudioBytes(finalBuffer, { maxBytes: VOICE_STEM_MAX_BYTES });
+    if (finalBuffer.byteLength > VOICE_STEM_MAX_BYTES) {
+      throw new VoiceAudioError(
+        'VOICE_STEM_TOO_LARGE',
+        `Voice stem "${cleanStemId}" (${finalBuffer.byteLength} bytes) exceeds ${VOICE_STEM_MAX_BYTES}-byte cap.`,
+      );
+    }
+
+    const sha256 = createHash('sha256').update(finalBuffer).digest('hex');
+    const safeProjectId = assertSafeId(project.id, 'projectId');
+    const filename = `${cleanStemId.slice(0, 64)}-${sha256.slice(0, 8)}.${finalInfo.ext}`;
+
+    const vDir = this.voicesDir(project.id);
+    mkdirSync(vDir, { recursive: true });
+    const destPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/voices/${filename}`,
+    );
+    const tmpPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/voices/${filename}.${process.pid}.${Date.now()}.tmp`,
+    );
+    try {
+      writeFileSync(tmpPath, finalBuffer);
+      renameSync(tmpPath, destPath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
+
+    if (!project.rpg) {
+      project.rpg = {
+        enabled: true,
+        seed: 1,
+        rulesetId: 'standard-v1',
+        playerName: 'Traveler',
+        savePersistence: 'opt-in-browser',
+        dialogues: [],
+        items: [],
+        quests: [],
+        voiceStems: [],
+      };
+    }
+
+    let boundDialogueText = '';
+    if (params.dialogueId && params.nodeId) {
+      const forbiddenKey =
+        params.nodeId === '__proto__' ||
+        params.nodeId === 'constructor' ||
+        params.nodeId === 'prototype';
+      const dlg = project.rpg.dialogues.find((d) => d.id === params.dialogueId);
+      const hasOwnNode =
+        !forbiddenKey &&
+        Boolean(dlg && Object.prototype.hasOwnProperty.call(dlg.nodes, params.nodeId));
+      const node = hasOwnNode && dlg ? dlg.nodes[params.nodeId] : undefined;
+      if (!dlg || !node) {
+        rmSync(destPath, { force: true });
+        throw new VoiceAudioError(
+          'DIALOGUE_NODE_NOT_FOUND',
+          `Dialogue node "${params.dialogueId}:${params.nodeId}" not found in project "${project.id}"`,
+        );
+      }
+      boundDialogueText =
+        typeof node.text === 'string'
+          ? node.text
+          : node.text.map((b) => b.text).join(' ');
+      node.voiceCueId = cleanStemId;
+    }
+
+    const captionRaw = params.captionText?.trim() || boundDialogueText || cleanStemId;
+    const captionText = (stripVoiceMarkupForCaption(captionRaw) || cleanStemId).slice(0, 1200);
+    const contentKeySha256 =
+      params.contentKeySha256 && /^[a-f0-9]{64}$/.test(params.contentKeySha256)
+        ? params.contentKeySha256
+        : computeVoiceStemContentKey({
+            v: 1,
+            rawText: captionRaw,
+            voiceId,
+            speed,
+            ext: finalInfo.ext,
+          });
+
+    const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
+    const resolvedCommercial =
+      params.commercialUseAllowed ??
+      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+
+    const existingList = [...(project.rpg.voiceStems ?? [])];
+    const prevIdx = existingList.findIndex((s) => s.id === cleanStemId);
+    const prevRelPath = prevIdx >= 0 ? existingList[prevIdx]!.relativePath : undefined;
+
+    const voiceStem: RpgVoiceStem = {
+      id: cleanStemId,
+      contentKeySha256,
+      voiceId,
+      speed,
+      relativePath: `voices/${filename}`,
+      mimeType: finalInfo.mimeType,
+      byteLength: finalBuffer.byteLength,
+      sha256,
+      captionText,
+      provenance: {
+        license: resolvedLicense,
+        commercialUseAllowed: resolvedCommercial,
+        ...(params.attribution?.trim() ? { attribution: params.attribution.trim() } : {}),
+        ...(params.generatorId?.trim() ? { generatorId: params.generatorId.trim() } : {}),
+        createdAt: new Date().toISOString(),
+      },
+    };
+
+    if (prevIdx >= 0) {
+      existingList[prevIdx] = voiceStem;
+    } else {
+      existingList.push(voiceStem);
+    }
+    project.rpg.voiceStems = existingList;
+
+    const saved = this.saveProject(project);
+
+    // Unlink stale prior voice file ONLY AFTER atomic save succeeds and if unreferenced
+    if (
+      prevRelPath &&
+      prevRelPath !== voiceStem.relativePath &&
+      !existingList.some((s) => s.relativePath === prevRelPath)
+    ) {
+      const prevName = prevRelPath.replace(/^voices\//, '');
+      if (SAFE_VOICE_FILENAME_RE.test(prevName)) {
+        const prevDisk = resolveContainedPath(
+          this.worldsDirReal,
+          `${safeProjectId}/voices/${prevName}`,
+          { mustExist: true },
+        );
+        if (prevDisk) rmSync(prevDisk, { force: true });
+      }
+    }
+
+    return { project: saved, voiceStem };
+  }
+
+  readVoiceBuffer(projectId: string, filename: string): Buffer | null {
+    if (!SAFE_ID_RE.test(projectId) || !SAFE_VOICE_FILENAME_RE.test(filename)) return null;
+    const diskPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${projectId}/voices/${filename}`,
       { mustExist: true },
     );
     if (!diskPath) return null;

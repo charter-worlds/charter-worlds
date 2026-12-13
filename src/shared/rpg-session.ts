@@ -68,6 +68,7 @@ import {
   type SnapshotSolidOccupant,
   type ValidateRpgSnapshotOptions,
 } from './snapshot-codec.js';
+import { stripVoiceMarkupForCaption } from './voice-text.js';
 import { resolveDirectionalSplatPose } from './splat-math.js';
 import { decodeWalkGrid, type DecodedWalkGrid } from './walk-grid-runtime.js';
 
@@ -1317,12 +1318,14 @@ export class CharterRpgSession {
 
   private resolveNodeLines(node: CompiledDialogueNode): string[] {
     if (typeof node.text === 'string') {
-      return node.text.trim() ? [node.text] : [];
+      const cleaned = stripVoiceMarkupForCaption(node.text);
+      return cleaned ? [cleaned] : [];
     }
     const visible: string[] = [];
     for (const block of node.text) {
       if (!block.condition || this.evaluateCondition(block.condition)) {
-        if (block.text.trim()) visible.push(block.text);
+        const cleaned = stripVoiceMarkupForCaption(block.text);
+        if (cleaned) visible.push(cleaned);
       }
     }
     return visible;

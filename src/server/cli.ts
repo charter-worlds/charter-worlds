@@ -42,6 +42,12 @@ import {
   importProjectBundle,
   inspectProjectBundle,
 } from './tar-bundle.js';
+import {
+  VoiceBakeError,
+  bakeProjectVoices,
+  type VoiceBakeBackend,
+  type VoiceBakeFormat,
+} from './voice-baker.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
@@ -132,6 +138,7 @@ Usage:
   charter-worlds inspect colmap <dir> [--json]
   charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
   charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -278,6 +285,173 @@ export interface BakeCliCommand {
   dryRun: boolean;
   forceCollapse: boolean;
   json: boolean;
+}
+
+export interface BakeVoicesCliCommand {
+  kind: 'bake-voices';
+  projectTarget: string;
+  dataDir: string;
+  backend: VoiceBakeBackend;
+  url?: string;
+  voiceId?: string;
+  speed?: number;
+  voiceLicense?: string;
+  format: VoiceBakeFormat;
+  force: boolean;
+  dryRun: boolean;
+  json: boolean;
+}
+
+export function parseBakeVoicesArgs(argv: readonly string[]): BakeVoicesCliCommand | null {
+  if (argv[0] !== 'bake-voices') return null;
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let backendRaw = 'python';
+  let url: string | undefined;
+  let voiceId: string | undefined;
+  let speedRaw: string | undefined;
+  let voiceLicense: string | undefined;
+  let formatRaw = 'auto';
+  let force = false;
+  let dryRun = false;
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds --help" to see bake-voices flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+    } else if (!endOfOpts && arg === '--dry-run') {
+      dryRun = true;
+    } else if (!endOfOpts && arg === '--force') {
+      force = true;
+    } else if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (!endOfOpts && arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (!endOfOpts && arg === '--backend') {
+      backendRaw = takeVal(i, arg).trim().toLowerCase();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--backend=')) {
+      backendRaw = arg.slice('--backend='.length).trim().toLowerCase();
+    } else if (!endOfOpts && arg === '--url') {
+      url = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--url=')) {
+      url = arg.slice('--url='.length).trim();
+    } else if (!endOfOpts && arg === '--voice') {
+      voiceId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--voice=')) {
+      voiceId = arg.slice('--voice='.length).trim();
+    } else if (!endOfOpts && arg === '--speed') {
+      speedRaw = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--speed=')) {
+      speedRaw = arg.slice('--speed='.length).trim();
+    } else if (!endOfOpts && arg === '--voice-license') {
+      voiceLicense = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--voice-license=')) {
+      voiceLicense = arg.slice('--voice-license='.length).trim();
+    } else if (!endOfOpts && arg === '--format') {
+      formatRaw = takeVal(i, arg).trim().toLowerCase();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--format=')) {
+      formatRaw = arg.slice('--format='.length).trim().toLowerCase();
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown bake-voices flag: ${arg}`,
+        hint: 'Use "charter-worlds bake-voices <project-id|init-dir> [--backend python|http|synthetic] [--url <loopback>] [--voice-license <SPDX>] [--dry-run] [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const projectTarget = positionals[0];
+  if (!projectTarget) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_PROJECT',
+      message: 'bake-voices requires a <project-id | init-dir> target.',
+      hint: 'Example: charter-worlds bake-voices cloister-chapel-demo --backend synthetic --json',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (backendRaw !== 'python' && backendRaw !== 'http' && backendRaw !== 'synthetic') {
+    throw new CliExitError({
+      code: 'INVALID_VOICE_BACKEND',
+      message: `Unsupported --backend "${backendRaw}". Expected python, http, or synthetic.`,
+      hint: 'Pass --backend python, --backend http, or --backend synthetic.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (formatRaw !== 'auto' && formatRaw !== 'mp3' && formatRaw !== 'wav') {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_FLAG',
+      message: `Unsupported --format "${formatRaw}". Expected auto, mp3, or wav.`,
+      hint: 'Pass --format auto, --format mp3, or --format wav.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  let speed: number | undefined;
+  if (speedRaw !== undefined) {
+    const parsed = Number(speedRaw);
+    if (!Number.isFinite(parsed) || parsed < 0.5 || parsed > 2.0) {
+      throw new CliExitError({
+        code: 'INVALID_VOICE_SPEED',
+        message: `Invalid --speed "${speedRaw}" (expected a number between 0.5 and 2.0).`,
+        hint: 'Example: --speed 1.0',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    speed = parsed;
+  }
+
+  return {
+    kind: 'bake-voices',
+    projectTarget,
+    dataDir,
+    backend: backendRaw,
+    ...(url !== undefined ? { url } : {}),
+    ...(voiceId !== undefined ? { voiceId } : {}),
+    ...(speed !== undefined ? { speed } : {}),
+    ...(voiceLicense !== undefined ? { voiceLicense } : {}),
+    format: formatRaw,
+    force,
+    dryRun,
+    json,
+  };
 }
 
 export function parseInspectArgs(argv: readonly string[]): InspectColmapCliCommand | null {
@@ -1363,6 +1537,65 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       console.log(lines.join('\n'));
     }
     return;
+  }
+
+  const bakeVoicesCmd = parseBakeVoicesArgs(argv);
+  if (bakeVoicesCmd) {
+    const resolvedTarget = resolveExportPlayerTarget(
+      bakeVoicesCmd.projectTarget,
+      bakeVoicesCmd.dataDir,
+    );
+    const store = new ProjectStore({ worldsDir: resolvedTarget.worldsDir });
+    try {
+      const result = await bakeProjectVoices(store, resolvedTarget.projectId, {
+        backend: bakeVoicesCmd.backend,
+        url: bakeVoicesCmd.url,
+        voiceId: bakeVoicesCmd.voiceId,
+        speed: bakeVoicesCmd.speed,
+        voiceLicense: bakeVoicesCmd.voiceLicense,
+        format: bakeVoicesCmd.format,
+        force: bakeVoicesCmd.force,
+        dryRun: bakeVoicesCmd.dryRun,
+      });
+      if (bakeVoicesCmd.json) {
+        const { project: _proj, ...summary } = result;
+        void _proj;
+        console.log(JSON.stringify({ action: 'bake-voices', ...summary }, null, 2));
+      } else if (result.dryRun) {
+        console.log(
+          [
+            `Dry-run voice bake plan (${result.backend} · format=.${result.format} · target=-18 LUFS):`,
+            `Project: ${result.projectId} · Nodes: ${result.totalNodes} (${result.cachedCount} cached, ${result.plannedCount} to bake)`,
+            ...result.stems.map(
+              (s) =>
+                `  - [${s.status}] ${s.stemId} (${s.voiceId}@${s.speed}x · ${s.license}): "${s.captionText.slice(0, 72)}"`,
+            ),
+          ].join('\n'),
+        );
+      } else {
+        console.log(
+          [
+            `Baked voices for "${result.projectId}" (${result.backend} · format=.${result.format} · -18 LUFS)`,
+            `Nodes: ${result.totalNodes} · Baked: ${result.bakedCount} · Cached: ${result.cachedCount}`,
+          ].join('\n'),
+        );
+      }
+      return;
+    } catch (err) {
+      if (err instanceof VoiceBakeError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: err.hint,
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
   }
 
   const bakeCmd = parseBakeArgs(argv);

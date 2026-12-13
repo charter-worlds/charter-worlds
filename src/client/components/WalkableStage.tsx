@@ -22,6 +22,7 @@ import type { SplatSpawnPose } from '../../shared/splat-math.js';
 import type { StageBackendId } from '../../shared/stage-protocol.js';
 import { anchorImageUrl, type ClientAnchorSlot, type StudioRpgLoadMismatch } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
+import { VoiceStemPlayer } from '../../player/voice-stem-player.js';
 import { useBakedSplatViewport } from '../hooks/useBakedSplatViewport.js';
 import { useStageWsSession, type SpendSummary } from '../hooks/useStageWsSession.js';
 import { PaidSpendModal } from './stage/PaidSpendModal.js';
@@ -159,7 +160,10 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splatCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const viewportFrameRef = useRef<HTMLDivElement | null>(null);
   const foleyRef = useRef<LocalFoleySynth | null>(null);
+  const voicePlayerRef = useRef<VoiceStemPlayer | null>(null);
+  const dialogueOpenRef = useRef<boolean>(false);
   const anchorImgRef = useRef<HTMLImageElement | null>(null);
   const keysHeldRef = useRef<Set<LocomotionControl>>(new Set());
   // Camera state for Stub parallax when backendId === 'stub'
@@ -167,6 +171,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
   const [selectedBackend, setSelectedBackend] = useState<StageBackendId>('stub');
   const [foleyMuted, setFoleyMuted] = useState<boolean>(true);
+  const [voiceSpeaking, setVoiceSpeaking] = useState<boolean>(false);
   const [anchorLoadedTick, setAnchorLoadedTick] = useState<number>(0);
   const [studioRpgDrawer, setStudioRpgDrawer] = useState<StudioRpgDrawerKind>('none');
 
@@ -203,11 +208,50 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       });
   }, [project.exits, project.rooms, room.id]);
 
-  // Procedural $0 local WebAudio Foley synth
+  // Procedural $0 local WebAudio Foley synth + lazy VoiceStemPlayer sharing outputMuteGain & duckGain
   useEffect(() => {
-    foleyRef.current = new LocalFoleySynth();
-    return () => foleyRef.current?.dispose();
-  }, []);
+    const foley = new LocalFoleySynth();
+    foleyRef.current = foley;
+    const vp = new VoiceStemPlayer({
+      stems: project.rpg?.voiceStems ?? [],
+      resolveAssetUrl: (relPath) =>
+        `/api/projects/${encodeURIComponent(project.id)}/${relPath.replace(/^\.?\//, '')}`,
+      audioBus: foley,
+      mountParent: viewportFrameRef.current,
+      isDialogueDrawerOpen: () => dialogueOpenRef.current,
+      onStateChange: (st) => setVoiceSpeaking(st.speaking),
+    });
+    voicePlayerRef.current = vp;
+    return () => {
+      vp.dispose();
+      voicePlayerRef.current = null;
+      foley.dispose();
+      foleyRef.current = null;
+    };
+    // Re-bind cleanly only when active project ID changes; stems refresh via updateStems below
+  }, [project.id]);
+
+  useEffect(() => {
+    voicePlayerRef.current?.updateStems(project.rpg?.voiceStems ?? []);
+  }, [project.rpg?.voiceStems]);
+
+  const activeDialogueView = rpgState?.active ? (rpgState.activeDialogue ?? null) : null;
+  dialogueOpenRef.current = Boolean(activeDialogueView);
+
+  useEffect(() => {
+    const vp = voicePlayerRef.current;
+    if (!vp) return;
+    if (activeDialogueView?.voiceCueId && vp.hasStem(activeDialogueView.voiceCueId)) {
+      vp.hideCaptionPill();
+      void vp.playStem(activeDialogueView.voiceCueId);
+    } else {
+      vp.stop();
+    }
+  }, [activeDialogueView?.dialogueId, activeDialogueView?.nodeId, activeDialogueView?.voiceCueId]);
+
+  useEffect(() => {
+    voicePlayerRef.current?.stop();
+  }, [room.id]);
 
   const rpgActive = Boolean(rpgState?.active);
   const rpgMatchesRoom = Boolean(rpgActive && rpgState?.locationId === room.id);
@@ -779,7 +823,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
       {/* Center 16:9 Viewport + HUD Plaques */}
       <div className="stage-center">
-        <div className="viewport-frame">
+        <div className="viewport-frame" ref={viewportFrameRef}>
           <canvas
             ref={canvasRef}
             width={1280}
@@ -1018,6 +1062,12 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           <StudioDialogueDrawer
             dialogue={rpgActive ? (rpgState?.activeDialogue ?? null) : null}
             busy={rpgBusy}
+            hasVoice={Boolean(
+              activeDialogueView?.voiceCueId &&
+                project.rpg?.voiceStems?.some((s) => s.id === activeDialogueView.voiceCueId),
+            )}
+            voiceSpeaking={voiceSpeaking}
+            onReplayVoice={() => void voicePlayerRef.current?.replayCurrent()}
             onChoose={(choiceId) =>
               void handleRpgChipClick({
                 verb: 'choose',

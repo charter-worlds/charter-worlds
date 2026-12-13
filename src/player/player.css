@@ -1182,6 +1182,65 @@ button:focus-visible {
   border: 0;
 }
 
+/* PR 11C: Inline Dialogue Voice Controls & Closed-Drawer WCAG 2.1 AA Voice Caption Pill */
+.cw-dialogue-voice-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: #0c1320;
+  border: 1px solid #354764;
+}
+
+.cw-dialogue-voice-bar[hidden] {
+  display: none;
+}
+
+.cw-dialogue-speaking {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #8af0c4;
+}
+
+.cw-dialogue-speaking[hidden] {
+  display: none;
+}
+
+.cw-dialogue-replay {
+  margin-left: auto;
+}
+
+.cw-voice-caption {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  width: min(600px, calc(100% - 32px));
+  z-index: 8;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #0b1018;
+  border: 1px solid #59739a;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
+  pointer-events: none;
+}
+
+.cw-voice-caption[hidden] {
+  display: none;
+}
+
+.cw-voice-caption-text {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: #f5f8fc;
+  text-align: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

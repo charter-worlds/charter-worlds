@@ -10,6 +10,7 @@ export interface DialogueDrawerCallbacks {
   onChoose(choiceId: string): void;
   onContinue(): void;
   onClose(): void;
+  onReplayVoice?(): void;
 }
 
 /**
@@ -24,6 +25,9 @@ export class DialogueDrawerController {
   private readonly cardEl: HTMLDivElement;
   private readonly speakerEl: HTMLHeadingElement;
   private readonly closeBtn: HTMLButtonElement;
+  private readonly voiceBarEl: HTMLDivElement;
+  private readonly speakingIndicatorEl: HTMLSpanElement;
+  private readonly replayBtn: HTMLButtonElement;
   private readonly linesEl: HTMLDivElement;
   private readonly checkEl: HTMLDivElement;
   private readonly noticeEl: HTMLDivElement;
@@ -70,6 +74,27 @@ export class DialogueDrawerController {
     headerEl.appendChild(this.speakerEl);
     headerEl.appendChild(this.closeBtn);
 
+    // Inline voice status row (strictly zero aria-live duplication — linesEl already announces stripped text)
+    this.voiceBarEl = document.createElement('div');
+    this.voiceBarEl.className = 'cw-dialogue-voice-bar';
+    this.voiceBarEl.hidden = true;
+
+    this.speakingIndicatorEl = document.createElement('span');
+    this.speakingIndicatorEl.className = 'cw-dialogue-speaking';
+    this.speakingIndicatorEl.setAttribute('aria-hidden', 'true');
+    this.speakingIndicatorEl.textContent = 'Speaking…';
+    this.speakingIndicatorEl.hidden = true;
+
+    this.replayBtn = document.createElement('button');
+    this.replayBtn.type = 'button';
+    this.replayBtn.className = 'player-btn sm cw-dialogue-replay';
+    this.replayBtn.textContent = 'Replay Voice';
+    this.replayBtn.setAttribute('aria-label', 'Replay voice line');
+    this.replayBtn.addEventListener('click', () => this.callbacks.onReplayVoice?.());
+
+    this.voiceBarEl.appendChild(this.speakingIndicatorEl);
+    this.voiceBarEl.appendChild(this.replayBtn);
+
     this.linesEl = document.createElement('div');
     this.linesEl.className = 'cw-dialogue-lines';
     this.linesEl.setAttribute('aria-live', 'polite');
@@ -93,6 +118,7 @@ export class DialogueDrawerController {
 
     this.cardEl.appendChild(headerEl);
     this.cardEl.appendChild(this.linesEl);
+    this.cardEl.appendChild(this.voiceBarEl);
     this.cardEl.appendChild(this.checkEl);
     this.cardEl.appendChild(this.noticeEl);
     this.cardEl.appendChild(this.choicesEl);
@@ -113,6 +139,13 @@ export class DialogueDrawerController {
 
   getElement(): HTMLElement {
     return this.backdropEl;
+  }
+
+  /** Updates inline speaking indicator (`aria-hidden="true"`) and accessible `[Replay Voice]` button. */
+  setVoiceState(state: { hasVoice: boolean; speaking: boolean }): void {
+    this.voiceBarEl.hidden = !state.hasVoice;
+    this.speakingIndicatorEl.hidden = !state.speaking;
+    this.replayBtn.setAttribute('aria-pressed', String(state.speaking));
   }
 
   render(view: ActiveDialogueView | null): void {
@@ -260,6 +293,8 @@ export class DialogueDrawerController {
     this.open = false;
     this.currentView = null;
     this.backdropEl.hidden = true;
+    this.voiceBarEl.hidden = true;
+    this.speakingIndicatorEl.hidden = true;
 
     const target =
       this.returnFocusEl && this.returnFocusEl.isConnected && !this.returnFocusEl.hasAttribute('hidden')

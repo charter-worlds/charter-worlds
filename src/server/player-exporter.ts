@@ -177,10 +177,23 @@ export function exportStaticPlayer(
     byPath.set(entry.path, Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data));
   }
   for (const entry of collected.entries) {
+    if (compiledRpg === null && entry.path.startsWith('voices/')) continue;
     byPath.set(entry.path, entry.data);
   }
 
-  let finalManifest: BundleManifest = collected.manifest;
+  let finalManifest: BundleManifest =
+    compiledRpg === null
+      ? {
+          ...collected.manifest,
+          files: collected.manifest.files.filter((f) => !f.path.startsWith('voices/')),
+        }
+      : collected.manifest;
+  if (compiledRpg === null && finalManifest !== collected.manifest) {
+    byPath.set(
+      'bundle-manifest.json',
+      Buffer.from(JSON.stringify(finalManifest, null, 2) + '\n', 'utf8'),
+    );
+  }
   if (compiledRpg !== null) {
     const rpgPackPath = 'rpg/content-pack.json';
     const rpgPackBuf = Buffer.from(JSON.stringify(compiledRpg, null, 2) + '\n', 'utf8');
@@ -331,6 +344,16 @@ function findDeclaredSpriteFilename(project: WalkWorldProject, relPath: string):
   return null;
 }
 
+function findDeclaredVoiceFilename(project: WalkWorldProject, relPath: string): string | null {
+  if (!relPath.startsWith('voices/')) return null;
+  for (const stem of project.rpg?.voiceStems ?? []) {
+    if (stem.relativePath === relPath) {
+      return relPath.slice('voices/'.length);
+    }
+  }
+  return null;
+}
+
 /**
  * Starts a read-only local HTTP server (`127.0.0.1` by default) serving the zero-React Web Player
  * for either a `.cwbundle.tgz` archive (verified strictly in RAM with zero disk extraction)
@@ -417,6 +440,13 @@ export async function startPlayerServer(
       if (!declaredFilename) return null;
       return projectStore.readSpriteBuffer(projectId, declaredFilename);
     }
+    if (relPath.startsWith('voices/')) {
+      const latest = projectStore.getProject(projectId);
+      if (!latest) return null;
+      const declaredFilename = findDeclaredVoiceFilename(latest, relPath);
+      if (!declaredFilename) return null;
+      return projectStore.readVoiceBuffer(projectId, declaredFilename);
+    }
     if (relPath.startsWith('splats/')) {
       const latest = projectStore.getProject(projectId);
       if (!latest) return null;
@@ -465,6 +495,7 @@ export async function startPlayerServer(
       relPath === 'rpg/content-pack.json' ||
       relPath.startsWith('anchors/') ||
       relPath.startsWith('sprites/') ||
+      relPath.startsWith('voices/') ||
       relPath.startsWith('splats/')
     ) {
       const asset = readWorldAsset(relPath);

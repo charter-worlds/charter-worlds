@@ -9,6 +9,9 @@ import type { ActiveDialogueView } from '../../../shared/rpg-types.js';
 export interface StudioDialogueDrawerProps {
   dialogue: ActiveDialogueView | null;
   busy: boolean;
+  hasVoice?: boolean;
+  voiceSpeaking?: boolean;
+  onReplayVoice?: () => void;
   onChoose(choiceId: string): void;
   onContinue(): void;
   onClose(): void;
@@ -17,6 +20,9 @@ export interface StudioDialogueDrawerProps {
 export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
   dialogue,
   busy,
+  hasVoice = false,
+  voiceSpeaking = false,
+  onReplayVoice,
   onChoose,
   onContinue,
   onClose,
@@ -150,6 +156,25 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
             Close (Esc)
           </button>
         </div>
+
+        {hasVoice && (
+          <div className="cw-dialogue-voice-bar">
+            {voiceSpeaking && (
+              <span className="cw-dialogue-speaking" aria-hidden="true">
+                Speaking…
+              </span>
+            )}
+            <button
+              type="button"
+              className="sm cw-dialogue-replay"
+              aria-label="Replay voice line"
+              aria-pressed={voiceSpeaking}
+              onClick={() => onReplayVoice?.()}
+            >
+              Replay Voice
+            </button>
+          </div>
+        )}
 
         <div className="cw-dialogue-lines" aria-live="polite" aria-atomic="true">
           {(dialogue.lines.length > 0 ? dialogue.lines : ['…']).map((line, i) => (

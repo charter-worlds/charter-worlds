@@ -29,7 +29,7 @@ export const BUNDLE_MAX_ENTRIES = 1024;
 const TAR_BLOCK_SIZE = 512;
 const SAFE_PROJECT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ALLOWED_BUNDLE_ASSET_RE =
-  /^(?:project\.charter\.json|anchors\/[a-z0-9][a-z0-9._-]{0,127}\.jpg|splats\/[a-z0-9][a-z0-9._-]{0,127}\.(?:ply|spz)|sprites\/[a-z0-9][a-z0-9._-]{0,127}\.(?:webp|png))$/;
+  /^(?:project\.charter\.json|anchors\/[a-z0-9][a-z0-9._-]{0,127}\.jpg|splats\/[a-z0-9][a-z0-9._-]{0,127}\.(?:ply|spz)|sprites\/[a-z0-9][a-z0-9._-]{0,127}\.(?:webp|png)|voices\/[a-z0-9][a-z0-9._-]{0,127}\.(?:mp3|wav))$/;
 
 export type TarBundleErrorCode =
   | 'PROJECT_NOT_FOUND'
@@ -372,7 +372,11 @@ export function decodeSafeUstar(tarBuf: Buffer): Map<string, Buffer> {
 }
 
 function isNonCommercialAsset(prov: { license: SpdxAssetLicense; commercialUseAllowed: boolean }): boolean {
-  return !prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0';
+  return (
+    !prov.commercialUseAllowed ||
+    prov.license === 'CC-BY-NC-SA-4.0' ||
+    prov.license === 'NOASSERTION'
+  );
 }
 
 /**
@@ -532,6 +536,49 @@ export function collectExportProjectAssets(
                 delete st.standeeVisual;
               }
             }
+          }
+        }
+      }
+    }
+  }
+
+  // Collect declared RPG voice stems (`voices/*.mp3|wav`) with identical SPDX commercial-only / strip-nc gating
+  if (cloned.rpg?.voiceStems && cloned.rpg.voiceStems.length > 0) {
+    const keptVoiceStems: typeof cloned.rpg.voiceStems = [];
+    const strippedVoiceIds = new Set<string>();
+
+    for (const stem of cloned.rpg.voiceStems) {
+      const prov = stem.provenance ?? {
+        license: 'UNSPECIFIED' as SpdxAssetLicense,
+        commercialUseAllowed: true,
+      };
+      if (isNonCommercialAsset(prov)) {
+        const stripped = recordViolationOrStrip(stem.relativePath, prov.license);
+        if (stripped) {
+          strippedVoiceIds.add(stem.id);
+          continue;
+        }
+      }
+      if (stem.relativePath.startsWith('voices/') && !assetEntries.has(stem.relativePath)) {
+        const filename = stem.relativePath.slice('voices/'.length);
+        const buf = store.readVoiceBuffer(source.id, filename);
+        if (buf) {
+          assetEntries.set(stem.relativePath, {
+            data: buf,
+            license: prov.license,
+            commercialUseAllowed: prov.commercialUseAllowed,
+          });
+        }
+      }
+      keptVoiceStems.push(stem);
+    }
+
+    if (strippedVoiceIds.size > 0) {
+      cloned.rpg.voiceStems = keptVoiceStems;
+      for (const dlg of cloned.rpg.dialogues) {
+        for (const node of Object.values(dlg.nodes)) {
+          if (node.voiceCueId && strippedVoiceIds.has(node.voiceCueId)) {
+            delete node.voiceCueId;
           }
         }
       }
