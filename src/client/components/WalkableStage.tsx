@@ -20,7 +20,7 @@ import type {
 import type { ExitEdge, RoomNode, SpdxAssetLicense, WalkWorldProject } from '../../shared/schema.js';
 import type { SplatSpawnPose } from '../../shared/splat-math.js';
 import type { StageBackendId } from '../../shared/stage-protocol.js';
-import { anchorImageUrl, type ClientAnchorSlot } from '../api.js';
+import { anchorImageUrl, type ClientAnchorSlot, type StudioRpgLoadMismatch } from '../api.js';
 import { LocalFoleySynth } from '../foley-synth.js';
 import { useBakedSplatViewport } from '../hooks/useBakedSplatViewport.js';
 import { useStageWsSession, type SpendSummary } from '../hooks/useStageWsSession.js';
@@ -32,6 +32,7 @@ import {
 } from './stage/RpgHudPanel.js';
 import { StageToolbar } from './stage/StageToolbar.js';
 import { StudioDialogueDrawer } from './stage/StudioDialogueDrawer.js';
+import { StudioRpgDrawers, type StudioRpgDrawerKind } from './stage/StudioRpgDrawers.js';
 
 function formatLicenseBadge(prov: {
   license: SpdxAssetLicense;
@@ -83,6 +84,12 @@ interface WalkableStageProps {
   ): Promise<RpgVisualBeat | null>;
   onAdvanceRpg(nativeAudioOutput: boolean): Promise<RpgVisualBeat | null>;
   onSaveRpg(): Promise<void>;
+  onFetchRpgSave?(): Promise<{ serialized: string; clipboardCode?: string; tick: number } | null>;
+  onLoadRpg?(body: {
+    rawJson?: string;
+    clipboardCode?: string;
+    migrate?: boolean;
+  }): Promise<{ ok: boolean; mismatch?: StudioRpgLoadMismatch; message?: string }>;
   onNavigateRoom(targetRoomId: string, viaExit?: ExitEdge): void;
   onCaptureEntryPose(roomId: string, fromRoomId: string, pose: SplatSpawnPose): Promise<void>;
   onRegisterSplatPoseReader?(reader: (() => SplatSpawnPose | null) | null): void;
@@ -140,6 +147,8 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   onSubmitRpgAction,
   onAdvanceRpg,
   onSaveRpg,
+  onFetchRpgSave,
+  onLoadRpg,
   onNavigateRoom,
   onCaptureEntryPose,
   onRegisterSplatPoseReader,
@@ -159,6 +168,15 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const [selectedBackend, setSelectedBackend] = useState<StageBackendId>('stub');
   const [foleyMuted, setFoleyMuted] = useState<boolean>(true);
   const [anchorLoadedTick, setAnchorLoadedTick] = useState<number>(0);
+  const [studioRpgDrawer, setStudioRpgDrawer] = useState<StudioRpgDrawerKind>('none');
+
+  const itemNamesById = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const item of project.rpg?.items ?? []) {
+      out[item.id] = item.name;
+    }
+    return out;
+  }, [project.rpg?.items]);
 
   const isBakedSplatMode = selectedBackend === 'baked-splat-3d';
   const bakedSplat = room.neural.bakedSplat;
@@ -754,6 +772,9 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         rpgBusy={rpgBusy}
         effectiveVisualKey={effectiveVisualKey}
         onSaveRpg={onSaveRpg}
+        onOpenBag={() => setStudioRpgDrawer((cur) => (cur === 'bag' ? 'none' : 'bag'))}
+        onOpenQuests={() => setStudioRpgDrawer((cur) => (cur === 'quests' ? 'none' : 'quests'))}
+        onOpenSaves={() => setStudioRpgDrawer((cur) => (cur === 'saves' ? 'none' : 'saves'))}
       />
 
       {/* Center 16:9 Viewport + HUD Plaques */}
@@ -1023,6 +1044,51 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               })
             }
           />
+
+          {rpgActive && !rpgState?.activeDialogue && (
+            <StudioRpgDrawers
+              projectId={project.id}
+              activeDrawer={studioRpgDrawer}
+              busy={rpgBusy}
+              inventory={rpgState?.inventoryView ?? []}
+              quests={rpgState?.questJournal ?? []}
+              itemNamesById={itemNamesById}
+              activeHotspotPrompt={rpgState?.activeHotspotPrompt ?? null}
+              lastSkillCheck={rpgState?.lastSkillCheck ?? null}
+              onCloseDrawer={() => setStudioRpgDrawer('none')}
+              onUseItem={(itemId) =>
+                void handleRpgChipClick({
+                  verb: 'use-item',
+                  label: itemId,
+                  group: 'interact',
+                  toolId: itemId,
+                  available: true,
+                })
+              }
+              onPropTransition={(interactableId, transitionId) =>
+                void handleRpgChipClick({
+                  verb: 'prop-transition',
+                  label: transitionId,
+                  group: 'interact',
+                  targetIds: [interactableId],
+                  parameters: { transitionId },
+                  available: true,
+                })
+              }
+              onClosePropPrompt={() =>
+                void handleRpgChipClick({
+                  verb: 'close-prop-prompt',
+                  label: 'Leave',
+                  group: 'interact',
+                  available: true,
+                })
+              }
+              onRequestSaveCheckpoint={async () => (onFetchRpgSave ? onFetchRpgSave() : null)}
+              onLoadCheckpoint={async (body) =>
+                onLoadRpg ? onLoadRpg(body) : { ok: false, message: 'Load handler unavailable.' }
+              }
+            />
+          )}
         </div>
 
         {/* Always-Active HUD Plaques (Play Mode Sidecar Actions OR Author Mode Plaques) */}

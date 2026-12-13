@@ -776,7 +776,7 @@ export async function createStudioServer(
         const inProc = inProcessRpgManager.getActive();
         const activeSidecar = sidecarManager.getActive();
         if (inProc && inProc.projectId === targetId) {
-          sendJson(res, 200, inProc.save());
+          sendJson(res, 200, await inProc.save());
           return;
         }
         if (!activeSidecar || activeSidecar.projectId !== targetId) {
@@ -788,6 +788,42 @@ export async function createStudioServer(
         }
         const checkpoint = await activeSidecar.save();
         sendJson(res, 200, checkpoint);
+        return;
+      }
+
+      const rpgLoadMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/load$/);
+      if (method === 'POST' && rpgLoadMatch) {
+        const targetId = rpgLoadMatch[1]!;
+        const inProc = inProcessRpgManager.getActive();
+        if (!inProc || inProc.projectId !== targetId) {
+          sendJson(res, 409, {
+            error: 'RPG_SESSION_NOT_ACTIVE',
+            message: 'No active in-process RPG session for this project.',
+          });
+          return;
+        }
+        const latestProject = store.getProject(targetId);
+        if (latestProject) inProc.updateProjectSnapshot(latestProject);
+        const body = (await readJsonBody(req)) as {
+          rawJson?: string;
+          clipboardCode?: string;
+          migrate?: boolean;
+        };
+        const result = await inProc.load(body);
+        if (!result.ok) {
+          sendJson(res, result.status, {
+            error: result.code,
+            message: result.message,
+            ...(result.backupJson ? { backupJson: result.backupJson } : {}),
+            ...(result.savedPackHash ? { savedPackHash: result.savedPackHash } : {}),
+          });
+          return;
+        }
+        sendJson(res, 200, {
+          state: result.state,
+          visualBeat: result.visualBeat,
+          ...(result.migrated ? { migrated: result.migrated } : {}),
+        });
         return;
       }
 

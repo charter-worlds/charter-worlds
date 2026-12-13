@@ -167,6 +167,7 @@ async function startPreloadedStaticServer(rootDir: string): Promise<PreloadedSta
       'Content-Length': hit.body.byteLength,
       'X-Content-Type-Options': 'nosniff',
       'Cache-Control': 'no-store',
+      'Access-Control-Allow-Origin': '*',
     });
     if (method === 'HEAD') {
       res.end();
@@ -299,7 +300,7 @@ async function run(): Promise<void> {
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
 
-  // Hard size budget assertion on dist/player main JS (<= 30 KiB gzipped; standee-pass & RPG runtime lazy-loaded)
+  // Hard size budget assertion on dist/player main JS (<= 30,450 B gz9; leaving >= 270 B headroom for PR 11C)
   const playerAssetsDir = resolve(REPO_ROOT, 'dist/player/assets');
   const playerMainJs = readdirSync(playerAssetsDir).find(
     (f) => f.startsWith('index-') && f.endsWith('.js'),
@@ -308,8 +309,8 @@ async function run(): Promise<void> {
   const playerMainRawBytes = readFileSync(join(playerAssetsDir, playerMainJs));
   const playerBundleGzipBytes = gzipSync(playerMainRawBytes, { level: 9 }).byteLength;
   assert.ok(
-    playerBundleGzipBytes <= 30 * 1024,
-    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 30,720 B ceiling`,
+    playerBundleGzipBytes <= 30_450,
+    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 30,450 B ceiling`,
   );
 
   const browser = await launchBrowserEngine(browserEngine);
@@ -759,6 +760,22 @@ async function run(): Promise<void> {
     await page.getByText(/Flags: 1/i).waitFor({ timeout: 5_000 });
     await page.keyboard.press('Escape');
     await page.locator('#studio-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    // PR 11B: Verify Studio Play Mode parity Bag, Quests, and Saves drawers + axe-core
+    await page.getByRole('button', { name: /^Bag \(/i }).click();
+    await page.locator('#studio-bag-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(page, 'studio Play Mode Bag Drawer open');
+    await page.keyboard.press('Escape');
+    await page.locator('#studio-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await page.getByRole('button', { name: /^Quests \(/i }).click();
+    await page.locator('#studio-quests-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(page, 'studio Play Mode Quests Drawer open');
+    await page.keyboard.press('Escape');
+    await page.locator('#studio-quests-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await page.getByRole('button', { name: /^Saves$/i }).click();
+    await page.locator('#studio-saves-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(page, 'studio Play Mode Saves Drawer open');
+    await page.keyboard.press('Escape');
+    await page.locator('#studio-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await page.getByRole('button', { name: /Stop RPG/i }).click();
     await page.getByRole('button', { name: /Play RPG/i }).waitFor({ timeout: 5_000 });
 
@@ -918,16 +935,22 @@ async function run(): Promise<void> {
       }
     }
 
-    // PR 10B + PR 10C: Inject placed 3D occupantAnchor + branching skill-check dialogue on baked Chapel Nave
-    // and lock Vestry Door exit behind `aldric_blessing` so Chromium/Firefox/WebKit E2E proves real WebGL2
-    // TEXTURE_2D_ARRAY standees, lazy standee-pass.js + lazy rpg-engine.js under strict CSP, WCAG 2.1 AA
-    // Dialogue Drawer axe-core audit while open, Digit1 choice + skill check, and unified flag exit unlock!
+    // PR 10B + PR 10C + PR 11B: Inject placed 3D occupantAnchor + branching skill-check dialogue +
+    // usable items, active progress quest, and multi-transition 3D prop on baked Chapel Nave
+    // so Chromium/Firefox/WebKit E2E verifies WCAG 2.1 AA across Dialogue, Bag, Quests, Prop Choice,
+    // and Saves drawers, plus 4-tier sandboxed iframe fallback & zero-touch storage spy!
     const demoTownProjPath = join(subpathRoot, 'demo-town', 'project.charter.json');
     const demoTownProj = JSON.parse(readFileSync(demoTownProjPath, 'utf8')) as {
       rooms: Array<{
         id: string;
         occupants: Array<{ id: string; dialogueId?: string }>;
-        neural: { bakedSplat?: { occupantAnchors?: Record<string, unknown> } };
+        interactables: Array<Record<string, unknown>>;
+        neural: {
+          bakedSplat?: {
+            occupantAnchors?: Record<string, unknown>;
+            hotspotAnchors?: Record<string, unknown>;
+          };
+        };
       }>;
       exits: Array<{
         id: string;
@@ -938,6 +961,10 @@ async function run(): Promise<void> {
       }>;
       rpg?: {
         enabled?: boolean;
+        savePersistence?: 'ephemeral' | 'opt-in-browser';
+        startingInventory?: string[];
+        items?: Array<Record<string, unknown>>;
+        quests?: Array<Record<string, unknown>>;
         dialogues: Array<Record<string, unknown>>;
       };
     };
@@ -956,6 +983,58 @@ async function run(): Promise<void> {
           solid: true,
         },
       };
+      if (!naveForStandee.interactables.some((i) => i.id === 'altar-reliquary')) {
+        naveForStandee.interactables.push({
+          id: 'altar-reliquary',
+          name: 'Altar Reliquary',
+          visualPrompt: 'iron-bound reliquary casket on the nave steps',
+          distanceHint: 'midground',
+          actionLabel: 'Inspect Reliquary',
+          inspectText: 'A heavy iron-bound reliquary rests on the stone steps.',
+        });
+      }
+      naveForStandee.neural.bakedSplat.hotspotAnchors = {
+        ...(naveForStandee.neural.bakedSplat.hotspotAnchors ?? {}),
+        'altar-reliquary': {
+          position: [-0.45, 1.15, 0.7],
+          propMachine: {
+            initialState: 'sealed',
+            states: [
+              {
+                id: 'sealed',
+                label: 'Altar Reliquary',
+                inspectText: 'Two ancient clasps guard the reliquary lid.',
+                visible: true,
+              },
+              {
+                id: 'opened',
+                label: 'Opened Reliquary',
+                inspectText: 'The reliquary stands open, revealing velvet lining.',
+                visible: true,
+              },
+            ],
+            transitions: [
+              {
+                id: 'unlock-sigil',
+                fromState: 'sealed',
+                toState: 'opened',
+                actionLabel: 'Unlock with Abbey Sigil',
+                requiresItems: ['abbey-sigil'],
+              },
+              {
+                id: 'pry-clasp',
+                fromState: 'sealed',
+                toState: 'opened',
+                actionLabel: 'Pry Brass Clasp',
+                skillCheck: { expression: '1d20+20', dc: 12, retryable: true },
+                grantsItems: ['chapel-token'],
+                setsFlags: ['reliquary_opened'],
+                narration: 'The brass clasp yields cleanly and you recover the Chapel Token.',
+              },
+            ],
+          },
+        },
+      };
       const vestryExit = demoTownProj.exits.find(
         (e) =>
           (e.fromRoomId === 'chapel-nave' && e.toRoomId === 'vestry-door') ||
@@ -966,6 +1045,60 @@ async function run(): Promise<void> {
         vestryExit.lockedMessage = 'Brother Aldric keeps the vestry seal.';
       }
       if (demoTownProj.rpg) {
+        demoTownProj.rpg.savePersistence = 'opt-in-browser';
+        demoTownProj.rpg.startingInventory = ['votive-salve', 'vespers-bell'];
+        demoTownProj.rpg.items = [
+          ...(demoTownProj.rpg.items ?? []).filter(
+            (i) => !['votive-salve', 'vespers-bell', 'abbey-sigil', 'chapel-token'].includes(String(i.id)),
+          ),
+          {
+            id: 'votive-salve',
+            name: 'Votive Salve',
+            description: 'Warm myrrh balm prepared by the chapel wardens.',
+            usable: {
+              consumeOnUse: true,
+              setsFlag: 'salve_used',
+              useText: 'The warm myrrh steadies your nerves.',
+            },
+          },
+          {
+            id: 'vespers-bell',
+            name: 'Vespers Bell',
+            description: 'A small bronze bell meant for the vestry threshold.',
+            unique: true,
+            usable: {
+              consumeOnUse: false,
+              requiresRoomId: 'vestry-door',
+              setsFlag: 'vespers_rung',
+              useText: 'A clear note echoes across the vestry door.',
+            },
+          },
+          { id: 'abbey-sigil', name: 'Abbey Sigil', unique: true },
+          { id: 'chapel-token', name: 'Chapel Token', unique: true },
+        ];
+        demoTownProj.rpg.quests = [
+          {
+            id: 'chapel-vigil',
+            name: 'Vigil of the Nave',
+            description: 'Examine the chapel nave and lift the vestry seal.',
+            activeFromStart: true,
+            stages: [
+              {
+                id: 'vigil-step',
+                name: 'Speak with Brother Aldric',
+                description: 'Receive the vestry seal and inspect the reliquary.',
+                objectives: ['Speak with Brother Aldric', 'Inspect the Altar Reliquary'],
+                triggers: [
+                  {
+                    event: 'flag-set',
+                    params: { flag: 'reliquary_opened' },
+                    effect: { type: 'progress', params: { count: 2 } },
+                  },
+                ],
+              },
+            ],
+          },
+        ];
         demoTownProj.rpg.dialogues = [
           ...demoTownProj.rpg.dialogues.filter((d) => d.id !== 'aldric-talk'),
           {
@@ -1008,6 +1141,35 @@ async function run(): Promise<void> {
       }
       writeFileSync(demoTownProjPath, JSON.stringify(demoTownProj, null, 2), 'utf8');
     }
+
+    // Write ephemeral RPG copy (`demo-ephemeral`) to verify 0 storage-getter touches on ephemeral RPG worlds
+    const ephemeralProjDir = join(subpathRoot, 'demo-ephemeral');
+    execFileSync(
+      process.execPath,
+      [CLI_PATH, 'export', 'player', 'chapel-threshold', '--out', ephemeralProjDir, '--data-dir', dataDir],
+      { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    );
+    const ephemeralProjPath = join(ephemeralProjDir, 'project.charter.json');
+    const ephemeralProj = JSON.parse(readFileSync(ephemeralProjPath, 'utf8')) as {
+      rpg?: { savePersistence?: string };
+    };
+    if (ephemeralProj.rpg) {
+      ephemeralProj.rpg.savePersistence = 'ephemeral';
+      writeFileSync(ephemeralProjPath, JSON.stringify(ephemeralProj, null, 2), 'utf8');
+    }
+
+    // Write sandboxed iframe host pages for PR 11B null-origin Tier 3/4 fallback verification.
+    // Chromium & Firefox execute strict `<meta>` CSP `'self'` scripts cleanly under `sandbox="allow-scripts"`
+    // (opaque null origin). WebKit evaluates `<meta>` `'self'` against opaque origins (WebKit #223848), so on
+    // WebKit we use `sandbox="allow-scripts allow-same-origin"` paired with a `SecurityError` storage blocker
+    // to exercise the exact same sandboxed Tier 3/4 portable-saves cascade without weakening player CSP.
+    const sandboxAttr =
+      browserEngine === 'webkit' ? 'allow-scripts allow-same-origin' : 'allow-scripts';
+    writeFileSync(
+      join(subpathRoot, 'sandbox-host.html'),
+      `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sandbox Host</title></head><body style="margin:0"><iframe id="sandboxed-player" title="Sandboxed Charter Worlds Player" sandbox="${sandboxAttr}" src="./demo-town/index.html" width="1280" height="720"></iframe></body></html>`,
+      'utf8',
+    );
 
     staticServer = await startPreloadedStaticServer(subpathRoot);
     const subpathUrl = `${staticServer.url}/demo-town/index.html`;
@@ -1093,6 +1255,62 @@ async function run(): Promise<void> {
       'Expected Vestry Door exit to unlock immediately after dialogue set aldric_blessing in world.globals',
     );
 
+    // PR 11B: Audit all 4 new lazy WCAG 2.1 AA drawers (Bag, Quests, Prop Choice, Saves) on 3 browsers!
+    // 1. Bag Drawer (`KeyI`) -> axe-core audit -> Use Votive Salve -> Vespers Bell disabled with room hint -> Esc
+    await playerPage.keyboard.press('KeyI');
+    const bagDrawer = playerPage.locator('#rpg-bag-drawer[role="dialog"]:not([hidden])');
+    await bagDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(playerPage, 'PR 11B Web Player Bag Drawer open');
+    const useBellBtn = bagDrawer.getByRole('button', { name: 'Use Vespers Bell' });
+    assert.equal(await useBellBtn.isDisabled(), true, 'Expected Vespers Bell disabled outside Vestry Door');
+    await bagDrawer.getByRole('button', { name: 'Use Votive Salve' }).click();
+    await bagDrawer.getByText(/warm myrrh steadies your nerves/i).waitFor({ timeout: 5_000 });
+    await playerPage.keyboard.press('Escape');
+    await playerPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // 2. Quest Journal Drawer (`KeyJ`) -> verify progress counter `0 / 2` -> axe-core audit -> Esc
+    await playerPage.keyboard.press('KeyJ');
+    const questsDrawer = playerPage.locator('#rpg-quests-drawer[role="dialog"]:not([hidden])');
+    await questsDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    await questsDrawer.getByText(/Vigil of the Nave/i).waitFor({ timeout: 5_000 });
+    await questsDrawer.getByText(/0 \/ 2/).waitFor({ timeout: 5_000 });
+    await runAxe(playerPage, 'PR 11B Web Player Quest Journal Drawer open');
+    await playerPage.keyboard.press('Escape');
+    await playerPage.locator('#rpg-quests-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // 3. Prop Action Choice Drawer -> click 3D altar-reliquary pin -> verify disabled locked option + dice option -> axe-core -> Digit2
+    const reliquaryPin = playerPage.locator('.hotspot-pin[data-hotspot-id="altar-reliquary"]');
+    await reliquaryPin.waitFor({ state: 'visible', timeout: 10_000 });
+    await reliquaryPin.click();
+    const propDrawer = playerPage.locator('#rpg-prop-drawer[role="dialog"]:not([hidden])');
+    await propDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    const lockedPropBtn = propDrawer.locator('button[data-transition-id="unlock-sigil"]');
+    assert.equal(await lockedPropBtn.isDisabled(), true, 'Expected locked Abbey Sigil transition disabled');
+    assert.match((await lockedPropBtn.textContent()) ?? '', /Requires: Abbey Sigil/i);
+    await runAxe(playerPage, 'PR 11B Web Player Prop Action Choice Drawer open');
+    await playerPage.keyboard.press('Digit2');
+    await playerPage.locator('#rpg-prop-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await playerPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await playerPage.keyboard.press('KeyE');
+    await playerPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
+
+    // 4. Saves Drawer -> axe-core audit -> Save Slot 1 -> Copy CW1. Code -> Load Slot 1 cleanly!
+    await playerPage.locator('#rpg-saves-btn').click();
+    const savesDrawer = playerPage.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
+    await savesDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    await savesDrawer.getByText(/Browser Saves Active/i).waitFor({ timeout: 5_000 });
+    await runAxe(playerPage, 'PR 11B Web Player Saves Drawer open');
+    await savesDrawer.getByRole('button', { name: /Save to Slot 1/i }).click();
+    await savesDrawer.getByRole('button', { name: /Load Slot 1/i }).waitFor({ timeout: 5_000 });
+    await savesDrawer.getByRole('button', { name: /Copy CW1\. Code/i }).click();
+    await playerPage.waitForFunction(
+      () => (document.getElementById('cw-save-code-input') as HTMLTextAreaElement | null)?.value.startsWith('CW1.'),
+      { timeout: 5_000 },
+    );
+    await savesDrawer.getByRole('button', { name: /Load Slot 1/i }).click();
+    await playerPage.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await playerPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+
     // Click projected 3D portal plaque -> transitions into unbaked room -> verify 2D Anchor Vignette fallback
     await playerPortalPlaque.click();
     await playerPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
@@ -1103,8 +1321,36 @@ async function run(): Promise<void> {
     );
     await runAxe(playerPage, 'non-root subpath static player 2D anchor fallback room');
 
-    // 7B. Phase 6 Interactive 3-Room MIT Demo Subpath E2E (/charter-worlds/demo/index.html)
-    const demoPage = await context.newPage();
+    // 7B. Phase 6 Interactive 3-Room MIT Demo Subpath E2E (/charter-worlds/demo/index.html) + PR 11B Zero-Touch Storage Getter Spy
+    const walkthroughSpyContext = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+    });
+    await walkthroughSpyContext.addInitScript(() => {
+      const win = window as unknown as Record<string, unknown>;
+      win.__charterCspViolations = [];
+      win.__charterStorageTouches = 0;
+      document.addEventListener('securitypolicyviolation', (ev) => {
+        (win.__charterCspViolations as Array<Record<string, unknown>>).push({
+          violatedDirective: ev.violatedDirective,
+          blockedURI: ev.blockedURI,
+        });
+      });
+      for (const prop of ['localStorage', 'sessionStorage', 'indexedDB'] as const) {
+        const orig = Object.getOwnPropertyDescriptor(window, prop);
+        try {
+          Object.defineProperty(window, prop, {
+            configurable: true,
+            get() {
+              win.__charterStorageTouches = Number(win.__charterStorageTouches ?? 0) + 1;
+              return orig?.get ? orig.get.call(window) : orig?.value;
+            },
+          });
+        } catch {
+          // ignore non-configurable engine edge
+        }
+      }
+    });
+    const demoPage = await walkthroughSpyContext.newPage();
     demoPage.on('console', (msg) => {
       if (msg.type() === 'error') demoConsoleErrors.push(msg.text());
     });
@@ -1265,6 +1511,92 @@ async function run(): Promise<void> {
     }));
     assert.deepEqual(storageCheck, { ls: 0, ss: 0 }, 'Standalone Web Player must never write web storage');
 
+    // Confirm zero storage getter touches across the entire pure walkthrough session!
+    const pureWalkthroughTouches = await demoPage.evaluate(
+      () => Number((window as unknown as Record<string, unknown>).__charterStorageTouches ?? -1),
+    );
+    assert.equal(
+      pureWalkthroughTouches,
+      0,
+      `Pure walkthrough world must touch 0 localStorage/sessionStorage/indexedDB getters; got ${pureWalkthroughTouches}`,
+    );
+
+    // Confirm zero storage getter touches on an `ephemeral` RPG world even after opening Bag, Quests, and Saves!
+    const ephemeralPage = await walkthroughSpyContext.newPage();
+    const ephemeralErrors: string[] = [];
+    ephemeralPage.on('pageerror', (err) => ephemeralErrors.push(err.message));
+    const ephResp = await ephemeralPage.goto(`${staticServer.url}/demo-ephemeral/index.html`, {
+      waitUntil: 'networkidle',
+    });
+    assert.ok(ephResp && ephResp.ok(), 'Expected HTTP 200 on demo-ephemeral/index.html');
+    await ephemeralPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await ephemeralPage.locator('#rpg-saves-btn').waitFor({ state: 'visible', timeout: 10_000 });
+    await ephemeralPage.locator('#rpg-saves-btn').click();
+    await ephemeralPage.getByText(/Portable Saves Only \(Ephemeral World\)/i).waitFor({ timeout: 5_000 });
+    await ephemeralPage.keyboard.press('Escape');
+    const ephemeralStorageTouches = await ephemeralPage.evaluate(
+      () => Number((window as unknown as Record<string, unknown>).__charterStorageTouches ?? -1),
+    );
+    assert.equal(
+      ephemeralStorageTouches,
+      0,
+      `Ephemeral RPG world must touch 0 localStorage/sessionStorage/indexedDB getters; got ${ephemeralStorageTouches}`,
+    );
+    assert.deepEqual(ephemeralErrors, [], `Unexpected pageerror on ephemeral world: ${JSON.stringify(ephemeralErrors)}`);
+    await ephemeralPage.close();
+
+    // 7B-ii. PR 11B Sandboxed Null-Origin Iframe (<iframe sandbox="allow-scripts">) Fallback Verification
+    const sandboxPage = await context.newPage();
+    if (browserEngine === 'webkit') {
+      await sandboxPage.addInitScript(() => {
+        if (window.self !== window.top) {
+          for (const prop of ['localStorage', 'indexedDB'] as const) {
+            try {
+              Object.defineProperty(window, prop, {
+                configurable: true,
+                get() {
+                  throw new DOMException('The operation is insecure.', 'SecurityError');
+                },
+              });
+            } catch {
+              // ignore
+            }
+          }
+        }
+      });
+    }
+    const sandboxConsoleErrors: string[] = [];
+    const sandboxPageErrors: string[] = [];
+    sandboxPage.on('console', (msg) => {
+      if (msg.type() === 'error') sandboxConsoleErrors.push(msg.text());
+    });
+    sandboxPage.on('pageerror', (err) => {
+      sandboxPageErrors.push(err.message);
+    });
+    const sandboxResp = await sandboxPage.goto(`${staticServer.url}/sandbox-host.html`, {
+      waitUntil: 'networkidle',
+    });
+    assert.ok(sandboxResp && sandboxResp.ok(), 'Expected HTTP 200 on sandbox-host.html');
+    const sFrame = sandboxPage.frameLocator('#sandboxed-player');
+    await sFrame.getByRole('button', { name: /Enter Chapel Threshold/i }).waitFor({ timeout: 15_000 });
+    await sFrame.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await sFrame.locator('#rpg-saves-btn').waitFor({ state: 'visible', timeout: 10_000 });
+    await sFrame.locator('#rpg-saves-btn').click();
+    const sSavesDrawer = sFrame.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
+    await sSavesDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    await sSavesDrawer.getByText(/Portable Saves Only \(Sandboxed Browser\)/i).waitFor({ timeout: 5_000 });
+    await sSavesDrawer.getByRole('button', { name: /Copy CW1\. Code/i }).click();
+    const sandboxCode = await sSavesDrawer.locator('#cw-save-code-input').inputValue();
+    assert.ok(sandboxCode.startsWith('CW1.'), `Expected valid CW1. code in sandbox iframe, got "${sandboxCode}"`);
+    await sSavesDrawer.getByRole('button', { name: /Load CW1\. Code/i }).click();
+    await sFrame.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    assert.deepEqual(
+      sandboxPageErrors,
+      [],
+      `Expected 0 uncaught SecurityErrors/pageerrors inside sandbox="allow-scripts" iframe, got: ${JSON.stringify(sandboxPageErrors)}`,
+    );
+    await sandboxPage.close();
+
     // 7C. Phase 8B + Showcase PR 1: Mobile Retina Touch Viewport (390x844, dpr=2, hasTouch: true; omit unsupported isMobile on Firefox)
     const mobileConsoleErrors: string[] = [];
     const mobilePageErrors: string[] = [];
@@ -1398,6 +1730,7 @@ async function run(): Promise<void> {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
+    await walkthroughSpyContext.close();
     const deepCspViolations = await deepLinkPage.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
@@ -1507,6 +1840,7 @@ async function run(): Promise<void> {
           phase8bCaptureEnvelopeAndMobileTouchVerified: true,
           phase10cDialogueDrawerAndInProcessRpgVerified: true,
           phase10dAuthoringAndExportsVerified: true,
+          phase11bDrawersAndSandboxedSavesVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,

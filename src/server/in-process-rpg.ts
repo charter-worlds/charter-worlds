@@ -8,8 +8,9 @@
 import { randomUUID } from 'node:crypto';
 import { computeRoomVisualKey, resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import { getConnectedExits } from '../shared/player-state.js';
-import { CharterRpgSession } from '../shared/rpg-session.js';
+import { CharterRpgSession, type MigratedRpgSnapshotResult } from '../shared/rpg-session.js';
 import type {
+  HotspotActionView,
   RpgAvailableActionChip,
   RpgNarrationEntry,
   RpgSessionState,
@@ -20,6 +21,11 @@ import {
   type StrictSidecarSubmitActionParams,
   type WalkWorldProject,
 } from '../shared/schema.js';
+import {
+  SnapshotValidationError,
+  decodeClipboardSaveCode,
+  parseAndValidateRpgSnapshot,
+} from '../shared/snapshot-codec.js';
 import { isExitLocked, isInteractableLocked } from '../shared/town-audit.js';
 
 function ensurePlayableRpgProject(project: WalkWorldProject, seed?: number): WalkWorldProject {
@@ -47,6 +53,7 @@ class ActiveInProcessRpgSession {
   private project: WalkWorldProject;
   private readonly runtime: CharterRpgSession;
   private narrationLog: RpgNarrationEntry[] = [];
+  private activeHotspotPrompt: HotspotActionView | null = null;
   private entrySeq = 0;
 
   constructor(params: {
@@ -170,7 +177,10 @@ class ActiveInProcessRpgSession {
       packIntake: { dropped: [], advisories: [] },
       globals: this.runtime.getGlobals(),
       inventory: this.runtime.getInventory(),
+      inventoryView: this.runtime.getInventoryView(),
+      questJournal: this.runtime.getQuestJournalView(),
       activeDialogue: this.runtime.getActiveDialogue(),
+      activeHotspotPrompt: this.activeHotspotPrompt,
       lastSkillCheck: this.runtime.getLastSkillCheck(),
       propStates: this.runtime.getPropStates(),
     };
@@ -226,6 +236,7 @@ class ActiveInProcessRpgSession {
     let impulseKind: 'environment' | 'interaction' | 'npc_speech' = 'interaction';
 
     if (verb === 'move' || verb === 'travel' || verb === 'go') {
+      this.activeHotspotPrompt = null;
       const targetId = strict.targetIds?.[0];
       if (!targetId) {
         entries.push(this.appendNarration('system', 'No destination specified.'));
@@ -243,6 +254,7 @@ class ActiveInProcessRpgSession {
         }
       }
     } else if (verb === 'speak' || verb === 'talk') {
+      this.activeHotspotPrompt = null;
       const targetId = strict.targetIds?.[0];
       const explicitDialogueId =
         typeof strict.parameters?.dialogueId === 'string'
@@ -304,16 +316,30 @@ class ActiveInProcessRpgSession {
       }
     } else if (verb === 'close-dialogue') {
       this.runtime.closeDialogue();
-    } else if (verb === 'inspect' || verb === 'look' || verb === 'use' || verb === 'interact') {
+    } else if (verb === 'close-prop-prompt') {
+      this.activeHotspotPrompt = null;
+    } else if (verb === 'use-item') {
+      const itemId = strict.toolId ?? strict.targetIds?.[0] ?? '';
+      const useRes = this.runtime.useInventoryItem(itemId);
+      entries.push(
+        this.appendNarration(useRes.ok ? 'narrative' : 'system', useRes.message),
+      );
+      if (useRes.flagsChanged.length > 0) {
+        entries.push(
+          this.appendNarration('system', `Recorded flag(s): ${useRes.flagsChanged.join(', ')}.`),
+        );
+      }
+    } else if (verb === 'prop-transition') {
       const room = this.getCurrentRoom();
       const targetId = strict.targetIds?.[0];
-      const ia = targetId
-        ? room?.interactables.find((i) => i.id === targetId)
-        : room?.interactables[0];
-      if (room && ia) {
-        const res = this.runtime.inspectHotspot(room.id, ia);
+      const transitionId =
+        typeof strict.parameters?.transitionId === 'string' ? strict.parameters.transitionId : '';
+      const ia = targetId ? room?.interactables.find((i) => i.id === targetId) : undefined;
+      if (room && ia && transitionId) {
+        const res = this.runtime.executeHotspotTransition(room.id, ia, transitionId);
         if (res.blocked) {
           entries.push(this.appendNarration('system', res.blockedReason ?? res.body));
+          this.activeHotspotPrompt = this.runtime.getHotspotActionView(room.id, ia);
         } else {
           if (res.checkOutcome) {
             entries.push(this.appendNarration('system', res.checkOutcome.summary));
@@ -324,15 +350,59 @@ class ActiveInProcessRpgSession {
               this.appendNarration('system', `Recorded flag(s): ${res.flagsChanged.join(', ')}.`),
             );
           }
-          if (res.openDialogueId) {
-            const dlgView = this.runtime.startDialogueById(res.openDialogueId);
-            if (dlgView) {
-              const line = dlgView.lines.join(' ') || '…';
-              entries.push(this.appendNarration('dialogue', line, dlgView.speakerName));
-              subtitle = { speaker: dlgView.speakerName, text: line };
-            }
+          if (res.itemsGranted.length > 0) {
+            entries.push(
+              this.appendNarration('system', `Received: ${res.itemsGranted.join(', ')}.`),
+            );
           }
-          impulseText = ia.impulsePrompt ?? `You examine ${ia.name}.`;
+          const failedInPlace = Boolean(
+            res.checkOutcome && !res.checkOutcome.passed && !res.propStateChanged,
+          );
+          this.activeHotspotPrompt = failedInPlace
+            ? this.runtime.getHotspotActionView(room.id, ia)
+            : null;
+          impulseText = ia.impulsePrompt ?? `You interact with ${ia.name}.`;
+        }
+      } else {
+        this.activeHotspotPrompt = null;
+        entries.push(this.appendNarration('system', 'Prop transition target not found.'));
+      }
+    } else if (verb === 'inspect' || verb === 'look' || verb === 'use' || verb === 'interact') {
+      const room = this.getCurrentRoom();
+      const targetId = strict.targetIds?.[0];
+      const ia = targetId
+        ? room?.interactables.find((i) => i.id === targetId)
+        : room?.interactables[0];
+      if (room && ia) {
+        const actionView = this.runtime.getHotspotActionView(room.id, ia);
+        if (actionView.requiresChoiceModal) {
+          this.activeHotspotPrompt = actionView;
+          entries.push(this.appendNarration('narrative', `${actionView.title}: ${actionView.inspectText}`));
+        } else {
+          this.activeHotspotPrompt = null;
+          const res = this.runtime.inspectHotspot(room.id, ia);
+          if (res.blocked) {
+            entries.push(this.appendNarration('system', res.blockedReason ?? res.body));
+          } else {
+            if (res.checkOutcome) {
+              entries.push(this.appendNarration('system', res.checkOutcome.summary));
+            }
+            entries.push(this.appendNarration('narrative', `${res.title}: ${res.body}`));
+            if (res.flagsChanged.length > 0) {
+              entries.push(
+                this.appendNarration('system', `Recorded flag(s): ${res.flagsChanged.join(', ')}.`),
+              );
+            }
+            if (res.openDialogueId) {
+              const dlgView = this.runtime.startDialogueById(res.openDialogueId);
+              if (dlgView) {
+                const line = dlgView.lines.join(' ') || '…';
+                entries.push(this.appendNarration('dialogue', line, dlgView.speakerName));
+                subtitle = { speaker: dlgView.speakerName, text: line };
+              }
+            }
+            impulseText = ia.impulsePrompt ?? `You examine ${ia.name}.`;
+          }
         }
       } else {
         this.runtime.advanceTurn(1);
@@ -373,13 +443,118 @@ class ActiveInProcessRpgSession {
     };
   }
 
-  save(): { serialized: string; tick: number } {
-    const { json } = this.runtime.exportSnapshot({
-      position: [0, 1.65, 0],
+  async save(): Promise<{ serialized: string; clipboardCode: string; tick: number }> {
+    const pose = {
+      position: [0, 1.65, 0] as [number, number, number],
       yawDeg: 0,
       pitchDeg: 0,
-    });
-    return { serialized: json, tick: this.runtime.tick };
+    };
+    const { json } = this.runtime.exportSnapshot(pose);
+    const clipboardCode = await this.runtime.exportClipboardCode(pose);
+    return { serialized: json, clipboardCode, tick: this.runtime.tick };
+  }
+
+  async load(params: {
+    rawJson?: string;
+    clipboardCode?: string;
+    migrate?: boolean;
+  }): Promise<
+    | {
+        ok: true;
+        state: RpgSessionState;
+        visualBeat: RpgVisualBeat;
+        migrated?: MigratedRpgSnapshotResult['migrated'];
+      }
+    | {
+        ok: false;
+        status: number;
+        code: string;
+        message: string;
+        backupJson?: string;
+        savedPackHash?: string;
+      }
+  > {
+    const fromRoomId = this.runtime.locationId;
+    const rawJson = params.rawJson?.trim();
+    const clipboardCode = params.clipboardCode?.trim();
+    if (!rawJson && !clipboardCode) {
+      return {
+        ok: false,
+        status: 400,
+        code: 'SNAPSHOT_INVALID_JSON',
+        message: 'Provide rawJson or clipboardCode to load a checkpoint.',
+      };
+    }
+
+    try {
+      if (params.migrate) {
+        const res = clipboardCode
+          ? await this.runtime.migrateClipboardCode(clipboardCode)
+          : this.runtime.migrateSnapshotJson(rawJson!);
+        this.activeHotspotPrompt = null;
+        const entry = this.appendNarration(
+          'system',
+          `Migrated save from older world build (${res.migrated.flagsKept.length} flags, ${res.migrated.itemsKept.length} items, ${res.migrated.propsKept.length} props kept).`,
+        );
+        return {
+          ok: true,
+          state: this.getState(),
+          visualBeat: this.buildBeat({ fromRoomId, narrationEntries: [entry] }),
+          migrated: res.migrated,
+        };
+      }
+
+      const res = clipboardCode
+        ? await this.runtime.importClipboardCode(clipboardCode)
+        : this.runtime.importSnapshotJson(rawJson!);
+      this.activeHotspotPrompt = null;
+      const roomName =
+        this.project.rooms.find((r) => r.id === res.snapshot.roomId)?.name ?? res.snapshot.roomId;
+      const entry = this.appendNarration(
+        'system',
+        `Loaded checkpoint in ${roomName} (hash ${res.snapshot.stateHash.slice(0, 8)}).`,
+      );
+      return {
+        ok: true,
+        state: this.getState(),
+        visualBeat: this.buildBeat({ fromRoomId, narrationEntries: [entry] }),
+      };
+    } catch (err) {
+      if (err instanceof SnapshotValidationError && err.code === 'SNAPSHOT_PACK_MISMATCH') {
+        try {
+          const peek = clipboardCode
+            ? await decodeClipboardSaveCode(clipboardCode, {
+                expectedWorldId: this.runtime.compiled.worldId,
+                verifyStateHash: true,
+              })
+            : parseAndValidateRpgSnapshot(rawJson!, {
+                expectedWorldId: this.runtime.compiled.worldId,
+                verifyStateHash: true,
+              });
+          return {
+            ok: false,
+            status: 409,
+            code: 'SNAPSHOT_PACK_MISMATCH',
+            message: err.message,
+            backupJson: rawJson ?? JSON.stringify(peek.snapshot),
+            savedPackHash: peek.snapshot.contentPackHash,
+          };
+        } catch (peekErr) {
+          return {
+            ok: false,
+            status: 400,
+            code: peekErr instanceof SnapshotValidationError ? peekErr.code : 'SNAPSHOT_INVALID_JSON',
+            message: peekErr instanceof Error ? peekErr.message : String(peekErr),
+          };
+        }
+      }
+      return {
+        ok: false,
+        status: 400,
+        code: err instanceof SnapshotValidationError ? err.code : 'SNAPSHOT_INVALID_JSON',
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
   }
 }
 

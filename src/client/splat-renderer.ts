@@ -861,6 +861,26 @@ export class BakedSplatRenderer {
     };
   }
 
+  getPitchDeg(): number {
+    return Number(((this.camera.pitchRad * 180) / Math.PI).toFixed(1));
+  }
+
+  setCameraPose(pos: readonly [number, number, number], yawDeg: number, pitchDeg: number): void {
+    let yawRad = (yawDeg * Math.PI) / 180;
+    if (this.yawLock) {
+      yawRad = clampRelativeYawRad(yawRad, this.yawLock.centerRad, this.yawLock.maxDevRad);
+    }
+    this.camera = {
+      x: pos[0],
+      y: pos[1],
+      z: pos[2],
+      yawRad,
+      pitchRad: Math.max(-1.15, Math.min(1.15, (pitchDeg * Math.PI) / 180)),
+    };
+    this.targetCameraY = pos[1];
+    this.lastSortKey = '';
+  }
+
   updateSpawnPose(spawnPose: SplatSpawnPose): void {
     this.spawnPose = spawnPose;
     this.recomputeTargetEyeHeight();

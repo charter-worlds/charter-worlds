@@ -225,7 +225,7 @@ function overlapsSolidOccupant(
   return false;
 }
 
-function safeSnapPose(
+export function safeSnapPose(
   pose: CharterRpgSnapshotPose,
   walkGrid: DecodedWalkGrid | null | undefined,
   roomSpawnPose: CharterRpgSnapshotPose | undefined,
