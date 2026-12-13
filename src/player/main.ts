@@ -258,6 +258,7 @@ async function bootPlayer(): Promise<void> {
         mountParent: viewportFrameEl,
         topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,
+        audioBus: foley,
         callbacks: {
           onStateChanged: (narration) => {
             if (narration) narrationBarEl.textContent = narration;
@@ -821,6 +822,7 @@ async function bootPlayer(): Promise<void> {
     activeRoomObj = room;
     visitedRoomIds.add(room.id);
     closeLoreCard();
+    rpg?.stopVoice();
 
     roomBadgeEl.textContent = `${room.name} (${room.scaleKind})`;
     narrationBarEl.textContent = narration?.trim() || room.povOpeningClause;

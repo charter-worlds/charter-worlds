@@ -140,6 +140,15 @@ export interface EngineWorldManifest {
   readonly omittedAssets: BundleOmittedAsset[];
   readonly rpgPackFile?: string;
   readonly spriteFiles: string[];
+  readonly voiceFiles?: string[];
+  readonly voiceStems?: Array<{
+    readonly id: string;
+    readonly relativePath: string;
+    readonly voiceId: string;
+    readonly speed: number;
+    readonly mimeType: 'audio/mpeg' | 'audio/wav';
+    readonly captionText: string;
+  }>;
   readonly rooms: EngineWorldRoomManifest[];
   readonly auditSummary: {
     readonly solvable: boolean;
@@ -415,15 +424,31 @@ export function exportEnginePack(
     });
   }
 
-  // Bundle declared standee sprites (SPDX commercial-only / strip-nc already enforced by collectExportProjectAssets)
+  // Bundle declared standee sprites & RPG voice stems (SPDX commercial-only / strip-nc already enforced by collectExportProjectAssets)
   const spriteFiles: string[] = [];
+  const voiceFiles: string[] = [];
   for (const [assetPath, entry] of collected.assetEntries) {
     if (assetPath.startsWith('sprites/')) {
       byPath.set(assetPath, entry.data);
       spriteFiles.push(assetPath);
+    } else if (assetPath.startsWith('voices/')) {
+      byPath.set(assetPath, entry.data);
+      voiceFiles.push(assetPath);
     }
   }
   spriteFiles.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  voiceFiles.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
+  const exportedVoiceStems = (project.rpg?.voiceStems ?? [])
+    .filter((s) => byPath.has(s.relativePath))
+    .map((s) => ({
+      id: s.id,
+      relativePath: s.relativePath,
+      voiceId: s.voiceId,
+      speed: s.speed,
+      mimeType: s.mimeType,
+      captionText: s.captionText,
+    }));
 
   // Optional compiled @ai-rpg-engine/content-schema 4.5.0 ContentPack when RPG mode is enabled
   let rpgPackFile: string | undefined;
@@ -464,6 +489,8 @@ export function exportEnginePack(
     omittedAssets: collected.manifest.omittedAssets,
     ...(rpgPackFile ? { rpgPackFile } : {}),
     spriteFiles,
+    ...(voiceFiles.length > 0 ? { voiceFiles } : {}),
+    ...(exportedVoiceStems.length > 0 ? { voiceStems: exportedVoiceStems } : {}),
     rooms: roomManifests,
     auditSummary: {
       solvable: audit.solvable,

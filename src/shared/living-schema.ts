@@ -19,6 +19,7 @@ export const LIVING_SPDX_LICENSES = [
   'CC-BY-SA-4.0',
   'CC-BY-NC-SA-4.0',
   'PROPRIETARY',
+  'NOASSERTION',
   'UNSPECIFIED',
 ] as const;
 

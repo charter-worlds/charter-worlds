@@ -55,6 +55,7 @@ export const SPDX_ASSET_LICENSES = [
   'CC-BY-SA-4.0',
   'CC-BY-NC-SA-4.0',
   'PROPRIETARY',
+  'NOASSERTION',
   'UNSPECIFIED',
 ] as const;
 
@@ -62,7 +63,7 @@ export const SpdxAssetLicenseSchema = z.enum(SPDX_ASSET_LICENSES);
 export type SpdxAssetLicense = z.infer<typeof SpdxAssetLicenseSchema>;
 
 export function isLicenseCommerciallyPermissive(license: SpdxAssetLicense): boolean {
-  return license !== 'CC-BY-NC-SA-4.0';
+  return license !== 'CC-BY-NC-SA-4.0' && license !== 'NOASSERTION';
 }
 
 /**

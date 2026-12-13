@@ -709,7 +709,7 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
     }
   });
 
-  it('emits zero @google/genai or react references in dist/**/*.d.ts and omits both from production CycloneDX SBOM', () => {
+  it('emits zero @google/genai, @mcptoolshop/voice-soundboard-core, or react references in dist/**/*.d.ts and omits all from production CycloneDX SBOM', () => {
     const distDir = resolve(process.cwd(), 'dist');
     if (existsSync(distDir)) {
       const dtsFiles = collectFilesRecursive(distDir, new Set(['.ts'])).filter((f) =>
@@ -719,6 +719,9 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
       for (const file of dtsFiles) {
         const content = readFileSync(file, 'utf8');
         expect(content, `@google/genai leaked into declaration ${file}`).not.toContain('@google/genai');
+        expect(content, `voice-soundboard-core leaked into declaration ${file}`).not.toContain(
+          '@mcptoolshop/voice-soundboard-core',
+        );
         expect(content, `react leaked into declaration ${file}`).not.toMatch(/\bfrom\s+['"]react(?:-dom)?['"]/);
       }
     }
@@ -746,7 +749,9 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
         c.name === 'react' ||
         c.name === 'react-dom' ||
         (c.group === '@google' && c.name === 'genai') ||
+        (c.group === '@mcptoolshop' && c.name === 'voice-soundboard-core') ||
         id.includes('pkg:npm/%40google/genai') ||
+        id.includes('pkg:npm/%40mcptoolshop/voice-soundboard-core') ||
         id.includes('pkg:npm/react@') ||
         id.includes('pkg:npm/react-dom@')
       );
@@ -767,5 +772,45 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
         `Expected charter-worlds dependsOn to include ${directPrefix}*; got ${JSON.stringify(rootDependsOn)}`,
       ).toBe(true);
     }
+  });
+
+  it('enforces CLI-only hard isolation for src/server/voice-baker.ts and preserves strict Web Player CSP', () => {
+    const srcFiles = collectFilesRecursive(
+      resolve(process.cwd(), 'src'),
+      new Set(['.ts', '.tsx', '.js', '.mjs']),
+    );
+    const cliFile = resolve(process.cwd(), 'src/server/cli.ts');
+    const bakerFile = resolve(process.cwd(), 'src/server/voice-baker.ts');
+
+    for (const file of srcFiles) {
+      if (file === cliFile || file === bakerFile) continue;
+      const content = readFileSync(file, 'utf8');
+      expect(
+        content,
+        `CLI-only voice-baker.ts must NEVER be imported outside src/server/cli.ts (found in ${file})`,
+      ).not.toMatch(/voice-baker(?:\.js|\.ts)?['"]/);
+      expect(
+        content,
+        `Optional peer @mcptoolshop/voice-soundboard-core must ONLY be dynamically loaded by src/server/voice-baker.ts (found in ${file})`,
+      ).not.toContain('@mcptoolshop/voice-soundboard-core');
+    }
+
+    const playerDistDir = resolve(process.cwd(), 'dist/player');
+    if (existsSync(playerDistDir)) {
+      const playerFiles = collectFilesRecursive(playerDistDir, new Set(['.js', '.html', '.css']));
+      for (const file of playerFiles) {
+        const content = readFileSync(file, 'utf8');
+        expect(content, `voice-baker leaked into dist/player file ${file}`).not.toContain('voice-baker');
+        expect(content, `voice-soundboard-core leaked into dist/player file ${file}`).not.toContain(
+          'voice-soundboard-core',
+        );
+      }
+    }
+
+    const playerHtml = readFileSync(resolve(process.cwd(), 'src/player/index.html'), 'utf8');
+    expect(playerHtml).toContain(
+      "content=\"default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'\"",
+    );
+    expect(playerHtml).not.toContain('media-src');
   });
 });

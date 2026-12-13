@@ -127,6 +127,7 @@ describe('PR 6B LocalFoleySynth Acoustic Profiles & Safe Node Fallback', () => {
     // Exercise real WebAudio ramp code paths with a lightweight AudioContext stub
     const ramps: Array<{ param: string; target: number }> = [];
     let oscCount = 0;
+    let gainNodeIdx = 0;
     const makeParam = (name: string, init = 0) => ({
       value: init,
       cancelScheduledValues: () => {},
@@ -149,7 +150,9 @@ describe('PR 6B LocalFoleySynth Acoustic Profiles & Safe Node Fallback', () => {
         return Promise.resolve();
       }
       createGain() {
-        return { gain: makeParam('gain', 0), connect: () => {} };
+        const idx = gainNodeIdx++;
+        const label = idx === 0 ? 'outputMuteGain' : idx === 1 ? 'masterGain' : 'duckGain';
+        return { gain: makeParam(label, 0), connect: () => {} };
       }
       createBiquadFilter() {
         return {
@@ -195,12 +198,15 @@ describe('PR 6B LocalFoleySynth Acoustic Profiles & Safe Node Fallback', () => {
       synth.dispose();
 
       expect(oscCount).toBe(4);
-      const gainRamps = ramps.filter((r) => r.param === 'gain');
-      expect(gainRamps.length).toBeGreaterThanOrEqual(5);
-      for (const g of gainRamps) {
+      const masterGainRamps = ramps.filter((r) => r.param === 'masterGain');
+      expect(masterGainRamps.length).toBeGreaterThanOrEqual(5);
+      for (const g of masterGainRamps) {
         expect(g.target).toBeLessThanOrEqual(0.14);
         expect(g.target).toBeGreaterThanOrEqual(0);
       }
+      const muteGainRamps = ramps.filter((r) => r.param === 'outputMuteGain');
+      expect(muteGainRamps.some((g) => g.target === 1)).toBe(true);
+      expect(muteGainRamps.some((g) => g.target === 0)).toBe(true);
       expect(ramps.some((r) => r.param === 'freq' && r.target === 620)).toBe(true);
       expect(ramps.some((r) => r.param === 'freq' && r.target === 155)).toBe(true);
     } finally {

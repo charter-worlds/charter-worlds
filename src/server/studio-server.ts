@@ -26,6 +26,8 @@ import {
   SpriteCodecError,
   type StandeeSpriteKind,
 } from './sprite-codec.js';
+import { VoiceAudioError } from './voice-audio.js';
+import { VOICE_STEM_MAX_BYTES } from '../shared/voice-text.js';
 import { SPLAT_MAX_BYTES, type SplatFormat } from '../shared/splat-codec.js';
 import type { SplatTransform } from '../shared/splat-math.js';
 import {
@@ -1059,6 +1061,162 @@ export async function createStudioServer(
             'Content-Type': 'text/plain; charset=utf-8',
           });
           res.end('Sprite not found');
+          return;
+        }
+        const mime = STATIC_MIME_TYPES[extname(filename!).toLowerCase()] ?? 'application/octet-stream';
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': mime,
+          'Content-Length': buf.byteLength,
+          'Cache-Control': 'no-cache',
+        });
+        res.end(buf);
+        return;
+      }
+
+      // 8a-ii. Pre-Baked Voice Stem Upload & Declared-Path Serve (ZERO CLI baker import):
+      //        POST /api/projects/:id/voices
+      //        POST /api/projects/:id/dialogues/:dialogueId/nodes/:nodeId/voice
+      //        GET  /api/projects/:id/voices/:filename
+      const voiceUploadNodeMatch = pathname.match(
+        /^\/api\/projects\/([^/]+)\/dialogues\/([^/]+)\/nodes\/([^/]+)\/voice$/,
+      );
+      const voiceUploadDirectMatch = pathname.match(/^\/api\/projects\/([^/]+)\/voices$/);
+      if (method === 'POST' && (voiceUploadNodeMatch || voiceUploadDirectMatch)) {
+        const projectId = (voiceUploadNodeMatch?.[1] ?? voiceUploadDirectMatch?.[1])!;
+        const existingProject = store.getProject(projectId);
+        if (!existingProject) {
+          sendJson(res, 404, { error: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+          return;
+        }
+
+        const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+        const maxUploadBytes = 2 * 1024 * 1024; // Allow <= 2 MiB WAV pre-normalization (downsampled & capped <= 512 KiB)
+        let rawBuf: Buffer;
+        let stemId: string | undefined;
+        let voiceId: string | undefined;
+        let speed: number | undefined;
+        let captionText: string | undefined;
+        let dialogueId = voiceUploadNodeMatch ? decodeURIComponent(voiceUploadNodeMatch[2]!) : undefined;
+        let nodeId = voiceUploadNodeMatch ? decodeURIComponent(voiceUploadNodeMatch[3]!) : undefined;
+        let license: SpdxAssetLicense | undefined;
+        let commercialUseAllowed: boolean | undefined;
+        let attribution: string | undefined;
+
+        if (contentType.includes('application/json')) {
+          const body = (await readJsonBody(req, Math.ceil(maxUploadBytes * 1.4))) as {
+            base64Data?: string;
+            stemId?: string;
+            voiceId?: string;
+            speed?: number;
+            captionText?: string;
+            dialogueId?: string;
+            nodeId?: string;
+            license?: SpdxAssetLicense;
+            commercialUseAllowed?: boolean;
+            attribution?: string;
+          };
+          if (!body.base64Data || typeof body.base64Data !== 'string') {
+            sendJson(res, 400, {
+              error: 'INVALID_VOICE_AUDIO',
+              message: 'base64Data is required for JSON voice upload.',
+            });
+            return;
+          }
+          const stripped = body.base64Data.replace(/^data:audio\/[a-z0-9.+-]+;base64,/i, '');
+          rawBuf = Buffer.from(stripped, 'base64');
+          stemId = body.stemId;
+          voiceId = body.voiceId;
+          speed = body.speed;
+          captionText = body.captionText;
+          dialogueId = dialogueId ?? body.dialogueId;
+          nodeId = nodeId ?? body.nodeId;
+          license = body.license;
+          commercialUseAllowed = body.commercialUseAllowed;
+          attribution = body.attribution;
+        } else {
+          rawBuf = await readRawBody(req, maxUploadBytes);
+          stemId = urlObj.searchParams.get('stemId') ?? undefined;
+          voiceId = urlObj.searchParams.get('voiceId') ?? undefined;
+          const qSpeed = urlObj.searchParams.get('speed');
+          if (qSpeed !== null && Number.isFinite(Number(qSpeed))) speed = Number(qSpeed);
+          captionText = urlObj.searchParams.get('captionText') ?? undefined;
+          dialogueId = dialogueId ?? (urlObj.searchParams.get('dialogueId') ?? undefined);
+          nodeId = nodeId ?? (urlObj.searchParams.get('nodeId') ?? undefined);
+          const qLic = urlObj.searchParams.get('license');
+          if (qLic) license = qLic as SpdxAssetLicense;
+        }
+
+        if (rawBuf.byteLength > VOICE_STEM_MAX_BYTES && !contentType.includes('wav')) {
+          // Non-WAV raw uploads (e.g. MP3) cannot be downsampled — reject immediately over 512 KiB
+          const isRiff =
+            rawBuf.byteLength >= 12 &&
+            rawBuf.toString('ascii', 0, 4) === 'RIFF' &&
+            rawBuf.toString('ascii', 8, 12) === 'WAVE';
+          if (!isRiff) {
+            sendJson(res, 413, {
+              error: 'VOICE_STEM_TOO_LARGE',
+              message: `Voice stem exceeds ${VOICE_STEM_MAX_BYTES}-byte (512 KiB) limit.`,
+            });
+            return;
+          }
+        }
+
+        const resolvedStemId =
+          stemId?.trim() ||
+          (dialogueId && nodeId ? `${dialogueId}-${nodeId}` : `voice-${Date.now().toString(36)}`);
+
+        try {
+          const saved = store.saveVoiceStem({
+            projectId,
+            stemId: resolvedStemId,
+            buffer: rawBuf,
+            voiceId,
+            speed,
+            captionText,
+            dialogueId,
+            nodeId,
+            normalizeWav: true,
+            license,
+            commercialUseAllowed,
+            attribution,
+            generatorId: 'studio-upload',
+          });
+          sendJson(res, 200, {
+            ...saved,
+            compiledRooms: compileProjectDiagnostics(saved.project, store),
+          });
+        } catch (err) {
+          if (err instanceof VoiceAudioError) {
+            const status =
+              err.code === 'VOICE_STEM_TOO_LARGE' || err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+            sendJson(res, status, { error: err.code, message: err.message });
+            return;
+          }
+          if (err instanceof Error && /Dialogue node .* not found/i.test(err.message)) {
+            sendJson(res, 404, { error: 'DIALOGUE_NODE_NOT_FOUND', message: err.message });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      const voiceGetMatch = pathname.match(/^\/api\/projects\/([^/]+)\/voices\/([^/]+)$/);
+      if (method === 'GET' && voiceGetMatch) {
+        const [, projectId, filename] = voiceGetMatch;
+        const proj = store.getProject(projectId!);
+        const expectedRel = `voices/${filename!}`;
+        const isDeclared = Boolean(
+          proj?.rpg?.voiceStems?.some((s) => s.relativePath === expectedRel),
+        );
+        const buf = isDeclared ? store.readVoiceBuffer(projectId!, filename!) : null;
+        if (!buf) {
+          res.writeHead(404, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'text/plain; charset=utf-8',
+          });
+          res.end('Voice stem not found');
           return;
         }
         const mime = STATIC_MIME_TYPES[extname(filename!).toLowerCase()] ?? 'application/octet-stream';

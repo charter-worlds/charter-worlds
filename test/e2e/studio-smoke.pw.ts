@@ -9,7 +9,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
@@ -17,7 +26,9 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
 import sharp from 'sharp';
+import { ProjectStore } from '../../src/server/project-store.js';
 import { decodeSafeUstar } from '../../src/server/tar-bundle.js';
+import { synthesizeDeterministicSpeechWav } from '../../src/server/voice-audio.js';
 
 type BrowserEngine = 'chromium' | 'firefox' | 'webkit';
 
@@ -79,7 +90,10 @@ const STATIC_MIME: Record<string, string> = {
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.ply': 'application/octet-stream',
   '.spz': 'application/octet-stream',
 };
@@ -294,13 +308,14 @@ async function assertZeroAxeViolations(page: Page, contextLabel: string): Promis
 async function run(): Promise<void> {
   const browserEngine = parseBrowserArg(process.argv.slice(2));
   const dataDir = mkdtempSync(join(tmpdir(), 'charter-e2e-'));
+  const voicedDataDir = mkdtempSync(join(tmpdir(), 'charter-e2e-voiced-'));
   const subpathRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-subpath-'));
   const demoInitDir = mkdtempSync(join(tmpdir(), 'charter-e2e-demo-init-'));
   const enginePacksRoot = mkdtempSync(join(tmpdir(), 'charter-e2e-engine-packs-'));
   const server = await startBuiltStudioCli(dataDir);
   let staticServer: PreloadedStaticServer | null = null;
 
-  // Hard size budget assertion on dist/player main JS (<= 30,450 B gz9; leaving >= 270 B headroom for PR 11C)
+  // Hard size budget assertion on dist/player main JS (PR 11C ceiling <= 27,500 B gz9)
   const playerAssetsDir = resolve(REPO_ROOT, 'dist/player/assets');
   const playerMainJs = readdirSync(playerAssetsDir).find(
     (f) => f.startsWith('index-') && f.endsWith('.js'),
@@ -309,8 +324,8 @@ async function run(): Promise<void> {
   const playerMainRawBytes = readFileSync(join(playerAssetsDir, playerMainJs));
   const playerBundleGzipBytes = gzipSync(playerMainRawBytes, { level: 9 }).byteLength;
   assert.ok(
-    playerBundleGzipBytes <= 30_450,
-    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 30,450 B ceiling`,
+    playerBundleGzipBytes <= 27_500,
+    `Player main JS gzip (${playerBundleGzipBytes} B) exceeded 27,500 B PR 11C ceiling`,
   );
 
   const browser = await launchBrowserEngine(browserEngine);
@@ -337,11 +352,12 @@ async function run(): Promise<void> {
       acceptDownloads: true,
     });
 
-    // Capture any Content-Security-Policy violation across every page in this context
+    // Capture any Content-Security-Policy violation + real browser WebAudio decodeAudioData count
     await context.addInitScript(() => {
       const storeKey = '__charterCspViolations';
       const win = window as unknown as Record<string, unknown>;
       win[storeKey] = [];
+      win.__charterDecodedVoices = 0;
       document.addEventListener('securitypolicyviolation', (ev) => {
         const list = win[storeKey] as Array<Record<string, unknown>>;
         list.push({
@@ -352,6 +368,24 @@ async function run(): Promise<void> {
           lineNumber: ev.lineNumber,
         });
       });
+      const proto = window.AudioContext?.prototype;
+      if (proto && typeof proto.decodeAudioData === 'function') {
+        const origDecode = proto.decodeAudioData;
+        proto.decodeAudioData = function (
+          this: AudioContext,
+          buf: ArrayBuffer,
+          ok?: DecodeSuccessCallback,
+          err?: DecodeErrorCallback,
+        ) {
+          const p = origDecode.call(this, buf, ok, err);
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              win.__charterDecodedVoices = Number(win.__charterDecodedVoices ?? 0) + 1;
+            }).catch(() => {});
+          }
+          return p;
+        } as typeof proto.decodeAudioData;
+      }
     });
 
     const page = await context.newPage();
@@ -1109,7 +1143,7 @@ async function run(): Promise<void> {
               greet: {
                 id: 'greet',
                 speaker: 'Brother Aldric',
-                text: 'The vestry door remains barred until you speak the chapel vow.',
+                text: '{whisper}The vestry door remains barred until you speak the chapel vow.{/whisper}',
                 choices: [
                   {
                     id: 'accept-vow',
@@ -1139,7 +1173,86 @@ async function run(): Promise<void> {
           },
         ];
       }
-      writeFileSync(demoTownProjPath, JSON.stringify(demoTownProj, null, 2), 'utf8');
+      // PR 11C: Stage this RPG project in `voicedDataDir`, run real built CLI `bake-voices --backend synthetic`,
+      // attach a closed-drawer prop bark stem for `chapel-nave-altar-reliquary`, and re-export `/demo-town/`
+      // with `--commercial-only` so all 3 browsers verify real WebAudio `decodeAudioData`, ducking & WCAG captions!
+      const voicedWorldDir = join(voicedDataDir, 'worlds', 'chapel-threshold');
+      mkdirSync(voicedWorldDir, { recursive: true });
+      for (const assetSub of ['anchors', 'splats', 'sprites']) {
+        const srcSub = join(exportedDemoDir, assetSub);
+        if (existsSync(srcSub)) {
+          cpSync(srcSub, join(voicedWorldDir, assetSub), { recursive: true });
+        }
+      }
+      writeFileSync(
+        join(voicedWorldDir, 'project.charter.json'),
+        JSON.stringify(demoTownProj, null, 2),
+        'utf8',
+      );
+
+      const bakeVoiceRaw = execFileSync(
+        process.execPath,
+        [
+          CLI_PATH,
+          'bake-voices',
+          'chapel-threshold',
+          '--data-dir',
+          voicedDataDir,
+          '--backend',
+          'synthetic',
+          '--format',
+          'wav',
+          '--json',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const bakeVoiceReceipt = JSON.parse(bakeVoiceRaw) as {
+        action: string;
+        bakedCount: number;
+      };
+      assert.equal(bakeVoiceReceipt.action, 'bake-voices');
+      assert.ok(bakeVoiceReceipt.bakedCount >= 3, 'Expected CLI bake-voices to bake Aldric dialogue lines');
+
+      // Attach a closed-drawer ambient/prop voice bark so clicking Altar Reliquary mounts bottom WCAG Caption Pill
+      const voicedStore = new ProjectStore({ worldsDir: join(voicedDataDir, 'worlds') });
+      const barkWav = synthesizeDeterministicSpeechWav(
+        'The iron reliquary yields with a hollow chime.',
+        'bm_george',
+        1.0,
+        16_000,
+      );
+      voicedStore.saveVoiceStem({
+        projectId: 'chapel-threshold',
+        stemId: 'chapel-nave-altar-reliquary',
+        buffer: barkWav,
+        voiceId: 'bm_george',
+        captionText: '{whisper}The iron reliquary yields with a hollow chime.{/whisper}',
+        license: 'Apache-2.0',
+        commercialUseAllowed: true,
+      });
+
+      execFileSync(
+        process.execPath,
+        [
+          CLI_PATH,
+          'export',
+          'player',
+          'chapel-threshold',
+          '--out',
+          exportedDemoDir,
+          '--data-dir',
+          voicedDataDir,
+          '--commercial-only',
+        ],
+        { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      const voicedManifest = JSON.parse(
+        readFileSync(join(exportedDemoDir, 'bundle-manifest.json'), 'utf8'),
+      ) as { files: Array<{ path: string }> };
+      assert.ok(
+        voicedManifest.files.filter((f) => f.path.startsWith('voices/') && f.path.endsWith('.wav')).length >= 4,
+        'Expected exported demo-town bundle-manifest.json to declare >= 4 baked voices/*.wav stems',
+      );
     }
 
     // Write ephemeral RPG copy (`demo-ephemeral`) to verify 0 storage-getter touches on ephemeral RPG worlds
@@ -1234,7 +1347,28 @@ async function run(): Promise<void> {
     await playerOccupantPin.click();
     const dlgDrawer = playerPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])');
     await dlgDrawer.waitFor({ state: 'visible', timeout: 5_000 });
-    await runAxe(playerPage, 'non-root subpath static player WCAG 2.1 AA Dialogue Drawer open');
+    // PR 11C: Stripped dialogue lines (zero raw {whisper}), single-announce WCAG guarantee (bottom caption pill hidden while drawer open),
+    // real browser WebAudio decodeAudioData on ./voices/*.wav, and accessible [Replay Voice] rapid-click cancellation!
+    const dlgLinesText = (await dlgDrawer.locator('.cw-dialogue-lines').textContent()) ?? '';
+    assert.ok(
+      dlgLinesText.includes('The vestry door remains barred') && !dlgLinesText.includes('{whisper}'),
+      `Expected stripped dialogue text without {whisper}, got "${dlgLinesText}"`,
+    );
+    assert.equal(
+      await playerPage.locator('#rpg-voice-caption').isHidden(),
+      true,
+      'WCAG single-announce: bottom voice caption pill MUST stay hidden while Dialogue Drawer is open',
+    );
+    const replayVoiceBtn = dlgDrawer.getByRole('button', { name: /Replay voice line/i });
+    await replayVoiceBtn.waitFor({ state: 'visible', timeout: 5_000 });
+    await playerPage.waitForFunction(
+      () => Number((window as unknown as Record<string, unknown>).__charterDecodedVoices ?? 0) >= 1,
+      { timeout: 10_000 },
+    );
+    // Rapid double-click on Replay Voice exercises 18 ms pop-free micro-ramp stop cleanly across Chromium/Firefox/WebKit
+    await replayVoiceBtn.click();
+    await replayVoiceBtn.click();
+    await runAxe(playerPage, 'non-root subpath static player WCAG 2.1 AA Dialogue Drawer + Voice open');
     await playerPage.keyboard.press('Digit1');
     await playerPage.locator('#rpg-dialogue-drawer .cw-dialogue-check.pass').waitFor({
       state: 'visible',
@@ -1249,6 +1383,11 @@ async function run(): Promise<void> {
     );
     await playerPage.keyboard.press('Escape');
     await playerPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    // Toggle global Mute (Audio: On -> Audio: Off -> Audio: On) verifying outputMuteGain control works with 0 errors
+    await playerPage.locator('#audio-toggle-btn').click();
+    assert.equal(await playerPage.locator('#audio-toggle-btn').getAttribute('aria-pressed'), 'false');
+    await playerPage.locator('#audio-toggle-btn').click();
+    assert.equal(await playerPage.locator('#audio-toggle-btn').getAttribute('aria-pressed'), 'true');
     assert.equal(
       await playerPage.locator('#exit-bar button.locked').count(),
       0,
@@ -1293,6 +1432,16 @@ async function run(): Promise<void> {
     await playerPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await playerPage.keyboard.press('KeyE');
     await playerPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
+    // PR 11C: Closed-drawer prop voice bark mounts bottom WCAG 2.1 AA Caption Pill with stripped text & >=4.5:1 contrast!
+    const closedCaptionPill = playerPage.locator('#rpg-voice-caption:not([hidden])');
+    await closedCaptionPill.waitFor({ state: 'visible', timeout: 5_000 });
+    const closedCaptionText = (await closedCaptionPill.textContent())?.trim() ?? '';
+    assert.ok(
+      closedCaptionText.includes('The iron reliquary yields with a hollow chime.') &&
+        !closedCaptionText.includes('{whisper}'),
+      `Expected clean closed-drawer caption text, got "${closedCaptionText}"`,
+    );
+    await runAxe(playerPage, 'PR 11C Web Player closed-drawer WCAG 2.1 AA Voice Caption Pill');
 
     // 4. Saves Drawer -> axe-core audit -> Save Slot 1 -> Copy CW1. Code -> Load Slot 1 cleanly!
     await playerPage.locator('#rpg-saves-btn').click();
@@ -1841,6 +1990,7 @@ async function run(): Promise<void> {
           phase10cDialogueDrawerAndInProcessRpgVerified: true,
           phase10dAuthoringAndExportsVerified: true,
           phase11bDrawersAndSandboxedSavesVerified: true,
+          phase11cVoiceBakingDuckingAndCaptionsVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,
@@ -1892,6 +2042,7 @@ async function run(): Promise<void> {
     }
     await server.stop();
     rmSync(dataDir, { recursive: true, force: true });
+    rmSync(voicedDataDir, { recursive: true, force: true });
     rmSync(subpathRoot, { recursive: true, force: true });
     rmSync(demoInitDir, { recursive: true, force: true });
     rmSync(enginePacksRoot, { recursive: true, force: true });

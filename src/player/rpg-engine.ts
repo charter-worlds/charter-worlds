@@ -36,6 +36,11 @@ import {
   type SaveSlotId,
   type SaveSlotStorageEnv,
 } from './save-slot-manager.js';
+import { toRelativeAssetUrl } from '../shared/player-state.js';
+import {
+  VoiceStemPlayer,
+  type VoiceAudioBusHost,
+} from './voice-stem-player.js';
 
 export interface SnapshotHydrationRequest {
   roomId: string;
@@ -61,9 +66,12 @@ export interface LazyPlayerRpgController {
   readonly session: CharterRpgSession;
   readonly savePersistence: 'ephemeral' | 'opt-in-browser';
   readonly saveManager: SaveSlotManager;
+  readonly voicePlayer: VoiceStemPlayer;
   isDialogueOpen(): boolean;
   isAnyDrawerOpen(): boolean;
   closeAllDrawers(restoreFocus?: boolean): void;
+  playVoiceStem(stemId: string): Promise<boolean>;
+  stopVoice(): void;
   getActiveFlags(): Set<string>;
   getPropStates(): Record<string, string>;
   getStateHash(): string;
@@ -152,6 +160,7 @@ export async function createLazyPlayerRpgController(params: {
   mountParent: HTMLElement;
   topbarEl?: HTMLElement | null;
   fallbackFocusEl?: HTMLElement | null;
+  audioBus?: VoiceAudioBusHost | null;
   storageEnv?: SaveSlotStorageEnv;
   probeTimeoutMs?: number;
   autosaveDebounceMs?: number;
@@ -247,6 +256,7 @@ export async function createLazyPlayerRpgController(params: {
       session.closeDialogue();
       dialogueDrawer.close();
     }
+    voicePlayer.stop();
     bagDrawer.close(restoreFocus);
     questsDrawer.close(restoreFocus);
     propDrawer.close(restoreFocus);
@@ -262,6 +272,14 @@ export async function createLazyPlayerRpgController(params: {
   const syncAfterDialogue = (view: ActiveDialogueView | null, narration?: string): void => {
     const questChanged = checkQuestProgressChanged();
     dialogueDrawer.render(view);
+    if (view?.voiceCueId && voicePlayer.hasStem(view.voiceCueId)) {
+      voicePlayer.hideCaptionPill();
+      dialogueDrawer.setVoiceState({ hasVoice: true, speaking: true });
+      void voicePlayer.playStem(view.voiceCueId);
+    } else {
+      voicePlayer.stop();
+      dialogueDrawer.setVoiceState({ hasVoice: false, speaking: false });
+    }
     updateTopbarBadges();
     params.callbacks.onStateChanged(narration);
     if (questChanged || view === null) {
@@ -293,6 +311,7 @@ export async function createLazyPlayerRpgController(params: {
         );
       },
       onClose: () => {
+        voicePlayer.stop();
         session.closeDialogue();
         dialogueDrawer.close();
         checkQuestProgressChanged();
@@ -300,9 +319,29 @@ export async function createLazyPlayerRpgController(params: {
         params.callbacks.onStateChanged();
         scheduleAutosaveNow();
       },
+      onReplayVoice: () => {
+        void voicePlayer.replayCurrent();
+      },
     },
     params.fallbackFocusEl,
   );
+
+  const voicePlayer = new VoiceStemPlayer({
+    stems: params.project.rpg?.voiceStems ?? [],
+    resolveAssetUrl: toRelativeAssetUrl,
+    audioBus: params.audioBus ?? null,
+    mountParent: params.mountParent,
+    isDialogueDrawerOpen: () => dialogueDrawer.isOpen(),
+    onStateChange: (st) => {
+      if (dialogueDrawer.isOpen()) {
+        const currentCue = session.getActiveDialogue()?.voiceCueId;
+        dialogueDrawer.setVoiceState({
+          hasVoice: Boolean(currentCue && voicePlayer.hasStem(currentCue)),
+          speaking: st.speaking,
+        });
+      }
+    },
+  });
 
   const bagDrawer = new InventoryDrawerController(
     params.mountParent,
@@ -374,6 +413,15 @@ export async function createLazyPlayerRpgController(params: {
           params.callbacks.onShowLore(res.title, res.body, note);
         } else {
           params.callbacks.onStateChanged(`${res.title}: ${res.body}`);
+        }
+        const barkStemId = [
+          `${roomId}-${interactableId}`,
+          `${roomId}:${interactableId}`,
+          `prop-${interactableId}`,
+          interactableId,
+        ].find((cid) => voicePlayer.hasStem(cid));
+        if (barkStemId) {
+          void voicePlayer.playStem(barkStemId);
         }
         scheduleAutosaveNow();
       },
@@ -688,6 +736,9 @@ export async function createLazyPlayerRpgController(params: {
     get saveManager() {
       return saveManager;
     },
+    get voicePlayer() {
+      return voicePlayer;
+    },
     isDialogueOpen: () => dialogueDrawer.isOpen(),
     isAnyDrawerOpen: () =>
       dialogueDrawer.isOpen() ||
@@ -696,6 +747,8 @@ export async function createLazyPlayerRpgController(params: {
       propDrawer.isOpen() ||
       savesDrawer.isOpen(),
     closeAllDrawers,
+    playVoiceStem: (stemId) => voicePlayer.playStem(stemId),
+    stopVoice: () => voicePlayer.stop(),
     getActiveFlags: () => session.getActiveFlags(),
     getPropStates: () => session.getPropStates(),
     getStateHash: () => session.getStateHash(),
@@ -783,6 +836,15 @@ export async function createLazyPlayerRpgController(params: {
       } else {
         params.callbacks.onPlayChime();
         params.callbacks.onStateChanged(`${res.title}: ${res.body}`);
+      }
+      const barkStemId = [
+        `${roomId}-${ia.id}`,
+        `${roomId}:${ia.id}`,
+        `prop-${ia.id}`,
+        ia.id,
+      ].find((cid) => voicePlayer.hasStem(cid));
+      if (barkStemId) {
+        void voicePlayer.playStem(barkStemId);
       }
       if (
         res.propStateChanged ||
@@ -911,6 +973,7 @@ export async function createLazyPlayerRpgController(params: {
       }
     },
     dispose: () => {
+      voicePlayer.dispose();
       saveManager.dispose();
       dialogueDrawer.dispose();
       bagDrawer.dispose();
@@ -935,5 +998,6 @@ export {
   QuestJournalDrawerController,
   SaveSlotManager,
   SavesDrawerController,
+  VoiceStemPlayer,
 };
-export type { SkillCheckOutcome };
+export type { SkillCheckOutcome, VoiceAudioBusHost };
