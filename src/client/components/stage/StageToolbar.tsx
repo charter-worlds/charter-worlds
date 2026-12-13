@@ -101,7 +101,7 @@ export const StageToolbar: React.FC<StageToolbarProps> = ({
           className="danger sm"
           disabled={rpgBusy}
           onClick={() => void onStopRpg()}
-          title="Stop live @ai-rpg-engine/sidecar session and return to Author Mode"
+          title="Stop active @ai-rpg-engine Play Mode session and return to Author Mode"
         >
           ⏹ Stop RPG
         </button>
@@ -111,9 +111,9 @@ export const StageToolbar: React.FC<StageToolbarProps> = ({
           className="emerald sm"
           disabled={rpgBusy}
           onClick={() => void onStartRpg()}
-          title="Boot real @ai-rpg-engine/sidecar over stdio JSON-RPC to play this world deterministically"
+          title="Start live in-process @ai-rpg-engine Play Mode (zero external clone required)"
         >
-          {rpgBusy ? 'Booting Sidecar…' : '⚔ Play RPG (Sidecar)'}
+          {rpgBusy ? 'Booting RPG…' : '⚔ Play RPG'}
         </button>
       )}
 

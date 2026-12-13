@@ -663,6 +663,45 @@ async function run(): Promise<void> {
     assert.equal(cliExportReceipt.action, 'export-player');
     assert.ok(cliExportReceipt.fileCount >= 5, 'Expected static player export to write >= 5 files');
 
+    // PR 10C: RPG-enabled Chapel Threshold export MUST include assets/rpg-engine-*.js & rpg/content-pack.json in manifest
+    const chapelAssets = readdirSync(join(exportedDemoDir, 'assets'));
+    const chapelRpgChunk = chapelAssets.find((f) => f.startsWith('rpg-engine-') && f.endsWith('.js'));
+    assert.ok(chapelRpgChunk, 'Expected RPG-enabled export to include assets/rpg-engine-*.js');
+    assert.equal(
+      existsSync(join(exportedDemoDir, 'rpg', 'content-pack.json')),
+      true,
+      'Expected RPG-enabled export to include rpg/content-pack.json',
+    );
+    const chapelExportManifest = JSON.parse(
+      readFileSync(join(exportedDemoDir, 'bundle-manifest.json'), 'utf8'),
+    ) as { files: Array<{ path: string; sha256: string }> };
+    assert.ok(
+      chapelExportManifest.files.some((f) => f.path === 'rpg/content-pack.json'),
+      'Expected rpg/content-pack.json in RPG export bundle-manifest.json',
+    );
+    assert.ok(
+      chapelExportManifest.files.some((f) => f.path === `assets/${chapelRpgChunk}`),
+      'Expected assets/rpg-engine-*.js in RPG export bundle-manifest.json',
+    );
+
+    // PR 10C: Studio In-Process Play Mode (zero sibling ../../ai-rpg-engine required) + WCAG Dialogue Drawer
+    await page.getByRole('button', { name: /Play RPG/i }).click();
+    await page.getByText(/PLAY MODE · IN-PROCESS/i).waitFor({ timeout: 10_000 });
+    await page.getByRole('button', { name: /Speak: Suspicious Pilgrim/i }).click();
+    await page.locator('#studio-dialogue-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(page, 'studio in-process Play Mode WCAG 2.1 AA Dialogue Drawer open');
+    await page.keyboard.press('Digit1');
+    await page.getByRole('button', { name: /I accept your gift/i }).waitFor({
+      state: 'visible',
+      timeout: 5_000,
+    });
+    await page.keyboard.press('Digit1');
+    await page.getByText(/Flags: 1/i).waitFor({ timeout: 5_000 });
+    await page.keyboard.press('Escape');
+    await page.locator('#studio-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await page.getByRole('button', { name: /Stop RPG/i }).click();
+    await page.getByRole('button', { name: /Play RPG/i }).waitFor({ timeout: 5_000 });
+
     const cliInitRaw = execFileSync(
       process.execPath,
       [CLI_PATH, 'init', demoInitDir, '--demo', '--force'],
@@ -701,6 +740,19 @@ async function run(): Promise<void> {
     assert.equal(cliDemoExportReceipt.action, 'export-player');
     assert.equal(cliDemoExportReceipt.commercialOnly, true);
     assert.deepEqual(cliDemoExportReceipt.omittedAssets, []);
+
+    // PR 10C: Pure walkthrough export (cloister-chapel-demo) MUST omit assets/rpg-engine-*.js & rpg/ completely
+    const pureDemoAssets = readdirSync(join(exportedPhase6DemoDir, 'assets'));
+    assert.equal(
+      pureDemoAssets.some((f) => f.startsWith('rpg-engine-')),
+      false,
+      'Pure walkthrough export must omit assets/rpg-engine-*.js',
+    );
+    assert.equal(
+      existsSync(join(exportedPhase6DemoDir, 'rpg')),
+      false,
+      'Pure walkthrough export must omit rpg/ directory',
+    );
 
     // Verify init --demo exported WalkGrids + atmosphere into project.charter.json
     const exportedDemoProject = JSON.parse(
@@ -806,30 +858,94 @@ async function run(): Promise<void> {
       }
     }
 
-    // PR 10B: Inject a placed 3D occupantAnchor on baked Chapel Nave in the temp static export
-    // so Chromium/Firefox/WebKit E2E exercises real WebGL2 TEXTURE_2D_ARRAY standees, contact shadow,
-    // lazy standee-pass.js CSP loading, and [Talk] occupant pin!
+    // PR 10B + PR 10C: Inject placed 3D occupantAnchor + branching skill-check dialogue on baked Chapel Nave
+    // and lock Vestry Door exit behind `aldric_blessing` so Chromium/Firefox/WebKit E2E proves real WebGL2
+    // TEXTURE_2D_ARRAY standees, lazy standee-pass.js + lazy rpg-engine.js under strict CSP, WCAG 2.1 AA
+    // Dialogue Drawer axe-core audit while open, Digit1 choice + skill check, and unified flag exit unlock!
     const demoTownProjPath = join(subpathRoot, 'demo-town', 'project.charter.json');
     const demoTownProj = JSON.parse(readFileSync(demoTownProjPath, 'utf8')) as {
       rooms: Array<{
         id: string;
-        occupants: Array<{ id: string }>;
+        occupants: Array<{ id: string; dialogueId?: string }>;
         neural: { bakedSplat?: { occupantAnchors?: Record<string, unknown> } };
       }>;
+      exits: Array<{
+        id: string;
+        fromRoomId: string;
+        toRoomId: string;
+        requiresFlag?: string;
+        lockedMessage?: string;
+      }>;
+      rpg?: {
+        enabled?: boolean;
+        dialogues: Array<Record<string, unknown>>;
+      };
     };
     const naveForStandee = demoTownProj.rooms.find((r) => r.id === 'chapel-nave');
     if (naveForStandee?.neural.bakedSplat && naveForStandee.occupants.length > 0) {
-      const occId = naveForStandee.occupants[0]!.id;
+      const occ = naveForStandee.occupants[0]!;
+      occ.dialogueId = 'aldric-talk';
       naveForStandee.neural.bakedSplat.occupantAnchors = {
         ...(naveForStandee.neural.bakedSplat.occupantAnchors ?? {}),
-        [occId]: {
+        [occ.id]: {
           position: [0.35, 0.0, 0.8],
           facingYawDeg: 0,
           collisionRadiusMeters: 0.3,
           interactRadiusMeters: 3.0,
+          dialogueId: 'aldric-talk',
           solid: true,
         },
       };
+      const vestryExit = demoTownProj.exits.find(
+        (e) =>
+          (e.fromRoomId === 'chapel-nave' && e.toRoomId === 'vestry-door') ||
+          (e.toRoomId === 'chapel-nave' && e.fromRoomId === 'vestry-door'),
+      );
+      if (vestryExit) {
+        vestryExit.requiresFlag = 'aldric_blessing';
+        vestryExit.lockedMessage = 'Brother Aldric keeps the vestry seal.';
+      }
+      if (demoTownProj.rpg) {
+        demoTownProj.rpg.dialogues = [
+          ...demoTownProj.rpg.dialogues.filter((d) => d.id !== 'aldric-talk'),
+          {
+            id: 'aldric-talk',
+            speakers: [occ.id],
+            entryNodeId: 'greet',
+            nodes: {
+              greet: {
+                id: 'greet',
+                speaker: 'Brother Aldric',
+                text: 'The vestry door remains barred until you speak the chapel vow.',
+                choices: [
+                  {
+                    id: 'accept-vow',
+                    text: 'Speak the chapel vow and claim the vestry seal',
+                    nextNodeId: 'granted',
+                    skillCheck: { expression: '1d20+20', dc: 12, retryable: true },
+                    effects: [{ type: 'set-flag', params: { flag: 'aldric_blessing' } }],
+                  },
+                  {
+                    id: 'leave',
+                    text: 'Step back quietly',
+                    nextNodeId: 'farewell',
+                  },
+                ],
+              },
+              granted: {
+                id: 'granted',
+                speaker: 'Brother Aldric',
+                text: 'The vestry latch is yours. Tread carefully.',
+              },
+              farewell: {
+                id: 'farewell',
+                speaker: 'Brother Aldric',
+                text: 'Return when you are ready.',
+              },
+            },
+          },
+        ];
+      }
       writeFileSync(demoTownProjPath, JSON.stringify(demoTownProj, null, 2), 'utf8');
     }
 
@@ -885,11 +1001,37 @@ async function run(): Promise<void> {
     await playerOccupantPin.waitFor({ state: 'visible', timeout: 10_000 });
     await runAxe(playerPage, 'non-root subpath static player live 3DGS + 3D portal + standee');
 
-    // Click occupant [Talk] pin -> opens Lore/Talk card cleanly -> dismiss via E
+    // PR 10C: Verify Vestry Door is locked initially -> click occupant [Talk] pin -> opens WCAG 2.1 AA
+    // Dialogue Drawer from lazy rpg-engine.js -> axe-core audit while open -> press Digit1 to pass check &
+    // set `aldric_blessing` in engine.store.state.globals -> Escape closes -> Vestry Door immediately unlocked!
+    assert.equal(
+      await playerPage.locator('#exit-bar button.locked').count(),
+      1,
+      'Expected Vestry Door exit to start locked before Aldric dialogue',
+    );
     await playerOccupantPin.click();
-    await playerPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
-    await playerPage.keyboard.press('KeyE');
-    await playerPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
+    const dlgDrawer = playerPage.locator('#rpg-dialogue-drawer[role="dialog"]:not([hidden])');
+    await dlgDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(playerPage, 'non-root subpath static player WCAG 2.1 AA Dialogue Drawer open');
+    await playerPage.keyboard.press('Digit1');
+    await playerPage.locator('#rpg-dialogue-drawer .cw-dialogue-check.pass').waitFor({
+      state: 'visible',
+      timeout: 5_000,
+    });
+    const noticeText = (
+      await playerPage.locator('#rpg-dialogue-drawer .cw-dialogue-notice').textContent()
+    )?.trim() ?? '';
+    assert.ok(
+      noticeText.includes('aldric_blessing'),
+      `Expected dialogue notice to record aldric_blessing, got "${noticeText}"`,
+    );
+    await playerPage.keyboard.press('Escape');
+    await playerPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    assert.equal(
+      await playerPage.locator('#exit-bar button.locked').count(),
+      0,
+      'Expected Vestry Door exit to unlock immediately after dialogue set aldric_blessing in world.globals',
+    );
 
     // Click projected 3D portal plaque -> transitions into unbaked room -> verify 2D Anchor Vignette fallback
     await playerPortalPlaque.click();
@@ -1303,6 +1445,7 @@ async function run(): Promise<void> {
           studioEngineZipFiles: engineZipEntries.length,
           walkGridComputedInStudio: true,
           phase8bCaptureEnvelopeAndMobileTouchVerified: true,
+          phase10cDialogueDrawerAndInProcessRpgVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,

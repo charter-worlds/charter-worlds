@@ -234,7 +234,12 @@ export async function fetchPhase2SplitExport(id: string): Promise<Phase2SplitExp
 
 export async function startRpgSession(
   projectId: string,
-  opts?: { hostPackId?: string; seed?: number; startRoomId?: string },
+  opts?: {
+    hostPackId?: string;
+    seed?: number;
+    startRoomId?: string;
+    mode?: 'in-process' | 'sidecar' | 'auto';
+  },
 ): Promise<RpgSessionState> {
   return requestJson<RpgSessionState>(`/api/projects/${encodeURIComponent(projectId)}/rpg/start`, {
     method: 'POST',

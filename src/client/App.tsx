@@ -592,14 +592,16 @@ export const App: React.FC = () => {
         setDirty(false);
       }
       const startRoomId = selectedRoomId || project.startingRoomId;
-      const state = await startRpgSession(project.id, { startRoomId });
+      const state = await startRpgSession(project.id, { startRoomId, mode: 'in-process' });
       setRpgState(state);
       if (state.locationId) {
         setSelectedRoomId(state.locationId);
         setFromRoomId(undefined);
       }
       showToast(
-        `Sidecar booted (host: ${state.hostPackId ?? 'default'} · ${state.packIntake.dropped.length} dropped keys · Tick #${state.tick}).`,
+        state.runtimeMode === 'in-process'
+          ? `In-process RPG Play Mode active (seed ${state.seed ?? 42} · Tick #${state.tick}).`
+          : `Sidecar booted (host: ${state.hostPackId ?? 'default'} · ${state.packIntake.dropped.length} dropped keys · Tick #${state.tick}).`,
       );
     } catch (err) {
       if (err instanceof ApiError && err.code === 'SIDECAR_NOT_FOUND') {

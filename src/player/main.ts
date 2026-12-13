@@ -42,6 +42,7 @@ import {
   scheduleNeighborPrefetch,
 } from '../client/splat-worker-cache.js';
 import { BakedSplatRenderer, buildRoomStandeeEntries } from '../client/splat-renderer.js';
+import type { LazyPlayerRpgController } from './rpg-engine.js';
 import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
 
 async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
@@ -185,7 +186,8 @@ async function bootPlayer(): Promise<void> {
   audioToggleBtn.addEventListener('click', () => setAudioMuted(!audioMuted));
 
   // Strictly in-memory exploration state (zero localStorage/sessionStorage for sandboxed itch.io safety)
-  const activeFlags = new Set<string>();
+  // When project.rpg is enabled, unified flag state delegates directly to engine.store.state.globals via lazy rpg-engine.js.
+  const localFlags = new Set<string>();
   const inspectedInteractableIds = new Set<string>();
   const visitedRoomIds = new Set<string>();
   const totalDiscoverables = countDiscoverableInteractables(project);
@@ -203,6 +205,30 @@ async function bootPlayer(): Promise<void> {
   let activeRoomObj: RoomNode =
     project.rooms.find((r) => r.id === currentRoomId) ?? project.rooms[0]!;
   let activeRoomIs3D = false;
+
+  let rpg: LazyPlayerRpgController | null = null;
+  const getActiveFlags = (): ReadonlySet<string> => (rpg ? rpg.getActiveFlags() : localFlags);
+
+  if (project.rpg && project.rpg.enabled !== false) {
+    try {
+      const rpgMod = await import('./rpg-engine.js');
+      rpg = await rpgMod.createLazyPlayerRpgController({
+        project,
+        startRoomId: currentRoomId,
+        mountParent: viewportFrameEl,
+        fallbackFocusEl: canvasEl,
+        callbacks: {
+          onStateChanged: (narration) => {
+            if (narration) narrationBarEl.textContent = narration;
+            refreshInteractiveState();
+          },
+          onPlayChime: () => foley.playInspectChime(),
+        },
+      });
+    } catch {
+      rpg = null;
+    }
+  }
 
   const keysHeld = new Set<string>();
   const touchHeld = { forward: false, backward: false, left: false, right: false };
@@ -225,7 +251,7 @@ async function bootPlayer(): Promise<void> {
   function openMapDrawer(): void {
     renderTownMapSvg(
       mapSvgHostEl,
-      buildTownMapModel(project, visitedRoomIds, currentRoomId, activeFlags),
+      buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
     );
     mapDrawerEl.hidden = false;
     mapToggleBtn.setAttribute('aria-expanded', 'true');
@@ -300,7 +326,7 @@ async function bootPlayer(): Promise<void> {
         triggerRadiusMeters: anchor.triggerRadiusMeters,
         walkThroughEnabled: anchor.walkThroughEnabled,
         transitionNarration: exit.transitionNarration,
-        locked: isExitLocked(exit, activeFlags),
+        locked: isExitLocked(exit, getActiveFlags()),
         lockedMessage: exit.lockedMessage,
       });
     }
@@ -313,7 +339,7 @@ async function bootPlayer(): Promise<void> {
     const items: HotspotOverlayItem[] = [];
     for (const ia of room.interactables) {
       // Never leak future gated clues before their required flag is obtained
-      if (isInteractableLocked(ia, activeFlags)) continue;
+      if (isInteractableLocked(ia, getActiveFlags())) continue;
       const pin = splat.hotspotAnchors[ia.id];
       if (!pin) continue;
       items.push({
@@ -350,6 +376,11 @@ async function bootPlayer(): Promise<void> {
   function talkToOccupant(room: RoomNode, occupantId: string): void {
     const occ = room.occupants.find((o) => o.id === occupantId);
     if (!occ) return;
+    if (rpg && rpg.openOccupantDialogue(room.id, occupantId)) {
+      keysHeld.clear();
+      closeLoreCard();
+      return;
+    }
     loreTitleEl.textContent = occ.name;
     loreBodyEl.textContent =
       occ.greetingDialogue?.trim() || `${occ.name} watches you quietly from nearby.`;
@@ -366,24 +397,49 @@ async function bootPlayer(): Promise<void> {
   }
 
   function inspectInteractable(room: RoomNode, ia: RoomInteractable): void {
-    if (isInteractableLocked(ia, activeFlags)) return;
+    const flags = getActiveFlags();
+    if (isInteractableLocked(ia, flags)) return;
     const key = `${room.id}:${ia.id}`;
-    if (isDiscoverableInteractable(ia)) {
-      inspectedInteractableIds.add(key);
-    }
 
+    let bodyText = ia.inspectText?.trim() || ia.visualPrompt;
     let flagUnlockedMsg = '';
-    const setFlag = ia.setsFlag?.trim();
-    if (setFlag && !activeFlags.has(setFlag)) {
-      activeFlags.add(setFlag);
-      flagUnlockedMsg = `Discovery recorded (${setFlag}) — check doorways for newly unlocked paths.`;
-    } else if (setFlag) {
-      flagUnlockedMsg = `Discovery already recorded (${setFlag}).`;
+
+    if (rpg) {
+      const res = rpg.inspectHotspot(room.id, ia);
+      if (res.blocked) {
+        announceLockedDoor(ia.name, res.blockedReason);
+        return;
+      }
+      if (isDiscoverableInteractable(ia)) inspectedInteractableIds.add(key);
+      if (res.openDialogueId) {
+        keysHeld.clear();
+        closeLoreCard();
+        foley.playInspectChime();
+        refreshInteractiveState();
+        return;
+      }
+      bodyText = res.body;
+      if (res.flagsChanged.length > 0) {
+        flagUnlockedMsg = `Discovery recorded (${res.flagsChanged.join(', ')}) — check doorways for newly unlocked paths.`;
+      } else if (res.itemsGranted.length > 0) {
+        flagUnlockedMsg = `Received: ${res.itemsGranted.join(', ')}.`;
+      }
+    } else {
+      if (isDiscoverableInteractable(ia)) {
+        inspectedInteractableIds.add(key);
+      }
+      const setFlag = ia.setsFlag?.trim();
+      if (setFlag && !localFlags.has(setFlag)) {
+        localFlags.add(setFlag);
+        flagUnlockedMsg = `Discovery recorded (${setFlag}) — check doorways for newly unlocked paths.`;
+      } else if (setFlag) {
+        flagUnlockedMsg = `Discovery already recorded (${setFlag}).`;
+      }
     }
 
     // Strict textContent-only XSS-safe Lore Card (never calls exitPointerLock!)
     loreTitleEl.textContent = ia.name;
-    loreBodyEl.textContent = ia.inspectText?.trim() || ia.visualPrompt;
+    loreBodyEl.textContent = bodyText;
     if (flagUnlockedMsg) {
       loreFlagNoteEl.textContent = flagUnlockedMsg;
       loreFlagNoteEl.hidden = false;
@@ -394,15 +450,16 @@ async function bootPlayer(): Promise<void> {
     loreCardEl.hidden = false;
 
     foley.playInspectChime();
-    narrationBarEl.textContent = `${ia.name}: ${ia.inspectText?.trim() || ia.visualPrompt}`;
+    narrationBarEl.textContent = `${ia.name}: ${bodyText}`;
     refreshInteractiveState();
   }
 
   function renderInspectBar(room: RoomNode): void {
     inspectBarEl.textContent = '';
+    const flags = getActiveFlags();
     const pinnedIds = new Set(Object.keys(room.neural.bakedSplat?.hotspotAnchors ?? {}));
     const chipItems = room.interactables.filter((ia) => {
-      if (isInteractableLocked(ia, activeFlags)) return false;
+      if (isInteractableLocked(ia, flags)) return false;
       if (!isDiscoverableInteractable(ia)) return false;
       // In 2D rooms show every discoverable clue; in 3D rooms show unpinned discoverable clues
       return !activeRoomIs3D || !pinnedIds.has(ia.id);
@@ -437,7 +494,7 @@ async function bootPlayer(): Promise<void> {
     }
 
     activeConnectedExits.forEach(({ exit, targetId, targetName }, idx) => {
-      const locked = isExitLocked(exit, activeFlags);
+      const locked = isExitLocked(exit, getActiveFlags());
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = locked ? 'player-btn locked' : 'player-btn';
@@ -448,7 +505,7 @@ async function bootPlayer(): Promise<void> {
       const suffix = locked ? ' (Locked)' : ` → ${targetName}`;
       btn.appendChild(document.createTextNode(`${exit.transitionLabel}${suffix}`));
       btn.addEventListener('click', () => {
-        if (isExitLocked(exit, activeFlags)) {
+        if (isExitLocked(exit, getActiveFlags())) {
           announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
           return;
         }
@@ -471,7 +528,7 @@ async function bootPlayer(): Promise<void> {
     if (!mapDrawerEl.hidden) {
       renderTownMapSvg(
         mapSvgHostEl,
-        buildTownMapModel(project, visitedRoomIds, currentRoomId, activeFlags),
+        buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
       );
     }
   }
@@ -511,9 +568,10 @@ async function bootPlayer(): Promise<void> {
   });
 
   resetWorldBtn.addEventListener('click', () => {
-    activeFlags.clear();
+    localFlags.clear();
     inspectedInteractableIds.clear();
     visitedRoomIds.clear();
+    rpg?.resetWorld();
     closeLoreCard();
     closeMapDrawer();
     syncRoomHashSafe(null);
@@ -598,6 +656,11 @@ async function bootPlayer(): Promise<void> {
       return;
     }
 
+    if (rpg && rpg.handleKeyDown(ev)) {
+      keysHeld.clear();
+      return;
+    }
+
     const target = ev.target instanceof Element ? ev.target : null;
     const typing = Boolean(target?.closest('input, textarea, select'));
 
@@ -648,7 +711,7 @@ async function bootPlayer(): Promise<void> {
       if (!portalController.activateReticleTarget()) {
         // Fallback: inspect first unlocked discoverable interactable if none aimed in cone
         const firstCue = activeRoomObj.interactables.find(
-          (ia) => !isInteractableLocked(ia, activeFlags) && isDiscoverableInteractable(ia),
+          (ia) => !isInteractableLocked(ia, getActiveFlags()) && isDiscoverableInteractable(ia),
         );
         if (firstCue) inspectInteractable(activeRoomObj, firstCue);
       }
@@ -666,7 +729,7 @@ async function bootPlayer(): Promise<void> {
       const hit = activeConnectedExits[idx];
       if (hit) {
         ev.preventDefault();
-        if (isExitLocked(hit.exit, activeFlags)) {
+        if (isExitLocked(hit.exit, getActiveFlags())) {
           announceLockedDoor(hit.exit.transitionLabel, hit.exit.lockedMessage);
           return;
         }
@@ -747,6 +810,13 @@ async function bootPlayer(): Promise<void> {
     const mySeq = ++loadSeq;
     const decodeMaxSplats = activeMaxSplats;
     const room = project.rooms.find((r) => r.id === roomId) ?? project.rooms[0]!;
+    if (rpg && fromRoomId !== undefined) {
+      const moveRes = rpg.moveToRoom(room.id);
+      if (!moveRes.allowed) {
+        announceLockedDoor(room.name, moveRes.reason);
+        return;
+      }
+    }
     currentRoomId = room.id;
     activeRoomObj = room;
     visitedRoomIds.add(room.id);
@@ -852,7 +922,7 @@ async function bootPlayer(): Promise<void> {
 
       // Background 1-neighbor prefetch on idle (strictly CPU cache, 1-active-room GPU, quality-guarded)
       const neighbor = activeConnectedExits
-        .filter((c) => !isExitLocked(c.exit, activeFlags))
+        .filter((c) => !isExitLocked(c.exit, getActiveFlags()))
         .map((c) => project.rooms.find((r) => r.id === c.targetId))
         .find(
           (nr) =>

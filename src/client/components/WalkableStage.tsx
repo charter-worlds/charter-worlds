@@ -31,6 +31,7 @@ import {
   StageSubtitleCard,
 } from './stage/RpgHudPanel.js';
 import { StageToolbar } from './stage/StageToolbar.js';
+import { StudioDialogueDrawer } from './stage/StudioDialogueDrawer.js';
 
 function formatLicenseBadge(prov: {
   license: SpdxAssetLicense;
@@ -334,17 +335,61 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     [onNavigateRoom, room.id, selectedBackend, wsSession],
   );
 
+  const handleRpgPortalClick = useCallback(
+    (targetRoomId: string) => {
+      void handleRpgChipClick({
+        verb: 'move',
+        label: targetRoomId,
+        group: 'move',
+        targetIds: [targetRoomId],
+        available: true,
+      });
+    },
+    [handleRpgChipClick],
+  );
+
+  const handleRpgHotspotClick = useCallback(
+    (interactableId: string) => {
+      void handleRpgChipClick({
+        verb: 'inspect',
+        label: interactableId,
+        group: 'interact',
+        targetIds: [interactableId],
+        available: true,
+      });
+    },
+    [handleRpgChipClick],
+  );
+
+  const handleRpgOccupantClick = useCallback(
+    (occupantId: string) => {
+      void handleRpgChipClick({
+        verb: 'speak',
+        label: occupantId,
+        group: 'interact',
+        targetIds: [occupantId],
+        available: true,
+      });
+    },
+    [handleRpgChipClick],
+  );
+
   const splatViewport = useBakedSplatViewport({
     project,
     room,
     fromRoomId,
     isBakedSplatActive,
     connectedExits,
+    rpgActive,
+    rpgGlobals: rpgState?.globals,
     keysHeldRef,
     foleyRef,
     splatCanvasRef,
     onNavigateRoom,
     onHandleExitClick: handleExitClick,
+    onRpgPortalClick: handleRpgPortalClick,
+    onRpgHotspotClick: handleRpgHotspotClick,
+    onRpgOccupantClick: handleRpgOccupantClick,
     onRegisterSplatPoseReader,
     onToast,
   });
@@ -948,6 +993,36 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           )}
 
           <StageSubtitleCard subtitle={wsSession.subtitle} />
+
+          <StudioDialogueDrawer
+            dialogue={rpgActive ? (rpgState?.activeDialogue ?? null) : null}
+            busy={rpgBusy}
+            onChoose={(choiceId) =>
+              void handleRpgChipClick({
+                verb: 'choose',
+                label: choiceId,
+                group: 'interact',
+                parameters: { choiceId },
+                available: true,
+              })
+            }
+            onContinue={() =>
+              void handleRpgChipClick({
+                verb: 'continue',
+                label: 'Continue',
+                group: 'interact',
+                available: true,
+              })
+            }
+            onClose={() =>
+              void handleRpgChipClick({
+                verb: 'close-dialogue',
+                label: 'Close',
+                group: 'interact',
+                available: true,
+              })
+            }
+          />
         </div>
 
         {/* Always-Active HUD Plaques (Play Mode Sidecar Actions OR Author Mode Plaques) */}
