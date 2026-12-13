@@ -49,6 +49,20 @@ public static class CharterWorldSetup
                 sc.radius = tr.name.StartsWith("CW_Portal_") ? 0.75f : 0.6f;
                 triggersConfigured++;
             }
+            else if (tr.name.StartsWith("CW_Occupant_"))
+            {
+                var sc = tr.GetComponent<SphereCollider>();
+                if (sc == null) sc = tr.gameObject.AddComponent<SphereCollider>();
+                sc.isTrigger = true;
+                sc.radius = 1.8f;
+                var cc = tr.GetComponent<CapsuleCollider>();
+                if (cc == null) cc = tr.gameObject.AddComponent<CapsuleCollider>();
+                cc.isTrigger = false;
+                cc.radius = 0.30f;
+                cc.height = 1.72f;
+                cc.center = new Vector3(0f, 0.86f, 0f);
+                triggersConfigured++;
+            }
         }
         Debug.Log($"[Charter Worlds] Configured {collidersAdded} MeshCollider(s) and {triggersConfigured} trigger marker(s) on '{root.name}'.");
     }
@@ -76,6 +90,9 @@ public class CharterRoomTriggers : MonoBehaviour
     public class HotspotInspectedEvent : UnityEvent<string, string, string, string> { }
 
     [Serializable]
+    public class OccupantInteractedEvent : UnityEvent<string, string, string> { }
+
+    [Serializable]
     private class WorldManifest
     {
         public int formatVersion;
@@ -90,6 +107,7 @@ public class CharterRoomTriggers : MonoBehaviour
         public string name;
         public PortalManifest[] portals;
         public HotspotManifest[] hotspots;
+        public OccupantManifest[] occupants;
     }
 
     [Serializable]
@@ -112,6 +130,19 @@ public class CharterRoomTriggers : MonoBehaviour
         public string inspectText;
         public string setsFlag;
         public string requiresFlag;
+    }
+
+    [Serializable]
+    private class OccupantManifest
+    {
+        public string occupantId;
+        public string entityId;
+        public string name;
+        public string role;
+        public float collisionRadiusMeters = 0.30f;
+        public float interactRadiusMeters = 1.8f;
+        public bool solid = true;
+        public string dialogueId;
     }
 
     [Header("Charter Worlds Manifest")]
@@ -137,9 +168,14 @@ public class CharterRoomTriggers : MonoBehaviour
     [Tooltip("Invoked with (interactableId, hotspotName, inspectText, setsFlag).")]
     public HotspotInspectedEvent onHotspotInspected = new HotspotInspectedEvent();
 
+    [Tooltip("Invoked with (occupantId, occupantName, dialogueId).")]
+    public OccupantInteractedEvent onOccupantInteracted = new OccupantInteractedEvent();
+
     private readonly Dictionary<string, PortalManifest> _portalsById = new Dictionary<string, PortalManifest>();
     private readonly Dictionary<string, HotspotManifest> _hotspotsById = new Dictionary<string, HotspotManifest>();
+    private readonly Dictionary<string, OccupantManifest> _occupantsById = new Dictionary<string, OccupantManifest>();
     private readonly List<string> _activeHotspots = new List<string>();
+    private readonly List<string> _activeOccupants = new List<string>();
     private float _portalCooldownUntil;
 
     private void Start()
@@ -152,11 +188,31 @@ public class CharterRoomTriggers : MonoBehaviour
     private void Update()
     {
 #if ENABLE_LEGACY_INPUT_MANAGER
-        if (_activeHotspots.Count > 0 && Input.GetKeyDown(interactKey))
+        if ((_activeOccupants.Count > 0 || _activeHotspots.Count > 0) && Input.GetKeyDown(interactKey))
         {
-            InspectActiveHotspot();
+            if (!InteractActiveOccupant())
+            {
+                InspectActiveHotspot();
+            }
         }
 #endif
+    }
+
+    /// <summary>Interacts with the active nearby CW_Occupant_* marker (call from Unity Input System or UI).</summary>
+    public bool InteractActiveOccupant()
+    {
+        if (_activeOccupants.Count == 0)
+        {
+            return false;
+        }
+        var id = _activeOccupants[_activeOccupants.Count - 1];
+        _occupantsById.TryGetValue(id, out var occ);
+        onOccupantInteracted?.Invoke(
+            id,
+            occ != null && !string.IsNullOrEmpty(occ.name) ? occ.name : id,
+            occ != null && occ.dialogueId != null ? occ.dialogueId : ""
+        );
+        return true;
     }
 
     /// <summary>Inspects the active nearby hotspot (call from Unity Input System or UI button).</summary>
@@ -187,6 +243,10 @@ public class CharterRoomTriggers : MonoBehaviour
         {
             NotifyHotspotEnter(name.Substring(11), other);
         }
+        else if (name.StartsWith("CW_Occupant_", StringComparison.Ordinal))
+        {
+            NotifyOccupantEnter(name.Substring(12), other);
+        }
     }
 
     private void OnTriggerExit(Collider other)
@@ -194,6 +254,10 @@ public class CharterRoomTriggers : MonoBehaviour
         if (name.StartsWith("CW_Hotspot_", StringComparison.Ordinal))
         {
             NotifyHotspotExit(name.Substring(11), other);
+        }
+        else if (name.StartsWith("CW_Occupant_", StringComparison.Ordinal))
+        {
+            NotifyOccupantExit(name.Substring(12), other);
         }
     }
 
@@ -236,6 +300,27 @@ public class CharterRoomTriggers : MonoBehaviour
             return;
         }
         _activeHotspots.Remove(interactableId);
+    }
+
+    internal void NotifyOccupantEnter(string occupantId, Collider other)
+    {
+        if (!IsPlayerCollider(other))
+        {
+            return;
+        }
+        if (!_activeOccupants.Contains(occupantId))
+        {
+            _activeOccupants.Add(occupantId);
+        }
+    }
+
+    internal void NotifyOccupantExit(string occupantId, Collider other)
+    {
+        if (!IsPlayerCollider(other))
+        {
+            return;
+        }
+        _activeOccupants.Remove(occupantId);
     }
 
     private bool IsPlayerCollider(Collider other)
@@ -304,6 +389,16 @@ public class CharterRoomTriggers : MonoBehaviour
                     }
                 }
             }
+            if (room.occupants != null)
+            {
+                foreach (var occ in room.occupants)
+                {
+                    if (occ != null && !string.IsNullOrEmpty(occ.occupantId))
+                    {
+                        _occupantsById[occ.occupantId] = occ;
+                    }
+                }
+            }
             break;
         }
     }
@@ -341,17 +436,25 @@ public class CharterRoomTriggers : MonoBehaviour
                 var radius = _portalsById.TryGetValue(exitId, out var p) && p.triggerRadiusMeters > 0.1f
                     ? p.triggerRadiusMeters
                     : 0.75f;
-                AttachRelay(tr.gameObject, true, exitId, radius);
+                AttachRelay(tr.gameObject, CharterTriggerKind.Portal, exitId, radius);
             }
             else if (tr.name.StartsWith("CW_Hotspot_", StringComparison.Ordinal))
             {
                 var interactableId = tr.name.Substring(11);
-                AttachRelay(tr.gameObject, false, interactableId, 0.75f);
+                AttachRelay(tr.gameObject, CharterTriggerKind.Hotspot, interactableId, 0.75f);
+            }
+            else if (tr.name.StartsWith("CW_Occupant_", StringComparison.Ordinal))
+            {
+                var occupantId = tr.name.Substring(12);
+                var radius = _occupantsById.TryGetValue(occupantId, out var occ) && occ.interactRadiusMeters > 0.2f
+                    ? occ.interactRadiusMeters
+                    : 1.8f;
+                AttachRelay(tr.gameObject, CharterTriggerKind.Occupant, occupantId, radius);
             }
         }
     }
 
-    private void AttachRelay(GameObject target, bool isPortal, string markerId, float radius)
+    private void AttachRelay(GameObject target, CharterTriggerKind kind, string markerId, float radius)
     {
         var sc = target.GetComponent<SphereCollider>();
         if (sc == null)
@@ -366,21 +469,28 @@ public class CharterRoomTriggers : MonoBehaviour
         {
             relay = target.AddComponent<CharterTriggerForwarder>();
         }
-        relay.Bind(this, isPortal, markerId);
+        relay.Bind(this, kind, markerId);
     }
+}
+
+internal enum CharterTriggerKind
+{
+    Portal,
+    Hotspot,
+    Occupant,
 }
 
 [AddComponentMenu("")]
 public class CharterTriggerForwarder : MonoBehaviour
 {
     private CharterRoomTriggers _owner;
-    private bool _isPortal;
+    private CharterTriggerKind _kind;
     private string _markerId;
 
-    internal void Bind(CharterRoomTriggers owner, bool isPortal, string markerId)
+    internal void Bind(CharterRoomTriggers owner, CharterTriggerKind kind, string markerId)
     {
         _owner = owner;
-        _isPortal = isPortal;
+        _kind = kind;
         _markerId = markerId;
     }
 
@@ -390,9 +500,13 @@ public class CharterTriggerForwarder : MonoBehaviour
         {
             return;
         }
-        if (_isPortal)
+        if (_kind == CharterTriggerKind.Portal)
         {
             _owner.NotifyPortalEnter(_markerId, other);
+        }
+        else if (_kind == CharterTriggerKind.Occupant)
+        {
+            _owner.NotifyOccupantEnter(_markerId, other);
         }
         else
         {
@@ -402,11 +516,18 @@ public class CharterTriggerForwarder : MonoBehaviour
 
     private void OnTriggerExit(Collider other)
     {
-        if (_owner == null || _isPortal)
+        if (_owner == null || _kind == CharterTriggerKind.Portal)
         {
             return;
         }
-        _owner.NotifyHotspotExit(_markerId, other);
+        if (_kind == CharterTriggerKind.Occupant)
+        {
+            _owner.NotifyOccupantExit(_markerId, other);
+        }
+        else
+        {
+            _owner.NotifyHotspotExit(_markerId, other);
+        }
     }
 }
 `.replace(/\r\n/g, '\n');

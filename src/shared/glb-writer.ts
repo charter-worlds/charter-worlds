@@ -19,6 +19,8 @@ export const GLB_MAGIC = 0x46546c67; // 'glTF'
 export const GLB_VERSION = 2;
 export const GLB_CHUNK_JSON = 0x4e4f534a; // 'JSON'
 export const GLB_CHUNK_BIN = 0x004e4942; // 'BIN\0'
+/** Frozen Charter Worlds spatial marker & glTF extras schema version (v0.10.0+). */
+export const CW_SCHEMA_VERSION = '1.0' as const;
 
 const WALL_HEIGHT_METERS = 2.4;
 const DEFAULT_MAX_STEP_METERS = 0.3;
@@ -440,6 +442,7 @@ export function buildRoomCollisionGlb(
     name: `CW_Room_${room.id}`,
     children: rootChildren,
     extras: {
+      cw_schema_version: CW_SCHEMA_VERSION,
       cwKind: 'roomRoot',
       roomId: room.id,
       roomName: room.name,
@@ -470,6 +473,7 @@ export function buildRoomCollisionGlb(
     translation: [spawn.position[0], spawn.position[1], spawn.position[2]],
     rotation: yawDegToGltfQuat(spawn.yawDeg),
     extras: {
+      cw_schema_version: CW_SCHEMA_VERSION,
       cwKind: 'spawn',
       roomId: room.id,
       yawDeg: spawn.yawDeg,
@@ -487,6 +491,7 @@ export function buildRoomCollisionGlb(
       translation: [pose.position[0], pose.position[1], pose.position[2]],
       rotation: yawDegToGltfQuat(pose.yawDeg),
       extras: {
+        cw_schema_version: CW_SCHEMA_VERSION,
         cwKind: 'entry',
         roomId: room.id,
         fromRoomId,
@@ -512,6 +517,7 @@ export function buildRoomCollisionGlb(
       name: `CW_Portal_${exitId}`,
       translation: [anchor.position[0], anchor.position[1], anchor.position[2]],
       extras: {
+        cw_schema_version: CW_SCHEMA_VERSION,
         cwKind: 'portal',
         roomId: room.id,
         exitId,
@@ -537,6 +543,7 @@ export function buildRoomCollisionGlb(
       name: `CW_Hotspot_${interactableId}`,
       translation: [pin.position[0], pin.position[1], pin.position[2]],
       extras: {
+        cw_schema_version: CW_SCHEMA_VERSION,
         cwKind: 'hotspot',
         roomId: room.id,
         interactableId,
@@ -545,6 +552,58 @@ export function buildRoomCollisionGlb(
         ...(ia?.inspectText ? { inspectText: ia.inspectText } : {}),
         ...(ia?.setsFlag ? { setsFlag: ia.setsFlag } : {}),
         ...(ia?.requiresFlag ? { requiresFlag: ia.requiresFlag } : {}),
+        ...(pin.propMachine
+          ? {
+              propInitialState: pin.propMachine.initialState,
+              propStates: pin.propMachine.states.map((s) => s.id),
+            }
+          : {}),
+        ...(pin.rpgTrigger
+          ? {
+              rpgTrigger: {
+                verb: pin.rpgTrigger.verb,
+                ...(pin.rpgTrigger.dialogueId ? { dialogueId: pin.rpgTrigger.dialogueId } : {}),
+                ...(pin.rpgTrigger.questId ? { questId: pin.rpgTrigger.questId } : {}),
+              },
+            }
+          : {}),
+        ...(pin.standeeVisual?.relativePath
+          ? { standeeSpritePath: pin.standeeVisual.relativePath }
+          : {}),
+      },
+    });
+  }
+
+  const occupantById = new Map(room.occupants.map((occ) => [occ.id, occ]));
+  const occupantEntries = Object.entries(splat?.occupantAnchors ?? {}).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  for (const [occupantId, anchor] of occupantEntries) {
+    const occ = occupantById.get(occupantId);
+    const dialogueId = anchor.dialogueId ?? occ?.dialogueId;
+    const vis = anchor.standeeVisual;
+    rootChildren.push(nodes.length);
+    nodes.push({
+      name: `CW_Occupant_${occupantId}`,
+      translation: [anchor.position[0], anchor.position[1], anchor.position[2]],
+      rotation: yawDegToGltfQuat(anchor.facingYawDeg),
+      extras: {
+        cw_schema_version: CW_SCHEMA_VERSION,
+        cwKind: 'occupant',
+        roomId: room.id,
+        occupantId,
+        entityId: occ?.engineEntityId ?? occupantId,
+        name: anchor.label?.trim() || occ?.name || occupantId,
+        role: occ?.role ?? 'npc',
+        facingYawDeg: anchor.facingYawDeg,
+        collisionRadiusMeters: anchor.collisionRadiusMeters,
+        interactRadiusMeters: anchor.interactRadiusMeters,
+        solid: anchor.solid !== false,
+        ...(dialogueId ? { dialogueId } : {}),
+        ...(vis?.relativePath ? { standeeSpritePath: vis.relativePath } : {}),
+        frameCount: vis?.frameCount ?? 1,
+        worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
+        worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
       },
     });
   }

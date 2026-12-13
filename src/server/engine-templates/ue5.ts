@@ -9,7 +9,7 @@ export function buildUe5ImportScript(projectId: string): string {
 # Charter Worlds — Unreal Engine 5 Editor Python Importer & Trigger Spawner
 # Uses ONLY standard 'unreal', 'json', and 'os' modules (zero 3rd-party plugin imports).
 # Imports rooms/<id>.collision.glb and spawns a PlayerStart at CW_Spawn plus tagged TriggerBox
-# actors ('cw:portal:<to>', 'cw:hotspot:<id>') at every CW_* spatial marker in the active level.
+# actors ('cw:portal:<to>', 'cw:hotspot:<id>', 'cw:occupant:<id>') at every CW_* spatial marker in the active level.
 import json
 import os
 import unreal
@@ -44,7 +44,12 @@ def _find_level_marker_locations():
         return markers
     for actor in actor_sub.get_all_level_actors():
         label = actor.get_actor_label()
-        if label == "CW_Spawn" or label.startswith("CW_Portal_") or label.startswith("CW_Hotspot_"):
+        if (
+            label == "CW_Spawn"
+            or label.startswith("CW_Portal_")
+            or label.startswith("CW_Hotspot_")
+            or label.startswith("CW_Occupant_")
+        ):
             markers[label] = (actor.get_actor_location(), actor.get_actor_rotation())
     return markers
 
@@ -112,6 +117,32 @@ def spawn_room_triggers(room, marker_overrides=None):
             ]
             if hotspot.get("setsFlag"):
                 tags.append(unreal.Name(f"cw:sets:{hotspot['setsFlag']}"))
+            tb.tags = tags
+            spawned += 1
+
+    for occ in room.get("occupants", []):
+        occ_id = occ.get("occupantId", "occupant")
+        marker_name = f"CW_Occupant_{occ_id}"
+        if marker_name in markers:
+            loc, rot = markers[marker_name]
+        else:
+            loc = rub_meters_to_ue_cm(occ.get("position", [0.0, 0.0, 0.0]))
+            rot = yaw_deg_to_ue_rotator(occ.get("facingYawDeg", 0.0))
+        tb = _spawn_actor(unreal.TriggerBox, loc, rot)
+        if tb is not None:
+            tb.set_actor_label(marker_name)
+            radius_cm = max(40.0, float(occ.get("interactRadiusMeters", 1.8)) * 100.0)
+            half_h_cm = max(50.0, float(occ.get("worldHeightMeters", 1.72)) * 50.0)
+            box_comp = tb.get_component_by_class(unreal.BoxComponent)
+            if box_comp is not None:
+                box_comp.set_box_extent(unreal.Vector(radius_cm, radius_cm, half_h_cm))
+            tags = [
+                unreal.Name(f"cw:room:{room_id}"),
+                unreal.Name(f"cw:occupant:{occ_id}"),
+                unreal.Name(f"cw:entity:{occ.get('entityId', occ_id)}"),
+            ]
+            if occ.get("dialogueId"):
+                tags.append(unreal.Name(f"cw:dialogue:{occ['dialogueId']}"))
             tb.tags = tags
             spawned += 1
 

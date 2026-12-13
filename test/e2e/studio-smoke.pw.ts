@@ -16,6 +16,7 @@ import { extname, join, relative, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import AxeBuilder from '@axe-core/playwright';
 import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
+import sharp from 'sharp';
 import { decodeSafeUstar } from '../../src/server/tar-bundle.js';
 
 type BrowserEngine = 'chromium' | 'firefox' | 'webkit';
@@ -520,7 +521,49 @@ async function run(): Promise<void> {
     await studioPortalPlaque.waitFor({ state: 'visible', timeout: 10_000 });
     await runAxe(page, 'active 3DGS view with live 3D portal plaque');
 
-    // Persist SplatTransform + placed 3D portal to disk before clicking through and exporting
+    // 5B-ii. Phase 10D: Place Character Ahead (floor-snapped) + Upload dilated <= 128 KiB WebP Sprite + Dialogue Editor
+    const placeCharBtn = page.getByRole('button', { name: 'Place Character Ahead' }).first();
+    await placeCharBtn.waitFor({ state: 'visible', timeout: 10_000 });
+    await placeCharBtn.click();
+    await page.getByText(/1\/1 placed in 3D/i).waitFor({ timeout: 5_000 });
+    // Offset Brother Aldric slightly to +1.1 m X so his standee stands clear of the doorway portal plaque
+    await page.locator('#occ-x-brother-aldric').fill('1.1');
+    await runAxe(page, 'after placing 3D character ahead');
+
+    const standeeRgba = Buffer.alloc(64 * 96 * 4, 0);
+    for (let y = 12; y < 84; y++) {
+      for (let x = 16; x < 48; x++) {
+        const i = (y * 64 + x) * 4;
+        standeeRgba[i] = 195;
+        standeeRgba[i + 1] = 148;
+        standeeRgba[i + 2] = 74;
+        standeeRgba[i + 3] = 255;
+      }
+    }
+    const standeePngBuf = await sharp(standeeRgba, {
+      raw: { width: 64, height: 96, channels: 4 },
+    })
+      .png()
+      .toBuffer();
+    const spriteFileInput = page.locator('input[aria-label*="Upload standee sprite image"]').first();
+    await spriteFileInput.setInputFiles({
+      name: 'brother-aldric.png',
+      mimeType: 'image/png',
+      buffer: standeePngBuf,
+    });
+    await page.locator('img[alt*="standee sprite"]').first().waitFor({ state: 'visible', timeout: 10_000 });
+    await runAxe(page, 'after uploading WebP standee sprite');
+
+    // Open Cast & Rules tab -> create & bind a dialogue in DialogueAuthoringPanel -> verify Audit Clean
+    await page.getByRole('tab', { name: /Cast & Rules/i }).click();
+    await page.getByLabel('New dialogue name or ID').fill('aldric-oath');
+    await page.getByRole('button', { name: '+ Dialogue' }).click();
+    await page.getByText(/Node greet/i).waitFor({ timeout: 5_000 });
+    await page.locator('#occ-cast-dlg-brother-aldric').selectOption('aldric-oath');
+    await runAxe(page, 'dialogue authoring editor with bound occupant');
+    await page.getByRole('tab', { name: 'Anchors' }).click();
+
+    // Persist SplatTransform + placed 3D portal + character + dialogue to disk before clicking through and exporting
     const saveBtn = page.getByRole('button', { name: /Save Changes/i });
     if (await saveBtn.isEnabled()) {
       await saveBtn.click();
@@ -548,6 +591,7 @@ async function run(): Promise<void> {
     await auditDialog.waitFor({ timeout: 5_000 });
     await auditDialog.getByText(/1\/5 Rooms Baked \(3DGS\)/i).waitFor({ timeout: 5_000 });
     await auditDialog.getByText(/1 3D Doorway Portals/i).waitFor({ timeout: 5_000 });
+    await auditDialog.getByText(/1 3D Characters/i).waitFor({ timeout: 5_000 });
     await runAxe(page, 'town audit modal open');
     await page.keyboard.press('Escape');
     await auditDialog.waitFor({ state: 'detached', timeout: 5_000 });
@@ -586,6 +630,10 @@ async function run(): Promise<void> {
       manifest.files.some((f) => f.path.endsWith('.ply')),
       'Expected exported bundle manifest to include the uploaded .ply 3DGS splat',
     );
+    assert.ok(
+      manifest.files.some((f) => f.path.startsWith('sprites/') && f.path.endsWith('.webp')),
+      'Expected exported bundle manifest to include the uploaded .webp standee sprite',
+    );
     for (const fileEntry of manifest.files) {
       const content = entryMap.get(fileEntry.path);
       assert.ok(content, `Declared manifest file missing from tar: ${fileEntry.path}`);
@@ -616,6 +664,10 @@ async function run(): Promise<void> {
       playerZipEntries.some((n) => n.startsWith('splats/') && n.endsWith('.ply')),
       'Expected baked .ply splat inside Web Player ZIP',
     );
+    assert.ok(
+      playerZipEntries.some((n) => n.startsWith('sprites/') && n.endsWith('.webp')),
+      'Expected dilated .webp standee sprite inside Web Player ZIP',
+    );
 
     // 6B. Phase 7C: Export Multi-Engine Pack (.zip, glTF KHR_gaussian_splatting) from Studio Export Modal + direct HTTP verification
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
@@ -643,6 +695,14 @@ async function run(): Promise<void> {
     assert.ok(
       engineZipEntries.some((n) => n.endsWith('.collision.glb')),
       'Expected co-registered .collision.glb in glTF Engine ZIP',
+    );
+    assert.ok(
+      engineZipEntries.includes('rpg/content-pack.json'),
+      'Expected rpg/content-pack.json in RPG-enabled Engine ZIP',
+    );
+    assert.ok(
+      engineZipEntries.some((n) => n.startsWith('sprites/') && n.endsWith('.webp')),
+      'Expected dilated .webp standee sprite in Engine ZIP',
     );
     const directEngineResp = await fetch(
       `${server.url}/api/projects/chapel-threshold/export/engine.zip?target=gltf`,
@@ -1446,6 +1506,7 @@ async function run(): Promise<void> {
           walkGridComputedInStudio: true,
           phase8bCaptureEnvelopeAndMobileTouchVerified: true,
           phase10cDialogueDrawerAndInProcessRpgVerified: true,
+          phase10dAuthoringAndExportsVerified: true,
           phase7EngineTargetsVerified: [...phase7EngineTargets],
         },
         null,

@@ -13,11 +13,14 @@ import type {
   ExitEdge,
   RoomInteractable,
   RoomNode,
+  RoomOccupant,
+  SpdxAssetLicense,
   WalkWorldProject,
 } from '../../shared/schema.js';
 import type { SplatFormat } from '../../shared/splat-codec.js';
 import type { SplatSpawnPose } from '../../shared/splat-math.js';
 import type { ClientAnchorSlot, RoomCompiledDiagnostic } from '../api.js';
+import type { StandeeKindOption } from './CharacterAuthoringPanel.js';
 import { AnchorsTab } from './inspector/AnchorsTab.js';
 import { CastRulesTab } from './inspector/CastRulesTab.js';
 import { PromptTab, WorldTab } from './inspector/PromptWorldTab.js';
@@ -47,6 +50,13 @@ interface RoomInspectorProps {
     generatorId?: string,
   ): Promise<void>;
   onDeleteSplat(roomId: string): Promise<void>;
+  onUploadOccupantSprite(params: {
+    roomId: string;
+    occupantId: string;
+    file: File;
+    kind: StandeeKindOption;
+    license: SpdxAssetLicense;
+  }): Promise<void>;
   onImportPoses?(roomId: string, file: File): Promise<void>;
   getCurrentSplatPose?(): SplatSpawnPose | null;
 }
@@ -63,6 +73,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   onDeleteAnchor,
   onUploadSplat,
   onDeleteSplat,
+  onUploadOccupantSprite,
   onImportPoses,
   getCurrentSplatPose,
 }) => {
@@ -81,6 +92,20 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
       ...project,
       exits: project.exits.map((ex) => (ex.id === exitId ? updater(ex) : ex)),
     });
+  };
+
+  const addOccupant = () => {
+    const id = `occ-${Date.now().toString(36)}`;
+    const occ: RoomOccupant = {
+      id,
+      name: 'New Character',
+      role: 'npc',
+      appearancePrompt: 'a traveler in a weathered wool cloak carrying a small brass lantern',
+      waitForTrigger: true,
+      greetingDialogue: 'Careful along these flagstones after dusk.',
+      engineEntityId: id,
+    };
+    updateRoom((r) => ({ ...r, occupants: [...r.occupants, occ] }));
   };
 
   const addInteractable = () => {
@@ -205,6 +230,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             onChangeProject={onChangeProject}
             onUpdateRoom={updateRoom}
             onAddInteractable={addInteractable}
+            onAddOccupant={addOccupant}
           />
         )}
 
@@ -219,6 +245,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             onUpdateRoom={updateRoom}
             onUpdateExit={updateExit}
             onAddInteractable={addInteractable}
+            onAddOccupant={addOccupant}
+            onUploadOccupantSprite={onUploadOccupantSprite}
             onUploadAnchor={onUploadAnchor}
             onDeleteAnchor={onDeleteAnchor}
             onUploadSplat={onUploadSplat}

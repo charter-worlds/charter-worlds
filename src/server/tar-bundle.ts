@@ -29,7 +29,7 @@ export const BUNDLE_MAX_ENTRIES = 1024;
 const TAR_BLOCK_SIZE = 512;
 const SAFE_PROJECT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ALLOWED_BUNDLE_ASSET_RE =
-  /^(?:project\.charter\.json|anchors\/[a-z0-9][a-z0-9._-]{0,127}\.jpg|splats\/[a-z0-9][a-z0-9._-]{0,127}\.(?:ply|spz))$/;
+  /^(?:project\.charter\.json|anchors\/[a-z0-9][a-z0-9._-]{0,127}\.jpg|splats\/[a-z0-9][a-z0-9._-]{0,127}\.(?:ply|spz)|sprites\/[a-z0-9][a-z0-9._-]{0,127}\.(?:webp|png))$/;
 
 export type TarBundleErrorCode =
   | 'PROJECT_NOT_FOUND'
@@ -483,6 +483,56 @@ export function collectExportProjectAssets(
             license: splat.provenance.license,
             commercialUseAllowed: splat.provenance.commercialUseAllowed,
           });
+        }
+      }
+
+      const includeStandeeSprite = (
+        vis:
+          | {
+              relativePath: string;
+              provenance?: { license: SpdxAssetLicense; commercialUseAllowed: boolean };
+            }
+          | undefined,
+      ): boolean => {
+        if (!vis) return true;
+        const prov = vis.provenance ?? {
+          license: 'UNSPECIFIED' as SpdxAssetLicense,
+          commercialUseAllowed: true,
+        };
+        if (isNonCommercialAsset(prov)) {
+          const stripped = recordViolationOrStrip(vis.relativePath, prov.license);
+          if (stripped) return false;
+        }
+        if (vis.relativePath.startsWith('sprites/') && !assetEntries.has(vis.relativePath)) {
+          const filename = vis.relativePath.slice('sprites/'.length);
+          const buf = store.readSpriteBuffer(source.id, filename);
+          if (buf) {
+            assetEntries.set(vis.relativePath, {
+              data: buf,
+              license: prov.license,
+              commercialUseAllowed: prov.commercialUseAllowed,
+            });
+          }
+        }
+        return true;
+      };
+
+      if (splat.occupantAnchors) {
+        for (const anchor of Object.values(splat.occupantAnchors)) {
+          if (anchor.standeeVisual && !includeStandeeSprite(anchor.standeeVisual)) {
+            delete anchor.standeeVisual;
+          }
+        }
+      }
+      if (splat.hotspotAnchors) {
+        for (const pin of Object.values(splat.hotspotAnchors)) {
+          if (pin.propMachine) {
+            for (const st of pin.propMachine.states) {
+              if (st.standeeVisual && !includeStandeeSprite(st.standeeVisual)) {
+                delete st.standeeVisual;
+              }
+            }
+          }
         }
       }
     }

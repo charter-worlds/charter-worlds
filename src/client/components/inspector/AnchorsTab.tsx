@@ -33,6 +33,7 @@ import {
   type ClientAnchorSlot,
 } from '../../api.js';
 import { decodeSplatOffThread, sharedSplatLruCache } from '../../splat-worker-cache.js';
+import { CharacterAuthoringPanel, type StandeeKindOption } from '../CharacterAuthoringPanel.js';
 import { HotspotAuthoringPanel } from '../HotspotAuthoringPanel.js';
 import { PortalAuthoringPanel } from '../PortalAuthoringPanel.js';
 import { SplatTransformPanel } from '../SplatTransformPanel.js';
@@ -64,6 +65,14 @@ export interface AnchorsTabProps {
   onUpdateRoom(updater: (r: RoomNode) => RoomNode): void;
   onUpdateExit(exitId: string, updater: (exit: ExitEdge) => ExitEdge): void;
   onAddInteractable(): void;
+  onAddOccupant(): void;
+  onUploadOccupantSprite(params: {
+    roomId: string;
+    occupantId: string;
+    file: File;
+    kind: StandeeKindOption;
+    license: SpdxAssetLicense;
+  }): Promise<void>;
   onUploadAnchor(
     roomId: string,
     slot: ClientAnchorSlot,
@@ -92,6 +101,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   onUpdateRoom,
   onUpdateExit,
   onAddInteractable,
+  onAddOccupant,
+  onUploadOccupantSprite,
   onUploadAnchor,
   onDeleteAnchor,
   onUploadSplat,
@@ -184,6 +195,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               entryPoses: splat.entryPoses,
               portalAnchors: splat.portalAnchors,
               hotspotAnchors: splat.hotspotAnchors,
+              occupantAnchors: splat.occupantAnchors,
               captureEnvelope: splat.captureEnvelope,
             },
             oldTransform,
@@ -194,6 +206,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             entryPoses: splat.entryPoses,
             portalAnchors: splat.portalAnchors,
             hotspotAnchors: splat.hotspotAnchors,
+            occupantAnchors: splat.occupantAnchors,
             captureEnvelope: splat.captureEnvelope,
           };
 
@@ -208,6 +221,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             entryPoses: coTransformed.entryPoses,
             portalAnchors: coTransformed.portalAnchors,
             hotspotAnchors: coTransformed.hotspotAnchors,
+            occupantAnchors: coTransformed.occupantAnchors,
             captureEnvelope: coTransformed.captureEnvelope,
           },
         },
@@ -247,6 +261,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                 entryPoses: cur.entryPoses,
                 portalAnchors: cur.portalAnchors,
                 hotspotAnchors: cur.hotspotAnchors,
+                occupantAnchors: cur.occupantAnchors,
                 captureEnvelope: cur.captureEnvelope,
               },
               curTransform,
@@ -256,6 +271,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               entryPoses: cur.entryPoses,
               portalAnchors: cur.portalAnchors,
               hotspotAnchors: cur.hotspotAnchors,
+              occupantAnchors: cur.occupantAnchors,
               captureEnvelope: cur.captureEnvelope,
             };
         const nextSpawnPose =
@@ -273,6 +289,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               entryPoses: coAuto.entryPoses,
               portalAnchors: coAuto.portalAnchors,
               hotspotAnchors: coAuto.hotspotAnchors,
+              occupantAnchors: coAuto.occupantAnchors,
               captureEnvelope: coAuto.captureEnvelope,
             },
           },
@@ -968,6 +985,14 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             void handleSplatFileSelected(e.target.files?.[0]);
             e.target.value = '';
           }}
+        />
+        <CharacterAuthoringPanel
+          project={project}
+          room={room}
+          getCurrentSplatPose={getCurrentSplatPose}
+          onPatchRoom={onUpdateRoom}
+          onAddOccupant={onAddOccupant}
+          onUploadOccupantSprite={onUploadOccupantSprite}
         />
         <HotspotAuthoringPanel
           room={room}

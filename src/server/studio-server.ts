@@ -17,9 +17,15 @@ import {
 import {
   ANCHOR_MAX_BYTES,
   WEBRTC_SCTP_MAX_BYTES,
+  type SpdxAssetLicense,
   type StrictSidecarSubmitActionParams,
   type WalkWorldProject,
 } from '../shared/schema.js';
+import {
+  SPRITE_UPLOAD_MAX_BYTES,
+  SpriteCodecError,
+  type StandeeSpriteKind,
+} from './sprite-codec.js';
 import { SPLAT_MAX_BYTES, type SplatFormat } from '../shared/splat-codec.js';
 import type { SplatTransform } from '../shared/splat-math.js';
 import {
@@ -106,8 +112,11 @@ const STATIC_MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
 };
@@ -874,6 +883,152 @@ export async function createStudioServer(
         res.writeHead(200, {
           ...SECURITY_HEADERS,
           'Content-Type': 'image/jpeg',
+          'Content-Length': buf.byteLength,
+          'Cache-Control': 'no-cache',
+        });
+        res.end(buf);
+        return;
+      }
+
+      // 8a. Standee Sprite Upload & Declared-Path Serve:
+      //     POST /api/projects/:id/rooms/:roomId/occupants/:occupantId/sprite
+      //     GET  /api/projects/:id/sprites/:filename
+      const spriteUploadMatch = pathname.match(
+        /^\/api\/projects\/([^/]+)\/rooms\/([^/]+)\/occupants\/([^/]+)\/sprite$/,
+      );
+      if (method === 'POST' && spriteUploadMatch) {
+        const [, projectId, roomId, occupantId] = spriteUploadMatch;
+        const existingProject = store.getProject(projectId!);
+        if (!existingProject) {
+          sendJson(res, 404, { error: 'PROJECT_NOT_FOUND', message: 'Project not found.' });
+          return;
+        }
+        const targetRoom = existingProject.rooms.find((r) => r.id === roomId);
+        if (!targetRoom) {
+          sendJson(res, 404, { error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+          return;
+        }
+        if (!targetRoom.occupants.some((o) => o.id === occupantId)) {
+          sendJson(res, 404, { error: 'OCCUPANT_NOT_FOUND', message: 'Occupant not found.' });
+          return;
+        }
+        if (!targetRoom.neural.bakedSplat) {
+          sendJson(res, 409, {
+            error: 'SPLAT_REQUIRED',
+            message: 'Upload a baked 3DGS splat for this room before attaching a standee sprite.',
+          });
+          return;
+        }
+
+        const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
+        let rawBuf: Buffer;
+        let kind: StandeeSpriteKind | undefined;
+        let license: SpdxAssetLicense | undefined;
+        let commercialUseAllowed: boolean | undefined;
+        let attribution: string | undefined;
+        let worldHeightMeters: number | undefined;
+        let worldWidthMeters: number | undefined;
+
+        if (contentType.includes('application/json')) {
+          const body = (await readJsonBody(req, Math.ceil(SPRITE_UPLOAD_MAX_BYTES * 1.4))) as {
+            base64Data?: string;
+            kind?: StandeeSpriteKind;
+            license?: SpdxAssetLicense;
+            commercialUseAllowed?: boolean;
+            attribution?: string;
+            worldHeightMeters?: number;
+            worldWidthMeters?: number;
+          };
+          if (!body.base64Data || typeof body.base64Data !== 'string') {
+            sendJson(res, 400, {
+              error: 'INVALID_SPRITE',
+              message: 'base64Data is required for JSON sprite upload.',
+            });
+            return;
+          }
+          const stripped = body.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+          rawBuf = Buffer.from(stripped, 'base64');
+          kind = body.kind;
+          license = body.license;
+          commercialUseAllowed = body.commercialUseAllowed;
+          attribution = body.attribution;
+          worldHeightMeters = body.worldHeightMeters;
+          worldWidthMeters = body.worldWidthMeters;
+        } else {
+          rawBuf = await readRawBody(req, SPRITE_UPLOAD_MAX_BYTES);
+          const qKind = urlObj.searchParams.get('kind');
+          if (qKind === 'cutout-1dir' || qKind === 'turnaround-4dir' || qKind === 'turnaround-8dir') {
+            kind = qKind;
+          }
+          const qLic = urlObj.searchParams.get('license');
+          if (qLic) license = qLic as SpdxAssetLicense;
+          const qH = urlObj.searchParams.get('worldHeightMeters');
+          const qW = urlObj.searchParams.get('worldWidthMeters');
+          if (qH !== null && Number.isFinite(Number(qH))) worldHeightMeters = Number(qH);
+          if (qW !== null && Number.isFinite(Number(qW))) worldWidthMeters = Number(qW);
+        }
+
+        try {
+          const saved = await store.saveOccupantSprite({
+            projectId: projectId!,
+            roomId: roomId!,
+            occupantId: occupantId!,
+            buffer: rawBuf,
+            kind,
+            license,
+            commercialUseAllowed,
+            attribution,
+            worldHeightMeters,
+            worldWidthMeters,
+          });
+          sendJson(res, 200, {
+            ...saved,
+            compiledRooms: compileProjectDiagnostics(saved.project, store),
+          });
+        } catch (err) {
+          if (err instanceof SpriteCodecError) {
+            const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+            sendJson(res, status, { error: err.code, message: err.message });
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+
+      const spriteGetMatch = pathname.match(/^\/api\/projects\/([^/]+)\/sprites\/([^/]+)$/);
+      if (method === 'GET' && spriteGetMatch) {
+        const [, projectId, filename] = spriteGetMatch;
+        const proj = store.getProject(projectId!);
+        const expectedRel = `sprites/${filename!}`;
+        const isDeclared = Boolean(
+          proj?.rooms.some((r) => {
+            const sp = r.neural.bakedSplat;
+            if (!sp) return false;
+            for (const a of Object.values(sp.occupantAnchors ?? {})) {
+              if (a.standeeVisual?.relativePath === expectedRel) return true;
+            }
+            for (const p of Object.values(sp.hotspotAnchors ?? {})) {
+              for (const st of p.propMachine?.states ?? []) {
+                if (st.standeeVisual?.relativePath === expectedRel) return true;
+              }
+            }
+            return false;
+          }),
+        );
+        const buf = isDeclared ? store.readSpriteBuffer(projectId!, filename!) : null;
+        if (!buf) {
+          res.writeHead(404, {
+            ...SECURITY_HEADERS,
+            'Content-Type': 'text/plain; charset=utf-8',
+          });
+          res.end('Sprite not found');
+          return;
+        }
+        const mime = STATIC_MIME_TYPES[extname(filename!).toLowerCase()] ?? 'application/octet-stream';
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': mime,
           'Content-Length': buf.byteLength,
           'Cache-Control': 'no-cache',
         });

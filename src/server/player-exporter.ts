@@ -52,8 +52,11 @@ const PLAYER_MIME_TYPES: Record<string, string> = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
   '.spz': 'application/octet-stream',
@@ -304,6 +307,30 @@ function findDeclaredAnchorFilename(project: WalkWorldProject, relPath: string):
   return null;
 }
 
+function findDeclaredSpriteFilename(project: WalkWorldProject, relPath: string): string | null {
+  if (!relPath.startsWith('sprites/')) return null;
+  for (const room of project.rooms) {
+    const splat = room.neural.bakedSplat;
+    if (!splat) continue;
+    for (const anchor of Object.values(splat.occupantAnchors ?? {})) {
+      if (anchor.standeeVisual?.relativePath === relPath) {
+        return relPath.slice('sprites/'.length);
+      }
+    }
+    for (const pin of Object.values(splat.hotspotAnchors ?? {})) {
+      if (pin.standeeVisual?.relativePath === relPath) {
+        return relPath.slice('sprites/'.length);
+      }
+      for (const st of pin.propMachine?.states ?? []) {
+        if (st.standeeVisual?.relativePath === relPath) {
+          return relPath.slice('sprites/'.length);
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Starts a read-only local HTTP server (`127.0.0.1` by default) serving the zero-React Web Player
  * for either a `.cwbundle.tgz` archive (verified strictly in RAM with zero disk extraction)
@@ -383,6 +410,13 @@ export async function startPlayerServer(
       if (!declaredFilename) return null;
       return projectStore.readAnchorBuffer(projectId, declaredFilename);
     }
+    if (relPath.startsWith('sprites/')) {
+      const latest = projectStore.getProject(projectId);
+      if (!latest) return null;
+      const declaredFilename = findDeclaredSpriteFilename(latest, relPath);
+      if (!declaredFilename) return null;
+      return projectStore.readSpriteBuffer(projectId, declaredFilename);
+    }
     if (relPath.startsWith('splats/')) {
       const latest = projectStore.getProject(projectId);
       if (!latest) return null;
@@ -430,6 +464,7 @@ export async function startPlayerServer(
       relPath === 'project.charter.json' ||
       relPath === 'rpg/content-pack.json' ||
       relPath.startsWith('anchors/') ||
+      relPath.startsWith('sprites/') ||
       relPath.startsWith('splats/')
     ) {
       const asset = readWorldAsset(relPath);

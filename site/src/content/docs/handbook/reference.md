@@ -1,6 +1,6 @@
 ---
 title: CLI, Server & Protocol Reference
-description: Complete CLI subcommands (Studio, init, play, inspect colmap, doctor --bake, bake --max-splats, export player, export engine, bundle export/import/inspect), HTTP endpoints, WebSocket frames, and TypeScript exports in Charter Worlds v0.8.0.
+description: Complete CLI subcommands, Studio HTTP sprite/splat/RPG endpoints, WebSocket frames, and frozen cw_schema_version 1.0 TypeScript exports in Charter Worlds v0.10.0.
 sidebar:
   order: 5
 ---
@@ -78,6 +78,8 @@ Fatal CLI errors write single-line JSON (`{ code, message, hint, retryable }`) t
 | `/api/projects/:id/export/engine.zip` | `GET` | Stream deterministic multi-engine pack `.zip` purely from RAM (`?target=godot\|unity\|ue5\|gltf&commercialOnly=1&stripNc=1`; `400` on invalid target, `409` on NC block) |
 | `/api/projects/import-bundle` | `POST` | Import `.cwbundle.tgz` with `256 MiB` gzip-bomb cap, regular-file tar check, SHA-256 verification, and atomic commit (`X-Charter-Token` required) |
 | `/api/projects/:id/rooms/:roomId/anchor` | `POST`, `DELETE` | Upload/compress `<= 44 KB` canonical/variant JPEG anchors |
+| `/api/projects/:id/rooms/:roomId/occupants/:occupantId/sprite` | `POST` | Upload PNG/WebP/JPEG (`<= 4 MiB`), border-dilate straight RGBA (`premultipliedAlpha: false`), and compress `<= 128 KiB` WebP standee (`?kind=cutout-1dir\|turnaround-4dir\|turnaround-8dir&license=<SPDX>`, `X-Charter-Token` required) |
+| `/api/projects/:id/sprites/:filename` | `GET` | Serve declared project standee `.webp` sprites (`image/webp`, strictly allowlisted against project `standeeVisual` refs) |
 | `/api/projects/:id/rooms/:roomId/splat` | `GET`, `POST`, `DELETE` | Serve (`ETag` + `X-Splat-Format`), upload `.spz` (`<= 96 MiB`) or stream-compact binary-LE `.ply` (`<= 256 MiB`, `?compact=auto\|spz\|keep-ply`, `429` busy / `408` timeout), or remove baked 3DGS clouds |
 | `/api/projects/:id/rooms/:roomId/import-poses` | `POST` | Parse COLMAP `images.{bin,txt}` or `capture.json` (`<= 16 MiB`, `X-Charter-Token` required) and derive `captureEnvelope` + `camera0Pose` |
 | `/api/projects/:id/export/split` | `GET` | Export `@ai-rpg-engine/content-schema` `4.5.0` split pack + `sha256:` manifest |
@@ -97,6 +99,9 @@ import {
   WalkGridOverrideSchema,
   PortalAnchor3DSchema,
   HotspotAnchor3DSchema,
+  OccupantAnchor3DSchema,
+  StandeeVisualSchema,
+  ProjectRpgConfigSchema,
   BundleManifestSchema,
   SpdxAssetLicenseSchema,
 } from 'charter-worlds';
