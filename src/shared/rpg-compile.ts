@@ -11,7 +11,10 @@ import type {
   PropStateMachine,
   RpgConditionSpec,
   RpgEffectDefinition,
+  RpgItemUsableSpec,
+  RpgQuestDefinition,
   RpgScalarValue,
+  RpgTriggerDefinition,
   SkillCheckSpec,
 } from './living-schema.js';
 import type { AmbientSpec, RoomNode, WalkWorldProject } from './schema.js';
@@ -169,8 +172,31 @@ export interface CompiledInteractableBinding {
   propMachine?: PropStateMachine;
 }
 
+export interface CompiledCharterItemMeta {
+  id: string;
+  name: string;
+  description?: string;
+  slot?: string;
+  rarity?: string;
+  stackable?: boolean;
+  unique?: boolean;
+  usable?: RpgItemUsableSpec;
+  statModifiers?: Record<string, number>;
+  resourceModifiers?: Record<string, number>;
+}
+
+export interface CompiledCharterQuestMeta {
+  id: string;
+  name: string;
+  description?: string;
+  activeFromStart: boolean;
+  completionFlags: string[];
+}
+
 export interface CompiledCharterRpgPack {
   worldId: string;
+  /** Deterministic pack-scoped `world.meta.gameId` (`${worldId}:${contentPackHash.slice(0, 12)}`) isolating `quest-core`'s registry. */
+  gameId: string;
   startingRoomId: string;
   seed: number;
   rulesetId: string;
@@ -185,13 +211,20 @@ export interface CompiledCharterRpgPack {
   contentPack: CompiledContentPack;
   /** Initial `world.globals` flag map (single flag store for both legacy v0.9.0 flags & RPG rules). */
   startingGlobals: Record<string, boolean>;
+  /** Full starting inventory list preserving stack duplicates (while ContentPack EntityBlueprint.inventory stays deduplicated for `validateGameContent`). */
+  startingInventory: string[];
   /** Directed exit lock bindings keyed by `${fromRoomId}-->${toRoomId}` reading `world.globals[requiresFlag]`. */
   exitLocks: Record<string, CompiledExitLockBinding>;
   /** Interactable bindings keyed by `${roomId}:${interactableId}` reading/writing `world.globals`. */
   interactableBindings: Record<string, CompiledInteractableBinding>;
-  /** Charter-specific dialogue node extensions (voice cues & skill checks) kept off ContentPack wire nodes. */
+  /** Charter-specific dialogue node extensions (voice cues, skill checks, barter stock caps) kept off ContentPack wire nodes. */
   dialogueNodeVoiceCues: Record<string, string>;
   dialogueChoiceSkillChecks: Record<string, SkillCheckSpec>;
+  dialogueChoiceMaxPurchases: Record<string, number>;
+  /** Charter item catalog preserving `unique` and declarative `usable` specs off the ContentPack wire schema. */
+  itemCatalog: Record<string, CompiledCharterItemMeta>;
+  /** Charter quest metadata preserving descriptions, `activeFromStart`, and optional completion flags. */
+  questCatalog: Record<string, CompiledCharterQuestMeta>;
 }
 
 function lightForTimeOfDay(tod: AmbientSpec['timeOfDay']): number {
@@ -238,9 +271,355 @@ export function normalizeConditionForEngine(cond: RpgConditionSpec): CompiledCon
   }
   if (t === 'has-item' || t === 'inventory-has' || t === 'requires-item') {
     const id = String(p.id ?? p.itemId ?? p.item ?? '').trim();
-    return { type: 'has-item', params: { id } };
+    const rawMin = p.minCount ?? p.count ?? p.quantity;
+    const minCount =
+      typeof rawMin === 'number' && Number.isFinite(rawMin) && rawMin > 1
+        ? Math.floor(rawMin)
+        : undefined;
+    return {
+      type: 'has-item',
+      params: minCount !== undefined ? { id, minCount } : { id },
+    };
   }
   return { type: cond.type.trim(), params: p };
+}
+
+const QUEST_CORE_COND_SET = new Set([
+  'global-equals',
+  'global-set',
+  'payload-equals',
+  'payload-entity-has-tag',
+]);
+
+/**
+ * Normalizes a Charter condition into `@ai-rpg-engine/modules` `quest-core.ts`'s strict closed
+ * vocabulary (`global-equals | global-set | payload-equals | payload-entity-has-tag` with `params.key`).
+ * Never emits `has-flag` (`params.id`) which causes `createQuestCore()` to throw at boot.
+ */
+export function normalizeQuestConditionForEngine(cond: RpgConditionSpec): CompiledConditionSpec {
+  const t = cond.type.trim().toLowerCase();
+  const p = { ...cond.params };
+
+  if (
+    t === 'has-flag' ||
+    t === 'flag-set' ||
+    t === 'has-global' ||
+    t === 'zone-flag' ||
+    t === 'zone-state' ||
+    t === 'global-equals'
+  ) {
+    const key = String(p.key ?? p.id ?? p.flag ?? p.flagId ?? '').trim();
+    const value = p.value !== undefined ? p.value : true;
+    return { type: 'global-equals', params: { key, value } };
+  }
+
+  if (t === 'global-set') {
+    const key = String(p.key ?? p.id ?? p.flag ?? p.flagId ?? '').trim();
+    return { type: 'global-set', params: { key } };
+  }
+
+  if (t === 'has-item' || t === 'inventory-has' || t === 'requires-item' || t === 'item-acquired') {
+    const itemId = String(p.itemId ?? p.id ?? p.item ?? '').trim();
+    return { type: 'global-equals', params: { key: `has_item:${itemId}`, value: true } };
+  }
+
+  if (t === 'zone-entered' || t === 'in-zone' || t === 'visited-room') {
+    const roomId = String(p.roomId ?? p.zoneId ?? p.id ?? '').trim();
+    return { type: 'global-equals', params: { key: `visited:${roomId}`, value: true } };
+  }
+
+  if (t === 'prop-state' || t === 'prop-state-equals' || t === 'prop-state-changed') {
+    const explicitKey = String(p.propKey ?? '').trim();
+    const roomId = String(p.roomId ?? '').trim();
+    const hotspotId = String(p.hotspotId ?? p.interactableId ?? p.propId ?? '').trim();
+    const propKey = explicitKey || (roomId && hotspotId ? `${roomId}:${hotspotId}` : '');
+    const stateId = String(p.stateId ?? p.toState ?? p.state ?? p.value ?? '').trim();
+    return { type: 'global-equals', params: { key: `prop:${propKey}`, value: stateId } };
+  }
+
+  if (t === 'payload-equals') {
+    const key = String(p.key ?? '').trim();
+    const value = p.value !== undefined ? p.value : '';
+    return { type: 'payload-equals', params: { key, value } };
+  }
+
+  if (t === 'payload-entity-has-tag') {
+    const key = String(p.key ?? 'entityId').trim() || 'entityId';
+    const tag = String(p.tag ?? '').trim();
+    return { type: 'payload-entity-has-tag', params: { key, tag } };
+  }
+
+  // Fail closed inside quest-core's closed vocabulary so half-edited drafts never throw at boot
+  // while `town-audit.ts` flags `QUEST_INVALID_REF`.
+  if (!QUEST_CORE_COND_SET.has(t)) {
+    return { type: 'global-equals', params: { key: `__unsupported_cond:${t}`, value: true } };
+  }
+  return { type: t, params: p };
+}
+
+type CompiledQuestTrigger = {
+  event: string;
+  condition?: CompiledConditionSpec;
+  effect: CompiledEffectDefinition;
+};
+
+function compileQuestTrigger(
+  tr: RpgTriggerDefinition,
+  role: 'offer' | 'stage',
+  hasFailStage: boolean,
+): CompiledQuestTrigger[] {
+  const rawEvent = tr.event.trim();
+  const lowerEvent = rawEvent.toLowerCase();
+  const shParams = tr.params ?? {};
+  const rawEffType = (tr.effect?.type ?? (role === 'offer' ? 'offer' : 'advance')).trim().toLowerCase();
+  const rawEffParams = { ...(tr.effect?.params ?? {}) };
+
+  let effect: CompiledEffectDefinition;
+  if (role === 'offer') {
+    effect = { type: 'offer', params: {} };
+  } else if (rawEffType === 'progress') {
+    const rawCount = Number(rawEffParams.count ?? shParams.count ?? 1);
+    const count = Number.isFinite(rawCount) && rawCount >= 1 ? Math.floor(rawCount) : 1;
+    effect = { type: 'progress', params: { count } };
+  } else if (rawEffType === 'fail' && hasFailStage) {
+    effect = { type: 'fail', params: {} };
+  } else {
+    // Normalize 'advance' and any legacy Charter authoring effects (e.g. 'set-flag') into quest-core 'advance'
+    effect = { type: 'advance', params: {} };
+  }
+
+  const normalizedCond = tr.condition ? normalizeQuestConditionForEngine(tr.condition) : undefined;
+  const out: CompiledQuestTrigger[] = [];
+
+  if (lowerEvent === 'flag-set' || lowerEvent === 'charter.flag.set') {
+    const flag = String(
+      shParams.flag ??
+        shParams.key ??
+        shParams.id ??
+        (normalizedCond?.type === 'global-equals' || normalizedCond?.type === 'global-set'
+          ? normalizedCond.params.key
+          : ''),
+    ).trim();
+    const value = shParams.value !== undefined ? shParams.value : true;
+    const cond: CompiledConditionSpec | undefined = flag
+      ? { type: 'global-equals', params: { key: flag, value } }
+      : normalizedCond;
+    out.push({ event: 'charter.flag.set', ...(cond ? { condition: cond } : {}), effect });
+    if (role === 'stage' && effect.type === 'advance' && cond && cond.type === 'global-equals') {
+      out.push({ event: 'charter.quest.reconcile', condition: cond, effect });
+    }
+    return out;
+  }
+
+  if (lowerEvent === 'item-acquired' || lowerEvent === 'item.acquired') {
+    const itemId = String(
+      shParams.itemId ??
+        shParams.id ??
+        shParams.item ??
+        (tr.condition?.params?.itemId ?? tr.condition?.params?.id ?? tr.condition?.params?.value ?? ''),
+    ).trim();
+    const liveCond: CompiledConditionSpec | undefined = itemId
+      ? { type: 'payload-equals', params: { key: 'itemId', value: itemId } }
+      : normalizedCond;
+    out.push({ event: 'item.acquired', ...(liveCond ? { condition: liveCond } : {}), effect });
+    // State-invariant catch-up for single-item 'advance' stages (NEVER for counted 'progress' stages!)
+    if (role === 'stage' && effect.type === 'advance' && itemId) {
+      out.push({
+        event: 'charter.quest.reconcile',
+        condition: { type: 'global-equals', params: { key: `has_item:${itemId}`, value: true } },
+        effect,
+      });
+    }
+    return out;
+  }
+
+  if (
+    lowerEvent === 'zone-entered' ||
+    lowerEvent === 'charter.zone.entered' ||
+    lowerEvent === 'world.zone.entered'
+  ) {
+    const roomId = String(
+      shParams.roomId ??
+        shParams.zoneId ??
+        shParams.id ??
+        (tr.condition?.params?.roomId ?? tr.condition?.params?.zoneId ?? tr.condition?.params?.value ?? ''),
+    ).trim();
+    const liveCond: CompiledConditionSpec | undefined = roomId
+      ? { type: 'payload-equals', params: { key: 'zoneId', value: roomId } }
+      : normalizedCond;
+    out.push({ event: 'charter.zone.entered', ...(liveCond ? { condition: liveCond } : {}), effect });
+    if (role === 'stage' && effect.type === 'advance' && roomId) {
+      out.push({
+        event: 'charter.quest.reconcile',
+        condition: { type: 'global-equals', params: { key: `visited:${roomId}`, value: true } },
+        effect,
+      });
+    }
+    return out;
+  }
+
+  if (lowerEvent === 'prop-state-changed' || lowerEvent === 'charter.prop.changed') {
+    const explicitKey = String(shParams.propKey ?? tr.condition?.params?.propKey ?? '').trim();
+    const roomId = String(shParams.roomId ?? tr.condition?.params?.roomId ?? '').trim();
+    const hotspotId = String(
+      shParams.hotspotId ??
+        shParams.interactableId ??
+        shParams.propId ??
+        tr.condition?.params?.hotspotId ??
+        tr.condition?.params?.interactableId ??
+        '',
+    ).trim();
+    const propKey = explicitKey || (roomId && hotspotId ? `${roomId}:${hotspotId}` : '');
+    const stateId = String(
+      shParams.stateId ??
+        shParams.toState ??
+        shParams.state ??
+        shParams.value ??
+        tr.condition?.params?.stateId ??
+        tr.condition?.params?.toState ??
+        tr.condition?.params?.value ??
+        '',
+    ).trim();
+    const cond: CompiledConditionSpec | undefined =
+      propKey && stateId
+        ? { type: 'global-equals', params: { key: `prop:${propKey}`, value: stateId } }
+        : normalizedCond;
+    out.push({ event: 'charter.prop.changed', ...(cond ? { condition: cond } : {}), effect });
+    if (role === 'stage' && effect.type === 'advance' && cond && cond.type === 'global-equals') {
+      out.push({ event: 'charter.quest.reconcile', condition: cond, effect });
+    }
+    return out;
+  }
+
+  out.push({
+    event: rawEvent,
+    ...(normalizedCond ? { condition: normalizedCond } : {}),
+    effect,
+  });
+  // Also emit state-invariant catch-up for any canonical 'advance' stage gated on global-equals
+  if (
+    role === 'stage' &&
+    effect.type === 'advance' &&
+    rawEvent !== 'charter.quest.reconcile' &&
+    normalizedCond?.type === 'global-equals'
+  ) {
+    out.push({
+      event: 'charter.quest.reconcile',
+      condition: normalizedCond,
+      effect,
+    });
+  }
+  return out;
+}
+
+function dedupeQuestTriggers(triggers: CompiledQuestTrigger[]): CompiledQuestTrigger[] {
+  const seen = new Set<string>();
+  const out: CompiledQuestTrigger[] = [];
+  for (const tr of triggers) {
+    const sig = JSON.stringify(tr);
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      out.push(tr);
+    }
+  }
+  return out;
+}
+
+/**
+ * Compiles a Charter `RpgQuestDefinition` into `@ai-rpg-engine/modules` `quest-core.ts`'s strict
+ * closed runtime vocabulary so `createQuestCore()` validates cleanly without throwing.
+ */
+export function normalizeQuestForEngine(q: RpgQuestDefinition): {
+  compiled: CompiledQuestDefinition;
+  meta: CompiledCharterQuestMeta;
+} {
+  const stageIds = new Set(q.stages.map((s) => s.id));
+  const rawOfferTriggers: CompiledQuestTrigger[] = [];
+
+  if (q.activeFromStart === true) {
+    rawOfferTriggers.push({
+      event: 'charter.session.boot',
+      effect: { type: 'offer', params: {} },
+    });
+  }
+  for (const tr of q.triggers ?? []) {
+    rawOfferTriggers.push(...compileQuestTrigger(tr, 'offer', false));
+  }
+  if (rawOfferTriggers.length === 0) {
+    // Sentinel never-firing trigger keeps unfinished drafts bootable while town-audit flags QUEST_UNOFFERABLE.
+    rawOfferTriggers.push({
+      event: 'charter.quest.unofferable',
+      effect: { type: 'offer', params: {} },
+    });
+  }
+
+  const stages = q.stages.map((st) => {
+    const validNext = st.nextStage && stageIds.has(st.nextStage) ? st.nextStage : undefined;
+    const validFail = st.failStage && stageIds.has(st.failStage) ? st.failStage : undefined;
+    const stageTriggers = dedupeQuestTriggers(
+      (st.triggers ?? []).flatMap((tr) => compileQuestTrigger(tr, 'stage', Boolean(validFail))),
+    );
+    return {
+      id: st.id,
+      name: st.name,
+      ...(st.description ? { description: st.description } : {}),
+      ...(st.objectives ? { objectives: [...st.objectives] } : {}),
+      ...(stageTriggers.length > 0 ? { triggers: stageTriggers } : {}),
+      ...(validNext ? { nextStage: validNext } : {}),
+      ...(validFail ? { failStage: validFail } : {}),
+    };
+  });
+
+  const compiledRewards: Array<{ type: string; params: Record<string, RpgScalarValue> }> = [];
+  const completionFlags: string[] = [];
+  for (const rw of q.rewards ?? []) {
+    const t = rw.type.trim().toLowerCase();
+    const p = { ...rw.params };
+    if (t === 'xp') {
+      const amount = Number(p.amount ?? 0);
+      if (Number.isFinite(amount) && amount > 0) {
+        compiledRewards.push({ type: 'xp', params: { amount } });
+      }
+    } else if (t === 'currency') {
+      const amount = Number(p.amount ?? 0);
+      const currencyId = String(p.currencyId ?? p.id ?? 'coin').trim();
+      if (Number.isFinite(amount) && amount > 0 && currencyId) {
+        compiledRewards.push({ type: 'currency', params: { currencyId, amount } });
+      }
+    } else if (t === 'item' || t === 'give-item' || t === 'grant-item') {
+      const itemId = String(p.itemId ?? p.id ?? p.item ?? '').trim();
+      if (itemId) {
+        compiledRewards.push({ type: 'item', params: { itemId } });
+      }
+    } else if (t === 'set-flag' || t === 'set-global' || t === 'grant-flag') {
+      const flag = String(p.flag ?? p.key ?? p.id ?? '').trim();
+      if (flag && !completionFlags.includes(flag)) {
+        completionFlags.push(flag);
+      }
+    }
+  }
+
+  const compiled: CompiledQuestDefinition = {
+    id: q.id,
+    name: q.name,
+    stages,
+    triggers: dedupeQuestTriggers(rawOfferTriggers),
+    ...(compiledRewards.length > 0 ? { rewards: compiledRewards } : {}),
+    ...(q.failConditions && q.failConditions.length > 0
+      ? { failConditions: q.failConditions.map(normalizeConditionForEngine) }
+      : {}),
+  };
+
+  return {
+    compiled,
+    meta: {
+      id: q.id,
+      name: q.name,
+      ...(q.description ? { description: q.description } : {}),
+      activeFromStart: Boolean(q.activeFromStart),
+      completionFlags,
+    },
+  };
 }
 
 /**
@@ -412,6 +791,8 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
   });
 
   // Entities & Placements (player + all room occupants)
+  const startingInventory = (rpg.startingInventory ?? []).map((id) => id.trim()).filter(Boolean);
+  const uniqueStartingInventory = Array.from(new Set(startingInventory));
   const entities: CompiledEntityBlueprint[] = [
     {
       id: 'player',
@@ -420,9 +801,7 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
       tags: ['player'],
       baseStats: rpg.playerStats ? { ...rpg.playerStats } : { vigor: 3, instinct: 3, will: 3 },
       baseResources: { hp: 12, stamina: 6 },
-      ...(rpg.startingInventory && rpg.startingInventory.length > 0
-        ? { inventory: [...rpg.startingInventory] }
-        : {}),
+      ...(uniqueStartingInventory.length > 0 ? { inventory: uniqueStartingInventory } : {}),
     },
   ];
   const placements: Array<{ entityId: string; zoneId: string }> = [
@@ -430,9 +809,39 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
   ];
   const seenEntities = new Set<string>(['player']);
 
+  // Build Charter item catalog first so dialogue barter stock caps can inspect `item.unique`.
+  const itemCatalog: Record<string, CompiledCharterItemMeta> = {};
+  const items: CompiledItemDefinition[] = rpg.items.map((it) => {
+    itemCatalog[it.id] = {
+      id: it.id,
+      name: it.name,
+      ...(it.description ? { description: it.description } : {}),
+      ...(it.slot ? { slot: it.slot } : {}),
+      ...(it.rarity ? { rarity: it.rarity } : {}),
+      ...(it.stackable !== undefined ? { stackable: it.stackable } : {}),
+      ...(it.unique !== undefined ? { unique: it.unique } : {}),
+      ...(it.usable ? { usable: { ...it.usable } } : {}),
+      ...(it.statModifiers ? { statModifiers: { ...it.statModifiers } } : {}),
+      ...(it.resourceModifiers ? { resourceModifiers: { ...it.resourceModifiers } } : {}),
+    };
+    return {
+      id: it.id,
+      name: it.name,
+      ...(it.description ? { description: it.description } : {}),
+      ...(it.slot ? { slot: it.slot } : {}),
+      ...(it.rarity ? { rarity: it.rarity } : {}),
+      ...(it.statModifiers ? { statModifiers: { ...it.statModifiers } } : {}),
+      ...(it.resourceModifiers ? { resourceModifiers: { ...it.resourceModifiers } } : {}),
+      ...(it.grantedTags ? { grantedTags: [...it.grantedTags] } : {}),
+      ...(it.grantedVerbs ? { grantedVerbs: [...it.grantedVerbs] } : {}),
+      ...(it.requiredTags ? { requiredTags: [...it.requiredTags] } : {}),
+    };
+  });
+
   // Track dialogues authored in project.rpg.dialogues + fallback greeting dialogues
   const dialogueNodeVoiceCues: Record<string, string> = {};
   const dialogueChoiceSkillChecks: Record<string, SkillCheckSpec> = {};
+  const dialogueChoiceMaxPurchases: Record<string, number> = {};
   const dialogues: CompiledDialogueDefinition[] = [];
   const seenDialogueIds = new Set<string>();
 
@@ -454,8 +863,31 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
         : rawNode.text;
 
       const choices: CompiledDialogueChoice[] | undefined = rawNode.choices?.map((ch) => {
+        const choiceKey = `${dlg.id}:${nodeKey}:${ch.id}`;
         if (ch.skillCheck) {
-          dialogueChoiceSkillChecks[`${dlg.id}:${nodeKey}:${ch.id}`] = ch.skillCheck;
+          dialogueChoiceSkillChecks[choiceKey] = ch.skillCheck;
+        }
+        if (ch.maxPurchases !== undefined) {
+          dialogueChoiceMaxPurchases[choiceKey] = ch.maxPurchases;
+        } else if (ch.effects && ch.effects.length > 0) {
+          // Default `maxPurchases = 1` whenever a barter/grant choice awards a `unique: true` item
+          const grantsUnique = ch.effects.some((ef) => {
+            const et = ef.type.trim().toLowerCase();
+            if (et === 'barter-swap') {
+              const gid = String(
+                ef.params.giveItemId ?? ef.params.rewardItemId ?? ef.params.toItemId ?? ef.params.give ?? '',
+              ).trim();
+              return Boolean(gid && itemCatalog[gid]?.unique);
+            }
+            if (et === 'give-item' || et === 'grant-item' || et === 'add-item') {
+              const gid = String(ef.params.itemId ?? ef.params.id ?? ef.params.item ?? '').trim();
+              return Boolean(gid && itemCatalog[gid]?.unique);
+            }
+            return false;
+          });
+          if (grantsUnique) {
+            dialogueChoiceMaxPurchases[choiceKey] = 1;
+          }
         }
         return {
           id: ch.id,
@@ -525,53 +957,15 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     }
   }
 
-  // Items (strictly content-schema ItemDefinition fields)
-  const items: CompiledItemDefinition[] = rpg.items.map((it) => ({
-    id: it.id,
-    name: it.name,
-    ...(it.description ? { description: it.description } : {}),
-    ...(it.slot ? { slot: it.slot } : {}),
-    ...(it.rarity ? { rarity: it.rarity } : {}),
-    ...(it.statModifiers ? { statModifiers: { ...it.statModifiers } } : {}),
-    ...(it.resourceModifiers ? { resourceModifiers: { ...it.resourceModifiers } } : {}),
-    ...(it.grantedTags ? { grantedTags: [...it.grantedTags] } : {}),
-    ...(it.grantedVerbs ? { grantedVerbs: [...it.grantedVerbs] } : {}),
-    ...(it.requiredTags ? { requiredTags: [...it.requiredTags] } : {}),
-  }));
-
-  // Quests (normalized conditions & effects)
-  const quests: CompiledQuestDefinition[] = rpg.quests.map((q) => ({
-    id: q.id,
-    name: q.name,
-    stages: q.stages.map((st) => ({
-      id: st.id,
-      name: st.name,
-      ...(st.description ? { description: st.description } : {}),
-      ...(st.objectives ? { objectives: [...st.objectives] } : {}),
-      ...(st.triggers
-        ? {
-            triggers: st.triggers.map((tr) => ({
-              event: tr.event,
-              ...(tr.condition ? { condition: normalizeConditionForEngine(tr.condition) } : {}),
-              effect: normalizeEffectForEngine(tr.effect),
-            })),
-          }
-        : {}),
-      ...(st.nextStage ? { nextStage: st.nextStage } : {}),
-      ...(st.failStage ? { failStage: st.failStage } : {}),
-    })),
-    ...(q.triggers
-      ? {
-          triggers: q.triggers.map((tr) => ({
-            event: tr.event,
-            ...(tr.condition ? { condition: normalizeConditionForEngine(tr.condition) } : {}),
-            effect: normalizeEffectForEngine(tr.effect),
-          })),
-        }
-      : {}),
-    ...(q.rewards ? { rewards: q.rewards.map((rw) => ({ type: rw.type, params: { ...rw.params } })) } : {}),
-    ...(q.failConditions ? { failConditions: q.failConditions.map(normalizeConditionForEngine) } : {}),
-  }));
+  // Quests (strictly normalized to `@ai-rpg-engine/modules` `quest-core.ts` closed vocabulary)
+  const questCatalog: Record<string, CompiledCharterQuestMeta> = {};
+  const quests: CompiledQuestDefinition[] = [];
+  for (const q of rpg.quests) {
+    if (questCatalog[q.id]) continue;
+    const { compiled, meta } = normalizeQuestForEngine(q);
+    questCatalog[q.id] = meta;
+    quests.push(compiled);
+  }
 
   // Districts & Factions
   const factions: NonNullable<CompiledContentPack['factions']> = {};
@@ -627,8 +1021,10 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
   }
 
   const contentPackHash = computeBrowserContentPackHash(contentPack);
+  const gameId = `${project.id}:${contentPackHash.slice(0, 12)}`;
   return {
     worldId: project.id,
+    gameId,
     startingRoomId: project.startingRoomId,
     seed: rpg.seed,
     rulesetId: rpg.rulesetId,
@@ -639,9 +1035,13 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     packHash8: contentPackHash.slice(0, 8),
     contentPack,
     startingGlobals,
+    startingInventory,
     exitLocks,
     interactableBindings,
     dialogueNodeVoiceCues,
     dialogueChoiceSkillChecks,
+    dialogueChoiceMaxPurchases,
+    itemCatalog,
+    questCatalog,
   };
 }

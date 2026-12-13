@@ -41,6 +41,8 @@ export interface HotspotOverlayItem {
   position: [number, number, number];
   inspected?: boolean;
   locked?: boolean;
+  /** Suppresses pin DOM rendering and reticle `[E]` targeting (e.g. terminal `visible: false` props). */
+  hidden?: boolean;
 }
 
 export interface OccupantOverlayItem {
@@ -218,10 +220,12 @@ export class PortalOverlayController {
   }
 
   setHotspots(hotspots: readonly HotspotOverlayItem[]): void {
-    this.hotspots = hotspots.map((h) => ({
-      ...h,
-      position: [h.position[0], h.position[1], h.position[2]],
-    }));
+    this.hotspots = hotspots
+      .filter((h) => !h.hidden)
+      .map((h) => ({
+        ...h,
+        position: [h.position[0], h.position[1], h.position[2]],
+      }));
 
     const activeIds = new Set(this.hotspots.map((h) => h.interactableId));
 

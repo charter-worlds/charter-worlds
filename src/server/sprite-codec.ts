@@ -12,10 +12,16 @@ export const SPRITE_UPLOAD_MAX_BYTES = 4 * 1024 * 1024; // 4 MiB raw upload cap
 export const SPRITE_OUTPUT_MAX_BYTES = 131_072; // 128 KiB compressed WebP ceiling
 export const SPRITE_MAX_DIM_PX = 4096;
 
-export type StandeeSpriteKind = 'cutout-1dir' | 'turnaround-4dir' | 'turnaround-8dir';
+export type StandeeSpriteKind =
+  | 'cutout-1dir'
+  | 'turnaround-4dir'
+  | 'turnaround-8dir'
+  | 'prop-strip';
 
 export interface EncodeStandeeSpriteOptions {
   readonly kind?: StandeeSpriteKind;
+  /** Required (1..8) when `kind === 'prop-strip'`; ignored for fixed character kinds. */
+  readonly frameCount?: number;
   readonly maxBytes?: number;
 }
 
@@ -27,7 +33,7 @@ export interface EncodedStandeeSprite {
   readonly byteLength: number;
   readonly qualityUsed: number;
   readonly kind: StandeeSpriteKind;
-  readonly frameCount: 1 | 4 | 8;
+  readonly frameCount: number;
   readonly premultipliedAlpha: false;
 }
 
@@ -44,9 +50,19 @@ export class SpriteCodecError extends Error {
   }
 }
 
-export function frameCountForStandeeKind(kind: StandeeSpriteKind): 1 | 4 | 8 {
+export function frameCountForStandeeKind(kind: StandeeSpriteKind, requestedFrameCount?: number): number {
   if (kind === 'turnaround-8dir') return 8;
   if (kind === 'turnaround-4dir') return 4;
+  if (kind === 'prop-strip') {
+    const fc = requestedFrameCount ?? 1;
+    if (!Number.isInteger(fc) || fc < 1 || fc > 8) {
+      throw new SpriteCodecError(
+        'INVALID_SPRITE',
+        `prop-strip frameCount must be an integer between 1 and 8 (got ${String(requestedFrameCount)}).`,
+      );
+    }
+    return fc;
+  }
   return 1;
 }
 
@@ -124,14 +140,23 @@ export function dilateStraightRgbaBorder(
   return out;
 }
 
-function alignWidthToFrames(rawWidth: number, frameCount: 1 | 4 | 8): number {
-  const minW = Math.max(frameCount * 8, rawWidth);
-  return Math.max(frameCount * 8, Math.floor(minW / frameCount) * frameCount);
+/**
+ * Aligns a sprite strip's horizontal pixel width to an exact multiple of `frameCount` (`1..8`),
+ * clamped within `[frameCount * 8, floor(SPRITE_MAX_DIM_PX / frameCount) * frameCount]`.
+ * Guarantees `widthPx % frameCount === 0` so non-power-of-two `prop-strip` sheets (`3, 5, 6, 7` frames)
+ * never suffer 1px drift or row-stride shear in `texSubImage3D`.
+ */
+export function alignWidthToFrames(rawWidth: number, frameCount: number): number {
+  const fc = Math.max(1, Math.min(8, Math.floor(frameCount)));
+  const minW = Math.max(fc * 8, Math.round(rawWidth));
+  const maxAligned = Math.floor(SPRITE_MAX_DIM_PX / fc) * fc;
+  const aligned = Math.max(fc * 8, Math.floor(minW / fc) * fc);
+  return Math.min(maxAligned, aligned);
 }
 
 /**
  * Validates, straight-RGBA border-dilates, and adaptively encodes an uploaded character/prop
- * cutout or horizontal turnaround strip into a `<= 128 KiB` `.webp` asset.
+ * cutout or horizontal turnaround/prop-strip into a `<= 128 KiB` `.webp` asset.
  */
 export async function encodeStandeeSpriteWebp(
   inputBuffer: Buffer,
@@ -148,10 +173,12 @@ export async function encodeStandeeSpriteWebp(
   }
 
   const kind: StandeeSpriteKind =
-    options.kind === 'turnaround-4dir' || options.kind === 'turnaround-8dir'
+    options.kind === 'turnaround-4dir' ||
+    options.kind === 'turnaround-8dir' ||
+    options.kind === 'prop-strip'
       ? options.kind
       : 'cutout-1dir';
-  const frameCount = frameCountForStandeeKind(kind);
+  const frameCount = frameCountForStandeeKind(kind, options.frameCount);
   const maxBytes = Math.min(
     SPRITE_OUTPUT_MAX_BYTES,
     Math.max(2048, options.maxBytes ?? SPRITE_OUTPUT_MAX_BYTES),
@@ -181,7 +208,8 @@ export async function encodeStandeeSpriteWebp(
   }
 
   const maxTargetH = 768;
-  const maxTargetW = frameCount === 8 ? 2048 : frameCount === 4 ? 1536 : 768;
+  const maxTargetW =
+    frameCount >= 7 ? 2048 : frameCount >= 4 ? 1536 : frameCount >= 2 ? 1024 : 768;
   const initialScale = Math.min(1, maxTargetW / srcW, maxTargetH / srcH);
   const baseW = alignWidthToFrames(Math.max(frameCount * 8, Math.round(srcW * initialScale)), frameCount);
   const baseH = Math.max(16, Math.round(srcH * initialScale));
