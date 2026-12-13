@@ -7,31 +7,75 @@
 // `engine.store.rng`-bound `@mcptoolshop/roll` skill checks, single-chokepoint `runDeterministicStep`,
 // bounded out-of-order `charter.quest.reconcile`, transactional `barter-swap`, and hardened snapshots.
 
+import {
+  CAMPAIGN_MEMORY_STATE_KEY,
+  NpcMemoryBank,
+  createCampaignMemoryCore,
+  getNpcMemory,
+  type CampaignMemoryModuleState,
+  type RelationshipAxes,
+} from '@ai-rpg-engine/campaign-memory';
 import { applyContentPack } from '@ai-rpg-engine/content-schema';
 import {
   Engine,
   stateHash,
   type EngineModule,
+  type ResolvedEvent,
 } from '@ai-rpg-engine/core';
 import {
+  EQUIPMENT_STATE_KEY,
+  buildEquipmentStatusDefinitions,
+  createEquipmentCore,
+  getEntityLoadout,
+} from '@ai-rpg-engine/equipment';
+import {
   KNOWN_CONDITION_TYPES,
+  applyStatus,
+  createCognitionCore,
+  createCombatCore,
+  createCombatRecovery,
+  createCombatTactics,
+  createDefeatFallout,
   createDialogueCore,
   createDistrictCore,
+  createEngagementCore,
   createEnvironmentCore,
   createInventoryCore,
   createQuestCore,
   evaluateCondition as evaluateModuleCondition,
+  getCognition,
   getQuestDefinitions,
   giveItem,
   makeEvent,
   questProgressCount,
   questProgressRequired,
+  registerStatusDefinitions,
+  removeStatus,
+  selectActionForEntity,
+  statusCore,
   traversalCore,
   unregisterQuestContent,
   type ItemEffect,
 } from '@ai-rpg-engine/modules';
+import { collectSoundCues, deriveStingCue } from '@ai-rpg-engine/presentation';
 import { roll } from '@mcptoolshop/roll';
-import type { PropStateMachine, PropStateTransition } from './living-schema.js';
+import type {
+  EquipmentSlotKey,
+  PropStateMachine,
+  PropStateTransition,
+} from './living-schema.js';
+import {
+  CHARTER_INTENT_PROFILES,
+  clearTransientCombatStatuses,
+  compareAttitudeMax,
+  compareAttitudeMin,
+  createCharterCombatFormulas,
+  deriveNpcDisposition,
+  formatEncounterEventSummary,
+  isCombatHostileTo,
+  resolveEntityCombatStat,
+  trimCampaignMemoryBounds,
+} from './rpg-combat.js';
 import {
   compileContentPack,
   normalizeConditionForEngine,
@@ -43,17 +87,26 @@ import {
   type CompiledEffectDefinition,
   type CompiledQuestDefinition,
 } from './rpg-compile.js';
-import type {
-  ActiveDialogueView,
-  DialogueChoiceView,
-  HotspotActionView,
-  HotspotTransitionOptionView,
-  InventoryItemView,
-  ItemUseResult,
-  QuestJournalEntryView,
-  QuestJournalStageView,
-  RpgEntitySummary,
-  SkillCheckOutcome,
+import {
+  EQUIPMENT_SLOT_ORDER,
+  type ActiveDialogueView,
+  type DialogueChoiceView,
+  type EncounterActionResult,
+  type EncounterActionVerb,
+  type EncounterCombatantView,
+  type EncounterStateView,
+  type EquipActionResult,
+  type EquipmentLoadoutView,
+  type EquipmentSlotView,
+  type HotspotActionView,
+  type HotspotTransitionOptionView,
+  type InventoryItemView,
+  type ItemUseResult,
+  type NpcAttitudeView,
+  type QuestJournalEntryView,
+  type QuestJournalStageView,
+  type RpgEntitySummary,
+  type SkillCheckOutcome,
 } from './rpg-types.js';
 import type { RoomInteractable, WalkWorldProject } from './schema.js';
 import {
@@ -117,10 +170,21 @@ function parseBarterSwapParams(params: Record<string, unknown>): ParsedBarterSwa
   };
 }
 
+interface CharterEncounterRuntimeState {
+  active: boolean;
+  roomId: string;
+  round: number;
+  outcome: EncounterStateView['outcome'];
+  primaryTargetId?: string;
+  recentLog: string[];
+}
+
 interface CharterRuntimeModuleState {
   spentChecks: string[];
   propStates: Record<string, string>;
   barterPurchases?: Record<string, number>;
+  grantedLootIds?: string[];
+  encounter?: CharterEncounterRuntimeState;
 }
 
 export interface CharterRpgSessionOptions {
@@ -137,6 +201,7 @@ export interface DialogueStepResult {
   itemsConsumed?: string[];
   ended: boolean;
   rejectedReason?: string;
+  startEncounterTriggered?: { roomId: string; targetId?: string };
 }
 
 export interface HotspotInspectResult {
@@ -229,6 +294,12 @@ function collectKnownUserFlagKeys(
   for (const fl of project.rpg?.startingFlags ?? []) add(fl);
   for (const ex of project.exits) add(ex.requiresFlag);
   for (const room of project.rooms) {
+    for (const occ of room.occupants) {
+      const entityId = occ.engineEntityId ?? occ.id;
+      add(`defeated:${entityId}`);
+      add(`pacified:${entityId}`);
+      add(occ.defeatSetsFlag);
+    }
     for (const ia of room.interactables) {
       add(ia.requiresFlag);
       add(ia.setsFlag);
@@ -282,9 +353,30 @@ function collectKnownUserFlagKeys(
   return keys;
 }
 
+function extractSnapshotActiveFlags(snapshot: CharterRpgSnapshotV1): Set<string> {
+  const flags = new Set<string>();
+  const worldContainer = snapshot.engineState.world as Record<string, unknown> | undefined;
+  const rawWorld = (
+    worldContainer &&
+    typeof worldContainer === 'object' &&
+    worldContainer.state &&
+    typeof worldContainer.state === 'object'
+      ? worldContainer.state
+      : snapshot.engineState
+  ) as Record<string, unknown>;
+  const rawGlobals = rawWorld.globals as Record<string, unknown> | undefined;
+  if (rawGlobals && typeof rawGlobals === 'object') {
+    for (const [k, v] of Object.entries(rawGlobals)) {
+      if (v === true) flags.add(k);
+    }
+  }
+  return flags;
+}
+
 function resolveRoomSpatialContext(
   project: WalkWorldProject,
   roomId: string,
+  activeFlags?: ReadonlySet<string>,
 ): {
   walkGrid: DecodedWalkGrid | null;
   roomSpawnPose: CharterRpgSnapshotPose;
@@ -308,8 +400,18 @@ function resolveRoomSpatialContext(
   };
   const solidOccupants: SnapshotSolidOccupant[] = [];
   if (splat?.occupantAnchors) {
-    for (const anchor of Object.values(splat.occupantAnchors)) {
-      if (anchor.solid !== false) {
+    const occById = new Map((room?.occupants ?? []).map((o) => [o.id, o]));
+    for (const [occId, anchor] of Object.entries(splat.occupantAnchors)) {
+      const occ = occById.get(occId);
+      const entityId = occ?.engineEntityId ?? occId;
+      const isCleared = Boolean(
+        activeFlags &&
+          (activeFlags.has(`defeated:${entityId}`) ||
+            activeFlags.has(`defeated:${occId}`) ||
+            activeFlags.has(`pacified:${entityId}`) ||
+            activeFlags.has(`pacified:${occId}`)),
+      );
+      if (anchor.solid !== false && !isCleared) {
         solidOccupants.push({
           position: [anchor.position[0], anchor.position[1], anchor.position[2]],
           collisionRadiusMeters: anchor.collisionRadiusMeters ?? 0.3,
@@ -353,6 +455,8 @@ export class CharterRpgSession {
   private lastSkillCheck: SkillCheckOutcome | null = null;
   private lastFlagsChanged: string[] = [];
   private lastItemsGranted: string[] = [];
+  private pendingDialogueEncounter: { roomId: string; targetId?: string } | null = null;
+  private preEncounterSnapshot: string | null = null;
   private stepDepth = 0;
   private disposed = false;
   private readonly hasQuests: boolean;
@@ -390,14 +494,37 @@ export class CharterRpgSession {
     }
   }
 
+  /**
+   * Pre-populates `@ai-rpg-engine/modules` `statusRegistry` with this session's `equipped-<itemId>`
+   * definitions without iterating global keys, preventing cross-session modifier drift and
+   * ensuring armor `maxHp` modifiers are live before `Engine.deserialize()` or combat reads.
+   */
+  private syncEquipmentStatusDefinitions(): void {
+    if (this.compiled.equipmentCatalog.length > 0) {
+      registerStatusDefinitions(
+        buildEquipmentStatusDefinitions({ items: this.compiled.equipmentCatalog }),
+      );
+    }
+  }
+
   private bootFreshEngine(startRoomId: string, seed: number, incrementRefs: boolean): Engine {
     const compiled = this.compiled;
+    this.syncEquipmentStatusDefinitions();
     const moduleIds = [
       'traversal-core',
+      'status-core',
+      'combat-core',
+      'combat-tactics',
+      'engagement-core',
+      'combat-recovery',
+      'cognition-core',
       'dialogue-core',
       'inventory-core',
       'environment-core',
       'district-core',
+      'defeat-fallout',
+      'equipment-core',
+      'campaign-memory-core',
       ...(this.hasQuests ? ['quest-core'] : []),
     ];
 
@@ -428,7 +555,9 @@ export class CharterRpgSession {
       );
     }
 
-    const intake = applyContentPack(engine, compiled.contentPack);
+    const intake = applyContentPack(engine, compiled.contentPack, {
+      profiles: CHARTER_INTENT_PROFILES,
+    });
     if (!intake.ok && intake.errors.length > 0) {
       if (incrementRefs) this.dispose();
       throw new Error(`RPG ContentPack intake failed: ${intake.errors.join('; ')}`);
@@ -438,8 +567,19 @@ export class CharterRpgSession {
     engine.store.state.locationId = startRoomId;
     Object.assign(engine.store.state.globals, compiled.startingGlobals);
     const playerEnt = engine.store.state.entities[compiled.playerId];
-    if (playerEnt && compiled.startingInventory.length > 0) {
-      playerEnt.inventory = [...compiled.startingInventory];
+    if (playerEnt) {
+      playerEnt.zoneId = startRoomId;
+      if (compiled.startingInventory.length > 0) {
+        playerEnt.inventory = [...compiled.startingInventory];
+      }
+    }
+
+    // Co-locate active 'follower' companions with the starting room
+    for (const ent of Object.values(engine.store.state.entities)) {
+      if (ent.id === compiled.playerId) continue;
+      if (ent.ai?.profileId === 'follower' && (ent.resources.hp ?? 0) > 0) {
+        ent.zoneId = startRoomId;
+      }
     }
 
     const ns = getRuntimeNs(engine);
@@ -529,12 +669,56 @@ export class CharterRpgSession {
   }
 
   private buildModules(): EngineModule[] {
+    const formulas = createCharterCombatFormulas();
+    const factionRosters = new Map<string, string[]>();
+    for (const ent of this.compiled.contentPack.entities) {
+      if (ent.id === this.compiled.playerId) continue;
+      if (ent.faction && ent.faction !== 'player-party') {
+        const list = factionRosters.get(ent.faction) ?? [];
+        list.push(ent.id);
+        factionRosters.set(ent.faction, list);
+      }
+    }
+    const factions = [...factionRosters.entries()]
+      .sort(([a], [b]) => compareUtf16(a, b))
+      .map(([factionId, entityIds]) => ({ factionId, entityIds: entityIds.sort(compareUtf16) }));
+
     const mods: EngineModule[] = [
       traversalCore,
+      statusCore,
+      createCombatCore(formulas),
+      createCombatTactics({ formulas }),
+      createEngagementCore({ playerId: this.compiled.playerId }),
+      createCombatRecovery({
+        playerId: this.compiled.playerId,
+        staminaRegenPerTick: 1,
+        hpRegenPerTick: 1,
+        hpRegenUnsafePerTick: 0,
+      }),
+      createCognitionCore({ profiles: [...CHARTER_INTENT_PROFILES] }),
       createDialogueCore(this.compiled.contentPack.dialogues ?? []),
       createInventoryCore(this.buildConsumableItemEffects()),
       createEnvironmentCore(),
-      createDistrictCore({ districts: [] }),
+      createDistrictCore({
+        districts: (this.compiled.contentPack.districts ?? []) as Parameters<
+          typeof createDistrictCore
+        >[0]['districts'],
+      }),
+      createDefeatFallout({
+        playerId: this.compiled.playerId,
+        factions,
+      }),
+      createEquipmentCore({
+        catalog: { items: this.compiled.equipmentCatalog },
+        statuses: {
+          registerDefinitions: registerStatusDefinitions,
+          apply: applyStatus,
+          remove: removeStatus,
+        },
+      }),
+      createCampaignMemoryCore({
+        memory: { maxMemoriesPerSubject: 128 },
+      }),
     ];
     if (this.hasQuests) {
       mods.push(
@@ -549,14 +733,86 @@ export class CharterRpgSession {
     return mods;
   }
 
+  private getEquippedItemIds(entityId: string = this.playerId): string[] {
+    const world = this.engine.store.state;
+    const loadout = getEntityLoadout(world, entityId);
+    const out: string[] = [];
+    if (loadout) {
+      for (const slot of EQUIPMENT_SLOT_ORDER) {
+        const id = loadout.equipped[slot];
+        if (typeof id === 'string' && id.trim()) out.push(id.trim());
+      }
+      return out;
+    }
+    const ent = world.entities[entityId];
+    if (ent?.equipment && typeof ent.equipment === 'object') {
+      for (const slot of Object.keys(ent.equipment).sort(compareUtf16)) {
+        const id = ent.equipment[slot];
+        if (typeof id === 'string' && id.trim()) out.push(id.trim());
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Mirrors newly defeated hostiles (`hp <= 0`) into `defeated:<entityId>` + optional
+   * `defeatSetsFlag` globals and grants one-time `lootItemIds` before `charter.quest.reconcile`.
+   */
+  private syncDefeatedHostilesAndLoot(): { lootGranted: string[]; flagsAdded: string[] } {
+    const world = this.engine.store.state;
+    const ns = getRuntimeNs(this.engine);
+    const lootGranted: string[] = [];
+    const flagsAdded: string[] = [];
+    const player = world.entities[this.playerId];
+
+    for (const entityId of Object.keys(this.compiled.occupantCombatMeta).sort(compareUtf16)) {
+      const meta = this.compiled.occupantCombatMeta[entityId]!;
+      const ent = world.entities[entityId];
+      if (!ent) continue;
+      if ((ent.resources.hp ?? 0) > 0) continue;
+
+      const defKey = `defeated:${entityId}`;
+      if (world.globals[defKey] !== true) {
+        world.globals[defKey] = true;
+        flagsAdded.push(defKey);
+      }
+      if (meta.occupantId !== entityId) {
+        const occDefKey = `defeated:${meta.occupantId}`;
+        if (world.globals[occDefKey] !== true) {
+          world.globals[occDefKey] = true;
+          flagsAdded.push(occDefKey);
+        }
+      }
+      if (meta.defeatSetsFlag && world.globals[meta.defeatSetsFlag] !== true) {
+        world.globals[meta.defeatSetsFlag] = true;
+        flagsAdded.push(meta.defeatSetsFlag);
+      }
+      if (meta.lootItemIds.length > 0 && player) {
+        if (!ns.grantedLootIds) ns.grantedLootIds = [];
+        if (!ns.grantedLootIds.includes(entityId)) {
+          ns.grantedLootIds.push(entityId);
+          for (const lootId of meta.lootItemIds) {
+            const evt = giveItem(player, lootId, this.engine.tick);
+            this.engine.store.recordEvent(evt);
+            lootGranted.push(lootId);
+          }
+        }
+      }
+    }
+
+    return { lootGranted, flagsAdded };
+  }
+
   /**
    * Synchronizes canonical state invariants (`has_item:*`, `item_count:*`, `prop:*`, `visited:*`)
    * into `world.globals` in strictly sorted UTF-16 key order.
+   * Counts BOTH carried inventory AND equipped slots (`hasItemPossessed` semantics) so equipping
+   * a quest/key relic never breaks non-consuming `has-item` gates.
    */
   private syncInvariantGlobals(): void {
     const world = this.engine.store.state;
     const player = world.entities[this.playerId];
-    const counts = countList(player?.inventory);
+    const counts = countList([...(player?.inventory ?? []), ...this.getEquippedItemIds(this.playerId)]);
 
     const trackedItems = new Set<string>();
     for (const id of counts.keys()) trackedItems.add(id);
@@ -597,6 +853,7 @@ export class CharterRpgSession {
    * whenever a quest activates or advances stage.
    */
   private runDeterministicStep<T>(fn: () => T): T {
+    this.syncEquipmentStatusDefinitions();
     if (this.stepDepth > 0) {
       return fn();
     }
@@ -613,7 +870,9 @@ export class CharterRpgSession {
     try {
       const result = fn();
 
+      this.syncDefeatedHostilesAndLoot();
       this.syncInvariantGlobals();
+      trimCampaignMemoryBounds(world);
 
       // Emit disjoint `charter.*` transition events in strictly sorted UTF-16 key order
       const allKeys = Object.keys(world.globals).sort(compareUtf16);
@@ -711,6 +970,7 @@ export class CharterRpgSession {
         this.syncInvariantGlobals();
       }
 
+      trimCampaignMemoryBounds(world);
       return result;
     } finally {
       this.stepDepth -= 1;
@@ -780,7 +1040,8 @@ export class CharterRpgSession {
     return Array.isArray(player?.inventory) ? [...player.inventory] : [];
   }
 
-  getItemCount(itemId: string): number {
+  /** Counts copies currently carried in unequipped Bag inventory (`hasItemSpendable` backing). */
+  getCarriedItemCount(itemId: string): number {
     const clean = itemId.trim();
     if (!clean) return 0;
     const player = this.engine.store.state.entities[this.playerId];
@@ -792,8 +1053,327 @@ export class CharterRpgSession {
     return c;
   }
 
-  hasItem(itemId: string, minCount = 1): boolean {
+  /** Counts copies currently worn across all 5 equipment slots. */
+  getEquippedItemCount(itemId: string): number {
+    const clean = itemId.trim();
+    if (!clean) return 0;
+    let c = 0;
+    for (const id of this.getEquippedItemIds(this.playerId)) {
+      if (id === clean) c += 1;
+    }
+    return c;
+  }
+
+  /** Counts total possessed copies (`carried + equipped`). */
+  getItemCount(itemId: string): number {
+    return this.getCarriedItemCount(itemId) + this.getEquippedItemCount(itemId);
+  }
+
+  /** True when the player holds at least `minCount` copies across carried inventory + equipped slots. */
+  hasItemPossessed(itemId: string, minCount = 1): boolean {
     return this.getItemCount(itemId) >= Math.max(1, Math.floor(minCount));
+  }
+
+  /** True when the player carries at least `minCount` unequipped copies safe to consume or barter. */
+  hasItemSpendable(itemId: string, minCount = 1): boolean {
+    return this.getCarriedItemCount(itemId) >= Math.max(1, Math.floor(minCount));
+  }
+
+  hasItem(itemId: string, minCount = 1): boolean {
+    return this.hasItemPossessed(itemId, minCount);
+  }
+
+  // --- 5-Slot Equipment Loadout (`@ai-rpg-engine/equipment@4.1.0`) ---
+
+  getEquipmentLoadout(): EquipmentLoadoutView {
+    this.syncEquipmentStatusDefinitions();
+    const world = this.engine.store.state;
+    const player = world.entities[this.playerId];
+    const loadout = getEntityLoadout(world, this.playerId);
+
+    const slots: EquipmentSlotView[] = EQUIPMENT_SLOT_ORDER.map((slot) => {
+      const itemId = loadout?.equipped?.[slot] ?? (player?.equipment?.[slot] ?? null);
+      const meta = itemId ? this.compiled.itemCatalog[itemId] : undefined;
+      return {
+        slot,
+        itemId: itemId ?? null,
+        itemName: itemId ? (meta?.name ?? itemId) : null,
+        ...(meta?.equipment?.rarity ? { rarity: meta.equipment.rarity } : {}),
+        ...(meta?.equipment?.statModifiers ? { statModifiers: { ...meta.equipment.statModifiers } } : {}),
+        ...(meta?.equipment?.resourceModifiers
+          ? { resourceModifiers: { ...meta.equipment.resourceModifiers } }
+          : {}),
+      };
+    });
+
+    const baseMight = player?.stats?.might ?? player?.stats?.vigor ?? 3;
+    const baseAgility = player?.stats?.agility ?? player?.stats?.instinct ?? 3;
+    const baseWill = player?.stats?.will ?? 3;
+
+    const effectiveStats = player
+      ? {
+          might: resolveEntityCombatStat(player, 'might', world, baseMight),
+          agility: resolveEntityCombatStat(player, 'agility', world, baseAgility),
+          will: resolveEntityCombatStat(player, 'will', world, baseWill),
+        }
+      : { might: baseMight, agility: baseAgility, will: baseWill };
+
+    const vitals = {
+      hp: typeof player?.resources?.hp === 'number' ? player.resources.hp : 0,
+      maxHp: typeof player?.resources?.maxHp === 'number' ? player.resources.maxHp : (player?.resources?.hp ?? 12),
+      stamina: typeof player?.resources?.stamina === 'number' ? player.resources.stamina : 0,
+      maxStamina:
+        typeof player?.resources?.maxStamina === 'number'
+          ? player.resources.maxStamina
+          : (player?.resources?.stamina ?? 6),
+    };
+
+    return {
+      slots,
+      effectiveStats,
+      baseStats: { might: baseMight, agility: baseAgility, will: baseWill },
+      vitals,
+    };
+  }
+
+  equipItem(itemId: string): EquipActionResult {
+    const clean = itemId.trim();
+    if (!clean) {
+      return {
+        ok: false,
+        itemId: clean,
+        message: 'No item specified to equip.',
+        reason: 'No item specified to equip.',
+        loadout: this.getEquipmentLoadout(),
+      };
+    }
+    return this.runDeterministicStep(() => {
+      const events = this.engine.submitAction('equip', { toolId: clean });
+      const rejected = events.find((e) => e.type === 'action.rejected');
+      if (rejected) {
+        const p = rejected.payload as { reason?: string } | undefined;
+        const reason = p?.reason || `Cannot equip ${clean}.`;
+        return {
+          ok: false,
+          itemId: clean,
+          message: reason,
+          reason,
+          loadout: this.getEquipmentLoadout(),
+        };
+      }
+      const equippedEvt = events.find((e) => e.type === 'item.equipped' || e.type === 'item.already-equipped');
+      const ep = (equippedEvt?.payload ?? {}) as {
+        slot?: EquipmentSlotKey;
+        itemName?: string;
+        displacedItemId?: string;
+        alreadyEquipped?: boolean;
+      };
+      const label = ep.itemName ?? this.compiled.itemCatalog[clean]?.name ?? clean;
+      return {
+        ok: true,
+        itemId: clean,
+        ...(ep.slot ? { slot: ep.slot } : {}),
+        ...(ep.displacedItemId ? { displacedItemId: ep.displacedItemId } : {}),
+        message: ep.alreadyEquipped ? `${label} is already equipped.` : `Equipped ${label}.`,
+        loadout: this.getEquipmentLoadout(),
+      };
+    });
+  }
+
+  unequipItem(slotOrItemId: string): EquipActionResult {
+    const clean = slotOrItemId.trim();
+    if (!clean) {
+      return {
+        ok: false,
+        itemId: clean,
+        message: 'No slot or item specified to unequip.',
+        reason: 'No slot or item specified to unequip.',
+        loadout: this.getEquipmentLoadout(),
+      };
+    }
+    return this.runDeterministicStep(() => {
+      const events = this.engine.submitAction('unequip', { toolId: clean });
+      const rejected = events.find((e) => e.type === 'action.rejected');
+      if (rejected) {
+        const p = rejected.payload as { reason?: string } | undefined;
+        const reason = p?.reason || `Cannot unequip ${clean}.`;
+        return {
+          ok: false,
+          itemId: clean,
+          message: reason,
+          reason,
+          loadout: this.getEquipmentLoadout(),
+        };
+      }
+      const unequippedEvt = events.find((e) => e.type === 'item.unequipped');
+      const up = (unequippedEvt?.payload ?? {}) as {
+        itemId?: string;
+        itemName?: string;
+        slot?: EquipmentSlotKey;
+      };
+      const resolvedId = up.itemId ?? clean;
+      const label = up.itemName ?? this.compiled.itemCatalog[resolvedId]?.name ?? resolvedId;
+      return {
+        ok: true,
+        itemId: resolvedId,
+        ...(up.slot ? { slot: up.slot } : {}),
+        message: `Unequipped ${label}.`,
+        loadout: this.getEquipmentLoadout(),
+      };
+    });
+  }
+
+  // --- Campaign Memory & Quantized NPC Attitudes (`@ai-rpg-engine/campaign-memory@4.1.0`) ---
+
+  getNpcAttitude(entityId: string, subjectId: string = this.playerId): NpcAttitudeView {
+    const world = this.engine.store.state;
+    const bank = getNpcMemory(world, entityId);
+    let axes: RelationshipAxes;
+    if (bank) {
+      axes = bank.getRelationship(subjectId);
+    } else {
+      const ent = world.entities[entityId];
+      const custom = ent?.custom ?? {};
+      const readAxis = (axis: keyof RelationshipAxes): number => {
+        const v = custom[`rel.${subjectId}.${axis}`];
+        return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+      };
+      axes = {
+        trust: readAxis('trust'),
+        fear: readAxis('fear'),
+        admiration: readAxis('admiration'),
+        familiarity: readAxis('familiarity'),
+      };
+    }
+    return {
+      entityId,
+      trust: axes.trust,
+      fear: axes.fear,
+      admiration: axes.admiration,
+      familiarity: axes.familiarity,
+      disposition: deriveNpcDisposition(axes),
+    };
+  }
+
+  getAllNpcAttitudes(): Record<string, NpcAttitudeView> {
+    const world = this.engine.store.state;
+    const out: Record<string, NpcAttitudeView> = {};
+    for (const entityId of Object.keys(world.entities).sort(compareUtf16)) {
+      if (entityId === this.playerId) continue;
+      out[entityId] = this.getNpcAttitude(entityId, this.playerId);
+    }
+    return out;
+  }
+
+  adjustNpcAttitude(
+    entityId: string,
+    deltas: Partial<RelationshipAxes>,
+    subjectId: string = this.playerId,
+  ): NpcAttitudeView {
+    const cleanNpc = entityId.trim();
+    if (!cleanNpc) {
+      return {
+        entityId: cleanNpc,
+        trust: 0,
+        fear: 0,
+        admiration: 0,
+        familiarity: 0,
+        disposition: 'Neutral',
+      };
+    }
+    return this.runDeterministicStep(() => {
+      const world = this.engine.store.state;
+      const existing = world.modules[CAMPAIGN_MEMORY_STATE_KEY] as CampaignMemoryModuleState | undefined;
+      const state: CampaignMemoryModuleState =
+        existing && typeof existing === 'object'
+          ? {
+              journal: existing.journal ?? { version: 1, records: [] },
+              banks: { ...(existing.banks ?? {}) },
+            }
+          : { journal: { version: 1, records: [] }, banks: {} };
+      const rawBank = state.banks[cleanNpc];
+      const bank = rawBank
+        ? NpcMemoryBank.deserialize(rawBank, { maxMemoriesPerSubject: 128 })
+        : new NpcMemoryBank(cleanNpc, { maxMemoriesPerSubject: 128 });
+      bank.adjustRelationship(subjectId, deltas);
+      state.banks[cleanNpc] = bank.serialize();
+      world.modules[CAMPAIGN_MEMORY_STATE_KEY] = state;
+
+      const ent = world.entities[cleanNpc];
+      const rel = bank.getRelationship(subjectId);
+      if (ent) {
+        ent.relations = { ...(ent.relations ?? {}), [subjectId]: rel.trust };
+        ent.custom = {
+          ...(ent.custom ?? {}),
+          [`rel.${subjectId}.trust`]: rel.trust,
+          [`rel.${subjectId}.fear`]: rel.fear,
+          [`rel.${subjectId}.admiration`]: rel.admiration,
+          [`rel.${subjectId}.familiarity`]: rel.familiarity,
+        };
+      }
+      return {
+        entityId: cleanNpc,
+        trust: rel.trust,
+        fear: rel.fear,
+        admiration: rel.admiration,
+        familiarity: rel.familiarity,
+        disposition: deriveNpcDisposition(rel),
+      };
+    });
+  }
+
+  /** Peacefully pacifies a hostile occupant (mirrors `defeated:<id>` + optional `defeatSetsFlag` so spatial chokepoints open). */
+  pacifyHostile(entityId: string): boolean {
+    const clean = entityId.trim();
+    if (!clean) return false;
+    const ent = this.engine.store.state.entities[clean];
+    if (!ent) return false;
+
+    return this.runDeterministicStep(() => {
+      const world = this.engine.store.state;
+      const meta = this.compiled.occupantCombatMeta[clean];
+      ent.faction = 'player-party';
+      ent.tags = ent.tags.filter((t) => t !== 'hostile' && t !== 'enemy');
+      if (!ent.tags.includes('pacified')) ent.tags.push('pacified');
+      if (ent.ai) {
+        ent.ai.profileId = 'passive';
+      }
+      clearTransientCombatStatuses(ent, this.engine.tick);
+
+      world.globals[`defeated:${clean}`] = true;
+      world.globals[`pacified:${clean}`] = true;
+      if (meta && meta.occupantId !== clean) {
+        world.globals[`defeated:${meta.occupantId}`] = true;
+        world.globals[`pacified:${meta.occupantId}`] = true;
+      }
+      if (meta?.defeatSetsFlag) {
+        world.globals[meta.defeatSetsFlag] = true;
+      }
+
+      this.engine.store.recordEvent({
+        id: '',
+        tick: this.engine.tick,
+        type: 'charter.hostile.pacified',
+        actorId: this.playerId,
+        targetIds: [clean],
+        payload: { entityId: clean, entityName: ent.name, zoneId: ent.zoneId ?? this.locationId },
+      });
+
+      const ns = getRuntimeNs(this.engine);
+      if (ns.encounter?.active && ns.encounter.roomId === this.locationId) {
+        if (this.getActiveHostilesInRoom(this.locationId).length === 0) {
+          const player = world.entities[this.playerId];
+          if (player) clearTransientCombatStatuses(player, this.engine.tick);
+          ns.encounter.active = false;
+          ns.encounter.outcome = 'pacified';
+          ns.encounter.recentLog = [
+            ...ns.encounter.recentLog.slice(-11),
+            `${ent.name} stands down peacefully.`,
+          ];
+        }
+      }
+      return true;
+    });
   }
 
   grantItem(itemId: string): boolean {
@@ -1010,6 +1590,7 @@ export class CharterRpgSession {
         ...(meta?.slot ? { slot: meta.slot } : {}),
         ...(meta?.rarity ? { rarity: meta.rarity } : {}),
         ...(meta?.unique ? { unique: true } : {}),
+        ...(meta?.equipment ? { equipment: { ...meta.equipment } } : {}),
         ...(usableView ? { usable: usableView } : {}),
       };
     });
@@ -1079,13 +1660,19 @@ export class CharterRpgSession {
   }
 
   getPresentEntities(zoneId: string = this.locationId): RpgEntitySummary[] {
+    const world = this.engine.store.state;
     const out: RpgEntitySummary[] = [];
-    for (const [id, e] of Object.entries(this.engine.store.state.entities)) {
+    for (const [id, e] of Object.entries(world.entities)) {
       if (id === this.playerId) continue;
       if (e.zoneId !== zoneId) continue;
       const hp = typeof e.resources?.hp === 'number' ? e.resources.hp : undefined;
       if (hp !== undefined && hp <= 0) continue;
       const maxHp = typeof e.resources?.maxHp === 'number' ? e.resources.maxHp : undefined;
+      const stamina = typeof e.resources?.stamina === 'number' ? e.resources.stamina : undefined;
+      const maxStamina = typeof e.resources?.maxStamina === 'number' ? e.resources.maxStamina : undefined;
+      const meta = this.compiled.occupantCombatMeta[id];
+      const defeated = Boolean(world.globals[`defeated:${id}`]);
+      const pacified = Boolean(world.globals[`pacified:${id}`]);
       out.push({
         id,
         name: e.name || id,
@@ -1093,6 +1680,13 @@ export class CharterRpgSession {
         zoneId,
         hp,
         maxHp,
+        ...(stamina !== undefined ? { stamina } : {}),
+        ...(maxStamina !== undefined ? { maxStamina } : {}),
+        ...(e.faction ? { faction: e.faction } : {}),
+        ...(meta?.aiProfile ? { aiProfile: meta.aiProfile } : {}),
+        ...(defeated ? { defeated: true } : {}),
+        ...(pacified ? { pacified: true } : {}),
+        ...(e.statuses.length > 0 ? { statuses: e.statuses.map((s) => s.statusId) } : {}),
         tags: Array.isArray(e.tags) ? [...e.tags] : [],
       });
     }
@@ -1120,7 +1714,38 @@ export class CharterRpgSession {
     if (t === 'has-item') {
       const id = String(cond.params.id ?? cond.params.itemId ?? cond.params.item ?? '').trim();
       const minCount = positiveInt(cond.params.minCount ?? cond.params.count ?? cond.params.quantity, 1);
-      return Boolean(id) && this.hasItem(id, minCount);
+      return Boolean(id) && this.hasItemPossessed(id, minCount);
+    }
+    if (t === 'entity-defeated' || t === 'hostile-defeated') {
+      const entityId = String(cond.params.entityId ?? cond.params.id ?? cond.params.targetId ?? '').trim();
+      return Boolean(entityId && world.globals[`defeated:${entityId}`]);
+    }
+    if (
+      t === 'min-trust' ||
+      t === 'max-trust' ||
+      t === 'min-fear' ||
+      t === 'max-fear' ||
+      t === 'min-admiration' ||
+      t === 'max-admiration' ||
+      t === 'min-familiarity' ||
+      t === 'max-familiarity'
+    ) {
+      const targetNpc = String(
+        cond.params.entityId ??
+          cond.params.npcId ??
+          cond.params.speakerId ??
+          cond.params.targetId ??
+          this.activeSpeakerId ??
+          '',
+      ).trim();
+      const threshold = Number(cond.params.value ?? cond.params.threshold ?? cond.params.min ?? cond.params.max ?? 0);
+      if (!targetNpc || !Number.isFinite(threshold)) return false;
+      const att = this.getNpcAttitude(targetNpc, this.playerId);
+      const axis = t.slice(4) as keyof RelationshipAxes;
+      const actual = att[axis];
+      return t.startsWith('min-')
+        ? compareAttitudeMin(actual, threshold)
+        : compareAttitudeMax(actual, threshold);
     }
     if (t === 'global-equals') {
       const key = String(cond.params.key ?? cond.params.id ?? '');
@@ -1144,10 +1769,18 @@ export class CharterRpgSession {
     return true;
   }
 
+  private consumePendingDialogueEncounter(): { roomId: string; targetId?: string } | null {
+    const pending = this.pendingDialogueEncounter;
+    this.pendingDialogueEncounter = null;
+    return pending;
+  }
+
   private validateChoiceBarterAndStock(
     effects: readonly CompiledEffectDefinition[] | undefined,
     choiceKey: string,
-  ): { ok: true; hasBarter: boolean; maxPurchases?: number } | { ok: false; reason: string } {
+  ):
+    | { ok: true; hasBarter: boolean; maxPurchases?: number }
+    | { ok: false; reason: string; blockedEquippedOnly?: boolean } {
     const ns = getRuntimeNs(this.engine);
     const maxPurchases = this.compiled.dialogueChoiceMaxPurchases[choiceKey];
     const used = ns.barterPurchases?.[choiceKey] ?? 0;
@@ -1159,7 +1792,8 @@ export class CharterRpgSession {
       return { ok: true, hasBarter: false, maxPurchases };
     }
 
-    const totalRequired = new Map<string, number>();
+    const barterRequired = new Map<string, number>();
+    const bestEffortRemove = new Map<string, number>();
     let hasBarter = false;
 
     for (const raw of effects) {
@@ -1171,24 +1805,49 @@ export class CharterRpgSession {
         if (!swap.takeItemId || !swap.giveItemId) {
           return { ok: false, reason: 'Invalid barter offer.' };
         }
-        totalRequired.set(
+        barterRequired.set(
           swap.takeItemId,
-          (totalRequired.get(swap.takeItemId) ?? 0) + swap.takeCount,
+          (barterRequired.get(swap.takeItemId) ?? 0) + swap.takeCount,
         );
-        if (this.compiled.itemCatalog[swap.giveItemId]?.unique && this.hasItem(swap.giveItemId)) {
+        if (this.compiled.itemCatalog[swap.giveItemId]?.unique && this.hasItemPossessed(swap.giveItemId)) {
           const itemLabel = this.compiled.itemCatalog[swap.giveItemId]?.name ?? swap.giveItemId;
           return { ok: false, reason: `You already carry unique item ${itemLabel}.` };
+        }
+      } else if (t === 'remove-item' || t === 'consume-item' || t === 'take-item') {
+        const itemId = String(ef.params.itemId ?? ef.params.id ?? ef.params.item ?? '').trim();
+        const count = positiveInt(ef.params.count ?? ef.params.quantity ?? ef.params.amount, 1);
+        if (itemId) {
+          bestEffortRemove.set(itemId, (bestEffortRemove.get(itemId) ?? 0) + count);
         }
       }
     }
 
-    for (const [itemId, needed] of totalRequired) {
-      const have = this.getItemCount(itemId);
-      if (have < needed) {
+    for (const [itemId, needed] of barterRequired) {
+      const spendable = this.getCarriedItemCount(itemId);
+      if (spendable < needed) {
+        const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
+        if (this.hasItemPossessed(itemId, needed)) {
+          return {
+            ok: false,
+            blockedEquippedOnly: true,
+            reason: `${label} (Equipped — unequip in Bag [I] first)`,
+          };
+        }
+        return {
+          ok: false,
+          reason: `Requires ${needed}x ${label} (have ${spendable}).`,
+        };
+      }
+    }
+
+    for (const [itemId, needed] of bestEffortRemove) {
+      const spendable = this.getCarriedItemCount(itemId);
+      if (spendable < needed && this.hasItemPossessed(itemId, needed)) {
         const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
         return {
           ok: false,
-          reason: `Requires ${needed}x ${label} (have ${have}).`,
+          blockedEquippedOnly: true,
+          reason: `${label} (Equipped — unequip in Bag [I] first)`,
         };
       }
     }
@@ -1277,6 +1936,48 @@ export class CharterRpgSession {
           const prev = typeof map[key] === 'number' ? map[key] : 0;
           map[key] = prev + delta;
         }
+        continue;
+      }
+      if (t === 'adjust-attitude') {
+        const targetNpc = String(
+          ef.params.entityId ?? ef.params.npcId ?? ef.params.speakerId ?? ef.params.targetId ?? this.activeSpeakerId ?? '',
+        ).trim();
+        if (targetNpc) {
+          const deltas: Partial<RelationshipAxes> = {};
+          for (const axis of ['trust', 'fear', 'admiration', 'familiarity'] as const) {
+            const rawVal = ef.params[axis];
+            if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
+              deltas[axis] = rawVal;
+            }
+          }
+          if (Object.keys(deltas).length > 0) {
+            this.adjustNpcAttitude(targetNpc, deltas, this.playerId);
+          }
+        }
+        continue;
+      }
+      if (t === 'pacify-hostile') {
+        const targetNpc = String(
+          ef.params.entityId ?? ef.params.npcId ?? ef.params.targetId ?? this.activeSpeakerId ?? '',
+        ).trim();
+        if (targetNpc && this.pacifyHostile(targetNpc)) {
+          const defKey = `defeated:${targetNpc}`;
+          if (!flagsChanged.includes(defKey)) flagsChanged.push(defKey);
+          const meta = this.compiled.occupantCombatMeta[targetNpc];
+          if (meta?.defeatSetsFlag && !flagsChanged.includes(meta.defeatSetsFlag)) {
+            flagsChanged.push(meta.defeatSetsFlag);
+          }
+        }
+        continue;
+      }
+      if (t === 'start-encounter') {
+        const targetId = String(
+          ef.params.targetId ?? ef.params.entityId ?? ef.params.hostileId ?? this.activeSpeakerId ?? '',
+        ).trim();
+        this.pendingDialogueEncounter = {
+          roomId: this.locationId,
+          ...(targetId ? { targetId } : {}),
+        };
       }
     }
 
@@ -1346,6 +2047,8 @@ export class CharterRpgSession {
       const maxP = this.compiled.dialogueChoiceMaxPurchases[checkKey];
       const used = ns.barterPurchases?.[checkKey] ?? 0;
       const remainingStock = maxP !== undefined ? Math.max(0, maxP - used) : undefined;
+      const barterCheck = this.validateChoiceBarterAndStock(ch.effects, checkKey);
+      const blockedEquippedOnly = !barterCheck.ok && barterCheck.blockedEquippedOnly === true;
       visible.push({
         id: ch.id,
         index: visible.length,
@@ -1362,6 +2065,9 @@ export class CharterRpgSession {
           : {}),
         ...(remainingStock !== undefined
           ? { remainingStock, soldOut: remainingStock <= 0 }
+          : {}),
+        ...(blockedEquippedOnly
+          ? { blockedEquippedOnly: true, blockedReason: barterCheck.reason }
           : {}),
       });
     }
@@ -1608,6 +2314,7 @@ export class CharterRpgSession {
         ns.barterPurchases[checkKey] = (ns.barterPurchases[checkKey] ?? 0) + 1;
       }
 
+      this.pendingDialogueEncounter = null;
       const choiceExtra = this.applyExtraEffects(compiledChoice.effects, usedCore);
       const nextNode = dlg.nodes[compiledChoice.nextNodeId];
 
@@ -1617,12 +2324,17 @@ export class CharterRpgSession {
         this.activeSpeakerId = null;
         this.lastFlagsChanged = choiceExtra.flagsChanged;
         this.lastItemsGranted = choiceExtra.itemsGranted;
+        const triggered = this.consumePendingDialogueEncounter();
+        if (triggered) {
+          this.startEncounter({ roomId: triggered.roomId, primaryTargetId: triggered.targetId });
+        }
         return {
           dialogue: null,
           checkOutcome,
           flagsChanged: choiceExtra.flagsChanged,
           itemsGranted: choiceExtra.itemsGranted,
           ...(choiceExtra.itemsConsumed.length > 0 ? { itemsConsumed: choiceExtra.itemsConsumed } : {}),
+          ...(triggered ? { startEncounterTriggered: triggered } : {}),
           ended: true,
         };
       }
@@ -1637,14 +2349,20 @@ export class CharterRpgSession {
       this.activeNodeId = nextNode.id;
       this.lastFlagsChanged = flagsChanged;
       this.lastItemsGranted = itemsGranted;
+      const triggered = this.consumePendingDialogueEncounter();
+      if (triggered) {
+        this.closeDialogue();
+        this.startEncounter({ roomId: triggered.roomId, primaryTargetId: triggered.targetId });
+      }
 
       return {
-        dialogue: this.getActiveDialogue(),
+        dialogue: triggered ? null : this.getActiveDialogue(),
         checkOutcome,
         flagsChanged,
         itemsGranted,
         ...(itemsConsumed.length > 0 ? { itemsConsumed } : {}),
-        ended: false,
+        ...(triggered ? { startEncounterTriggered: triggered } : {}),
+        ended: Boolean(triggered),
       };
     });
   }
@@ -1733,14 +2451,27 @@ export class CharterRpgSession {
 
     const reqMap = countList(tr.requiresItems);
     const consMap = countList(tr.consumesItems);
-    const mergedItems = new Map<string, number>(reqMap);
-    for (const [id, c] of consMap) {
-      mergedItems.set(id, Math.max(mergedItems.get(id) ?? 0, c));
-    }
-    for (const [itemId, needed] of mergedItems) {
-      if (!this.hasItem(itemId, needed)) {
+    let blockedEquippedOnly = false;
+    const equippedOnlyLabels: string[] = [];
+
+    // Non-consuming recognition gates use hasItemPossessed (carried + equipped)
+    for (const [itemId, needed] of reqMap) {
+      if (!this.hasItemPossessed(itemId, needed)) {
         const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
         missingReqs.push(needed > 1 ? `${needed}x ${label}` : label);
+      }
+    }
+    // Consuming gates strictly require unequipped carried copies (hasItemSpendable)
+    for (const [itemId, needed] of consMap) {
+      if (!this.hasItemSpendable(itemId, needed)) {
+        const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
+        if (this.hasItemPossessed(itemId, needed)) {
+          blockedEquippedOnly = true;
+          equippedOnlyLabels.push(label);
+        } else {
+          const text = needed > 1 ? `${needed}x ${label}` : label;
+          if (!missingReqs.includes(text)) missingReqs.push(text);
+        }
       }
     }
 
@@ -1754,6 +2485,8 @@ export class CharterRpgSession {
       lockedReason = 'Already attempted.';
     } else if (missingReqs.length > 0) {
       lockedReason = `Requires: ${missingReqs.join(', ')}`;
+    } else if (blockedEquippedOnly) {
+      lockedReason = `${equippedOnlyLabels.join(', ')} (Equipped — unequip in Bag [I] first)`;
     }
 
     return {
@@ -1762,6 +2495,7 @@ export class CharterRpgSession {
       toState: tr.toState,
       available: !lockedReason,
       ...(lockedReason ? { lockedReason } : {}),
+      ...(blockedEquippedOnly && missingReqs.length === 0 ? { blockedEquippedOnly: true } : {}),
       requiresItems: [...(tr.requiresItems ?? [])],
       consumesItems: [...(tr.consumesItems ?? [])],
       requiresFlags: [...(tr.requiresFlags ?? [])],
@@ -2031,9 +2765,8 @@ export class CharterRpgSession {
     if (trigger?.requiresItems || trigger?.consumesItems) {
       const reqMap = countList(trigger.requiresItems);
       const consMap = countList(trigger.consumesItems);
-      for (const [id, c] of consMap) reqMap.set(id, Math.max(reqMap.get(id) ?? 0, c));
       for (const [itemId, needed] of reqMap) {
-        if (!this.hasItem(itemId, needed)) {
+        if (!this.hasItemPossessed(itemId, needed)) {
           const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
           const desc = needed > 1 ? `${needed}x ${label}` : label;
           return {
@@ -2041,6 +2774,25 @@ export class CharterRpgSession {
             blockedReason: `Requires: ${desc}`,
             title: ia.name,
             body: `${ia.name} requires ${desc}.`,
+            flagsChanged: [],
+            itemsGranted: [],
+            itemsConsumed: [],
+            checkOutcome: null,
+          };
+        }
+      }
+      for (const [itemId, needed] of consMap) {
+        if (!this.hasItemSpendable(itemId, needed)) {
+          const label = this.compiled.itemCatalog[itemId]?.name ?? itemId;
+          const equippedOnly = this.hasItemPossessed(itemId, needed);
+          const reason = equippedOnly
+            ? `${label} (Equipped — unequip in Bag [I] first)`
+            : `Requires: ${needed > 1 ? `${needed}x ${label}` : label}`;
+          return {
+            blocked: true,
+            blockedReason: reason,
+            title: ia.name,
+            body: equippedOnly ? `${ia.name} needs ${label} unequipped in Bag (I) first.` : `${ia.name} requires ${label}.`,
             flagsChanged: [],
             itemsGranted: [],
             itemsConsumed: [],
@@ -2130,7 +2882,18 @@ export class CharterRpgSession {
     });
   }
 
-  // --- Room Traversal Sync (`traversalCore` + Unified Exit Locks) ---
+  // --- Room Traversal Sync (`traversalCore` + Unified Exit Locks + Follower Co-Location) ---
+
+  private syncFollowerCompanionsToRoom(roomId: string): void {
+    const world = this.engine.store.state;
+    for (const ent of Object.values(world.entities)) {
+      if (ent.id === this.playerId) continue;
+      if ((ent.resources.hp ?? 0) <= 0) continue;
+      if (ent.ai?.profileId === 'follower') {
+        ent.zoneId = roomId;
+      }
+    }
+  }
 
   moveToRoom(targetRoomId: string): RoomMoveResult {
     const fromRoomId = this.locationId;
@@ -2165,6 +2928,7 @@ export class CharterRpgSession {
           };
         }
         if (this.engine.store.state.locationId === targetRoomId) {
+          this.syncFollowerCompanionsToRoom(targetRoomId);
           this.engine.store.recordEvent({
             id: '',
             tick: this.engine.tick,
@@ -2176,11 +2940,28 @@ export class CharterRpgSession {
         }
       }
 
-      // Non-adjacent jump (e.g. deep-link #room= or Studio graph click)
-      if (this.engine.store.state.zones[targetRoomId]) {
+      // Non-adjacent jump (e.g. deep-link #room= or Studio graph click):
+      // Emit canonical `world.zone.entered` (actorId = playerId, presentation-bearing) so
+      // cognition-core, engagement-core, campaign-memory, and presentation fire identically to traversalCore.
+      const targetZone = this.engine.store.state.zones[targetRoomId];
+      if (targetZone) {
         this.engine.store.state.locationId = targetRoomId;
         const player = this.engine.store.state.entities[this.playerId];
         if (player) player.zoneId = targetRoomId;
+        this.syncFollowerCompanionsToRoom(targetRoomId);
+        this.engine.store.recordEvent({
+          id: '',
+          tick: this.engine.tick,
+          type: 'world.zone.entered',
+          actorId: this.playerId,
+          payload: {
+            entityId: this.playerId,
+            zoneId: targetRoomId,
+            zoneName: targetZone.name,
+            fromZoneId: fromRoomId,
+          },
+          presentation: { channels: ['objective'], priority: 'normal' },
+        });
         this.engine.store.recordEvent({
           id: '',
           tick: this.engine.tick,
@@ -2198,6 +2979,593 @@ export class CharterRpgSession {
         toRoomId: targetRoomId,
         reason: `Unknown room "${targetRoomId}".`,
       };
+    });
+  }
+
+  // --- Turn-Based Encounters, Sorted-entityId AI Loop, Anti-Cheese Disengage & Non-Bricking Defeat ---
+
+  private getActiveHostilesInRoom(roomId: string): string[] {
+    const world = this.engine.store.state;
+    const player = world.entities[this.playerId];
+    if (!player) return [];
+    const ids: string[] = [];
+    for (const ent of Object.values(world.entities)) {
+      if (ent.id === this.playerId) continue;
+      if (ent.zoneId !== roomId) continue;
+      if ((ent.resources.hp ?? 0) <= 0) continue;
+      if (world.globals[`defeated:${ent.id}`] === true) continue;
+      if (isCombatHostileTo(player, ent)) {
+        ids.push(ent.id);
+      }
+    }
+    return ids.sort(compareUtf16);
+  }
+
+  private buildCombatantView(
+    entityId: string,
+    side: EncounterCombatantView['side'],
+  ): EncounterCombatantView {
+    const world = this.engine.store.state;
+    const ent = world.entities[entityId];
+    const meta = this.compiled.occupantCombatMeta[entityId];
+    const hp = typeof ent?.resources?.hp === 'number' ? ent.resources.hp : 0;
+    const maxHp =
+      typeof ent?.resources?.maxHp === 'number'
+        ? ent.resources.maxHp
+        : (meta?.maxHp ?? Math.max(1, hp));
+    const stamina = typeof ent?.resources?.stamina === 'number' ? ent.resources.stamina : 0;
+    const maxStamina =
+      typeof ent?.resources?.maxStamina === 'number'
+        ? ent.resources.maxStamina
+        : (meta?.maxStamina ?? 6);
+    const cog = ent?.ai ? getCognition(world, entityId) : undefined;
+    return {
+      entityId,
+      name: ent?.name ?? meta?.name ?? entityId,
+      side,
+      hp,
+      maxHp,
+      stamina,
+      maxStamina,
+      statuses: (ent?.statuses ?? [])
+        .map((s) => s.statusId)
+        .filter((s) => !s.startsWith('equipped-')),
+      ...(meta?.aiProfile ? { aiProfile: meta.aiProfile } : {}),
+      ...(cog ? { morale: cog.morale } : {}),
+      defeated: hp <= 0 || world.globals[`defeated:${entityId}`] === true,
+    };
+  }
+
+  hasActiveEncounter(): boolean {
+    return Boolean(getRuntimeNs(this.engine).encounter?.active);
+  }
+
+  getEncounterState(): EncounterStateView | null {
+    this.syncEquipmentStatusDefinitions();
+    const ns = getRuntimeNs(this.engine);
+    const enc = ns.encounter;
+    if (!enc) return null;
+    const world = this.engine.store.state;
+    const player = world.entities[this.playerId];
+    const roomId = enc.roomId || this.locationId;
+
+    const allies: EncounterCombatantView[] = [];
+    const hostiles: EncounterCombatantView[] = [];
+
+    for (const ent of Object.values(world.entities).sort((a, b) => compareUtf16(a.id, b.id))) {
+      if (ent.id === this.playerId) continue;
+      if (ent.zoneId !== roomId) continue;
+      if (ent.tags.includes('companion')) {
+        allies.push(this.buildCombatantView(ent.id, 'ally'));
+      } else if (
+        (player && isCombatHostileTo(player, ent)) ||
+        (this.compiled.occupantCombatMeta[ent.id]?.role === 'hostile' && !ent.tags.includes('pacified'))
+      ) {
+        hostiles.push(this.buildCombatantView(ent.id, 'hostile'));
+      }
+    }
+
+    return {
+      active: enc.active,
+      roomId,
+      round: enc.round,
+      outcome: enc.outcome,
+      canRewind: this.preEncounterSnapshot !== null,
+      player: this.buildCombatantView(this.playerId, 'player'),
+      allies,
+      hostiles,
+      recentLog: [...enc.recentLog],
+    };
+  }
+
+  /**
+   * Starts a turn-based encounter in `roomId` (default current room), capturing an in-memory
+   * `preEncounterSnapshot` before mutating state so player defeat can cleanly rewind without
+   * losing consumables.
+   */
+  startEncounter(options: { roomId?: string; primaryTargetId?: string } = {}): EncounterStateView | null {
+    const roomId = options.roomId ?? this.locationId;
+    const hostiles = this.getActiveHostilesInRoom(roomId);
+    if (hostiles.length === 0) return null;
+
+    const nsExisting = getRuntimeNs(this.engine);
+    if (nsExisting.encounter?.active && nsExisting.encounter.roomId === roomId) {
+      return this.getEncounterState();
+    }
+
+    // Capture in-memory pre-encounter snapshot strictly BEFORE mutating state
+    this.closeDialogue();
+    this.preEncounterSnapshot = this.engine.serialize();
+
+    return this.runDeterministicStep(() => {
+      const ns = getRuntimeNs(this.engine);
+      const primaryTargetId =
+        options.primaryTargetId && hostiles.includes(options.primaryTargetId)
+          ? options.primaryTargetId
+          : hostiles[0];
+      const primaryName =
+        this.engine.store.state.entities[primaryTargetId ?? '']?.name ?? primaryTargetId ?? 'Hostile';
+
+      ns.encounter = {
+        active: true,
+        roomId,
+        round: 1,
+        outcome: 'ongoing',
+        ...(primaryTargetId ? { primaryTargetId } : {}),
+        recentLog: [`Encounter started with ${primaryName}.`],
+      };
+
+      this.engine.store.recordEvent({
+        id: '',
+        tick: this.engine.tick,
+        type: 'charter.encounter.started',
+        actorId: this.playerId,
+        targetIds: hostiles,
+        payload: { roomId, hostileIds: hostiles, primaryTargetId: primaryTargetId ?? '' },
+        presentation: { channels: ['objective', 'narrator'], priority: 'high' },
+      });
+
+      return this.getEncounterState();
+    });
+  }
+
+  private resetRoomCombatState(roomId: string, resetUndefeatedEnemies: boolean): void {
+    const world = this.engine.store.state;
+    const tick = this.engine.tick;
+    const player = world.entities[this.playerId];
+    if (player) {
+      clearTransientCombatStatuses(player, tick);
+    }
+
+    for (const ent of Object.values(world.entities).sort((a, b) => compareUtf16(a.id, b.id))) {
+      if (ent.id === this.playerId) continue;
+      if (ent.zoneId !== roomId) continue;
+      clearTransientCombatStatuses(ent, tick);
+      if (
+        resetUndefeatedEnemies &&
+        player &&
+        isCombatHostileTo(player, ent) &&
+        (ent.resources.hp ?? 0) > 0 &&
+        world.globals[`defeated:${ent.id}`] !== true
+      ) {
+        const meta = this.compiled.occupantCombatMeta[ent.id];
+        const maxHp =
+          typeof ent.resources.maxHp === 'number' ? ent.resources.maxHp : (meta?.maxHp ?? 18);
+        const maxStamina =
+          typeof ent.resources.maxStamina === 'number'
+            ? ent.resources.maxStamina
+            : (meta?.maxStamina ?? 6);
+        ent.resources.hp = maxHp;
+        ent.resources.stamina = maxStamina;
+      }
+    }
+  }
+
+  /**
+   * Anti-cheese disengage: clears active engagement + transient combat statuses (`GUARDED`,
+   * `OFF_BALANCE`, `EXPOSED`, `FLEEING`, engagement flags), resets undefeated room enemies to
+   * full `maxHp`/`maxStamina`, and emits `combat.encounter.cleared` (`outcome: 'retreat'`).
+   */
+  disengageEncounter(): EncounterActionResult {
+    return this.runDeterministicStep(() => {
+      const world = this.engine.store.state;
+      const ns = getRuntimeNs(this.engine);
+      const roomId = ns.encounter?.roomId ?? this.locationId;
+      const round = ns.encounter?.round ?? 1;
+
+      this.resetRoomCombatState(roomId, true);
+
+      const player = world.entities[this.playerId];
+      if (player) {
+        player.zoneId = roomId;
+        world.locationId = roomId;
+      }
+
+      const retreatEvt: ResolvedEvent = {
+        id: '',
+        tick: this.engine.tick,
+        type: 'combat.encounter.cleared',
+        actorId: this.playerId,
+        payload: { zoneId: roomId, outcome: 'retreat', participants: { survivors: [this.playerId] } },
+        tags: ['combat', 'encounter', 'cleared'],
+        presentation: { channels: ['objective', 'narrator'], priority: 'high' },
+      };
+      this.engine.store.recordEvent(retreatEvt);
+      this.engine.store.advanceTick();
+
+      const summary = 'You disengage cleanly; undefeated foes regroup at full strength.';
+      ns.encounter = {
+        active: false,
+        roomId,
+        round,
+        outcome: 'retreat',
+        recentLog: [...(ns.encounter?.recentLog ?? []).slice(-11), summary],
+      };
+
+      const view = this.getEncounterState()!;
+      return {
+        ok: true,
+        verb: 'disengage',
+        outcome: 'retreat',
+        encounter: view,
+        events: [{ type: retreatEvt.type, actorId: this.playerId, summary }],
+        soundCues: collectSoundCues([retreatEvt]),
+        stingCue: deriveStingCue([retreatEvt], this.playerId),
+        lootGranted: [],
+        flagsChanged: [],
+      };
+    });
+  }
+
+  /**
+   * Executes one player encounter verb (`attack`, `guard`, `brace`, `reposition`, `use`, `disengage`),
+   * then runs living engaged allies & hostiles in deterministic sorted-`entityId` order via
+   * `engine.submitActionAs(...)` — breaking immediately if `player.resources.hp <= 0`.
+   */
+  submitEncounterAction(
+    verb: EncounterActionVerb,
+    opts: { targetId?: string; itemId?: string } = {},
+  ): EncounterActionResult {
+    if (verb === 'disengage') {
+      return this.disengageEncounter();
+    }
+
+    const nsCheck = getRuntimeNs(this.engine);
+    if (!nsCheck.encounter?.active) {
+      const auto = this.startEncounter({ primaryTargetId: opts.targetId });
+      if (!auto) {
+        const emptyView: EncounterStateView = {
+          active: false,
+          roomId: this.locationId,
+          round: 0,
+          outcome: 'victory',
+          canRewind: this.preEncounterSnapshot !== null,
+          player: this.buildCombatantView(this.playerId, 'player'),
+          allies: [],
+          hostiles: [],
+          recentLog: [],
+        };
+        return {
+          ok: false,
+          verb,
+          outcome: 'victory',
+          encounter: emptyView,
+          events: [],
+          soundCues: [],
+          lootGranted: [],
+          flagsChanged: [],
+          reason: 'No active encounter or hostiles in this room.',
+        };
+      }
+    }
+
+    return this.runDeterministicStep(() => {
+      const world = this.engine.store.state;
+      const ns = getRuntimeNs(this.engine);
+      const enc = ns.encounter!;
+      const roomId = enc.roomId;
+      const player = world.entities[this.playerId];
+
+      if (!player || (player.resources.hp ?? 0) <= 0) {
+        enc.active = false;
+        enc.outcome = 'defeat';
+        return {
+          ok: false,
+          verb,
+          outcome: 'defeat',
+          encounter: this.getEncounterState()!,
+          events: [],
+          soundCues: [],
+          lootGranted: [],
+          flagsChanged: [],
+          reason: 'Player is defeated — choose Rewind or Press On Wounded.',
+        };
+      }
+
+      const turnEvents: ResolvedEvent[] = [];
+      const summaries: Array<{ type: string; actorId?: string; targetId?: string; summary: string }> = [];
+      const lootGranted: string[] = [];
+      const flagsChanged: string[] = [];
+
+      const recordEvents = (evts: readonly ResolvedEvent[]): void => {
+        for (const ev of evts) {
+          turnEvents.push(ev);
+          const text = formatEncounterEventSummary(ev, world);
+          if (text) {
+            summaries.push({
+              type: ev.type,
+              actorId: ev.actorId,
+              targetId: ev.targetIds?.[0],
+              summary: text,
+            });
+          }
+        }
+      };
+
+      // 1. Player action
+      if (verb === 'use') {
+        const itemId = opts.itemId?.trim() ?? '';
+        const useRes = this.useInventoryItem(itemId);
+        if (!useRes.ok) {
+          return {
+            ok: false,
+            verb,
+            outcome: enc.outcome,
+            encounter: this.getEncounterState()!,
+            events: [],
+            soundCues: [],
+            lootGranted: [],
+            flagsChanged: [],
+            reason: useRes.reason ?? useRes.message,
+          };
+        }
+        summaries.push({
+          type: 'item.used',
+          actorId: this.playerId,
+          summary: useRes.message,
+        });
+        for (const fl of useRes.flagsChanged) flagsChanged.push(fl);
+      } else {
+        const liveHostiles = this.getActiveHostilesInRoom(roomId);
+        const resolvedTarget =
+          opts.targetId && liveHostiles.includes(opts.targetId)
+            ? opts.targetId
+            : enc.primaryTargetId && liveHostiles.includes(enc.primaryTargetId)
+              ? enc.primaryTargetId
+              : liveHostiles[0];
+
+        if (verb === 'attack' && !resolvedTarget) {
+          return {
+            ok: false,
+            verb,
+            outcome: enc.outcome,
+            encounter: this.getEncounterState()!,
+            events: [],
+            soundCues: [],
+            lootGranted: [],
+            flagsChanged: [],
+            reason: 'No living hostile target available.',
+          };
+        }
+
+        const pEvents = this.engine.submitAction(
+          verb,
+          resolvedTarget && (verb === 'attack' || verb === 'reposition')
+            ? { targetIds: [resolvedTarget] }
+            : {},
+        );
+        const rejected = pEvents.find((e) => e.type === 'action.rejected');
+        if (rejected) {
+          const reason = String((rejected.payload as { reason?: string } | undefined)?.reason ?? 'Action rejected.');
+          return {
+            ok: false,
+            verb,
+            outcome: enc.outcome,
+            encounter: this.getEncounterState()!,
+            events: [],
+            soundCues: [],
+            lootGranted: [],
+            flagsChanged: [],
+            reason,
+          };
+        }
+        recordEvents(pEvents);
+      }
+
+      const postPlayer = this.syncDefeatedHostilesAndLoot();
+      lootGranted.push(...postPlayer.lootGranted);
+      flagsChanged.push(...postPlayer.flagsAdded);
+
+      // 2. Check immediate victory before running AI turns
+      if (this.getActiveHostilesInRoom(roomId).length === 0) {
+        this.resetRoomCombatState(roomId, false);
+        enc.active = false;
+        enc.outcome = 'victory';
+        enc.recentLog = [...enc.recentLog, ...summaries.map((s) => s.summary)].slice(-12);
+        return {
+          ok: true,
+          verb,
+          outcome: 'victory',
+          encounter: this.getEncounterState()!,
+          events: summaries,
+          soundCues: collectSoundCues(turnEvents),
+          stingCue: deriveStingCue(turnEvents, this.playerId),
+          lootGranted,
+          flagsChanged,
+        };
+      }
+
+      // 3. Deterministic sorted-entityId AI turns (living engaged companions + hostiles in roomId)
+      const aiActorIds = Object.values(world.entities)
+        .filter(
+          (e) =>
+            e.id !== this.playerId &&
+            e.zoneId === roomId &&
+            (e.resources.hp ?? 0) > 0 &&
+            Boolean(e.ai) &&
+            world.globals[`defeated:${e.id}`] !== true &&
+            e.ai!.profileId !== 'passive',
+        )
+        .map((e) => e.id)
+        .sort(compareUtf16);
+
+      for (const actorId of aiActorIds) {
+        // CRITICAL GUARD: break immediately once player falls to 0 HP
+        if ((player.resources.hp ?? 0) <= 0) break;
+
+        const actor = world.entities[actorId];
+        if (!actor || actor.zoneId !== roomId || (actor.resources.hp ?? 0) <= 0) continue;
+
+        const selection = selectActionForEntity(world, actorId, {
+          profiles: CHARTER_INTENT_PROFILES,
+          fallbackProfileId: 'territorial',
+        });
+        if (!selection) continue;
+
+        // Only dispatch combat-relevant verbs during active encounter turns
+        if (
+          selection.verb !== 'attack' &&
+          selection.verb !== 'guard' &&
+          selection.verb !== 'brace' &&
+          selection.verb !== 'reposition' &&
+          selection.verb !== 'disengage'
+        ) {
+          continue;
+        }
+
+        const aiEvents = this.engine.submitActionAs(actorId, selection.verb, {
+          ...(selection.targetIds ? { targetIds: selection.targetIds } : {}),
+        });
+        recordEvents(aiEvents);
+
+        const postAi = this.syncDefeatedHostilesAndLoot();
+        lootGranted.push(...postAi.lootGranted);
+        flagsChanged.push(...postAi.flagsAdded);
+
+        if ((player.resources.hp ?? 0) <= 0) break;
+      }
+
+      // 4. Final round outcome resolution
+      if ((player.resources.hp ?? 0) <= 0) {
+        enc.active = false;
+        enc.outcome = 'defeat';
+      } else if (this.getActiveHostilesInRoom(roomId).length === 0) {
+        this.resetRoomCombatState(roomId, false);
+        enc.active = false;
+        enc.outcome = 'victory';
+      } else {
+        enc.round += 1;
+        enc.outcome = 'ongoing';
+      }
+
+      enc.recentLog = [...enc.recentLog, ...summaries.map((s) => s.summary)].slice(-12);
+
+      return {
+        ok: true,
+        verb,
+        outcome: enc.outcome,
+        encounter: this.getEncounterState()!,
+        events: summaries,
+        soundCues: collectSoundCues(turnEvents),
+        stingCue: deriveStingCue(turnEvents, this.playerId),
+        lootGranted,
+        flagsChanged,
+      };
+    });
+  }
+
+  /**
+   * Player Defeat Option 1: restores the in-memory `preEncounterSnapshot` via `Engine.deserialize()`
+   * (with `statusRegistry` pre-synced) so spent consumables & pre-fight HP/flags return cleanly.
+   */
+  rewindBeforeEncounter(): { ok: boolean; encounter: EncounterStateView | null; reason?: string } {
+    if (!this.preEncounterSnapshot) {
+      return {
+        ok: false,
+        encounter: this.getEncounterState(),
+        reason: 'No pre-encounter snapshot available to rewind.',
+      };
+    }
+    this.syncEquipmentStatusDefinitions();
+    const restored = Engine.deserialize(this.preEncounterSnapshot, {
+      modules: this.buildModules(),
+    });
+    this.engine = restored;
+    this.preEncounterSnapshot = null;
+    this.activeDialogueId = null;
+    this.activeNodeId = null;
+    this.activeSpeakerId = null;
+    this.lastFlagsChanged = [];
+    this.lastItemsGranted = [];
+    this.lastSkillCheck = null;
+    return {
+      ok: true,
+      encounter: this.getEncounterState(),
+    };
+  }
+
+  /**
+   * Player Defeat Option 2: preserves `defeat-fallout` + `campaign-memory` timeline, clears active
+   * engagement & transient statuses, resets undefeated room enemies to `maxHp`/`maxStamina`, and
+   * revives the player at `max(1, ceil(effectiveMaxHp * 0.5))` HP and full `maxStamina` via
+   * `'charter.player.revived'`.
+   */
+  pressOnWounded(): { ok: boolean; hp: number; maxHp: number; stamina: number; maxStamina: number } {
+    return this.runDeterministicStep(() => {
+      const world = this.engine.store.state;
+      const ns = getRuntimeNs(this.engine);
+      const roomId = ns.encounter?.roomId ?? this.locationId;
+      const round = ns.encounter?.round ?? 1;
+
+      this.resetRoomCombatState(roomId, true);
+
+      const player = world.entities[this.playerId];
+      const maxHp =
+        typeof player?.resources?.maxHp === 'number' && player.resources.maxHp > 0
+          ? player.resources.maxHp
+          : 12;
+      const maxStamina =
+        typeof player?.resources?.maxStamina === 'number' && player.resources.maxStamina >= 0
+          ? player.resources.maxStamina
+          : 6;
+      const revivedHp = Math.max(1, Math.ceil(maxHp * 0.5));
+
+      if (player) {
+        player.resources.hp = revivedHp;
+        player.resources.stamina = maxStamina;
+        player.zoneId = roomId;
+        world.locationId = roomId;
+      }
+
+      this.engine.store.recordEvent({
+        id: '',
+        tick: this.engine.tick,
+        type: 'charter.player.revived',
+        actorId: this.playerId,
+        payload: {
+          roomId,
+          hp: revivedHp,
+          maxHp,
+          stamina: maxStamina,
+          maxStamina,
+        },
+        presentation: { channels: ['objective', 'narrator'], priority: 'high' },
+      });
+      this.engine.store.advanceTick();
+
+      ns.encounter = {
+        active: false,
+        roomId,
+        round,
+        outcome: 'defeat',
+        recentLog: [
+          ...(ns.encounter?.recentLog ?? []).slice(-11),
+          `Pressed on wounded (${revivedHp}/${maxHp} HP).`,
+        ],
+      };
+      this.preEncounterSnapshot = null;
+
+      return { ok: true, hp: revivedHp, maxHp, stamina: maxStamina, maxStamina };
     });
   }
 
@@ -2248,7 +3616,8 @@ export class CharterRpgSession {
     ) {
       return parsed;
     }
-    const spatial = resolveRoomSpatialContext(this.project, parsed.snapshot.roomId);
+    const activeFlags = extractSnapshotActiveFlags(parsed.snapshot);
+    const spatial = resolveRoomSpatialContext(this.project, parsed.snapshot.roomId, activeFlags);
     if (!spatial.walkGrid && spatial.solidOccupants.length === 0) return parsed;
     const snapped = safeSnapPose(
       parsed.snapshot.pose,
@@ -2336,7 +3705,8 @@ export class CharterRpgSession {
     const targetRoomId = roomStillExists ? oldSnapshot.roomId : this.compiled.startingRoomId;
     const roomFallback = !roomStillExists;
 
-    const spatial = resolveRoomSpatialContext(this.project, targetRoomId);
+    const oldActiveFlags = extractSnapshotActiveFlags(oldSnapshot);
+    const spatial = resolveRoomSpatialContext(this.project, targetRoomId, oldActiveFlags);
     const snapped = roomFallback
       ? { pose: spatial.roomSpawnPose, snapped: true }
       : safeSnapPose(
@@ -2386,32 +3756,57 @@ export class CharterRpgSession {
       }
     }
 
-    // 2. Still-existing inventory items/counts
+    // 2. Still-existing inventory items/counts (carried + previously equipped -> re-equip cleanly)
     const validItems = new Set<string>(Object.keys(this.compiled.itemCatalog));
     for (const it of this.compiled.contentPack.items ?? []) validItems.add(it.id);
     const itemsKept: string[] = [];
     const itemsDropped: string[] = [];
     const oldPlayerId = typeof rawWorld.playerId === 'string' ? rawWorld.playerId : this.compiled.playerId;
     const oldEntities = rawWorld.entities as Record<string, Record<string, unknown>> | undefined;
+    const rawMods = rawWorld.modules as Record<string, Record<string, unknown>> | undefined;
     const oldInv: unknown = oldEntities?.[oldPlayerId]?.inventory;
-    if (newPlayer && Array.isArray(oldInv)) {
+
+    // Collect previously equipped (slot, itemId) pairs from equipment-core namespace or entity.equipment mirror
+    const previouslyEquipped: Array<{ slot: string; itemId: string }> = [];
+    const oldLoadouts = rawMods?.[EQUIPMENT_STATE_KEY]?.loadouts as
+      | Record<string, { equipped?: Record<string, unknown> }>
+      | undefined;
+    const oldEquippedMap =
+      oldLoadouts?.[oldPlayerId]?.equipped ??
+      (oldEntities?.[oldPlayerId]?.equipment as Record<string, unknown> | undefined);
+    if (oldEquippedMap && typeof oldEquippedMap === 'object') {
+      for (const slot of Object.keys(oldEquippedMap).sort(compareUtf16)) {
+        const rawItem = oldEquippedMap[slot];
+        if (typeof rawItem === 'string' && rawItem.trim()) {
+          previouslyEquipped.push({ slot, itemId: rawItem.trim() });
+        }
+      }
+    }
+
+    if (newPlayer) {
       const migratedInv: string[] = [];
       const seenCount = new Map<string, number>();
-      const cap = Math.min(oldInv.length, 256);
-      for (let i = 0; i < cap; i++) {
-        const rawItem: unknown = oldInv[i];
-        if (typeof rawItem !== 'string') continue;
-        const itemId = rawItem.trim();
-        if (!itemId) continue;
+      const pushIfValid = (itemId: string): void => {
+        if (!itemId) return;
         if (validItems.has(itemId)) {
           const prev = seenCount.get(itemId) ?? 0;
-          if (this.compiled.itemCatalog[itemId]?.unique && prev >= 1) continue;
+          if (this.compiled.itemCatalog[itemId]?.unique && prev >= 1) return;
           seenCount.set(itemId, prev + 1);
           migratedInv.push(itemId);
           itemsKept.push(itemId);
         } else {
           itemsDropped.push(itemId);
         }
+      };
+      if (Array.isArray(oldInv)) {
+        const cap = Math.min(oldInv.length, 256);
+        for (let i = 0; i < cap; i++) {
+          const rawItem: unknown = oldInv[i];
+          if (typeof rawItem === 'string') pushIfValid(rawItem.trim());
+        }
+      }
+      for (const eq of previouslyEquipped) {
+        pushIfValid(eq.itemId);
       }
       newPlayer.inventory = migratedInv;
     }
@@ -2419,7 +3814,6 @@ export class CharterRpgSession {
     // 3. Still-valid propStates
     const propsKept: string[] = [];
     const propsDropped: string[] = [];
-    const rawMods = rawWorld.modules as Record<string, Record<string, unknown>> | undefined;
     const oldRuntimeProps = rawMods?.[CHARTER_MOD_NS]?.propStates as Record<string, unknown> | undefined;
     const sourceProps = oldSnapshot.propStates ?? oldRuntimeProps;
     const newNs = getRuntimeNs(freshEngine);
@@ -2435,6 +3829,66 @@ export class CharterRpgSession {
           propsDropped.push(propKey);
         }
       }
+    }
+
+    // 3b. Migrate defeated/pacified hostiles & cumulative campaign-memory NPC relationships (strip transient combat state)
+    for (const entityId of Object.keys(this.compiled.occupantCombatMeta).sort(compareUtf16)) {
+      const ent = newWorld.entities[entityId];
+      if (!ent) continue;
+      if (newWorld.globals[`pacified:${entityId}`] === true) {
+        ent.faction = 'player-party';
+        ent.tags = ent.tags.filter((t) => t !== 'hostile' && t !== 'enemy');
+        if (!ent.tags.includes('pacified')) ent.tags.push('pacified');
+        if (ent.ai) ent.ai.profileId = 'passive';
+      } else if (newWorld.globals[`defeated:${entityId}`] === true) {
+        ent.resources.hp = 0;
+      }
+    }
+
+    const oldMem = rawMods?.[CAMPAIGN_MEMORY_STATE_KEY] as
+      | { banks?: Record<string, { subjects?: Record<string, { relationship?: Partial<RelationshipAxes> }> }> }
+      | undefined;
+    if (oldMem?.banks && typeof oldMem.banks === 'object') {
+      const migratedBanks: CampaignMemoryModuleState['banks'] = {};
+      const oldBanks = oldMem.banks;
+      for (const npcId of Object.keys(oldBanks).sort(compareUtf16)) {
+        const newNpc = newWorld.entities[npcId];
+        if (!newNpc || npcId === this.compiled.playerId) continue;
+        const rawSubjects: Record<string, { relationship?: Partial<RelationshipAxes> }> | undefined =
+          oldBanks[npcId]?.subjects;
+        if (!rawSubjects || typeof rawSubjects !== 'object') continue;
+        const bank = new NpcMemoryBank(npcId, { maxMemoriesPerSubject: 128 });
+        let anySubject = false;
+        for (const subjId of Object.keys(rawSubjects).sort(compareUtf16)) {
+          const targetSubj = subjId === oldPlayerId ? this.compiled.playerId : subjId;
+          if (!newWorld.entities[targetSubj]) continue;
+          const rel = rawSubjects[subjId]?.relationship;
+          if (!rel || typeof rel !== 'object') continue;
+          const safeDeltas: Partial<RelationshipAxes> = {};
+          for (const axis of ['trust', 'fear', 'admiration', 'familiarity'] as const) {
+            const v = rel[axis];
+            if (typeof v === 'number' && Number.isFinite(v)) safeDeltas[axis] = v;
+          }
+          bank.adjustRelationship(targetSubj, safeDeltas);
+          anySubject = true;
+        }
+        if (anySubject) {
+          migratedBanks[npcId] = bank.serialize();
+          const pRel = bank.getRelationship(this.compiled.playerId);
+          newNpc.relations = { ...(newNpc.relations ?? {}), [this.compiled.playerId]: pRel.trust };
+          newNpc.custom = {
+            ...(newNpc.custom ?? {}),
+            [`rel.${this.compiled.playerId}.trust`]: pRel.trust,
+            [`rel.${this.compiled.playerId}.fear`]: pRel.fear,
+            [`rel.${this.compiled.playerId}.admiration`]: pRel.admiration,
+            [`rel.${this.compiled.playerId}.familiarity`]: pRel.familiarity,
+          };
+        }
+      }
+      newWorld.modules[CAMPAIGN_MEMORY_STATE_KEY] = {
+        journal: { version: 1, records: [] },
+        banks: migratedBanks,
+      } satisfies CampaignMemoryModuleState;
     }
 
     // 4. Filter inspectedHotspots to still-existing room:interactable pairs
@@ -2457,7 +3911,19 @@ export class CharterRpgSession {
     this.lastSkillCheck = null;
     this.lastFlagsChanged = [];
     this.lastItemsGranted = [];
+    this.preEncounterSnapshot = null;
+
+    // Re-submit `equip` for each previously equipped valid item so updated statModifiers/resourceModifiers
+    // apply cleanly (if `requiredTags` now fail, `action.rejected` leaves the item safely in Bag [I]).
+    this.syncEquipmentStatusDefinitions();
+    for (const eq of previouslyEquipped) {
+      if (this.compiled.equipmentCatalog.some((def) => def.id === eq.itemId)) {
+        this.engine.submitAction('equip', { toolId: eq.itemId });
+      }
+    }
+    this.syncFollowerCompanionsToRoom(targetRoomId);
     this.syncInvariantGlobals();
+    trimCampaignMemoryBounds(this.engine.store.state);
 
     if (this.hasQuests) {
       this.runDeterministicStep(() => {
@@ -2496,6 +3962,9 @@ export class CharterRpgSession {
   }
 
   private restoreValidatedSnapshot(snapshot: CharterRpgSnapshotV1): void {
+    // CRITICAL: sync session equipment status definitions PRIOR to Engine.deserialize() so
+    // restored entities with `equipped-*` statuses & `maxHp` modifiers never clamp HP on load.
+    this.syncEquipmentStatusDefinitions();
     const restored = Engine.deserialize(JSON.stringify(snapshot.engineState), {
       modules: this.buildModules(),
     });
@@ -2509,6 +3978,7 @@ export class CharterRpgSession {
       );
     }
     this.engine = restored;
+    this.preEncounterSnapshot = null;
     if (snapshot.propStates) {
       const existingNs = this.engine.store.state.modules[CHARTER_MOD_NS] as
         | Partial<CharterRuntimeModuleState>

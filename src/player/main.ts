@@ -409,10 +409,17 @@ async function bootPlayer(): Promise<void> {
   function buildOccupantItems(room: RoomNode): OccupantOverlayItem[] {
     const splat = room.neural.bakedSplat;
     if (!splat?.occupantAnchors) return [];
+    const activeFlags = getActiveFlags();
     const items: OccupantOverlayItem[] = [];
     for (const occ of room.occupants) {
       const anchor = splat.occupantAnchors[occ.id];
       if (!anchor) continue;
+      const entityId = occ.engineEntityId ?? occ.id;
+      const isDefeated =
+        activeFlags.has(`defeated:${entityId}`) || activeFlags.has(`defeated:${occ.id}`);
+      const isPacified =
+        activeFlags.has(`pacified:${entityId}`) || activeFlags.has(`pacified:${occ.id}`);
+      if (isDefeated && !isPacified) continue;
       const headHeight = (anchor.standeeVisual?.worldHeightMeters ?? 1.72) + 0.14;
       items.push({
         occupantId: occ.id,
@@ -530,7 +537,7 @@ async function bootPlayer(): Promise<void> {
     renderInspectBar(activeRoomObj);
     if (activeRoomIs3D) {
       renderer?.setStandees(
-        buildRoomStandeeEntries(activeRoomObj, toRelativeAssetUrl, rpg?.getPropStates()),
+        buildRoomStandeeEntries(activeRoomObj, toRelativeAssetUrl, rpg?.getPropStates(), getActiveFlags()),
       );
       portalController.setPortals(buildPortalItems(activeRoomObj));
       portalController.setHotspots(buildHotspotItems(activeRoomObj));
@@ -894,7 +901,7 @@ async function bootPlayer(): Promise<void> {
         );
       }
       activeRenderer.setStandees(
-        buildRoomStandeeEntries(room, toRelativeAssetUrl, rpg?.getPropStates()),
+        buildRoomStandeeEntries(room, toRelativeAssetUrl, rpg?.getPropStates(), getActiveFlags()),
       );
 
       portalController.resetOnRoomEntry(

@@ -183,6 +183,9 @@ class ActiveInProcessRpgSession {
       activeHotspotPrompt: this.activeHotspotPrompt,
       lastSkillCheck: this.runtime.getLastSkillCheck(),
       propStates: this.runtime.getPropStates(),
+      equipmentLoadout: this.runtime.getEquipmentLoadout(),
+      activeEncounter: this.runtime.getEncounterState(),
+      npcAttitudes: this.runtime.getAllNpcAttitudes(),
     };
   }
 

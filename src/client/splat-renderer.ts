@@ -109,6 +109,7 @@ export function buildRoomStandeeEntries(
   room: Pick<RoomNode, 'occupants' | 'interactables' | 'neural'> & Partial<Pick<RoomNode, 'id'>>,
   resolveAssetUrl?: (relativePath: string) => string,
   propStates?: Readonly<Record<string, string>>,
+  activeFlags?: ReadonlySet<string>,
 ): StandeeRenderEntry[] {
   const splat = room.neural.bakedSplat;
   if (!splat) return [];
@@ -118,6 +119,15 @@ export function buildRoomStandeeEntries(
     for (const occ of room.occupants) {
       const anchor = splat.occupantAnchors[occ.id];
       if (!anchor) continue;
+      const entityId = occ.engineEntityId ?? occ.id;
+      const isPacified = Boolean(
+        activeFlags && (activeFlags.has(`pacified:${entityId}`) || activeFlags.has(`pacified:${occ.id}`)),
+      );
+      const isDefeated = Boolean(
+        activeFlags && (activeFlags.has(`defeated:${entityId}`) || activeFlags.has(`defeated:${occ.id}`)),
+      );
+      const unblocked = isDefeated || isPacified;
+      const visible = !isDefeated || isPacified;
       const vis = anchor.standeeVisual;
       entries.push({
         id: `occ:${occ.id}`,
@@ -128,11 +138,11 @@ export function buildRoomStandeeEntries(
         facingYawDeg: anchor.facingYawDeg ?? 0,
         worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
         worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
-        collisionRadiusMeters: anchor.collisionRadiusMeters ?? 0.3,
-        solid: anchor.solid !== false,
+        collisionRadiusMeters: unblocked ? 0 : (anchor.collisionRadiusMeters ?? 0.3),
+        solid: unblocked ? false : anchor.solid !== false,
         frameCount: vis?.frameCount ?? 1,
         imageUrl: vis?.relativePath && resolveAssetUrl ? resolveAssetUrl(vis.relativePath) : undefined,
-        visible: true,
+        visible,
       });
     }
   }
