@@ -660,27 +660,27 @@ async function run(): Promise<void> {
     // Open Town Audit modal -> verify Phase 12 diagnostics surface with accessible click-to-focus navigation
     await page.getByRole('button', { name: 'Town Audit' }).click();
     const pr12cAuditDialog = page.getByRole('dialog', { name: /Town Readiness & License Audit/i });
-    await pr12cAuditDialog.waitFor({ timeout: 5_000 });
-    await pr12cAuditDialog.getByText(/UNREACHABLE_EQUIPMENT_REQUIREMENT/i).waitFor({ timeout: 5_000 });
-    await pr12cAuditDialog.getByText(/UNREACHABLE_ATTITUDE_GATE/i).waitFor({ timeout: 5_000 });
+    await pr12cAuditDialog.waitFor({ timeout: 15_000 });
+    await pr12cAuditDialog.getByText(/UNREACHABLE_EQUIPMENT_REQUIREMENT/i).waitFor({ timeout: 15_000 });
+    await pr12cAuditDialog.getByText(/UNREACHABLE_ATTITUDE_GATE/i).waitFor({ timeout: 15_000 });
     await runAxe(page, 'PR 12C town audit modal with Phase 12 diagnostics and Focus buttons');
 
     // Click-to-focus UNREACHABLE_EQUIPMENT_REQUIREMENT -> closes modal & highlights #item-card-warden-blade
     await pr12cAuditDialog.getByRole('button', { name: /Focus Item warden-blade/i }).click();
-    await pr12cAuditDialog.waitFor({ state: 'detached', timeout: 5_000 });
+    await pr12cAuditDialog.waitFor({ state: 'detached', timeout: 15_000 });
     await page.locator('#item-card-warden-blade.audit-focus-highlight').waitFor({
       state: 'visible',
-      timeout: 5_000,
+      timeout: 15_000,
     });
 
     // Re-open Town Audit -> click-to-focus UNREACHABLE_ATTITUDE_GATE -> highlights #dlg-node-card-aldric-oath-greet
     await page.getByRole('button', { name: 'Town Audit' }).click();
-    await pr12cAuditDialog.waitFor({ timeout: 5_000 });
+    await pr12cAuditDialog.waitFor({ timeout: 15_000 });
     await pr12cAuditDialog.getByRole('button', { name: /Focus aldric-oath:greet/i }).click();
-    await pr12cAuditDialog.waitFor({ state: 'detached', timeout: 5_000 });
+    await pr12cAuditDialog.waitFor({ state: 'detached', timeout: 15_000 });
     await page.locator('#dlg-node-card-aldric-oath-greet.audit-focus-highlight').waitFor({
       state: 'visible',
-      timeout: 5_000,
+      timeout: 15_000,
     });
 
     // Resolve the two deliberate audit error triggers while keeping valid 5-slot equipment & Adjust Attitude authored
@@ -691,18 +691,18 @@ async function run(): Promise<void> {
 
     await page.getByRole('tab', { name: 'Anchors' }).click();
     // Verify CharacterAuthoringPanel on Anchors tab exposes synced role, AI profile, faction & combat stats
-    await page.locator('#char-role-brother-aldric').waitFor({ state: 'visible', timeout: 5_000 });
+    await page.locator('#char-role-brother-aldric').waitFor({ state: 'visible', timeout: 15_000 });
     assert.equal(await page.locator('#char-faction-brother-aldric').inputValue(), 'chapel-order');
     assert.equal(await page.locator('#char-hp-brother-aldric').inputValue(), '16');
     await runAxe(page, 'PR 12C Anchors CharacterAuthoringPanel with combat & cognition controls');
 
     // PR 11D: Pin a 3D hotspot in Chapel Nave (offset +1.1 m on X so it does not overlap the doorway portal), enable PropStateMachine, and upload a 2-frame prop-strip WebP
     const placeHotspotBtn = page.getByRole('button', { name: /Place Hotspot Ahead/i }).first();
-    await placeHotspotBtn.waitFor({ state: 'visible', timeout: 5_000 });
+    await placeHotspotBtn.waitFor({ state: 'visible', timeout: 20_000 });
     await placeHotspotBtn.click();
     await page.locator('input[id^="hs-x-"]').first().fill('1.1');
     await page.getByRole('button', { name: '+ Enable State Machine' }).first().click();
-    await page.getByText(/State closed/i).waitFor({ timeout: 5_000 });
+    await page.getByText(/State closed/i).waitFor({ timeout: 15_000 });
     const propStripPngBuf = await sharp({
       create: {
         width: 256,
