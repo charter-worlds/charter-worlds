@@ -78,6 +78,7 @@ interface RoomInspectorProps {
     license?: SpdxAssetLicense;
   }): Promise<void>;
   onImportPoses?(roomId: string, file: File): Promise<void>;
+  onNotifyError?(message: string): void;
   getCurrentSplatPose?(): SplatSpawnPose | null;
 }
 
@@ -99,6 +100,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   onUploadHotspotSprite,
   onUploadNodeVoice,
   onImportPoses,
+  onNotifyError,
   getCurrentSplatPose,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('space');
@@ -287,6 +289,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             onUploadSplat={onUploadSplat}
             onDeleteSplat={onDeleteSplat}
             onImportPoses={onImportPoses}
+            onNotifyError={onNotifyError}
             getCurrentSplatPose={getCurrentSplatPose}
           />
         )}

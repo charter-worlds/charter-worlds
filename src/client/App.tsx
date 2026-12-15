@@ -59,6 +59,11 @@ import { RoomInspector } from './components/RoomInspector.js';
 import { TownGraphPane } from './components/TownGraphPane.js';
 import { WalkableStage } from './components/WalkableStage.js';
 
+export type ToastTone = 'info' | 'error';
+
+const DEFAULT_WORKER_LAUNCH_CMD =
+  'python bench/colab/ws_worker.py --backend zing-0.5 --host 127.0.0.1 --port 8090';
+
 function downloadJsonFile(filename: string, data: unknown): void {
   const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -78,12 +83,17 @@ export const App: React.FC = () => {
   const [fromRoomId, setFromRoomId] = useState<string | undefined>(undefined);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [switchingProject, setSwitchingProject] = useState(false);
+  const switchingProjectRef = useRef(false);
+  const [splitExportBusy, setSplitExportBusy] = useState(false);
+  const splitExportBusyRef = useRef(false);
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   // Non-disruptive Local Open-Source Worker Probe (:8090)
   const [workerProbe, setWorkerProbe] = useState<WorkerProbeResult | null>(null);
   const [probingWorker, setProbingWorker] = useState(false);
+  const probingWorkerRef = useRef(false);
   const [workerModalOpen, setWorkerModalOpen] = useState(false);
 
   // Live Phase 2 @ai-rpg-engine/sidecar Play Mode state
@@ -95,6 +105,8 @@ export const App: React.FC = () => {
   const [newModalKind, setNewModalKind] = useState<'room' | 'town' | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newGenre, setNewGenre] = useState('low-fantasy frontier');
+  const [creatingProject, setCreatingProject] = useState(false);
+  const creatingProjectRef = useRef(false);
   const [reimportIntoCurrent, setReimportIntoCurrent] = useState(false);
   const wfFileInputRef = useRef<HTMLInputElement | null>(null);
   const bundleFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -118,9 +130,16 @@ export const App: React.FC = () => {
   const [auditFocusTarget, setAuditFocusTarget] = useState<StudioAuditFocusTarget | null>(null);
   const auditFocusNonceRef = useRef(0);
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
+  const showToast = useCallback((message: string, tone: ToastTone = 'info') => {
+    setToast({ message, tone });
   }, []);
+
+  const notifyErrorToast = useCallback(
+    (message: string) => {
+      showToast(message, 'error');
+    },
+    [showToast],
+  );
 
   useEffect(() => {
     if (!toast) return;
@@ -134,33 +153,85 @@ export const App: React.FC = () => {
     return list;
   }, []);
 
-  const refreshWorkerProbe = useCallback(async () => {
-    setProbingWorker(true);
-    try {
-      const res = await probeLocalWorker();
-      setWorkerProbe(res);
-    } catch {
-      // ignore probe failure
-    } finally {
-      setProbingWorker(false);
-    }
-  }, []);
+  const refreshWorkerProbe = useCallback(
+    async (manual = false) => {
+      if (probingWorkerRef.current) return;
+      probingWorkerRef.current = true;
+      setProbingWorker(true);
+      try {
+        const res = await probeLocalWorker();
+        setWorkerProbe(res);
+        if (manual) {
+          if (res.online) {
+            showToast(
+              `Worker online at ${res.workerUrl} (${res.worker?.modelId ?? 'GPU'}${res.busy ? ' · active stream' : ' · idle'}).`,
+            );
+          } else {
+            showToast(
+              `Worker offline at ${res.workerUrl}${res.error ? ` (${res.error})` : ''}.`,
+            );
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setWorkerProbe((prev) => ({
+          online: false,
+          busy: false,
+          workerUrl:
+            prev?.workerUrl ??
+            bootstrap?.defaultOpenSourceWorkerUrl ??
+            'ws://127.0.0.1:8090',
+          launchCommand: prev?.launchCommand ?? DEFAULT_WORKER_LAUNCH_CMD,
+          error: msg,
+        }));
+        if (manual) {
+          showToast(`Worker probe failed: ${msg}`, 'error');
+        }
+      } finally {
+        probingWorkerRef.current = false;
+        setProbingWorker(false);
+      }
+    },
+    [bootstrap?.defaultOpenSourceWorkerUrl, showToast],
+  );
 
   const openProjectById = useCallback(
     async (id: string) => {
-      if (rpgState?.active && rpgState.projectId && rpgState.projectId !== id) {
-        await stopRpgSession(rpgState.projectId).catch(() => {});
-        setRpgState(null);
+      if (!id || id === project?.id || switchingProjectRef.current) return;
+      if (dirty) {
+        const confirmFn = typeof window !== 'undefined' ? window.confirm : undefined;
+        if (
+          typeof confirmFn === 'function' &&
+          !confirmFn('You have unsaved changes. Discard unsaved edits and switch projects?')
+        ) {
+          return;
+        }
       }
-      setRpgError(null);
-      const bundle = await loadProject(id);
-      setProject(bundle.project);
-      setCompiledRooms(bundle.compiledRooms);
-      setSelectedRoomId(bundle.project.startingRoomId);
-      setFromRoomId(undefined);
-      setDirty(false);
+      switchingProjectRef.current = true;
+      setSwitchingProject(true);
+      try {
+        const bundle = await loadProject(id);
+        if (rpgState?.active && rpgState.projectId && rpgState.projectId !== id) {
+          await stopRpgSession(rpgState.projectId).catch(() => {});
+          setRpgState(null);
+        }
+        setRpgError(null);
+        setProject(bundle.project);
+        setCompiledRooms(bundle.compiledRooms);
+        setSelectedRoomId(bundle.project.startingRoomId);
+        setFromRoomId(undefined);
+        setDirty(false);
+      } catch (err) {
+        showToast(
+          `Switch project failed: ${err instanceof Error ? err.message : String(err)}`,
+          'error',
+        );
+      } finally {
+        switchingProjectRef.current = false;
+        setSwitchingProject(false);
+      }
     },
-    [rpgState],
+    [dirty, project?.id, rpgState, showToast],
   );
 
   // Initial bootstrap + single non-disruptive local worker probe
@@ -211,7 +282,7 @@ export const App: React.FC = () => {
       await refreshSummaries();
       showToast(`Saved "${res.project.name}" to local workspace.`);
     } catch (err) {
-      showToast(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(`Save failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
       setSaving(false);
     }
@@ -235,7 +306,7 @@ export const App: React.FC = () => {
         } else if (workerModalOpen) {
           e.preventDefault();
           setWorkerModalOpen(false);
-        } else if (newModalKind) {
+        } else if (newModalKind && !creatingProjectRef.current) {
           e.preventDefault();
           setNewModalKind(null);
         }
@@ -283,17 +354,20 @@ export const App: React.FC = () => {
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newModalKind) return;
+    if (!newModalKind || creatingProjectRef.current) return;
+    creatingProjectRef.current = true;
+    setCreatingProject(true);
     try {
-      if (rpgState?.active && rpgState.projectId) {
-        await stopRpgSession(rpgState.projectId).catch(() => {});
-        setRpgState(null);
-      }
       const res = await createProject({
         kind: newModalKind,
         name: newTitle.trim() || (newModalKind === 'room' ? 'Untitled Room' : 'New Town'),
         genre: newGenre.trim() || 'atmospheric fiction',
       });
+      if (rpgState?.active && rpgState.projectId) {
+        await stopRpgSession(rpgState.projectId).catch(() => {});
+        setRpgState(null);
+      }
+      setRpgError(null);
       setProject(res.project);
       setCompiledRooms(res.compiledRooms);
       setSelectedRoomId(res.project.startingRoomId);
@@ -304,7 +378,10 @@ export const App: React.FC = () => {
       await refreshSummaries();
       showToast(`Created ${newModalKind}: "${res.project.name}"`);
     } catch (err) {
-      showToast(`Create failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(`Create failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      creatingProjectRef.current = false;
+      setCreatingProject(false);
     }
   };
 
@@ -331,7 +408,10 @@ export const App: React.FC = () => {
         `Imported "${res.project.name}" (${res.project.rooms.length} rooms, dropped ${res.report.dropped.length} 2D layers)${preserveNote}.`,
       );
     } catch (err) {
-      showToast(`world-forge import failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `world-forge import failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
@@ -343,34 +423,50 @@ export const App: React.FC = () => {
     provenanceKind: 'manual-upload' | 'pinned-walk-frame' = 'manual-upload',
   ) => {
     if (!project) return;
-    if (dirty) {
-      await saveProject(project);
-      setDirty(false);
+    try {
+      if (dirty) {
+        const saved = await saveProject(project);
+        setProject(saved.project);
+        setCompiledRooms(saved.compiledRooms);
+        setDirty(false);
+      }
+      const res = await uploadRoomAnchor({
+        projectId: project.id,
+        roomId,
+        slot,
+        base64Data,
+        architecturalOnly,
+        provenanceKind,
+        providerId: provenanceKind === 'pinned-walk-frame' ? 'stub' : undefined,
+      });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      showToast(
+        `Pinned ${slot} anchor (${res.anchorRef.byteLength.toLocaleString()} B · Q${res.qualityUsed} · 1280×720 JPEG).`,
+      );
+    } catch (err) {
+      showToast(
+        `Anchor upload failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
-    const res = await uploadRoomAnchor({
-      projectId: project.id,
-      roomId,
-      slot,
-      base64Data,
-      architecturalOnly,
-      provenanceKind,
-      providerId: provenanceKind === 'pinned-walk-frame' ? 'stub' : undefined,
-    });
-    setProject(res.project);
-    setCompiledRooms(res.compiledRooms);
-    await refreshSummaries();
-    showToast(
-      `Pinned ${slot} anchor (${res.anchorRef.byteLength.toLocaleString()} B · Q${res.qualityUsed} · 1280×720 JPEG).`,
-    );
   };
 
   const handleDeleteAnchor = async (roomId: string, slot: ClientAnchorSlot) => {
     if (!project) return;
-    const res = await deleteRoomAnchor({ projectId: project.id, roomId, slot });
-    setProject(res.project);
-    setCompiledRooms(res.compiledRooms);
-    await refreshSummaries();
-    showToast(`Removed ${slot} anchor from ${roomId}.`);
+    try {
+      const res = await deleteRoomAnchor({ projectId: project.id, roomId, slot });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      showToast(`Removed ${slot} anchor from ${roomId}.`);
+    } catch (err) {
+      showToast(
+        `Remove anchor failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    }
   };
 
   const handleUploadSplat = async (
@@ -411,17 +507,27 @@ export const App: React.FC = () => {
         );
       }
     } catch (err) {
-      showToast(`Splat upload failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Splat upload failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
   const handleDeleteSplat = async (roomId: string) => {
     if (!project) return;
-    const res = await deleteRoomSplat({ projectId: project.id, roomId });
-    setProject(res.project);
-    setCompiledRooms(res.compiledRooms);
-    await refreshSummaries();
-    showToast(`Removed baked 3DGS splat from ${roomId}.`);
+    try {
+      const res = await deleteRoomSplat({ projectId: project.id, roomId });
+      setProject(res.project);
+      setCompiledRooms(res.compiledRooms);
+      await refreshSummaries();
+      showToast(`Removed baked 3DGS splat from ${roomId}.`);
+    } catch (err) {
+      showToast(
+        `Remove splat failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    }
   };
 
   const handleUploadOccupantSprite = async (params: {
@@ -452,7 +558,10 @@ export const App: React.FC = () => {
         `Uploaded dilated WebP standee (${(res.standeeVisual.byteLength / 1024).toFixed(1)} KiB · ${res.standeeVisual.widthPx}×${res.standeeVisual.heightPx} · Q${res.qualityUsed}).`,
       );
     } catch (err) {
-      showToast(`Sprite upload failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Sprite upload failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
@@ -527,7 +636,10 @@ export const App: React.FC = () => {
         `Uploaded prop-strip WebP (${(res.standeeVisual.byteLength / 1024).toFixed(1)} KiB · ${res.standeeVisual.widthPx}×${res.standeeVisual.heightPx} · ${res.standeeVisual.frameCount}f).`,
       );
     } catch (err) {
-      showToast(`Prop sprite upload failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Prop sprite upload failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
@@ -561,7 +673,10 @@ export const App: React.FC = () => {
         `Uploaded voice stem "${res.voiceStem.id}" (${(res.voiceStem.byteLength / 1024).toFixed(1)} KiB · ${res.voiceStem.voiceId}).`,
       );
     } catch (err) {
-      showToast(`Voice upload failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Voice upload failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
@@ -586,7 +701,10 @@ export const App: React.FC = () => {
         `Imported ${res.importedCameraCount} camera pose(s) (${res.captureEnvelope.mode}, Camera 0: ${res.camera0Name}, yaw ${res.captureEnvelope.camera0Pose.yawDeg.toFixed(0)}°).`,
       );
     } catch (err) {
-      showToast(`Pose import failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Pose import failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
@@ -621,7 +739,10 @@ export const App: React.FC = () => {
           `Captured directional entry pose for ${roomId} ← ${sourceRoomId} (${pose.yawDeg.toFixed(0)}°).`,
         );
       } catch (err) {
-        showToast(`Capture entry pose failed: ${err instanceof Error ? err.message : String(err)}`);
+        showToast(
+          `Capture entry pose failed: ${err instanceof Error ? err.message : String(err)}`,
+          'error',
+        );
       }
     },
     [project, showToast],
@@ -648,7 +769,10 @@ export const App: React.FC = () => {
         `Exported ${project.id}.cwbundle.tgz (${(blob.size / 1024).toFixed(1)} KB · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
       );
     } catch (err) {
-      showToast(`Bundle export failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Bundle export failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     } finally {
       setBundleBusy(false);
     }
@@ -675,7 +799,10 @@ export const App: React.FC = () => {
         `Exported ${project.id}-player.zip (${(blob.size / 1024).toFixed(1)} KB · ${fileCount} files · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
       );
     } catch (err) {
-      showToast(`Web Player export failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Web Player export failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     } finally {
       setBundleBusy(false);
     }
@@ -706,7 +833,10 @@ export const App: React.FC = () => {
         `Exported ${project.id}-${engineExportTarget}.zip (${(blob.size / 1024).toFixed(1)} KB · ${fileCount} files · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
       );
     } catch (err) {
-      showToast(`Engine export failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Engine export failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     } finally {
       setBundleBusy(false);
     }
@@ -729,24 +859,45 @@ export const App: React.FC = () => {
         `Imported bundle "${res.project.name}" (${res.manifest.files.length} verified files${omitNote}).`,
       );
     } catch (err) {
-      showToast(`Bundle import failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Bundle import failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     }
   };
 
   const handleExportSplit = async () => {
-    if (!project) return;
-    if (dirty) await handleSave();
-    const split = await fetchPhase2SplitExport(project.id);
-    downloadJsonFile(`${project.id}.content-pack.json`, split.contentPack);
-    downloadJsonFile(`${project.id}.manifest.json`, split.manifest);
-    downloadJsonFile(`${project.id}.stage.neural.json`, split.stageManifest);
-    const hash =
-      typeof split.manifest.contentHash === 'string'
-        ? split.manifest.contentHash.slice(0, 15)
-        : 'signed';
-    showToast(
-      `Exported signed Phase 2 bundle (host: ${split.hostPackId} · ${hash}… · 3 JSON files).`,
-    );
+    if (!project || splitExportBusyRef.current) return;
+    splitExportBusyRef.current = true;
+    setSplitExportBusy(true);
+    try {
+      if (dirty) {
+        const saved = await saveProject(project);
+        setProject(saved.project);
+        setCompiledRooms(saved.compiledRooms);
+        setDirty(false);
+        await refreshSummaries();
+      }
+      const split = await fetchPhase2SplitExport(project.id);
+      downloadJsonFile(`${project.id}.content-pack.json`, split.contentPack);
+      downloadJsonFile(`${project.id}.manifest.json`, split.manifest);
+      downloadJsonFile(`${project.id}.stage.neural.json`, split.stageManifest);
+      const hash =
+        typeof split.manifest.contentHash === 'string'
+          ? split.manifest.contentHash.slice(0, 15)
+          : 'signed';
+      showToast(
+        `Exported signed Phase 2 bundle (host: ${split.hostPackId} · ${hash}… · 3 JSON files).`,
+      );
+    } catch (err) {
+      showToast(
+        `Phase 2 split export failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
+    } finally {
+      splitExportBusyRef.current = false;
+      setSplitExportBusy(false);
+    }
   };
 
   // Phase 2 Live @ai-rpg-engine/sidecar Play Mode Handlers
@@ -795,7 +946,7 @@ export const App: React.FC = () => {
       setRpgError(null);
       showToast('Stopped @ai-rpg-engine/sidecar session. Returned to Author Mode.');
     } catch (err) {
-      showToast(`Stop RPG failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(`Stop RPG failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
       setRpgBusy(false);
     }
@@ -823,7 +974,10 @@ export const App: React.FC = () => {
         }
         return res.visualBeat;
       } catch (err) {
-        showToast(`RPG action failed: ${err instanceof Error ? err.message : String(err)}`);
+        showToast(
+          `RPG action failed: ${err instanceof Error ? err.message : String(err)}`,
+          'error',
+        );
         return null;
       } finally {
         setRpgBusy(false);
@@ -845,7 +999,7 @@ export const App: React.FC = () => {
         }
         return res.visualBeat;
       } catch (err) {
-        showToast(`Advance failed: ${err instanceof Error ? err.message : String(err)}`);
+        showToast(`Advance failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
         return null;
       } finally {
         setRpgBusy(false);
@@ -860,7 +1014,10 @@ export const App: React.FC = () => {
     try {
       return await saveRpgCheckpoint(project.id);
     } catch (err) {
-      showToast(`Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
       return null;
     } finally {
       setRpgBusy(false);
@@ -892,7 +1049,7 @@ export const App: React.FC = () => {
         return { ok: true, message: msg };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Load checkpoint failed: ${msg}`);
+        showToast(`Load checkpoint failed: ${msg}`, 'error');
         return { ok: false, message: msg };
       } finally {
         setRpgBusy(false);
@@ -915,7 +1072,10 @@ export const App: React.FC = () => {
       downloadJsonFile(`${project.id}-tick${checkpoint.tick}.cwsave.json`, parsed);
       showToast(`Saved deterministic checkpoint at Tick #${checkpoint.tick}.`);
     } catch (err) {
-      showToast(`Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     } finally {
       setRpgBusy(false);
     }
@@ -980,7 +1140,13 @@ export const App: React.FC = () => {
           <select
             className="project-select"
             value={project.id}
-            onChange={(e) => void openProjectById(e.target.value)}
+            disabled={switchingProject}
+            aria-busy={switchingProject}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              e.target.value = project.id;
+              void openProjectById(nextId);
+            }}
             aria-label="Select World Project"
           >
             {summaries.map((s) => (
@@ -1097,10 +1263,12 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="sm"
+            disabled={splitExportBusy}
+            aria-busy={splitExportBusy}
             onClick={() => void handleExportSplit()}
             title="Export signed Phase 2 @ai-rpg-engine/content-schema 4.5.0 pack + manifest.json + stage.neural.json"
           >
-            Export Phase 2 Split
+            {splitExportBusy ? 'Exporting Split…' : 'Export Phase 2 Split'}
           </button>
           <button
             type="button"
@@ -1204,6 +1372,7 @@ export const App: React.FC = () => {
           onUploadHotspotSprite={handleUploadHotspotSprite}
           onUploadNodeVoice={handleUploadDialogueNodeVoice}
           onImportPoses={handleImportPoses}
+          onNotifyError={notifyErrorToast}
           getCurrentSplatPose={readCurrentSplatPose}
         />
       </div>
@@ -1590,12 +1759,24 @@ export const App: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  const cmd =
-                    workerProbe?.launchCommand ??
-                    'python bench/colab/ws_worker.py --backend zing-0.5 --host 127.0.0.1 --port 8090';
-                  void navigator.clipboard?.writeText(cmd).then(() => {
-                    showToast('Copied ws_worker.py launch command.');
-                  });
+                  const cmd = workerProbe?.launchCommand ?? DEFAULT_WORKER_LAUNCH_CMD;
+                  void (async () => {
+                    try {
+                      if (
+                        !navigator.clipboard ||
+                        typeof navigator.clipboard.writeText !== 'function'
+                      ) {
+                        throw new Error('Clipboard API unavailable');
+                      }
+                      await navigator.clipboard.writeText(cmd);
+                      showToast('Copied ws_worker.py launch command.');
+                    } catch {
+                      showToast(
+                        'Clipboard write blocked — select and copy the command manually.',
+                        'error',
+                      );
+                    }
+                  })();
                 }}
               >
                 Copy Launch Cmd
@@ -1604,7 +1785,8 @@ export const App: React.FC = () => {
                 type="button"
                 className="emerald"
                 disabled={probingWorker}
-                onClick={() => void refreshWorkerProbe()}
+                aria-busy={probingWorker}
+                onClick={() => void refreshWorkerProbe(true)}
               >
                 {probingWorker ? 'Probing…' : 'Re-probe :8090'}
               </button>
@@ -1618,7 +1800,12 @@ export const App: React.FC = () => {
 
       {/* Create New Room / Town Modal */}
       {newModalKind && (
-        <div className="modal-backdrop" onClick={() => setNewModalKind(null)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!creatingProject) setNewModalKind(null);
+          }}
+        >
           <form
             className="modal-card"
             role="dialog"
@@ -1640,6 +1827,7 @@ export const App: React.FC = () => {
                 placeholder={newModalKind === 'room' ? 'e.g. Rainy Noir Office' : 'e.g. Redstone Outpost'}
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
+                disabled={creatingProject}
                 autoFocus
               />
             </div>
@@ -1653,14 +1841,26 @@ export const App: React.FC = () => {
                 placeholder="e.g. sci-fi station, dark fantasy, frontier noir..."
                 value={newGenre}
                 onChange={(e) => setNewGenre(e.target.value)}
+                disabled={creatingProject}
               />
             </div>
             <div className="modal-actions">
-              <button type="button" onClick={() => setNewModalKind(null)}>
+              <button
+                type="button"
+                disabled={creatingProject}
+                onClick={() => setNewModalKind(null)}
+              >
                 Cancel
               </button>
-              <button type="submit" className="primary">
-                Create {newModalKind === 'room' ? 'Room' : 'Town'}
+              <button
+                type="submit"
+                className="primary"
+                disabled={creatingProject}
+                aria-busy={creatingProject}
+              >
+                {creatingProject
+                  ? `Creating ${newModalKind === 'room' ? 'Room' : 'Town'}…`
+                  : `Create ${newModalKind === 'room' ? 'Room' : 'Town'}`}
               </button>
             </div>
           </form>
@@ -1668,8 +1868,13 @@ export const App: React.FC = () => {
       )}
 
       {toast && (
-        <div className="toast" role="status" aria-live="polite">
-          {toast}
+        <div
+          className={`toast${toast.tone === 'error' ? ' error' : ''}`}
+          data-toast-tone={toast.tone}
+          role="status"
+          aria-live="polite"
+        >
+          {toast.message}
         </div>
       )}
     </div>
