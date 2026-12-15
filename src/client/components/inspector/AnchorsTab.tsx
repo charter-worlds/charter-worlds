@@ -98,6 +98,7 @@ export interface AnchorsTabProps {
   ): Promise<void>;
   onDeleteSplat(roomId: string): Promise<void>;
   onImportPoses?(roomId: string, file: File): Promise<void>;
+  onNotifyError?(message: string): void;
   getCurrentSplatPose?(): SplatSpawnPose | null;
 }
 
@@ -121,10 +122,16 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   onUploadSplat,
   onDeleteSplat,
   onImportPoses,
+  onNotifyError,
   getCurrentSplatPose,
 }) => {
   const [uploadingSlot, setUploadingSlot] = useState<ClientAnchorSlot | null>(null);
+  const uploadingSlotRef = useRef<ClientAnchorSlot | null>(null);
+  const [deletingSlot, setDeletingSlot] = useState<ClientAnchorSlot | null>(null);
+  const deletingSlotRef = useRef<ClientAnchorSlot | null>(null);
   const [uploadingSplat, setUploadingSplat] = useState(false);
+  const [deletingSplat, setDeletingSplat] = useState(false);
+  const deletingSplatRef = useRef(false);
   const [importingPoses, setImportingPoses] = useState(false);
   const [aligningSplat, setAligningSplat] = useState(false);
   const [alignNotice, setAlignNotice] = useState<string | null>(null);
@@ -151,7 +158,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
     slot: ClientAnchorSlot,
     file: File | undefined,
   ) => {
-    if (!file) return;
+    if (!file || uploadingSlotRef.current !== null || deletingSlotRef.current === slot) return;
+    uploadingSlotRef.current = slot;
     setUploadingSlot(slot);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
@@ -161,8 +169,45 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         reader.readAsDataURL(file);
       });
       await onUploadAnchor(room.id, slot, dataUrl, slot === 'architectural');
+    } catch (err) {
+      onNotifyError?.(
+        `Anchor upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
+      uploadingSlotRef.current = null;
       setUploadingSlot(null);
+    }
+  };
+
+  const handleRemoveAnchor = async (slot: ClientAnchorSlot) => {
+    if (deletingSlotRef.current !== null || uploadingSlotRef.current === slot) return;
+    deletingSlotRef.current = slot;
+    setDeletingSlot(slot);
+    try {
+      await onDeleteAnchor(room.id, slot);
+    } catch (err) {
+      onNotifyError?.(
+        `Remove anchor failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      deletingSlotRef.current = null;
+      setDeletingSlot(null);
+    }
+  };
+
+  const handleRemoveSplat = async () => {
+    if (deletingSplatRef.current || uploadingSplat) return;
+    deletingSplatRef.current = true;
+    setDeletingSplat(true);
+    try {
+      await onDeleteSplat(room.id);
+    } catch (err) {
+      onNotifyError?.(
+        `Remove splat failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    } finally {
+      deletingSplatRef.current = false;
+      setDeletingSplat(false);
     }
   };
 
@@ -514,10 +559,13 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           <span>Canonical Room Anchor (Default Base)</span>
           {room.neural.canonicalAnchor && (
             <button
+              type="button"
               className="danger sm"
-              onClick={() => void onDeleteAnchor(room.id, 'canonical')}
+              disabled={deletingSlot !== null || uploadingSlot === 'canonical'}
+              aria-busy={deletingSlot === 'canonical'}
+              onClick={() => void handleRemoveAnchor('canonical')}
             >
-              Remove
+              {deletingSlot === 'canonical' ? 'Removing…' : 'Remove'}
             </button>
           )}
         </div>
@@ -565,6 +613,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <button
           type="button"
           className="dropzone"
+          disabled={uploadingSlot !== null || deletingSlot === 'canonical'}
+          aria-busy={uploadingSlot === 'canonical'}
           onClick={() => canonicalInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
@@ -585,9 +635,11 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             <button
               type="button"
               className="danger sm"
-              onClick={() => void onDeleteAnchor(room.id, 'architectural')}
+              disabled={deletingSlot !== null || uploadingSlot === 'architectural'}
+              aria-busy={deletingSlot === 'architectural'}
+              onClick={() => void handleRemoveAnchor('architectural')}
             >
-              Remove
+              {deletingSlot === 'architectural' ? 'Removing…' : 'Remove'}
             </button>
           )}
         </div>
@@ -629,6 +681,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <button
           type="button"
           className="dropzone"
+          disabled={uploadingSlot !== null || deletingSlot === 'architectural'}
+          aria-busy={uploadingSlot === 'architectural'}
           onClick={() => archInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
@@ -652,6 +706,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         </div>
         {Object.entries(room.neural.entryAnchors ?? {}).map(([srcRoomId, ref]) => {
           const srcName = project.rooms.find((r) => r.id === srcRoomId)?.name ?? srcRoomId;
+          const entrySlot: ClientAnchorSlot = `entry:${srcRoomId}`;
           return (
             <div key={srcRoomId} className="anchor-mini-row">
               <img
@@ -669,9 +724,11 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                 type="button"
                 className="danger sm"
                 aria-label={`Remove directional entry anchor from ${srcName}`}
-                onClick={() => void onDeleteAnchor(room.id, `entry:${srcRoomId}`)}
+                disabled={deletingSlot !== null || uploadingSlot === entrySlot}
+                aria-busy={deletingSlot === entrySlot}
+                onClick={() => void handleRemoveAnchor(entrySlot)}
               >
-                ✕
+                {deletingSlot === entrySlot ? '…' : '✕'}
               </button>
             </div>
           );
@@ -709,7 +766,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               type="button"
               className="sm"
               style={{ whiteSpace: 'nowrap' }}
-              disabled={uploadingSlot === `entry:${effectiveEntryFromId}`}
+              disabled={uploadingSlot !== null || deletingSlot === `entry:${effectiveEntryFromId}`}
+              aria-busy={uploadingSlot === `entry:${effectiveEntryFromId}`}
               onClick={() => entryInputRef.current?.click()}
             >
               {uploadingSlot === `entry:${effectiveEntryFromId}` ? 'Uploading…' : '+ Upload Entry'}
@@ -731,41 +789,46 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           Keyed by local visible state (<code>occ:...|tod:...</code> or{' '}
           <code>fromRoom@occ:...|tod:...</code>), overriding base anchors when NPCs arrive, depart, or lighting changes.
         </div>
-        {Object.entries(room.neural.variantAnchors ?? {}).map(([vKey, ref]) => (
-          <div key={vKey} className="anchor-mini-row">
-            <img
-              className="anchor-thumb"
-              src={anchorImageUrl(project.id, ref) ?? ''}
-              alt={`Variant ${vKey}`}
-            />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div
-                style={{
-                  fontWeight: 600,
-                  fontSize: 11,
-                  fontFamily: 'var(--font-mono)',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
-                }}
-                title={vKey}
+        {Object.entries(room.neural.variantAnchors ?? {}).map(([vKey, ref]) => {
+          const variantSlot: ClientAnchorSlot = `variant:${vKey}`;
+          return (
+            <div key={vKey} className="anchor-mini-row">
+              <img
+                className="anchor-thumb"
+                src={anchorImageUrl(project.id, ref) ?? ''}
+                alt={`Variant ${vKey}`}
+              />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div
+                  style={{
+                    fontWeight: 600,
+                    fontSize: 11,
+                    fontFamily: 'var(--font-mono)',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={vKey}
+                >
+                  {vKey}
+                </div>
+                <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                  {(ref.byteLength / 1024).toFixed(1)} KB · {ref.provenance.kind}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="danger sm"
+                aria-label={`Remove state variant anchor ${vKey}`}
+                disabled={deletingSlot !== null || uploadingSlot === variantSlot}
+                aria-busy={deletingSlot === variantSlot}
+                onClick={() => void handleRemoveAnchor(variantSlot)}
               >
-                {vKey}
-              </div>
-              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
-                {(ref.byteLength / 1024).toFixed(1)} KB · {ref.provenance.kind}
-              </div>
+                {deletingSlot === variantSlot ? '…' : '✕'}
+              </button>
             </div>
-            <button
-              type="button"
-              className="danger sm"
-              aria-label={`Remove state variant anchor ${vKey}`}
-              onClick={() => void onDeleteAnchor(room.id, `variant:${vKey}`)}
-            >
-              ✕
-            </button>
-          </div>
-        ))}
+          );
+        })}
         <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
           <input
             type="text"
@@ -790,7 +853,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             type="button"
             className="sm"
             style={{ whiteSpace: 'nowrap' }}
-            disabled={uploadingSlot === `variant:${targetVariantKey}`}
+            disabled={uploadingSlot !== null || deletingSlot === `variant:${targetVariantKey}`}
+            aria-busy={uploadingSlot === `variant:${targetVariantKey}`}
             onClick={() => variantInputRef.current?.click()}
           >
             {uploadingSlot === `variant:${targetVariantKey}` ? 'Uploading…' : '+ Upload Variant'}
@@ -808,10 +872,11 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                 <button
                   type="button"
                   className="danger sm"
-                  disabled={uploadingSplat}
-                  onClick={() => void onDeleteSplat(room.id)}
+                  disabled={uploadingSplat || deletingSplat}
+                  aria-busy={deletingSplat}
+                  onClick={() => void handleRemoveSplat()}
                 >
-                  Remove
+                  {deletingSplat ? 'Removing…' : 'Remove'}
                 </button>
               </>
             ) : (
@@ -1021,7 +1086,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           <button
             type="button"
             className="sm"
-            disabled={uploadingSplat}
+            disabled={uploadingSplat || deletingSplat}
             onClick={() => splatInputRef.current?.click()}
           >
             {uploadingSplat ? 'Uploading…' : '⬆ Upload .spz / .ply'}
@@ -1029,7 +1094,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           <button
             type="button"
             className="emerald sm"
-            disabled={uploadingSplat}
+            disabled={uploadingSplat || deletingSplat}
             onClick={() => void handleLoadSampleSplat()}
             title="Generate deterministic 3DGS chapel room (.ply) and upload through /api/projects/:id/rooms/:roomId/splat"
           >

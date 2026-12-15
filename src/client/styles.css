@@ -765,6 +765,10 @@ textarea {
   max-width: 420px;
 }
 
+.toast.error {
+  border-color: var(--danger);
+}
+
 .modal-backdrop {
   position: fixed;
   inset: 0;
