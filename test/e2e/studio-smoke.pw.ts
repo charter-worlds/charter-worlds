@@ -1988,6 +1988,11 @@ async function run(): Promise<void> {
       0,
       `Pure walkthrough world must touch 0 localStorage/sessionStorage/indexedDB getters; got ${pureWalkthroughTouches}`,
     );
+    const deepCspViolations = await deepLinkPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    await deepLinkPage.close();
     const demoCspViolations = await demoPage.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
@@ -2867,10 +2872,6 @@ async function run(): Promise<void> {
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
     await walkthroughSpyContext.close();
-    const deepCspViolations = await deepLinkPage.evaluate(() => {
-      const win = window as unknown as Record<string, unknown>;
-      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
-    });
 
     assert.deepEqual(
       cspViolations,
