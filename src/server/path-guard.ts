@@ -5,7 +5,9 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
-import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
+
+const WINDOWS_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 
 export const STUDIO_CSP =
   "default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
@@ -38,9 +40,30 @@ function isWithinBase(baseReal: string, targetPath: string): boolean {
   return true;
 }
 
+function canonicalizeBaseDir(baseDir: string): string {
+  const resolved = resolve(baseDir);
+  if (existsSync(resolved)) {
+    return realpathSync(resolved);
+  }
+  const missingSegments: string[] = [];
+  let cursor = resolved;
+  while (cursor && cursor !== dirname(cursor)) {
+    if (existsSync(cursor)) {
+      return resolve(realpathSync(cursor), ...missingSegments.reverse());
+    }
+    const seg = basename(cursor);
+    if (seg) missingSegments.push(seg);
+    cursor = dirname(cursor);
+  }
+  return existsSync(cursor)
+    ? resolve(realpathSync(cursor), ...missingSegments.reverse())
+    : resolved;
+}
+
 /**
  * Resolves `relPath` strictly inside `baseDirReal`, blocking sibling-prefix bypasses,
- * `..` traversals, null bytes, drive/UNC escapes, and symlinks / NTFS junctions pointing outside `baseDirReal`.
+ * `..` traversals, null bytes, drive/UNC escapes, NTFS Alternate Data Streams (`:`),
+ * Windows reserved device names, and symlinks / NTFS junctions pointing outside `baseDirReal`.
  */
 export function resolveContainedPath(
   baseDirReal: string,
@@ -72,12 +95,22 @@ export function resolveContainedPath(
     throw new PathContainmentError(`Absolute path rejected: "${relPath}"`);
   }
 
-  const rawSegments = relPath.split(/[/\\]+/);
-  if (rawSegments.some((seg) => seg === '..')) {
-    throw new PathContainmentError(`Parent traversal segment rejected: "${relPath}"`);
+  // Reject any remaining colon (blocks Windows NTFS Alternate Data Streams like foo.jpg:zone.identifier or bar::$DATA)
+  if (relPath.includes(':')) {
+    throw new PathContainmentError(`Colon / NTFS Alternate Data Stream rejected: "${relPath}"`);
   }
 
-  const canonicalBase = existsSync(baseDirReal) ? realpathSync(baseDirReal) : resolve(baseDirReal);
+  const rawSegments = relPath.split(/[/\\]+/);
+  for (const seg of rawSegments) {
+    if (seg === '..') {
+      throw new PathContainmentError(`Parent traversal segment rejected: "${relPath}"`);
+    }
+    if (seg.length > 0 && WINDOWS_RESERVED_DEVICE_RE.test(seg.replace(/[. ]+$/, ''))) {
+      throw new PathContainmentError(`Reserved Windows device name rejected: "${relPath}"`);
+    }
+  }
+
+  const canonicalBase = canonicalizeBaseDir(baseDirReal);
   const candidate = resolve(canonicalBase, relPath);
 
   if (!isWithinBase(canonicalBase, candidate)) {

@@ -13,6 +13,8 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs';
 import { dirname } from 'node:path';
@@ -133,6 +135,24 @@ export function estimateBurstCostUsd(durationSec: number, costPerSecUsd: number)
   return Number((durationSec * costPerSecUsd + flushTail).toFixed(6));
 }
 
+const LEDGER_LOCK_STALE_MS = 10_000;
+const LEDGER_LOCK_TIMEOUT_MS = 5_000;
+const LEDGER_LOCK_RETRY_MS = 10;
+
+const SLEEP_ARRAY =
+  typeof SharedArrayBuffer !== 'undefined' ? new Int32Array(new SharedArrayBuffer(4)) : null;
+
+function sleepSync(ms: number): void {
+  if (SLEEP_ARRAY) {
+    Atomics.wait(SLEEP_ARRAY, 0, 0, ms);
+    return;
+  }
+  const deadline = Date.now() + ms;
+  while (Date.now() < deadline) {
+    // fallback spin
+  }
+}
+
 export class SpendGuard {
   private readonly config: Required<SpendGuardConfig>;
   private ledger: SpendLedgerData;
@@ -196,6 +216,69 @@ export class SpendGuard {
 
   private reloadLedger(): void {
     this.ledger = this.loadLedger();
+  }
+
+  private withLedgerLock<T>(fn: () => T): T {
+    const lockPath = `${this.config.ledgerPath}.lock`;
+    mkdirSync(dirname(lockPath), { recursive: true });
+    const deadline = Date.now() + LEDGER_LOCK_TIMEOUT_MS;
+    let acquired = false;
+
+    while (!acquired) {
+      let fd: number | null = null;
+      try {
+        fd = openSync(lockPath, 'wx');
+        try {
+          writeSync(fd, `${process.pid}:${Date.now()}\n`, undefined, 'utf8');
+        } finally {
+          closeSync(fd);
+        }
+        acquired = true;
+      } catch (err) {
+        if (fd !== null) {
+          try {
+            rmSync(lockPath, { force: true });
+          } catch {
+            // ignore cleanup failure
+          }
+          throw err;
+        }
+        const code = (err as NodeJS.ErrnoException | null)?.code;
+        if (code !== 'EEXIST') {
+          throw err;
+        }
+        try {
+          const st = statSync(lockPath);
+          if (Date.now() - st.mtimeMs > LEDGER_LOCK_STALE_MS) {
+            rmSync(lockPath, { force: true });
+            continue;
+          }
+        } catch {
+          // Lockfile vanished between openSync and statSync; retry immediately
+          continue;
+        }
+        if (Date.now() >= deadline) {
+          throw new Error(
+            `Timed out waiting for spend ledger lock "${lockPath}" after ${LEDGER_LOCK_TIMEOUT_MS}ms`,
+          );
+        }
+        sleepSync(LEDGER_LOCK_RETRY_MS);
+      }
+    }
+
+    try {
+      return fn();
+    } finally {
+      try {
+        unlinkSync(lockPath);
+      } catch {
+        try {
+          rmSync(lockPath, { force: true });
+        } catch {
+          // ignore cleanup failure if already removed
+        }
+      }
+    }
   }
 
   private persist(): void {
@@ -289,66 +372,70 @@ export class SpendGuard {
       );
     }
 
-    // Reload on-disk ledger immediately before checking caps and mutating so separate
-    // SpendGuard instances sharing ledgerPath cannot overwrite each other's reservations.
-    this.reloadLedger();
+    // Acquire cross-process exclusive lockfile around reload -> cap checks -> persist so
+    // concurrent processes or SpendGuard instances sharing ledgerPath cannot clobber reservations.
+    return this.withLedgerLock(() => {
+      this.reloadLedger();
 
-    const reservedUsd = isPaid ? estimateBurstCostUsd(plannedBurstSec, costPerSecUsd) : 0;
+      const reservedUsd = isPaid ? estimateBurstCostUsd(plannedBurstSec, costPerSecUsd) : 0;
 
-    if (isPaid && reservedUsd > this.config.maxSessionCostUsd) {
-      throw new BudgetCapError(
-        'SESSION_CAP',
-        `Reserved session cost $${reservedUsd.toFixed(2)} exceeds maxSessionCostUsd ($${this.config.maxSessionCostUsd.toFixed(2)})`,
-      );
-    }
+      if (isPaid && reservedUsd > this.config.maxSessionCostUsd) {
+        throw new BudgetCapError(
+          'SESSION_CAP',
+          `Reserved session cost $${reservedUsd.toFixed(2)} exceeds maxSessionCostUsd ($${this.config.maxSessionCostUsd.toFixed(2)})`,
+        );
+      }
 
-    const committed = this.computeActiveCommittedSpendUsd();
-    if (isPaid && committed + reservedUsd > this.config.maxCumulativeSpendUsd + 1e-9) {
-      throw new BudgetCapError(
-        'CUMULATIVE_CAP',
-        `Projected spend $${(committed + reservedUsd).toFixed(2)} exceeds maxCumulativeSpendUsd ($${this.config.maxCumulativeSpendUsd.toFixed(2)})`,
-      );
-    }
+      const committed = this.computeActiveCommittedSpendUsd();
+      if (isPaid && committed + reservedUsd > this.config.maxCumulativeSpendUsd + 1e-9) {
+        throw new BudgetCapError(
+          'CUMULATIVE_CAP',
+          `Projected spend $${(committed + reservedUsd).toFixed(2)} exceeds maxCumulativeSpendUsd ($${this.config.maxCumulativeSpendUsd.toFixed(2)})`,
+        );
+      }
 
-    const dateKey = getPacificDateKey(now);
-    const todayCount = this.ledger.dailyRequestsByPacificDate[dateKey] ?? 0;
-    if (isPaid && todayCount + 1 > this.config.dailyRpdLimit) {
-      throw new BudgetCapError(
-        'DAILY_RPD_CAP',
-        `Daily Tier 1 RPD cap reached (${todayCount}/${this.config.dailyRpdLimit} on ${dateKey} PT)`,
-      );
-    }
+      const dateKey = getPacificDateKey(now);
+      const todayCount = this.ledger.dailyRequestsByPacificDate[dateKey] ?? 0;
+      if (isPaid && todayCount + 1 > this.config.dailyRpdLimit) {
+        throw new BudgetCapError(
+          'DAILY_RPD_CAP',
+          `Daily Tier 1 RPD cap reached (${todayCount}/${this.config.dailyRpdLimit} on ${dateKey} PT)`,
+        );
+      }
 
-    const nextCount = isPaid ? todayCount + 1 : todayCount;
-    if (isPaid) {
-      this.ledger.dailyRequestsByPacificDate[dateKey] = nextCount;
-      this.ledger.cumulativeEstimatedUsd = Number((this.ledger.cumulativeEstimatedUsd + reservedUsd).toFixed(6));
-    }
+      const nextCount = isPaid ? todayCount + 1 : todayCount;
+      if (isPaid) {
+        this.ledger.dailyRequestsByPacificDate[dateKey] = nextCount;
+        this.ledger.cumulativeEstimatedUsd = Number((this.ledger.cumulativeEstimatedUsd + reservedUsd).toFixed(6));
+      }
 
-    this.ledger.sessions.push({
-      sessionId,
-      providerId,
-      roomId,
-      startedAt: now.toISOString(),
-      plannedBurstSec,
-      reservedUsd,
-      status: 'active',
+      this.ledger.sessions.push({
+        sessionId,
+        providerId,
+        roomId,
+        startedAt: now.toISOString(),
+        plannedBurstSec,
+        reservedUsd,
+        status: 'active',
+      });
+      this.persist();
+
+      return {
+        reservedUsd,
+        rpdCountToday: nextCount,
+        rpdWarning: isPaid && nextCount >= this.config.dailyRpdWarnThreshold,
+      };
     });
-    this.persist();
-
-    return {
-      reservedUsd,
-      rpdCountToday: nextCount,
-      rpdWarning: isPaid && nextCount >= this.config.dailyRpdWarnThreshold,
-    };
   }
 
   attachInteractionId(sessionId: string, interactionId: string): void {
-    this.reloadLedger();
-    const rec = this.ledger.sessions.find((s) => s.sessionId === sessionId);
-    if (!rec) return;
-    rec.interactionId = interactionId;
-    this.persist();
+    this.withLedgerLock(() => {
+      this.reloadLedger();
+      const rec = this.ledger.sessions.find((s) => s.sessionId === sessionId);
+      if (!rec) return;
+      rec.interactionId = interactionId;
+      this.persist();
+    });
   }
 
   settleSession(params: {
@@ -392,33 +479,35 @@ export class SpendGuard {
       );
     }
 
-    this.reloadLedger();
-    const rec = this.ledger.sessions.find((s) => s.sessionId === params.sessionId);
-    if (!rec) {
-      throw new Error(`Unknown sessionId "${params.sessionId}" in SpendGuard.settleSession`);
-    }
-    if (params.interactionId) rec.interactionId = params.interactionId;
-    rec.endedAt = (params.now ?? new Date()).toISOString();
-    rec.framesEmitted = params.framesEmitted;
-    rec.totalOutputTokens = params.totalOutputTokens;
-    rec.totalInputTokens = params.totalInputTokens;
-    rec.terminationReason = params.terminationReason;
-    rec.status = params.status;
+    return this.withLedgerLock(() => {
+      this.reloadLedger();
+      const rec = this.ledger.sessions.find((s) => s.sessionId === params.sessionId);
+      if (!rec) {
+        throw new Error(`Unknown sessionId "${params.sessionId}" in SpendGuard.settleSession`);
+      }
+      if (params.interactionId) rec.interactionId = params.interactionId;
+      rec.endedAt = (params.now ?? new Date()).toISOString();
+      rec.framesEmitted = params.framesEmitted;
+      rec.totalOutputTokens = params.totalOutputTokens;
+      rec.totalInputTokens = params.totalInputTokens;
+      rec.terminationReason = params.terminationReason;
+      rec.status = params.status;
 
-    const computedActual =
-      typeof params.actualCostUsd === 'number'
-        ? params.actualCostUsd
-        : typeof params.totalOutputTokens === 'number'
-          ? computeActualGenie4CostUsd(params.totalOutputTokens, params.totalInputTokens ?? 0)
-          : rec.reservedUsd;
+      const computedActual =
+        typeof params.actualCostUsd === 'number'
+          ? params.actualCostUsd
+          : typeof params.totalOutputTokens === 'number'
+            ? computeActualGenie4CostUsd(params.totalOutputTokens, params.totalInputTokens ?? 0)
+            : rec.reservedUsd;
 
-    rec.actualCostUsd = computedActual;
-    this.ledger.cumulativeActualUsd = Number(
-      this.ledger.sessions
-        .reduce((sum, s) => sum + (s.actualCostUsd ?? 0), 0)
-        .toFixed(6),
-    );
-    this.persist();
-    return structuredClone(rec);
+      rec.actualCostUsd = computedActual;
+      this.ledger.cumulativeActualUsd = Number(
+        this.ledger.sessions
+          .reduce((sum, s) => sum + (s.actualCostUsd ?? 0), 0)
+          .toFixed(6),
+      );
+      this.persist();
+      return structuredClone(rec);
+    });
   }
 }

@@ -3,7 +3,7 @@
 // src/server/project-store.ts
 // Persistent local workspace storage for Charter Worlds (.charter.json + <=44 KB 16:9 JPEG anchors).
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -104,9 +104,14 @@ function assertSafeId(value: string, label: string): string {
 }
 
 function atomicWriteJson(filePath: string, data: unknown): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    rmSync(tmpPath, { force: true });
+    throw err;
+  }
 }
 
 export class ProjectStore {
@@ -375,7 +380,17 @@ export class ProjectStore {
       this.worldsDirReal,
       `${assertSafeId(project.id, 'projectId')}/anchors/${filename}`,
     );
-    writeFileSync(destPath, encoded.buffer);
+    const tmpPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${assertSafeId(project.id, 'projectId')}/anchors/${filename}.${process.pid}.${randomUUID()}.tmp`,
+    );
+    try {
+      writeFileSync(tmpPath, encoded.buffer);
+      renameSync(tmpPath, destPath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
 
     const inferredLicense = inferAssetLicenseProvenance(params.providerId);
     const resolvedLicense = params.license ?? inferredLicense.license;
@@ -540,7 +555,7 @@ export class ProjectStore {
     );
     const tmpSplatPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/splats/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/splats/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpSplatPath, params.buffer);
@@ -733,7 +748,7 @@ export class ProjectStore {
     );
     const tmpPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/sprites/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/sprites/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpPath, encoded.buffer);
@@ -873,7 +888,7 @@ export class ProjectStore {
     );
     const tmpPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/sprites/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/sprites/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpPath, encoded.buffer);
@@ -1018,7 +1033,7 @@ export class ProjectStore {
     );
     const tmpPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/voices/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/voices/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpPath, finalBuffer);
