@@ -447,7 +447,13 @@ function compileQuestTrigger(
           ? normalizedCond.params.key
           : ''),
     ).trim();
-    const value = shParams.value !== undefined ? shParams.value : true;
+    const rawVal =
+      shParams.value !== undefined
+        ? shParams.value
+        : normalizedCond?.type === 'global-equals'
+          ? normalizedCond.params.value
+          : undefined;
+    const value = rawVal !== undefined ? rawVal : true;
     const cond: CompiledConditionSpec | undefined = flag
       ? { type: 'global-equals', params: { key: flag, value } }
       : normalizedCond;
