@@ -47,6 +47,8 @@ import {
 } from '../client/splat-renderer.js';
 import type { CharterRpgSnapshotPose } from '../shared/snapshot-codec.js';
 import type { LazyPlayerRpgController } from './rpg-engine.js';
+import type { PlayerComfortState, PlayerHelpController } from './player-help.js';
+import type { GamepadInputController } from './gamepad-input.js';
 type TownMapModule = typeof import('./town-map.js');
 
 interface EnterRoomOptions {
@@ -114,6 +116,7 @@ async function bootPlayer(): Promise<void> {
   const resetPoseBtn = byId<HTMLButtonElement>('reset-pose-btn');
   const resetWorldBtn = byId<HTMLButtonElement>('reset-world-btn');
   const fullscreenBtn = byId<HTMLButtonElement>('fullscreen-btn');
+  const helpToggleBtn = byId<HTMLButtonElement>('help-toggle-btn');
   const touchPadEl = byId('touch-pad');
   const viewportFrameEl = byId('viewport-frame');
   const headerEl = titleEl.closest('header');
@@ -149,11 +152,10 @@ async function bootPlayer(): Promise<void> {
   if (document.fullscreenEnabled) {
     fullscreenBtn.hidden = false;
     fullscreenBtn.addEventListener('click', () => {
-      if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {});
-      } else {
-        void viewportFrameEl.requestFullscreen().catch(() => {});
-      }
+      void (document.fullscreenElement
+        ? document.exitFullscreen()
+        : viewportFrameEl.requestFullscreen()
+      ).catch(() => {});
     });
   }
 
@@ -256,7 +258,11 @@ async function bootPlayer(): Promise<void> {
 
   let rpg: LazyPlayerRpgController | null = null;
   let townMapMod: TownMapModule | null = null;
-  let mapOpenSeq = 0;
+  let helpCtrl: PlayerHelpController | null = null;
+  let gamepadCtrl: GamepadInputController | null = null;
+  let gamepadLoading = false;
+  const comfort: PlayerComfortState = { lookSensitivity: 1, invertY: false };
+  let overlaySeq = 0;
   let pendingBootEntry: {
     roomId: string;
     fromRoomId?: string;
@@ -265,12 +271,18 @@ async function bootPlayer(): Promise<void> {
   const getActiveFlags = (): ReadonlySet<string> => (rpg ? rpg.getActiveFlags() : localFlags);
 
   const keysHeld = new Set<string>();
-  const touchHeld = { forward: false, backward: false, left: false, right: false };
-  const dragState = { active: false, pointerId: -1, lastX: 0, lastY: 0 };
-  const pendingLook = { yaw: 0, pitch: 0 };
+  const touchHeld = new Set<string>();
+  let dragId = -1;
+  let dragX = 0;
+  let dragY = 0;
+  let lookYaw = 0;
+  let lookPitch = 0;
 
   const isModalOpen = (rpgOpen?: boolean): boolean =>
-    !bootOverlayEl.hidden || !mapDrawerEl.hidden || (rpgOpen ?? Boolean(rpg?.isAnyDrawerOpen()));
+    !bootOverlayEl.hidden ||
+    !mapDrawerEl.hidden ||
+    Boolean(helpCtrl?.isOpen()) ||
+    (rpgOpen ?? Boolean(rpg?.isAnyDrawerOpen()));
 
   const syncModalInert = (rpgOpen?: boolean): void => {
     const locked = isModalOpen(rpgOpen);
@@ -280,10 +292,9 @@ async function bootPlayer(): Promise<void> {
 
   const clearHeldInput = (): void => {
     keysHeld.clear();
-    touchHeld.forward = touchHeld.backward = touchHeld.left = touchHeld.right = false;
-    dragState.active = false;
-    dragState.pointerId = -1;
-    pendingLook.yaw = pendingLook.pitch = 0;
+    touchHeld.clear();
+    dragId = -1;
+    lookYaw = lookPitch = 0;
   };
 
   const notifyRoomEntered = (
@@ -353,6 +364,7 @@ async function bootPlayer(): Promise<void> {
             clearHeldInput();
             closeLoreCard();
             closeMapDrawer(false);
+            helpCtrl?.close(false);
           },
           onUnlockPointer: unlockPointer,
           onSnapToPose: (pose) => {
@@ -390,21 +402,65 @@ async function bootPlayer(): Promise<void> {
     townMapMod.renderTownMapSvg(
       mapSvgHostEl,
       townMapMod.buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
+      {
+        onSelectRoom: (id, path) => {
+          closeMapDrawer(false);
+          if (rpg?.isEncounterOpen() || id === currentRoomId) return;
+          let prev = currentRoomId;
+          for (const hop of path.slice(1, -1)) {
+            const res = rpg?.moveToRoom(hop, true);
+            if (res && !res.allowed) {
+              announceLockedDoor(hop, res.reason);
+              if (prev !== currentRoomId) void enterRoom(prev, undefined, res.reason, { skipRpgEnterZone: true });
+              return;
+            }
+            prev = hop;
+          }
+          foley?.playThresholdLatch();
+          void enterRoom(id, prev);
+        },
+      },
     );
   }
 
+  const canOpenOverlay = (): boolean => bootOverlayEl.hidden && !rpg?.isEncounterOpen();
+  const prepOverlay = (): void => {
+    rpg?.closeAllDrawers(false);
+    clearHeldInput();
+    unlockPointer();
+  };
+
+  async function openHelp(): Promise<void> {
+    if (!canOpenOverlay()) return;
+    const seq = ++overlaySeq;
+    try {
+      helpCtrl ??= (await import('./player-help.js')).default(
+        viewportFrameEl,
+        helpToggleBtn,
+        comfort,
+        () => ({ hasRpg: Boolean(rpg), hasExits: project.exits.length > 0 }),
+        syncModalInert,
+      );
+    } catch {
+      return;
+    }
+    if (seq !== overlaySeq || !canOpenOverlay()) return;
+    closeMapDrawer(false);
+    prepOverlay();
+    helpCtrl.open();
+  }
+
   async function openMapDrawer(): Promise<void> {
-    if (!bootOverlayEl.hidden || rpg?.isEncounterOpen()) return;
-    const seq = ++mapOpenSeq;
+    if (!canOpenOverlay()) return;
+    const seq = ++overlaySeq;
     try {
       townMapMod ??= await import('./town-map.js');
     } catch {
       return;
     }
-    if (seq !== mapOpenSeq || !bootOverlayEl.hidden || rpg?.isEncounterOpen()) return;
-    rpg?.closeAllDrawers(false);
-    clearHeldInput();
-    unlockPointer();
+    if (seq !== overlaySeq || !canOpenOverlay()) return;
+    helpCtrl?.close(false);
+    prepOverlay();
     syncTownMap();
     mapDrawerEl.hidden = false;
     mapToggleBtn.setAttribute('aria-expanded', 'true');
@@ -413,7 +469,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function closeMapDrawer(restoreFocus = true): void {
-    mapOpenSeq++;
+    overlaySeq++;
     if (mapDrawerEl.hidden) return;
     mapDrawerEl.hidden = true;
     mapToggleBtn.setAttribute('aria-expanded', 'false');
@@ -455,6 +511,7 @@ async function bootPlayer(): Promise<void> {
     else closeMapDrawer();
   });
   mapCloseBtn.addEventListener('click', () => closeMapDrawer());
+  helpToggleBtn.addEventListener('click', () => (helpCtrl?.isOpen() ? helpCtrl.close() : void openHelp()));
   mapDrawerEl.addEventListener('click', (ev) => {
     if (ev.target === mapDrawerEl) closeMapDrawer();
   });
@@ -472,7 +529,7 @@ async function bootPlayer(): Promise<void> {
         targetRoomId: targetId,
         label: anchor.label?.trim() || exit.transitionLabel,
         targetName,
-        position: [anchor.position[0], anchor.position[1], anchor.position[2]],
+        position: [...anchor.position] as [number, number, number],
         triggerRadiusMeters: anchor.triggerRadiusMeters,
         walkThroughEnabled: anchor.walkThroughEnabled,
         transitionNarration: exit.transitionNarration,
@@ -706,8 +763,7 @@ async function bootPlayer(): Promise<void> {
   });
 
   resetPoseBtn.addEventListener('click', () => {
-    if (isModalOpen()) return;
-    renderer?.resetCameraToSpawn();
+    if (!isModalOpen()) renderer?.resetCameraToSpawn();
   });
 
   resetWorldBtn.addEventListener('click', () => {
@@ -718,10 +774,17 @@ async function bootPlayer(): Promise<void> {
     rpg?.resetWorld();
     closeLoreCard();
     closeMapDrawer();
+    helpCtrl?.close(false);
     syncRoomHashSafe(null);
     foley?.playThresholdLatch();
     void enterRoom(project.startingRoomId, undefined, `Returned to ${project.name} start.`);
   });
+
+  const keepRoomOpts: EnterRoomOptions = {
+    skipRpgEnterZone: true,
+    skipAutosave: true,
+    keepSession: true,
+  };
 
   qualitySelectEl.addEventListener('change', () => {
     if (isModalOpen() || rpg?.isEncounterOpen()) return;
@@ -729,20 +792,17 @@ async function bootPlayer(): Promise<void> {
     activeMaxSplats = preset.maxSplats;
     cache.clear();
     void enterRoom(currentRoomId, undefined, `Switched 3D splat quality to ${preset.label}.`, {
+      ...keepRoomOpts,
       overridePose: captureCurrentPose(),
-      skipRpgEnterZone: true,
-      skipAutosave: true,
-      keepSession: true,
     });
   });
 
   // Unified PointerEvent drag-to-look (mouse + touch) + Pointer-Lock mousemove delta
   canvasEl.addEventListener('pointerdown', (ev) => {
     if (isModalOpen() || isPointerLocked) return;
-    dragState.active = true;
-    dragState.pointerId = ev.pointerId;
-    dragState.lastX = ev.clientX;
-    dragState.lastY = ev.clientY;
+    dragId = ev.pointerId;
+    dragX = ev.clientX;
+    dragY = ev.clientY;
     try {
       canvasEl.setPointerCapture(ev.pointerId);
     } catch {
@@ -753,29 +813,24 @@ async function bootPlayer(): Promise<void> {
   canvasEl.addEventListener('pointermove', (ev) => {
     if (isPointerLocked) {
       if (Math.abs(ev.movementX) < 300 && Math.abs(ev.movementY) < 300) {
-        pendingLook.yaw -= ev.movementX * 0.0028;
-        pendingLook.pitch -= ev.movementY * 0.0024;
+        lookYaw -= ev.movementX * 0.0028;
+        lookPitch -= ev.movementY * 0.0024;
       }
       return;
     }
-    if (!dragState.active || ev.pointerId !== dragState.pointerId) return;
-    const dx = ev.clientX - dragState.lastX;
-    const dy = ev.clientY - dragState.lastY;
-    dragState.lastX = ev.clientX;
-    dragState.lastY = ev.clientY;
-    pendingLook.yaw -= dx * 0.0045;
-    pendingLook.pitch -= dy * 0.0035;
+    if (dragId < 0 || ev.pointerId !== dragId) return;
+    lookYaw -= (ev.clientX - dragX) * 0.0045;
+    lookPitch -= (ev.clientY - dragY) * 0.0035;
+    dragX = ev.clientX;
+    dragY = ev.clientY;
   });
 
   const endDrag = (ev: PointerEvent) => {
-    if (dragState.pointerId === ev.pointerId) {
-      dragState.active = false;
-      dragState.pointerId = -1;
-    }
+    if (dragId === ev.pointerId) dragId = -1;
   };
-  canvasEl.addEventListener('pointerup', endDrag);
-  canvasEl.addEventListener('pointercancel', endDrag);
-  canvasEl.addEventListener('lostpointercapture', endDrag);
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    canvasEl.addEventListener(t, endDrag);
+  }
   canvasEl.addEventListener('webglcontextlost', (ev) => {
     ev.preventDefault();
     teardownRenderer();
@@ -785,11 +840,7 @@ async function bootPlayer(): Promise<void> {
   });
   canvasEl.addEventListener('webglcontextrestored', () => {
     if (activeRoomObj.neural.bakedSplat) {
-      void enterRoom(currentRoomId, undefined, 'WebGL context restored.', {
-        skipRpgEnterZone: true,
-        skipAutosave: true,
-        keepSession: true,
-      });
+      void enterRoom(currentRoomId, undefined, 'WebGL context restored.', keepRoomOpts);
     }
   });
 
@@ -799,10 +850,10 @@ async function bootPlayer(): Promise<void> {
   });
 
   for (const btn of touchPadEl.querySelectorAll<HTMLButtonElement>('[data-move]')) {
-    const dir = btn.dataset.move as keyof typeof touchHeld;
+    const dir = btn.dataset.move ?? '';
     btn.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
-      touchHeld[dir] = true;
+      touchHeld.add(dir);
       try {
         btn.setPointerCapture(ev.pointerId);
       } catch {
@@ -810,12 +861,35 @@ async function bootPlayer(): Promise<void> {
       }
     });
     const release = () => {
-      touchHeld[dir] = false;
+      touchHeld.delete(dir);
     };
-    btn.addEventListener('pointerup', release);
-    btn.addEventListener('pointercancel', release);
-    btn.addEventListener('lostpointercapture', release);
-    btn.addEventListener('pointerleave', release);
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave'] as const) {
+      btn.addEventListener(t, release);
+    }
+  }
+
+  const ensureGamepad = (): void => {
+    if (gamepadLoading) return;
+    gamepadLoading = true;
+    void import('./gamepad-input.js').then(
+      (m) => {
+        gamepadCtrl = m.default(isModalOpen);
+      },
+      () => {
+        gamepadLoading = false;
+      },
+    );
+  };
+  window.addEventListener('gamepadconnected', ensureGamepad, { once: true });
+  try {
+    for (const p of navigator.getGamepads?.() ?? []) {
+      if (p?.connected) {
+        ensureGamepad();
+        break;
+      }
+    }
+  } catch {
+    // Permissions-Policy may block navigator.getGamepads()
   }
 
   window.addEventListener('keydown', (ev) => {
@@ -830,6 +904,8 @@ async function bootPlayer(): Promise<void> {
       }
       return;
     }
+
+    if (helpCtrl?.handleKeyDown(ev)) return;
 
     if (rpg && rpg.handleKeyDown(ev)) {
       keysHeld.clear();
@@ -873,31 +949,32 @@ async function bootPlayer(): Promise<void> {
 
     if (typing) return;
 
-    if (ev.code === 'KeyM') {
-      if (ev.repeat) return;
-      ev.preventDefault();
-      void openMapDrawer();
-      return;
-    }
-
-    if (ev.code === 'KeyL' && pointerLockSupported) {
-      if (ev.repeat) return;
-      ev.preventDefault();
-      togglePointerLock();
-      return;
-    }
-
-    if (ev.code === 'KeyE') {
-      if (ev.repeat) return;
-      ev.preventDefault();
-      if (!portalController.activateReticleTarget()) {
-        // Fallback: inspect first unlocked discoverable interactable if none aimed in cone
-        const firstCue = activeRoomObj.interactables.find(
-          (ia) => !isInteractableLocked(ia, getActiveFlags()) && isDiscoverableInteractable(ia),
-        );
-        if (firstCue) inspectInteractable(activeRoomObj, firstCue);
+    if (!ev.repeat) {
+      if (ev.key === '?' || ev.code === 'KeyH') {
+        ev.preventDefault();
+        void openHelp();
+        return;
       }
-      return;
+      if (ev.code === 'KeyM') {
+        ev.preventDefault();
+        void openMapDrawer();
+        return;
+      }
+      if (ev.code === 'KeyL' && pointerLockSupported) {
+        ev.preventDefault();
+        togglePointerLock();
+        return;
+      }
+      if (ev.code === 'KeyE') {
+        ev.preventDefault();
+        if (!portalController.activateReticleTarget()) {
+          const firstCue = activeRoomObj.interactables.find(
+            (ia) => !isInteractableLocked(ia, getActiveFlags()) && isDiscoverableInteractable(ia),
+          );
+          if (firstCue) inspectInteractable(activeRoomObj, firstCue);
+        }
+        return;
+      }
     }
 
     if (ev.code === 'KeyR') {
@@ -1027,16 +1104,16 @@ async function bootPlayer(): Promise<void> {
     canvasEl.setAttribute('aria-label', `Interactive 3D Gaussian Splat view of ${room.name}`);
     setStatus(`Loading ${room.name}…`, 'loading');
 
+    const decodeSplat = (relPath: string, fmt: typeof splat.format) =>
+      fetchRelativeBytes(relPath).then((raw) =>
+        decodeSplatOffThread(raw, fmt, { maxSplats: decodeMaxSplats, minAlpha: 10 }),
+      );
+
     const cacheKey = `${project.id}:${room.id}:${splat.sha256}:${decodeMaxSplats}`;
     try {
       let cloud = cache.get(cacheKey);
       if (!cloud) {
-        const bytes = await fetchRelativeBytes(splat.relativePath);
-        if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats) return;
-        cloud = await decodeSplatOffThread(bytes, splat.format, {
-          maxSplats: decodeMaxSplats,
-          minAlpha: 10,
-        });
+        cloud = await decodeSplat(splat.relativePath, splat.format);
         if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats) return;
         cache.set(cacheKey, cloud);
       }
@@ -1079,16 +1156,8 @@ async function bootPlayer(): Promise<void> {
       );
 
       const entryPose: CharterRpgSnapshotPose = opts?.overridePose
-        ? {
-            position: [...opts.overridePose.position],
-            yawDeg: opts.overridePose.yawDeg,
-            pitchDeg: opts.overridePose.pitchDeg,
-          }
-        : {
-            position: [...resolvedPose.pose.position],
-            yawDeg: resolvedPose.pose.yawDeg,
-            pitchDeg: 0,
-          };
+        ? { ...opts.overridePose, position: [...opts.overridePose.position] }
+        : { position: [...resolvedPose.pose.position], yawDeg: resolvedPose.pose.yawDeg, pitchDeg: 0 };
 
       portalController.resetOnRoomEntry(
         entryPose.position,
@@ -1109,16 +1178,13 @@ async function bootPlayer(): Promise<void> {
           const aim = portalController.getReticleTarget();
           reticleEl.classList.toggle('aimed', Boolean(aim));
           if (aim) {
-            reticleHintEl.textContent =
+            reticleHintEl.textContent = `[E] ${
               aim.kind === 'occupant'
-                ? aim.item.actionVerb === 'confront'
-                  ? `[E] Confront ${aim.item.label}`
-                  : `[E] Talk to ${aim.item.label}`
+                ? `${aim.item.actionVerb === 'confront' ? 'Confront' : 'Talk to'} ${aim.item.label}`
                 : aim.kind === 'hotspot'
-                  ? `[E] Inspect ${aim.item.label}`
-                  : aim.item.locked
-                    ? `[E] ${aim.item.label} (Locked)`
-                    : `[E] ${aim.item.label}`;
+                  ? `Inspect ${aim.item.label}`
+                  : `${aim.item.label}${aim.item.locked ? ' (Locked)' : ''}`
+            }`;
             reticleHintEl.hidden = false;
           } else {
             reticleHintEl.hidden = true;
@@ -1140,13 +1206,7 @@ async function bootPlayer(): Promise<void> {
         const nKey = `${project.id}:${neighbor.id}:${nSplat.sha256}:${decodeMaxSplats}`;
         cancelPrefetch = scheduleNeighborPrefetch(() => {
           if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats || cache.has(nKey)) return;
-          void fetchRelativeBytes(nSplat.relativePath)
-            .then((raw) =>
-              decodeSplatOffThread(raw, nSplat.format, {
-                maxSplats: decodeMaxSplats,
-                minAlpha: 10,
-              }),
-            )
+          void decodeSplat(nSplat.relativePath, nSplat.format)
             .then((decoded) => {
               if (mySeq === loadSeq && decodeMaxSplats === activeMaxSplats) {
                 cache.set(nKey, decoded);
@@ -1173,33 +1233,36 @@ async function bootPlayer(): Promise<void> {
         lastTs = ts;
 
         const frozen = isModalOpen();
-        const forward = frozen
-          ? 0
-          : (keysHeld.has('KeyW') || touchHeld.forward ? 1 : 0) -
-            (keysHeld.has('KeyS') || touchHeld.backward ? 1 : 0);
-        const strafe = frozen
-          ? 0
-          : (keysHeld.has('KeyD') || touchHeld.right ? 1 : 0) -
-            (keysHeld.has('KeyA') || touchHeld.left ? 1 : 0);
-        const keyYaw = frozen
-          ? 0
-          : ((keysHeld.has('ArrowLeft') ? 1 : 0) - (keysHeld.has('ArrowRight') ? 1 : 0)) * 1.8 * dt;
-        const keyPitch = frozen
-          ? 0
-          : ((keysHeld.has('ArrowUp') ? 1 : 0) - (keysHeld.has('ArrowDown') ? 1 : 0)) * 1.4 * dt;
+        let forward = 0;
+        let strafe = 0;
+        let yawDeltaRad = 0;
+        let pitchDeltaRad = 0;
+        if (!frozen) {
+          const gp = gamepadCtrl?.sampleMoveLook(dt);
+          const sens = comfort.lookSensitivity;
+          forward =
+            (keysHeld.has('KeyW') || touchHeld.has('forward') ? 1 : 0) -
+            (keysHeld.has('KeyS') || touchHeld.has('backward') ? 1 : 0) +
+            (gp?.forward ?? 0);
+          strafe =
+            (keysHeld.has('KeyD') || touchHeld.has('right') ? 1 : 0) -
+            (keysHeld.has('KeyA') || touchHeld.has('left') ? 1 : 0) +
+            (gp?.strafe ?? 0);
+          yawDeltaRad =
+            (((keysHeld.has('ArrowLeft') ? 1 : 0) - (keysHeld.has('ArrowRight') ? 1 : 0)) * 1.8 * dt +
+              lookYaw +
+              (gp?.yawDeltaRad ?? 0)) *
+            sens;
+          pitchDeltaRad =
+            (((keysHeld.has('ArrowUp') ? 1 : 0) - (keysHeld.has('ArrowDown') ? 1 : 0)) * 1.4 * dt +
+              lookPitch +
+              (gp?.pitchDeltaRad ?? 0)) *
+            sens *
+            (comfort.invertY ? -1 : 1);
+        }
+        lookYaw = lookPitch = 0;
 
-        const mYaw = frozen ? 0 : pendingLook.yaw;
-        const mPitch = frozen ? 0 : pendingLook.pitch;
-        pendingLook.yaw = 0;
-        pendingLook.pitch = 0;
-
-        activeRenderer.stepCamera({
-          forward,
-          strafe,
-          yawDeltaRad: keyYaw + mYaw,
-          pitchDeltaRad: keyPitch + mPitch,
-          dtSec: dt,
-        });
+        activeRenderer.stepCamera({ forward, strafe, yawDeltaRad, pitchDeltaRad, dtSec: dt });
 
         if (forward !== 0 || strafe !== 0) {
           stepAccum += dt;

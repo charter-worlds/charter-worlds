@@ -798,6 +798,31 @@ button:focus-visible {
   stroke-dasharray: 4 3;
 }
 
+.map-node.travelable {
+  cursor: pointer;
+}
+
+.map-node.visited.travelable rect {
+  stroke: var(--sky);
+  stroke-width: 2.2;
+}
+
+.map-node.travelable:hover rect {
+  fill: #24334b;
+  stroke: var(--focus-ring);
+  stroke-width: 2.6;
+}
+
+.map-node.travelable:focus-visible {
+  outline: none;
+}
+
+.map-node.travelable:focus-visible rect {
+  fill: #24334b;
+  stroke: var(--focus-ring);
+  stroke-width: 3;
+}
+
 .map-node text {
   fill: #edf2f8;
   font-size: 11px;
@@ -1721,6 +1746,178 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 
+.cw-enc-log {
+  border-radius: 7px;
+  background: #0b111b;
+  border: 1px solid var(--border);
+  padding: 6px 10px;
+}
+
+.cw-enc-log[hidden] {
+  display: none;
+}
+
+.cw-enc-log-toggle {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  list-style-position: inside;
+  user-select: none;
+}
+
+.cw-enc-log-toggle:hover {
+  color: var(--text-primary);
+}
+
+.cw-enc-log-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.cw-enc-log-list {
+  margin: 6px 0 2px;
+  padding-left: 20px;
+  max-height: 140px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.cw-enc-log-entry {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Lazy Controls, Session Comfort & Accessibility Help Sheet (? / H) */
+.cw-help-card {
+  width: min(620px, 100%);
+  max-height: min(86%, 600px);
+  overflow-y: auto;
+}
+
+.cw-help-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cw-help-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.cw-help-sec {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #141c2b;
+  border: 1px solid var(--border);
+}
+
+.cw-help-h {
+  margin: 0 0 8px;
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent);
+}
+
+.cw-help-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cw-help-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.cw-help-key {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #0c1119;
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--focus-ring);
+}
+
+.cw-help-desc {
+  margin: 0;
+  color: var(--text-secondary);
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cw-help-ctrl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.cw-help-sens {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cw-help-lbl {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.cw-help-sb.active {
+  background: #2b2110;
+  border-color: var(--accent);
+  color: var(--focus-ring);
+  font-weight: 700;
+}
+
+.cw-help-chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.cw-help-chk input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.cw-help-chk input:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cw-help-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .cw-enc-item-picker {
   display: flex;
   align-items: center;
@@ -1811,9 +2008,14 @@ button:focus-visible {
 
   .player-boot-card,
   .player-map-card,
+  .cw-help-card,
   .cw-dialogue-card,
   .cw-encounter-card {
     padding: 12px;
+  }
+
+  .cw-help-grid {
+    grid-template-columns: 1fr;
   }
 
   .player-map-host {
@@ -1856,6 +2058,10 @@ button:focus-visible {
   .cw-enc-action-btn {
     min-height: 44px;
     min-width: 44px;
+  }
+
+  .cw-help-chk {
+    min-height: 44px;
   }
 
   .player-lore-card {
@@ -1905,6 +2111,9 @@ button:focus-visible {
   .player-status,
   .player-lore-card,
   .player-map-card,
+  .cw-help-card,
+  .cw-help-sec,
+  .cw-enc-log,
   .cw-dialogue-card,
   .cw-encounter-card,
   .cw-voice-caption,
@@ -1919,6 +2128,8 @@ button:focus-visible {
   .player-select:focus-visible,
   .cw-dialogue-choice:focus-visible,
   .cw-enc-target:focus-visible,
+  .cw-enc-log-toggle:focus-visible,
+  .cw-help-chk input:focus-visible,
   .cw-saves-textarea:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
@@ -1939,7 +2150,8 @@ button:focus-visible {
     stroke: CanvasText;
   }
 
-  .map-node.current rect {
+  .map-node.current rect,
+  .map-node.travelable:focus-visible rect {
     stroke: Highlight;
     stroke-width: 3;
   }
