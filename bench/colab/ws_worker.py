@@ -17,11 +17,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import binascii
 import dataclasses
 import gc
 import io
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -29,6 +31,10 @@ from pathlib import Path
 from typing import Any
 
 STAGE_BIN_JPEG = 0x01
+SUPPORTED_BACKENDS: tuple[str, ...] = ("mock", "zing-0.5")
+MAX_REF_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MiB decoded reference image ceiling
+MAX_REF_IMAGE_PIXELS = 16_777_216  # 16 MP decompression-bomb ceiling
+_DATA_URI_IMAGE_RE = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,", re.IGNORECASE)
 
 # Maps Genie/Stage-Relay wire keys (plus bare WASD/IJKL) -> Zing [w, a, s, d, i, j, k, l] bit index
 KEY_TO_ZING_INDEX: dict[str, int] = {
@@ -52,24 +58,11 @@ KEY_TO_ZING_INDEX: dict[str, int] = {
 
 
 def build_hello(backend: str, gpu_name: str, target_fps: int = 8) -> dict[str, Any]:
-    if backend == "abot-world-0.5-iris-5b":
-        return {
-            "type": "worker.hello",
-            "modelId": "abot-world-0.5-iris-5b",
-            "nativeWidth": 1280,
-            "nativeHeight": 704,
-            "targetFps": 12,
-            "gpuName": gpu_name,
-            "capabilities": {
-                "requiresSeedImage": True,
-                "supportsMidSessionTextSteering": False,
-                "nativeAudioOutput": False,
-            },
-        }
     if backend == "zing-0.5":
         return {
             "type": "worker.hello",
             "modelId": "zing-0.5",
+            "executionMode": "generative",
             "nativeWidth": 832,
             "nativeHeight": 480,
             "targetFps": target_fps,
@@ -80,19 +73,79 @@ def build_hello(backend: str, gpu_name: str, target_fps: int = 8) -> dict[str, A
                 "nativeAudioOutput": False,
             },
         }
-    return {
-        "type": "worker.hello",
-        "modelId": "mock-open-source-worker",
-        "nativeWidth": 832,
-        "nativeHeight": 480,
-        "targetFps": 24,
-        "gpuName": gpu_name,
-        "capabilities": {
-            "requiresSeedImage": False,
-            "supportsMidSessionTextSteering": True,
-            "nativeAudioOutput": False,
-        },
-    }
+    if backend == "mock":
+        return {
+            "type": "worker.hello",
+            "modelId": "mock-open-source-worker",
+            "executionMode": "mock",
+            "nativeWidth": 832,
+            "nativeHeight": 480,
+            "targetFps": 24,
+            "gpuName": gpu_name,
+            "capabilities": {
+                "requiresSeedImage": False,
+                "supportsMidSessionTextSteering": True,
+                "nativeAudioOutput": False,
+            },
+        }
+    raise NotImplementedError(
+        f"Backend {backend!r} is not implemented in ws_worker.py. "
+        f"Supported backends: {', '.join(SUPPORTED_BACKENDS)}."
+    )
+
+
+def _parse_json_object(raw: str) -> dict[str, Any]:
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, TypeError, ValueError) as exc:
+        raise ValueError(f"Malformed JSON message: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError("WebSocket message payload must be a JSON object")
+    return parsed
+
+
+def _decode_reference_image_bytes(raw_data: Any, *, max_bytes: int = MAX_REF_IMAGE_BYTES) -> bytes:
+    if not isinstance(raw_data, str):
+        raise ValueError("reference_image.data must be a base64 string")
+    cleaned = raw_data.strip()
+    if cleaned.lower().startswith("data:"):
+        match = _DATA_URI_IMAGE_RE.match(cleaned)
+        if not match:
+            raise ValueError("reference_image.data must be raw base64 or a data:image/<type>;base64,... URI")
+        cleaned = cleaned[match.end() :].strip()
+    if not cleaned:
+        raise ValueError("reference_image.data is empty")
+    max_b64_len = ((max_bytes + 2) // 3) * 4
+    if len(cleaned) > max_b64_len:
+        raise ValueError(f"reference_image.data exceeds maximum allowed size ({max_bytes} bytes)")
+    try:
+        raw_bytes = base64.b64decode(cleaned, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ValueError(f"Invalid base64 in reference_image.data: {exc}") from exc
+    if not raw_bytes:
+        raise ValueError("Decoded reference_image.data is empty")
+    if len(raw_bytes) > max_bytes:
+        raise ValueError(f"Decoded reference_image exceeds {max_bytes} byte ceiling ({len(raw_bytes)} bytes)")
+    return raw_bytes
+
+
+def _validate_image_bytes(raw_bytes: bytes, *, max_pixels: int = MAX_REF_IMAGE_PIXELS) -> None:
+    try:
+        from PIL import Image, UnidentifiedImageError  # type: ignore
+    except ImportError:
+        return
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            width, height = img.size
+            if width <= 0 or height <= 0 or (width * height) > max_pixels:
+                raise ValueError(
+                    f"Reference image dimensions {width}x{height} exceed {max_pixels} pixel limit"
+                )
+            img.verify()
+    except ValueError:
+        raise
+    except (Image.DecompressionBombError, UnidentifiedImageError, OSError) as exc:
+        raise ValueError(f"Invalid reference image: {exc}") from exc
 
 
 def _extract_prompt(msg: dict[str, Any]) -> str:
@@ -293,10 +346,21 @@ class ZingStreamingEngine:
                 # 1) Immediate anchor frame emission if reference_image provided
                 ref_tensor = None
                 if ref_b64:
-                    raw_bytes = base64.b64decode(ref_b64)
-                    with Image.open(io.BytesIO(raw_bytes)) as img:
-                        rgb = img.convert("RGB").resize((832, 480), Image.Resampling.BICUBIC)
-                        pixels = np.asarray(rgb, dtype=np.uint8).copy()
+                    raw_bytes = _decode_reference_image_bytes(ref_b64)
+                    _validate_image_bytes(raw_bytes)
+                    try:
+                        with Image.open(io.BytesIO(raw_bytes)) as img:
+                            width, height = img.size
+                            if width <= 0 or height <= 0 or (width * height) > MAX_REF_IMAGE_PIXELS:
+                                raise ValueError(
+                                    f"Reference image dimensions {width}x{height} exceed {MAX_REF_IMAGE_PIXELS} pixel limit"
+                                )
+                            rgb = img.convert("RGB").resize((832, 480), Image.Resampling.BICUBIC)
+                            pixels = np.asarray(rgb, dtype=np.uint8).copy()
+                    except ValueError:
+                        raise
+                    except Exception as exc:
+                        raise ValueError(f"Failed to decode reference image: {exc}") from exc
                     emit_jpeg(_jpeg_encode_rgb(pixels, quality=85))
                     ref_tensor = torch.from_numpy(pixels).permute(2, 0, 1).unsqueeze(0).unsqueeze(2)
 
@@ -415,6 +479,12 @@ def _resolve_default_zing_repo() -> Path:
 
 
 async def run_server(args: argparse.Namespace) -> None:
+    if args.backend not in SUPPORTED_BACKENDS:
+        raise NotImplementedError(
+            f"Backend {args.backend!r} is not implemented in ws_worker.py. "
+            f"Supported backends: {', '.join(SUPPORTED_BACKENDS)}."
+        )
+
     try:
         import websockets  # type: ignore
     except ImportError as exc:
@@ -437,14 +507,6 @@ async def run_server(args: argparse.Namespace) -> None:
         )
         gpu_name = engine.gpu_name
         target_fps = 8
-    elif args.backend != "mock":
-        try:
-            import torch  # type: ignore
-
-            if torch.cuda.is_available():
-                gpu_name = torch.cuda.get_device_properties(0).name
-        except Exception:
-            pass
 
     hello_msg = build_hello(args.backend, gpu_name, target_fps=target_fps)
 
@@ -452,48 +514,78 @@ async def run_server(args: argparse.Namespace) -> None:
         await ws.send(json.dumps(hello_msg))
         loop = asyncio.get_running_loop()
 
-        if engine is not None:
-            out_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=64)
+        if args.backend == "zing-0.5":
+            assert engine is not None
+            out_queue: asyncio.Queue[bytes | str | None] = asyncio.Queue(maxsize=64)
             state_lock = threading.Lock()
             held_keys: set[str] = set()
             pending_impulse: list[str | None] = [None]
             stop_event = threading.Event()
             worker_thread: threading.Thread | None = None
 
-            def emit_jpeg(jpeg_bytes: bytes) -> None:
-                payload = bytes([STAGE_BIN_JPEG]) + jpeg_bytes
-
-                def _put() -> None:
-                    if out_queue.full():
-                        try:
-                            out_queue.get_nowait()
-                        except asyncio.QueueEmpty:
-                            pass
+            def _enqueue_on_loop(item: bytes | str | None) -> None:
+                while out_queue.full():
                     try:
-                        out_queue.put_nowait(payload)
-                    except asyncio.QueueFull:
-                        pass
+                        out_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+                try:
+                    out_queue.put_nowait(item)
+                except asyncio.QueueFull:
+                    pass
 
-                loop.call_soon_threadsafe(_put)
+            def _schedule_enqueue(item: bytes | str | None) -> None:
+                if loop.is_closed():
+                    return
+                try:
+                    loop.call_soon_threadsafe(_enqueue_on_loop, item)
+                except RuntimeError:
+                    pass
+
+            def emit_jpeg(jpeg_bytes: bytes) -> None:
+                _schedule_enqueue(bytes([STAGE_BIN_JPEG]) + jpeg_bytes)
 
             async def drain_queue() -> None:
                 while True:
                     item = await out_queue.get()
                     if item is None:
                         break
-                    await ws.send(item)
+                    try:
+                        await ws.send(item)
+                    except Exception:
+                        break
 
             drain_task = asyncio.create_task(drain_queue())
             try:
                 async for raw in ws:
                     if isinstance(raw, bytes):
                         continue
-                    msg = json.loads(raw)
+                    try:
+                        msg = _parse_json_object(raw)
+                    except ValueError as exc:
+                        _enqueue_on_loop(json.dumps({"type": "worker.error", "message": str(exc)}))
+                        continue
                     etype = msg.get("event_type") or msg.get("type")
                     if etype == "world_setup" and worker_thread is None:
                         prompt = _extract_prompt(msg)
                         ref = msg.get("reference_image")
-                        ref_b64 = str(ref["data"]) if isinstance(ref, dict) and ref.get("data") else None
+                        ref_b64: str | None = None
+                        if ref is not None:
+                            if not isinstance(ref, dict):
+                                _enqueue_on_loop(
+                                    json.dumps(
+                                        {"type": "worker.error", "message": "reference_image must be a JSON object"}
+                                    )
+                                )
+                                continue
+                            if ref.get("data") is not None:
+                                try:
+                                    decoded_ref = _decode_reference_image_bytes(ref["data"])
+                                    _validate_image_bytes(decoded_ref)
+                                except ValueError as exc:
+                                    _enqueue_on_loop(json.dumps({"type": "worker.error", "message": str(exc)}))
+                                    continue
+                                ref_b64 = ref["data"]
 
                         def _run() -> None:
                             try:
@@ -508,13 +600,10 @@ async def run_server(args: argparse.Namespace) -> None:
                                 )
                             except Exception as exc:
                                 print(f"[ws_worker:zing-0.5] Session error: {exc}", flush=True)
-                                try:
-                                    err_msg = json.dumps({"type": "worker.error", "message": str(exc)})
-                                    asyncio.run_coroutine_threadsafe(ws.send(err_msg), loop)
-                                except Exception:
-                                    pass
+                                err_msg = json.dumps({"type": "worker.error", "message": str(exc)})
+                                _schedule_enqueue(err_msg)
                             finally:
-                                loop.call_soon_threadsafe(out_queue.put_nowait, None)
+                                _schedule_enqueue(None)
 
                         worker_thread = threading.Thread(target=_run, daemon=True)
                         worker_thread.start()
@@ -538,14 +627,24 @@ async def run_server(args: argparse.Namespace) -> None:
                 stop_event.set()
                 if worker_thread is not None:
                     await asyncio.to_thread(worker_thread.join, 15.0)
+                _enqueue_on_loop(None)
                 try:
-                    out_queue.put_nowait(None)
-                except asyncio.QueueFull:
-                    pass
-                await drain_task
+                    await asyncio.wait_for(drain_task, timeout=5.0)
+                except (asyncio.TimeoutError, Exception):
+                    drain_task.cancel()
+                    try:
+                        await drain_task
+                    except (asyncio.CancelledError, Exception):
+                        pass
             return
 
-        # Mock / fallback $0 offline mode
+        if args.backend != "mock":
+            raise NotImplementedError(
+                f"Backend {args.backend!r} is not implemented in ws_worker.py. "
+                f"Supported backends: {', '.join(SUPPORTED_BACKENDS)}."
+            )
+
+        # Explicit --backend mock ($0 offline mode)
         seed_jpeg: bytes | None = None
         running = False
 
@@ -561,12 +660,30 @@ async def run_server(args: argparse.Namespace) -> None:
             async for raw in ws:
                 if isinstance(raw, bytes):
                     continue
-                msg = json.loads(raw)
+                try:
+                    msg = _parse_json_object(raw)
+                except ValueError as exc:
+                    await ws.send(json.dumps({"type": "worker.error", "message": str(exc)}))
+                    continue
                 etype = msg.get("event_type") or msg.get("type")
                 if etype == "world_setup":
                     ref = msg.get("reference_image")
-                    if isinstance(ref, dict) and ref.get("data"):
-                        seed_jpeg = base64.b64decode(ref["data"])
+                    if ref is not None:
+                        if not isinstance(ref, dict):
+                            await ws.send(
+                                json.dumps(
+                                    {"type": "worker.error", "message": "reference_image must be a JSON object"}
+                                )
+                            )
+                            continue
+                        if ref.get("data") is not None:
+                            try:
+                                decoded_seed = _decode_reference_image_bytes(ref["data"])
+                                _validate_image_bytes(decoded_seed)
+                            except ValueError as exc:
+                                await ws.send(json.dumps({"type": "worker.error", "message": str(exc)}))
+                                continue
+                            seed_jpeg = decoded_seed
                     running = True
                     if pump_task is None:
                         pump_task = asyncio.create_task(pump_frames())
@@ -577,6 +694,10 @@ async def run_server(args: argparse.Namespace) -> None:
             running = False
             if pump_task:
                 pump_task.cancel()
+                try:
+                    await pump_task
+                except (asyncio.CancelledError, Exception):
+                    pass
 
     print(f"[ws_worker] Listening on ws://{args.host}:{args.port} (backend={args.backend}, gpu={gpu_name})", flush=True)
     async with websockets.serve(handle, args.host, args.port, max_size=8 * 1024 * 1024):
@@ -587,7 +708,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Charter Worlds Open-Source WS Worker")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8090)
-    parser.add_argument("--backend", choices=["mock", "zing-0.5", "abot-world-0.5-iris-5b"], default="mock")
+    parser.add_argument(
+        "--backend",
+        default="mock",
+        help=f"Worker backend ({', '.join(SUPPORTED_BACKENDS)}). Unimplemented backends fail closed.",
+    )
     parser.add_argument("--zing-repo", default="")
     parser.add_argument("--model-dir", default="")
     parser.add_argument("--precision", choices=["auto", "bf16", "fp8-sm120", "fp8-ffn"], default="auto")
@@ -596,6 +721,14 @@ def main() -> int:
     parser.add_argument("--memory-fraction", type=float, default=0.86)
     parser.add_argument("--frames-per-block", type=int, default=1)
     args = parser.parse_args()
+    if args.backend not in SUPPORTED_BACKENDS:
+        print(
+            f"[ws_worker] ERROR: Backend {args.backend!r} is not implemented. "
+            f"Supported backends: {', '.join(SUPPORTED_BACKENDS)}.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 2
     asyncio.run(run_server(args))
     return 0
 

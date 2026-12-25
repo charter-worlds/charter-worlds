@@ -65,7 +65,10 @@ def query_nvidia_smi() -> dict[str, Any]:
         "--query-gpu=timestamp,temperature.gpu,power.draw,utilization.gpu,memory.used,memory.total",
         "--format=csv,noheader,nounits",
     ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
+        return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     if proc.returncode != 0 or not proc.stdout.strip():
         return {"ok": False, "error": (proc.stderr or proc.stdout).strip()}
     first = proc.stdout.strip().splitlines()[0]
@@ -121,17 +124,55 @@ def aggregate_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
+def wait_for_soft_abort_exit(
+    proc: subprocess.Popen[Any],
+    soft_abort_grace_s: float,
+    poll_interval_s: float = 0.25,
+) -> bool:
+    """Wait up to soft_abort_grace_s for the child to observe soft_abort_file and exit cleanly."""
+    if proc.poll() is not None:
+        return True
+    if soft_abort_grace_s <= 0:
+        return False
+    deadline = time.monotonic() + soft_abort_grace_s
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            return True
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(poll_interval_s, remaining))
+    return proc.poll() is not None
+
+
 def terminate_tree(proc: subprocess.Popen[Any], grace_s: float = 10.0) -> None:
     if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        # On Windows, proc.terminate() only kills the direct child (orphaning GPU grandchildren),
+        # so always tear down the full process tree directly via taskkill /T /F.
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=max(5.0, grace_s),
+            )
+        except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         return
     try:
         proc.terminate()
         proc.wait(timeout=grace_s)
     except subprocess.TimeoutExpired:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
-        else:
-            proc.kill()
+        proc.kill()
         try:
             proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
@@ -150,6 +191,7 @@ def main() -> int:
     parser.add_argument("--max-temp-c", type=float, default=82.0)
     parser.add_argument("--max-ram-pct", type=float, default=85.0)
     parser.add_argument("--breach-samples", type=int, default=2)
+    parser.add_argument("--soft-abort-grace-s", type=float, default=5.0)
     parser.add_argument("--log-file", default="")
     parser.add_argument("cmd", nargs=argparse.REMAINDER)
     args = parser.parse_args()
@@ -236,8 +278,13 @@ def main() -> int:
                         json.dumps({"reason": soft_abort_reason, "timestamp_utc": now_utc, "phase": phase}) + "\n",
                         encoding="utf-8",
                     )
-                    print(f"[vitals_monitor] PROACTIVE SOFT-ABORT ({breach_streak} consecutive breaches): {soft_abort_reason}", flush=True)
-                    terminate_tree(child, grace_s=15.0)
+                    print(
+                        f"[vitals_monitor] PROACTIVE SOFT-ABORT ({breach_streak} consecutive breaches): "
+                        f"{soft_abort_reason} (waiting up to {args.soft_abort_grace_s:.1f}s for graceful flush)",
+                        flush=True,
+                    )
+                    if not wait_for_soft_abort_exit(child, args.soft_abort_grace_s):
+                        terminate_tree(child, grace_s=15.0)
                     break
 
                 if elapsed_s >= args.wall_s and not wall_aborted:
@@ -248,8 +295,13 @@ def main() -> int:
                         json.dumps({"reason": soft_abort_reason, "timestamp_utc": now_utc, "phase": phase}) + "\n",
                         encoding="utf-8",
                     )
-                    print(f"[vitals_monitor] WALL CAP REACHED: {soft_abort_reason}", flush=True)
-                    terminate_tree(child, grace_s=15.0)
+                    print(
+                        f"[vitals_monitor] WALL CAP REACHED: {soft_abort_reason} "
+                        f"(waiting up to {args.soft_abort_grace_s:.1f}s for graceful flush)",
+                        flush=True,
+                    )
+                    if not wait_for_soft_abort_exit(child, args.soft_abort_grace_s):
+                        terminate_tree(child, grace_s=15.0)
                     break
 
                 if child.poll() is not None:
@@ -290,6 +342,7 @@ def main() -> int:
             "max_temp_c": args.max_temp_c,
             "max_ram_pct": args.max_ram_pct,
             "breach_samples": args.breach_samples,
+            "soft_abort_grace_s": args.soft_abort_grace_s,
             "wall_s": args.wall_s,
         },
         "soft_aborted": soft_aborted,

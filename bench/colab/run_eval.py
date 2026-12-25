@@ -106,24 +106,31 @@ def evaluate_5_gates(
     thresholds: dict[str, Any],
     model_meta: dict[str, Any],
 ) -> dict[str, Any]:
-    g1 = float(metrics.get("return_gaze_cosine", 0.0)) >= thresholds["gate1_returnGazeCosineMin"]
-    g2 = int(metrics.get("action_directions_verified", 0)) >= thresholds["gate2_actionDirectionsRequired"]
-    g3 = float(metrics.get("sharpness_retention_ratio", 0.0)) >= thresholds["gate3_sharpnessRetentionMin"]
+    raw_cos = metrics.get("return_gaze_cosine")
+    g1 = raw_cos is not None and float(raw_cos) >= thresholds["gate1_returnGazeCosineMin"]
+    raw_dirs = metrics.get("action_directions_verified")
+    g2 = raw_dirs is not None and int(raw_dirs) >= thresholds["gate2_actionDirectionsRequired"]
+    raw_sharp = metrics.get("sharpness_retention_ratio")
+    g3 = raw_sharp is not None and float(raw_sharp) >= thresholds["gate3_sharpnessRetentionMin"]
     g4 = (
         bool(metrics.get("mid_stream_steering_observed", False))
         if model_meta.get("supportsMidSessionText")
         else True
     )
+    raw_vram = metrics.get("peak_vram_gib")
+    raw_setup = metrics.get("setup_seconds")
     g5 = (
-        float(metrics.get("peak_vram_gib", 99.0)) <= thresholds["gate5_maxBf16VramGib"]
-        and float(metrics.get("setup_seconds", 0.0)) <= thresholds["gate5_maxSetupSeconds"]
+        raw_vram is not None
+        and float(raw_vram) <= thresholds["gate5_maxBf16VramGib"]
+        and raw_setup is not None
+        and float(raw_setup) <= thresholds["gate5_maxSetupSeconds"]
     )
     return {
-        "gate1_return_gaze_permanence": g1,
-        "gate2_action_fidelity": g2,
-        "gate3_style_durability": g3,
-        "gate4_steering_and_occupant": g4,
-        "gate5_5090_portability": g5,
+        "gate1_return_gaze_permanence": bool(g1),
+        "gate2_action_fidelity": bool(g2),
+        "gate3_style_durability": bool(g3),
+        "gate4_steering_and_occupant": bool(g4),
+        "gate5_5090_portability": bool(g5),
         "all_gates_passed": bool(g1 and g2 and g3 and g4 and g5),
     }
 
@@ -380,9 +387,10 @@ def run_gpu_phases(
     bundle_out = Path("bundle_out").resolve()
     bundle_keyframes = bundle_out / "keyframes"
     bundle_keyframes.mkdir(parents=True, exist_ok=True)
+    soft_abort_file_resolved = str(Path(args.soft_abort_file).resolve()) if args.soft_abort_file else ""
 
     def soft_aborted() -> bool:
-        return bool(args.soft_abort_file and Path(args.soft_abort_file).exists())
+        return bool(soft_abort_file_resolved and Path(soft_abort_file_resolved).exists())
 
     def sync_incremental_bundle() -> None:
         """Keep bundle_out continuously salvage-ready after every phase."""
@@ -484,8 +492,8 @@ def run_gpu_phases(
                 zing_cmd.append("--pilot-gate")
             if args.pilot_only:
                 zing_cmd.append("--pilot-only")
-            if args.soft_abort_file:
-                zing_cmd.extend(["--soft-abort-file", args.soft_abort_file])
+            if soft_abort_file_resolved:
+                zing_cmd.extend(["--soft-abort-file", soft_abort_file_resolved])
 
             run_cmd(zing_cmd, env=env, timeout=1800)
             ingest_results_file(artifacts_dir / "zing_results.json")
@@ -578,8 +586,8 @@ def run_gpu_phases(
                 iris_cmd.append("--pilot-gate")
             if args.pilot_only:
                 iris_cmd.append("--pilot-only")
-            if args.soft_abort_file:
-                iris_cmd.extend(["--soft-abort-file", args.soft_abort_file])
+            if soft_abort_file_resolved:
+                iris_cmd.extend(["--soft-abort-file", soft_abort_file_resolved])
 
             run_cmd(iris_cmd, env=env, timeout=1800)
             ingest_results_file(artifacts_dir / "iris_results.json")
@@ -700,10 +708,11 @@ def write_markdown_report(
         "|---|---:|---:|---:|---:|---:|---:|",
     ]
     for model_id, agg in summary["by_model"].items():
+        vram_str = f"{agg['max_peak_vram_gib']:.2f}" if agg["max_peak_vram_gib"] is not None else "N/A"
         lines.append(
             f"| `{model_id}` | {agg['passed']}/{agg['total']} | {agg['mean_fps']:.2f} | "
             f"{agg['mean_return_cosine']:.4f} | {agg['mean_action_dirs']:.2f} | "
-            f"{agg['mean_sharpness_retention']:.3f} | {agg['max_peak_vram_gib']:.2f} |"
+            f"{agg['mean_sharpness_retention']:.3f} | {vram_str} |"
         )
 
     lines.extend(
@@ -774,7 +783,16 @@ def main() -> int:
 
     if args.mode == "validate-setup":
         # Verify helper modules parse cleanly on Python 3.11+ before any GPU spend
-        for mod_file in ("flash_attn_shim.py", "metrics_cv.py", "gpu_zing.py", "gpu_iris.py", "gpu_flashworld.py", "vitals_monitor.py"):
+        for mod_file in (
+            "flash_attn_shim.py",
+            "metrics_cv.py",
+            "gpu_zing.py",
+            "gpu_iris.py",
+            "gpu_flashworld.py",
+            "vitals_monitor.py",
+            "zing_optim.py",
+            "ws_worker.py",
+        ):
             p = ROOT / mod_file
             if not p.exists():
                 raise FileNotFoundError(f"Missing required runner module: {p}")
@@ -842,23 +860,30 @@ def main() -> int:
         sub = [r for r in results if r["modelId"] == mid]
         if not sub:
             continue
+        fps_vals = [float(r["metrics"]["effective_fps"]) for r in sub if r["metrics"].get("effective_fps") is not None]
+        cos_vals = [float(r["metrics"]["return_gaze_cosine"]) for r in sub if r["metrics"].get("return_gaze_cosine") is not None]
+        dir_vals = [float(r["metrics"]["action_directions_verified"]) for r in sub if r["metrics"].get("action_directions_verified") is not None]
+        sharp_vals = [float(r["metrics"]["sharpness_retention_ratio"]) for r in sub if r["metrics"].get("sharpness_retention_ratio") is not None]
+        vram_vals = [float(r["metrics"]["peak_vram_gib"]) for r in sub if r["metrics"].get("peak_vram_gib") is not None]
         by_model[mid] = {
             "total": len(sub),
             "passed": sum(1 for r in sub if r["gates"]["all_gates_passed"]),
-            "mean_fps": round(sum(float(r["metrics"]["effective_fps"]) for r in sub) / len(sub), 2),
-            "mean_return_cosine": round(sum(float(r["metrics"]["return_gaze_cosine"]) for r in sub) / len(sub), 4),
-            "mean_action_dirs": round(sum(float(r["metrics"]["action_directions_verified"]) for r in sub) / len(sub), 2),
-            "mean_sharpness_retention": round(sum(float(r["metrics"]["sharpness_retention_ratio"]) for r in sub) / len(sub), 4),
-            "max_peak_vram_gib": round(max(float(r["metrics"]["peak_vram_gib"]) for r in sub), 2),
+            "mean_fps": round(sum(fps_vals) / len(fps_vals), 2) if fps_vals else 0.0,
+            "mean_return_cosine": round(sum(cos_vals) / len(cos_vals), 4) if cos_vals else 0.0,
+            "mean_action_dirs": round(sum(dir_vals) / len(dir_vals), 2) if dir_vals else 0.0,
+            "mean_sharpness_retention": round(sum(sharp_vals) / len(sharp_vals), 4) if sharp_vals else 0.0,
+            "max_peak_vram_gib": round(max(vram_vals), 2) if vram_vals else None,
         }
 
     by_preset: dict[str, Any] = {}
     for pid in sorted({r["artPresetId"] for r in results}):
         sub = [r for r in results if r["artPresetId"] == pid]
+        sharp_vals = [float(r["metrics"]["sharpness_retention_ratio"]) for r in sub if r["metrics"].get("sharpness_retention_ratio") is not None]
+        cos_vals = [float(r["metrics"]["return_gaze_cosine"]) for r in sub if r["metrics"].get("return_gaze_cosine") is not None]
         by_preset[pid] = {
             "total": len(sub),
-            "mean_sharpness_retention": round(sum(float(r["metrics"]["sharpness_retention_ratio"]) for r in sub) / len(sub), 4),
-            "mean_return_cosine": round(sum(float(r["metrics"]["return_gaze_cosine"]) for r in sub) / len(sub), 4),
+            "mean_sharpness_retention": round(sum(sharp_vals) / len(sharp_vals), 4) if sharp_vals else 0.0,
+            "mean_return_cosine": round(sum(cos_vals) / len(cos_vals), 4) if cos_vals else 0.0,
         }
 
     summary = {

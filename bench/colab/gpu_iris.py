@@ -179,10 +179,7 @@ def load_streaming_model_low_ram(
         .requires_grad_(False)
     )
     enc_pth = str(config.text_encoder_kwargs.encoder_pth_path)
-    try:
-        t5_sd = torch.load(enc_pth, map_location="cpu", mmap=True, weights_only=True)
-    except Exception:
-        t5_sd = torch.load(enc_pth, map_location="cpu", mmap=True, weights_only=False)
+    t5_sd = torch.load(enc_pth, map_location="cpu", mmap=True, weights_only=True)
     t5_model.load_state_dict(t5_sd, assign=True)
     del t5_sd
     gc.collect()
@@ -250,7 +247,16 @@ def main() -> int:
     parser.add_argument("--bundle-keyframes-dir", default="")
     args = parser.parse_args()
 
+    # Resolve all caller-relative CLI paths BEFORE os.chdir(iris_root)
     iris_root = Path(args.iris_repo).resolve()
+    model_dir_resolved = str(Path(args.model_dir).resolve()) if args.model_dir else ""
+    matrix_path = Path(args.matrix).resolve()
+    artifacts_dir = Path(args.artifacts_dir).resolve()
+    progress_dir = Path(args.progress_dir).resolve()
+    chapel_anchor_path = Path(args.chapel_anchor).resolve() if args.chapel_anchor else None
+    soft_abort_path = Path(args.soft_abort_file).resolve() if args.soft_abort_file else None
+    bundle_keyframes_dir = Path(args.bundle_keyframes_dir).resolve() if args.bundle_keyframes_dir else None
+
     os.chdir(iris_root)
     os.environ["PROJECT_ROOT"] = str(iris_root)
     sys.path.insert(0, str(iris_root))
@@ -266,10 +272,8 @@ def main() -> int:
     from abot_world.iris.utils.misc import set_seed
     from metrics_cv import score_video_file
 
-    matrix = json.loads(Path(args.matrix).read_text(encoding="utf-8"))
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
     iris_cells = [c for c in matrix["cells"] if c["modelId"] == "abot-world-0.5-iris-5b"]
-    artifacts_dir = Path(args.artifacts_dir).resolve()
-    progress_dir = Path(args.progress_dir).resolve()
     seeds_dir = artifacts_dir / "seeds"
     strips_dir = artifacts_dir / "keyframes"
     videos_dir = artifacts_dir / "iris_videos"
@@ -280,7 +284,7 @@ def main() -> int:
     load_t0 = time.perf_counter()
     # Use FantasyDecoder overlay if present; falls back cleanly to default taew2_2
     cfg_path = DEFAULT_STREAM_CONFIG if DEFAULT_STREAM_CONFIG.exists() else None
-    pipeline, config, device = load_streaming_model_low_ram(cfg_path, iris_root, args.model_dir)
+    pipeline, config, device = load_streaming_model_low_ram(cfg_path, iris_root, model_dir_resolved)
     load_s = time.perf_counter() - load_t0
     fpb = int(config.num_frame_per_block)
     _, _, channels, latent_h, latent_w = config.image_or_video_shape
@@ -296,14 +300,14 @@ def main() -> int:
 
     with torch.inference_mode():
         for idx, cell in enumerate(iris_cells, start=1):
-            if args.soft_abort_file and Path(args.soft_abort_file).exists():
+            if soft_abort_path is not None and soft_abort_path.exists():
                 print(f"[gpu_iris] Soft-abort flag detected before cell {idx}; flushing {len(out_records)} cells.", flush=True)
                 break
             cid = cell["cellId"]
             # Prefer Zing Frame-0 plate for matched seed parity; fallback to real chapel-nave anchor
             seed_img = seeds_dir / f"{cell['roomId']}__{cell['artPresetId']}.png"
-            if not seed_img.exists() and args.chapel_anchor and Path(args.chapel_anchor).exists():
-                seed_img = Path(args.chapel_anchor).resolve()
+            if not seed_img.exists() and chapel_anchor_path is not None and chapel_anchor_path.exists():
+                seed_img = chapel_anchor_path
             if not seed_img.exists():
                 raise FileNotFoundError(f"Missing seed first-frame image for {cid}: {seed_img}")
 
@@ -359,10 +363,9 @@ def main() -> int:
 
             strip_jpg = strips_dir / f"{cid}.jpg"
             cv_metrics = score_video_file(mp4_path, fps_nominal=float(VIDEO_FPS), contact_strip_out=strip_jpg)
-            if args.bundle_keyframes_dir and strip_jpg.exists():
-                bk = Path(args.bundle_keyframes_dir)
-                bk.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(strip_jpg, bk / strip_jpg.name)
+            if bundle_keyframes_dir is not None and strip_jpg.exists():
+                bundle_keyframes_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(strip_jpg, bundle_keyframes_dir / strip_jpg.name)
             effective_fps = round(cv_metrics["frames_evaluated"] / max(gen_s, 0.1), 2)
 
             rec = {
