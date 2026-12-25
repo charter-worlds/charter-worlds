@@ -63,7 +63,9 @@ import type { SplatTransform } from '../shared/splat-math.js';
 import {
   importFromWorldForge,
   mergeWorldForgeReimport,
+  type DroppedRoomAssetCaveat,
   type FidelityReport,
+  type WfReimportOptions,
 } from '../shared/wf-importer.js';
 
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -305,22 +307,32 @@ export class ProjectStore {
   importWorldForge(params: {
     wfJson: unknown;
     targetProjectId?: string;
+    allowSourceMismatch?: boolean;
+    confirmDropRemovedRooms?: boolean;
   }): {
     project: WalkWorldProject;
     report: FidelityReport;
     preservedAnchors: number;
     preservedOverrides: number;
+    preservedStudioRooms: number;
+    droppedRoomsWithAssets: DroppedRoomAssetCaveat[];
   } {
     if (params.targetProjectId) {
       const existing = this.getProject(params.targetProjectId);
       if (existing) {
-        const merged = mergeWorldForgeReimport(existing, params.wfJson);
+        const opts: WfReimportOptions = {
+          allowSourceMismatch: params.allowSourceMismatch,
+          confirmDropRemovedRooms: params.confirmDropRemovedRooms,
+        };
+        const merged = mergeWorldForgeReimport(existing, params.wfJson, opts);
         const saved = this.saveProject(merged.project);
         return {
           project: saved,
           report: merged.report,
           preservedAnchors: merged.preservedAnchors,
           preservedOverrides: merged.preservedOverrides,
+          preservedStudioRooms: merged.preservedStudioRooms,
+          droppedRoomsWithAssets: merged.droppedRoomsWithAssets,
         };
       }
     }
@@ -333,6 +345,8 @@ export class ProjectStore {
       report: imported.report,
       preservedAnchors: 0,
       preservedOverrides: 0,
+      preservedStudioRooms: 0,
+      droppedRoomsWithAssets: [],
     };
   }
 

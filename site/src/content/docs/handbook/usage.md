@@ -105,10 +105,12 @@ Upload stills in **RoomInspector → Anchors**, or click **`Pin Frame`** in Stud
 
 ---
 
-## 3-Way Non-Clobber `world-forge` Re-Import
+## 3-Way Provenance-Aware `world-forge` Import & Re-Import
 
-Charter Worlds imports `.wfproject.json` exports from `world-forge` (`v5.2.0+`) one-way without modifying your `world-forge` project (`POST /api/projects/import-wf`). When your narrative or town layout evolves in `world-forge`, re-import into the **same Charter Worlds project** to perform a **3-way provenance-aware merge**:
+Charter Worlds imports real `.wfproject.json` `ProjectBundle` envelopes (`{ bundleVersion: 1, ..., project }`) and bare `WorldProject` JSON files from `world-forge` one-way without modifying your `world-forge` workspace (`POST /api/projects/import-wf`). Starter-kit `.wfkit.json` files are deliberately refused with HTTP `422` (`WF_KIT_NOT_PROJECT`) so reusable kit presets are never mistaken for authored worlds.
 
-- **Tracked via `provenance.*.baseSha256`:** Every imported room, dialogue, item, and quest stores the SHA-256 hash of its original `world-forge` baseline.
-- **Zero-Clobber Spatial Preservation:** Re-importing automatically preserves all baked `.spz`/`.ply` splats, `SplatTransform` calibrations, `WalkGrid` data & overrides, `portalAnchors`, `hotspotAnchors`, `occupantAnchors`, uploaded sprites, voice stems, 2D anchors, and manually locked prompts.
-- **Clean Edit Preservation:** Fields you edited directly inside Charter Worlds Studio (where local hash differs from `baseSha256`) are preserved rather than blindly overwritten, while untouched fields pick up upstream `world-forge` updates cleanly — accompanied by a structured `FidelityReport` (`kept`, `simplified`, `dropped`).
+When your narrative or town layout evolves in `world-forge`, re-import into the **same Charter Worlds project** to perform a **3-way provenance-aware merge with deletion review**:
+
+- **Source & Baseline Provenance (`sourceProjectId`, `sourceRoomIds`, `provenance.*.baseSha256`):** Re-importing rejects wrong-source files by default (`HTTP 409 WF_SOURCE_MISMATCH`), records honest `worldForgeVersion` (`project.schemaVersion` or `'unversioned'`), and tracks SHA-256 baselines across dialogues, items, quests, and occupants.
+- **Studio-Room & Spatial Asset Preservation:** Re-importing preserves rooms authored directly inside Charter Worlds Studio (along with their Studio exits), `artPresetId` + `artDirectionPrompt`, and all surviving rooms' baked `.spz`/`.ply` splats, `SplatTransform` calibrations, `WalkGrid` data, `portalAnchors`, `hotspotAnchors`, `occupantAnchors`, 2D anchors, and locked prompt overrides.
+- **Blocking Deletion Review (`HTTP 409 WF_REIMPORT_DELETION_CONFIRM_REQUIRED`):** If an upstream `world-forge` update deletes or renames a room that carries pinned anchors, a baked splat, a locked prompt override, or Studio-edited occupants, Charter Worlds halts and lists `droppedRoomsWithAssets` until `confirmDropRemovedRooms: true` is explicitly confirmed — accompanied by an itemized `FidelityReport` (`kept`, `simplified`, `dropped`).

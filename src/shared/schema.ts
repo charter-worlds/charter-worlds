@@ -595,6 +595,9 @@ export const WalkWorldProjectSchema = z
         sourceProjectId: z.string().min(1),
         sourceHash: z.string().min(1).optional(),
         worldForgeVersion: z.string().min(1),
+        envelope: z.enum(['project-bundle', 'bare-project']).optional(),
+        bundleVersion: z.number().int().positive().optional(),
+        sourceRoomIds: z.array(z.string().min(1)).optional(),
         importedAt: z.string().min(1),
         fidelity: z.object({
           kept: z.array(z.string()),

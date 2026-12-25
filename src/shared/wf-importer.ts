@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
 // src/shared/wf-importer.ts
-// Pure one-way importer from world-forge@5.2.0 WorldProject JSON -> WalkWorldProject v1.
+// Pure one-way & 3-way provenance-aware importer from World Forge (.wfproject.json ProjectBundle or bare WorldProject) -> WalkWorldProject v1.
 
 import { selectDefaultArtPreset } from './art-presets.js';
 import {
@@ -51,6 +51,69 @@ export interface WfImportResult {
   report: FidelityReport;
 }
 
+export type WfImportErrorCode =
+  | 'WF_INVALID_JSON'
+  | 'WF_KIT_NOT_PROJECT'
+  | 'WF_INVALID_BUNDLE'
+  | 'WF_UNSUPPORTED_BUNDLE_VERSION'
+  | 'WF_EMPTY_ZONES'
+  | 'WF_SOURCE_MISMATCH'
+  | 'WF_REIMPORT_DELETION_CONFIRM_REQUIRED';
+
+export class WfImportError extends Error {
+  readonly code: WfImportErrorCode;
+  readonly statusCode: 400 | 409 | 422;
+  readonly droppedRoomsWithAssets?: DroppedRoomAssetCaveat[];
+
+  constructor(
+    code: WfImportErrorCode,
+    message: string,
+    statusCode: 400 | 409 | 422 = 400,
+    droppedRoomsWithAssets?: DroppedRoomAssetCaveat[],
+  ) {
+    super(message);
+    this.name = 'WfImportError';
+    this.code = code;
+    this.statusCode = statusCode;
+    this.droppedRoomsWithAssets = droppedRoomsWithAssets;
+  }
+}
+
+export interface WfReimportOptions {
+  /** Allow re-importing a World Forge project whose ID differs from existing.importedFrom.sourceProjectId (or into a native Studio project). */
+  allowSourceMismatch?: boolean;
+  /** Explicitly confirm dropping upstream-removed World Forge rooms that hold pinned anchors, baked splats, locked overrides, or Studio-edited occupants. */
+  confirmDropRemovedRooms?: boolean;
+}
+
+const MAX_SUPPORTED_WF_PROJECT_BUNDLE_VERSION = 1;
+
+interface WfZoneEntryGate {
+  conditions?: string[];
+  mode?: 'hard' | 'soft';
+  reason?: string;
+}
+
+interface WfHazardDefinition {
+  id: string;
+  name?: string;
+  trigger?: string;
+  passable?: string;
+  effects?: unknown[];
+  tags?: string[];
+}
+
+interface WfTransitionEntity {
+  id?: string;
+  zoneId: string;
+  targetZoneId: string;
+  type?: 'elevator' | 'warp' | 'transporter' | 'cargo-lift' | 'stairwell' | string;
+  label?: string;
+  animation?: string;
+  durationSeconds?: number;
+  tags?: string[];
+}
+
 interface WfZoneExit {
   targetZoneId: string;
   label?: string;
@@ -77,6 +140,17 @@ interface WfZone {
   light?: number;
   noise?: number;
   hazards?: string[];
+  hazardRefs?: string[];
+  entryGate?: WfZoneEntryGate;
+  elevation?: number;
+  elevationRange?: { floor?: number; ceiling?: number };
+  parallaxLayers?: unknown[];
+  skylineRef?: string;
+  skyAtmosphereRef?: string;
+  physicsMode?: string;
+  gravityOverride?: number;
+  gravityDirection?: string;
+  collisionType?: string;
   interactables?: WfInteractable[];
   parentDistrictId?: string;
   timeOfDay?: string;
@@ -89,6 +163,7 @@ interface WfConnection {
   bidirectional?: boolean;
   kind?: string;
   label?: string;
+  condition?: string;
 }
 
 interface WfDistrict {
@@ -118,6 +193,7 @@ interface WfEntityPlacement {
   name?: string;
   zoneId: string;
   role?: string;
+  spawnCondition?: string;
   dialogueId?: string;
   factionId?: string;
   faction?: string;
@@ -203,6 +279,7 @@ interface WfItemPlacement {
   grantedTags?: string[];
   grantedVerbs?: string[];
   requiredTags?: string[];
+  lootTableId?: string;
 }
 
 interface WfAmbientLayer {
@@ -262,12 +339,17 @@ interface WfRawProject {
     baseStats?: Record<string, number>;
     baseResources?: Record<string, number>;
     startingInventory?: string[];
+    startingEquipment?: Record<string, string>;
     tags?: string[];
   };
   spawnPoints?: WfSpawnPoint[];
   ambientLayers?: WfAmbientLayer[];
   buildings?: WfBuilding[];
   hubs?: WfHub[];
+  hazardDefinitions?: WfHazardDefinition[];
+  transitions?: WfTransitionEntity[];
+  assets?: unknown[];
+  assetPacks?: unknown[];
   // Dropped layers we explicitly report when present:
   buildCatalog?: unknown;
   progressionTrees?: unknown[];
@@ -285,6 +367,101 @@ interface WfRawProject {
   propPlacements?: unknown[];
   lootTables?: unknown[];
   presentation?: unknown;
+}
+
+export interface UnwrappedWfEnvelope {
+  wf: WfRawProject;
+  envelope: 'project-bundle' | 'bare-project';
+  bundleVersion?: number;
+  bundleName?: string;
+  kitName?: string;
+}
+
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+/**
+ * Validates and unwraps either a World Forge `.wfproject.json` `ProjectBundle`
+ * (`{ bundleVersion: 1, ..., project: WorldProject }`) or a bare `WorldProject`,
+ * while deliberately detecting and refusing `.wfkit.json` `KitBundle` starter-kit files.
+ */
+export function unwrapWorldForgeEnvelope(rawInput: unknown): UnwrappedWfEnvelope {
+  if (!isPlainRecord(rawInput)) {
+    throw new WfImportError('WF_INVALID_JSON', 'Expected a world-forge JSON object', 400);
+  }
+
+  // Detect `.wfkit.json` KitBundle envelopes (`modes`, `presetRefs`, `guideHints`, `speedPanelPresets`)
+  const looksLikeKitBundle =
+    Array.isArray(rawInput.modes) ||
+    isPlainRecord(rawInput.presetRefs) ||
+    isPlainRecord(rawInput.guideHints) ||
+    isPlainRecord(rawInput.speedPanelPresets) ||
+    rawInput.kind === 'kit';
+  if (looksLikeKitBundle && ('bundleVersion' in rawInput || isPlainRecord(rawInput.project))) {
+    throw new WfImportError(
+      'WF_KIT_NOT_PROJECT',
+      'Cannot import a World Forge starter kit (.wfkit.json) directly: open the kit in World Forge and export a .wfproject.json project bundle first.',
+      422,
+    );
+  }
+
+  // Detect `.wfproject.json` ProjectBundle envelopes emitted by World Forge `serializeProject()`
+  const hasBundleDiscriminator =
+    'bundleVersion' in rawInput ||
+    ('project' in rawInput &&
+      ('summary' in rawInput || 'dependencies' in rawInput || 'exportedAt' in rawInput));
+  if (hasBundleDiscriminator) {
+    if (
+      typeof rawInput.bundleVersion !== 'number' ||
+      !Number.isInteger(rawInput.bundleVersion)
+    ) {
+      throw new WfImportError(
+        'WF_INVALID_BUNDLE',
+        'Invalid World Forge project bundle: missing integer bundleVersion',
+        400,
+      );
+    }
+    if (
+      rawInput.bundleVersion < 1 ||
+      rawInput.bundleVersion > MAX_SUPPORTED_WF_PROJECT_BUNDLE_VERSION
+    ) {
+      throw new WfImportError(
+        'WF_UNSUPPORTED_BUNDLE_VERSION',
+        `Unsupported World Forge project bundleVersion ${rawInput.bundleVersion} (expected 1..${MAX_SUPPORTED_WF_PROJECT_BUNDLE_VERSION})`,
+        422,
+      );
+    }
+    if (typeof rawInput.name !== 'string' || !rawInput.name.trim()) {
+      throw new WfImportError(
+        'WF_INVALID_BUNDLE',
+        'Invalid World Forge project bundle: bundle name is required',
+        400,
+      );
+    }
+    if (!isPlainRecord(rawInput.project)) {
+      throw new WfImportError(
+        'WF_INVALID_BUNDLE',
+        'Invalid World Forge project bundle: nested project object is required',
+        400,
+      );
+    }
+    const deps = isPlainRecord(rawInput.dependencies) ? rawInput.dependencies : undefined;
+    const kitName =
+      typeof deps?.kitName === 'string' && deps.kitName.trim() ? deps.kitName.trim() : undefined;
+    return {
+      wf: rawInput.project as WfRawProject,
+      envelope: 'project-bundle',
+      bundleVersion: rawInput.bundleVersion,
+      bundleName: rawInput.name.trim(),
+      ...(kitName ? { kitName } : {}),
+    };
+  }
+
+  return {
+    wf: rawInput as WfRawProject,
+    envelope: 'bare-project',
+  };
 }
 
 function finiteOr(v: unknown, fallback: number): number {
@@ -595,7 +772,10 @@ function toEnforcedEquipmentRarity(raw: string | undefined): EquipmentRarityKey 
   return 'common';
 }
 
-function extractWfItemEquipment(item: WfItemPlacement): {
+function extractWfItemEquipment(
+  item: WfItemPlacement,
+  fallbackSlot?: string,
+): {
   equipment?: EquipmentSpec;
   strippedUnenforcedMeta: boolean;
 } {
@@ -603,7 +783,7 @@ function extractWfItemEquipment(item: WfItemPlacement): {
     (item.grantedTags && item.grantedTags.length > 0) ||
       (item.grantedVerbs && item.grantedVerbs.length > 0),
   );
-  const srcSlot = (item.equipment?.slot ?? item.slot ?? '').trim().toLowerCase();
+  const srcSlot = (item.equipment?.slot ?? item.slot ?? fallbackSlot ?? '').trim().toLowerCase();
   if (!srcSlot || !VALID_EQUIPMENT_SLOT_SET.has(srcSlot)) {
     return { strippedUnenforcedMeta: false };
   }
@@ -836,14 +1016,21 @@ function convertWfDialogues(
   return result;
 }
 
-function convertWfItems(rawItems: WfItemPlacement[]): {
+function convertWfItems(
+  rawItems: WfItemPlacement[],
+  startingEquipSlotsByItemId?: ReadonlyMap<string, string>,
+): {
   items: RpgItemDefinition[];
   equipmentCount: number;
+  consumableCount: number;
+  lootTableRefCount: number;
   strippedUnenforcedCount: number;
 } {
   const result: RpgItemDefinition[] = [];
   const seenIds = new Set<string>();
   let equipmentCount = 0;
+  let consumableCount = 0;
+  let lootTableRefCount = 0;
   let strippedUnenforcedCount = 0;
 
   for (const item of rawItems) {
@@ -851,7 +1038,17 @@ function convertWfItems(rawItems: WfItemPlacement[]): {
     if (!id || seenIds.has(id)) continue;
     seenIds.add(id);
 
-    const { equipment, strippedUnenforcedMeta } = extractWfItemEquipment(item);
+    if (item.slot?.trim().toLowerCase() === 'consumable') {
+      consumableCount += 1;
+    }
+    if (item.lootTableId?.trim()) {
+      lootTableRefCount += 1;
+    }
+
+    const { equipment, strippedUnenforcedMeta } = extractWfItemEquipment(
+      item,
+      startingEquipSlotsByItemId?.get(id),
+    );
     if (equipment) equipmentCount += 1;
     if (strippedUnenforcedMeta) strippedUnenforcedCount += 1;
 
@@ -876,7 +1073,30 @@ function convertWfItems(rawItems: WfItemPlacement[]): {
     });
   }
 
-  return { items: result, equipmentCount, strippedUnenforcedCount };
+  return {
+    items: result,
+    equipmentCount,
+    consumableCount,
+    lootTableRefCount,
+    strippedUnenforcedCount,
+  };
+}
+
+function parseConditionFlagOrUnsupported(rawCond: string | undefined): {
+  flagId?: string;
+  unsupportedPredicate?: string;
+} {
+  const trimmed = (rawCond ?? '').trim();
+  if (!trimmed || trimmed === 'always') return {};
+  if (trimmed.startsWith('flag:')) {
+    const candidate = trimmed.slice('flag:'.length).trim();
+    if (SAFE_FLAG_ID_RE.test(candidate)) {
+      return { flagId: candidate };
+    }
+  } else if (!trimmed.includes(':') && SAFE_FLAG_ID_RE.test(trimmed)) {
+    return { flagId: trimmed };
+  }
+  return { unsupportedPredicate: trimmed };
 }
 
 function mapDistrictSafety(safetyMetric: number | undefined): DistrictSpec['safety'] {
@@ -887,18 +1107,26 @@ function mapDistrictSafety(safetyMetric: number | undefined): DistrictSpec['safe
 }
 
 export function importFromWorldForge(rawInput: unknown): WfImportResult {
-  if (!rawInput || typeof rawInput !== 'object') {
-    throw new Error('Expected a world-forge JSON object');
-  }
-  const wf = rawInput as WfRawProject;
+  const unwrapped = unwrapWorldForgeEnvelope(rawInput);
+  const wf = unwrapped.wf;
   const zones = wf.zones ?? wf.map?.zones ?? [];
-  if (zones.length === 0) {
-    throw new Error('Cannot import world-forge project with zero zones');
+  if (!Array.isArray(zones) || zones.length === 0) {
+    throw new WfImportError(
+      'WF_EMPTY_ZONES',
+      'Cannot import world-forge project with zero zones',
+      400,
+    );
   }
 
   const kept: string[] = [];
   const simplified: string[] = [];
   const dropped: string[] = [];
+
+  if (unwrapped.envelope === 'project-bundle') {
+    kept.push(
+      `ProjectBundle v${unwrapped.bundleVersion ?? 1} envelope unwrapped${unwrapped.kitName ? ` (kit: ${unwrapped.kitName})` : ''}`,
+    );
+  }
 
   const startingRoomId = resolveStartingRoomId(wf);
   const dialogues = wf.dialogues ?? [];
@@ -906,6 +1134,9 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   const landmarks = wf.landmarks ?? [];
   const entities = wf.entityPlacements ?? [];
   const items = wf.itemPlacements ?? [];
+  const hazardDefs = wf.hazardDefinitions ?? [];
+  const hazardById = new Map(hazardDefs.map((h) => [h.id, h]));
+  const transitions = wf.transitions ?? [];
 
   kept.push(`zones (${zones.length}) -> rooms[] preserving 1:1 Zone.id and gridX/gridY/gridWidth/gridHeight`);
   kept.push(`startingRoomId (${startingRoomId}) via playerTemplate.spawnPointId -> spawnPoints[].zoneId`);
@@ -926,10 +1157,41 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
 
   const zoneById = new Map(zones.map((z) => [z.id, z]));
 
-  // Exits from connections[] enriched by zone.exits[]
+  // Exits from connections[] enriched by zone.exits[], conditions, entryGate, and transitions[]
   const exits: ExitEdge[] = [];
   const seenEdgeIds = new Set<string>();
   const macroKindsSimplified: string[] = [];
+  let mappedExitFlagGates = 0;
+  let unmappedExitConditions = 0;
+  let softEntryGateCount = 0;
+
+  // Pre-scan zone entryGates so each zone's gate predicates are accounted accurately once
+  const entryGateByZoneId = new Map<
+    string,
+    { requiresFlag?: string; lockedMessage?: string }
+  >();
+  for (const z of zones) {
+    const gate = z.entryGate;
+    if (!gate) continue;
+    const conds = Array.isArray(gate.conditions) ? gate.conditions : [];
+    if (gate.mode === 'soft') {
+      softEntryGateCount += 1;
+      continue;
+    }
+    let gateFlag: string | undefined;
+    for (const c of conds) {
+      const parsed = parseConditionFlagOrUnsupported(c);
+      if (parsed.flagId && !gateFlag) {
+        gateFlag = parsed.flagId;
+      } else if (parsed.unsupportedPredicate || (parsed.flagId && gateFlag)) {
+        unmappedExitConditions += 1;
+      }
+    }
+    entryGateByZoneId.set(z.id, {
+      ...(gateFlag ? { requiresFlag: gateFlag } : {}),
+      ...(gate.reason?.trim() ? { lockedMessage: gate.reason.trim().slice(0, 240) } : {}),
+    });
+  }
 
   for (const conn of wf.connections ?? []) {
     if (!zoneById.has(conn.fromZoneId) || !zoneById.has(conn.toZoneId)) continue;
@@ -943,6 +1205,20 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     const id = conn.id ?? `${conn.fromZoneId}--${conn.toZoneId}`;
     if (seenEdgeIds.has(id)) continue;
     seenEdgeIds.add(id);
+
+    const rawCond = conn.condition?.trim() || matchingExit?.condition?.trim();
+    const parsedCond = parseConditionFlagOrUnsupported(rawCond);
+    if (parsedCond.unsupportedPredicate) {
+      unmappedExitConditions += 1;
+    }
+    const destGate = entryGateByZoneId.get(conn.toZoneId);
+    const requiresFlag = parsedCond.flagId ?? destGate?.requiresFlag;
+    const lockedMessage =
+      destGate?.lockedMessage ??
+      (requiresFlag ? `Requires flag: ${requiresFlag}` : undefined);
+    if (requiresFlag) {
+      mappedExitFlagGates += 1;
+    }
 
     const portalWord =
       kind === 'stairs'
@@ -962,15 +1238,72 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       visualPortalPrompt: `a ${portalWord} leading ${transitionLabel.toLowerCase()}`,
       transitionLabel,
       transitionNarration: `You move ${transitionLabel.toLowerCase()} into ${toZone?.name ?? conn.toZoneId}.`,
+      ...(requiresFlag ? { requiresFlag } : {}),
+      ...(requiresFlag && lockedMessage ? { lockedMessage } : {}),
     });
   }
 
+  let mappedTransitionsCount = 0;
+  for (const tr of transitions) {
+    if (!tr || !zoneById.has(tr.zoneId) || !zoneById.has(tr.targetZoneId)) continue;
+    const toZone = zoneById.get(tr.targetZoneId);
+    const trType = (tr.type ?? 'stairwell').toLowerCase();
+    const kind: ExitEdge['kind'] =
+      trType === 'stairwell'
+        ? 'stairs'
+        : trType === 'elevator' || trType === 'cargo-lift'
+          ? 'ladder'
+          : 'archway';
+    const baseId = tr.id?.trim() || `${tr.zoneId}--${tr.targetZoneId}--${trType}`;
+    const edgeId = seenEdgeIds.has(baseId) ? `transition-${baseId}` : baseId;
+    if (seenEdgeIds.has(edgeId)) continue;
+    seenEdgeIds.add(edgeId);
+
+    const destGate = entryGateByZoneId.get(tr.targetZoneId);
+    const transitionLabel =
+      tr.label?.trim() || `${humanizeSlug(trType)} to ${toZone?.name ?? tr.targetZoneId}`;
+    if (destGate?.requiresFlag) mappedExitFlagGates += 1;
+
+    exits.push({
+      id: edgeId,
+      fromRoomId: tr.zoneId,
+      toRoomId: tr.targetZoneId,
+      bidirectional: false,
+      kind,
+      visualPortalPrompt: `a ${humanizeSlug(trType)} leading toward ${toZone?.name ?? tr.targetZoneId}`,
+      transitionLabel,
+      transitionNarration: `You take ${transitionLabel.toLowerCase()} into ${toZone?.name ?? tr.targetZoneId}.`,
+      ...(destGate?.requiresFlag ? { requiresFlag: destGate.requiresFlag } : {}),
+      ...(destGate?.requiresFlag && destGate.lockedMessage
+        ? { lockedMessage: destGate.lockedMessage }
+        : {}),
+    });
+    mappedTransitionsCount += 1;
+  }
+
   if (exits.length > 0) {
-    kept.push(`connections (${exits.length}) -> exits[] enriched with zone.exits[] labels`);
+    kept.push(
+      `connections (${exits.length - mappedTransitionsCount}) -> exits[] enriched with zone.exits[] labels${mappedExitFlagGates > 0 ? ` (${mappedExitFlagGates} flag gate(s) mapped to ExitEdge.requiresFlag)` : ''}`,
+    );
+  }
+  if (mappedTransitionsCount > 0) {
+    simplified.push(
+      `transitions (${mappedTransitionsCount}) -> one-way ExitEdge[] (dropped animation/durationSeconds sequencer metadata)`,
+    );
+  }
+  if (unmappedExitConditions > 0 || softEntryGateCount > 0) {
+    simplified.push(
+      `connection/entryGate conditions (${unmappedExitConditions} non-flag predicate(s), ${softEntryGateCount} soft advisory gate(s) not enforced in 1.x)`,
+    );
   }
   if (macroKindsSimplified.length > 0) {
     simplified.push(`macro connection kinds (${macroKindsSimplified.join(', ')}) collapsed to walkable kinds`);
   }
+
+  let totalHazardRefs = 0;
+  let zone25dPhysicsCount = 0;
+  let skippedNeverSpawnCount = 0;
+  let conditionalSpawnCount = 0;
 
   // Rooms
   const rooms: RoomNode[] = zones.map((z) => {
@@ -979,6 +1312,24 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     const boundAmbient = ambientLayers.filter((a) => a.zoneIds?.includes(z.id));
     const fogLayer = boundAmbient.find((a) => a.type === 'fog');
     const rainLayer = boundAmbient.find((a) => a.type === 'rain');
+    const resolvedTypedHazards = (z.hazardRefs ?? [])
+      .map((id) => hazardById.get(id))
+      .filter((h): h is WfHazardDefinition => Boolean(h));
+    totalHazardRefs += (z.hazardRefs ?? []).length;
+
+    if (
+      z.elevation !== undefined ||
+      z.elevationRange !== undefined ||
+      (z.parallaxLayers && z.parallaxLayers.length > 0) ||
+      Boolean(z.skylineRef) ||
+      Boolean(z.skyAtmosphereRef) ||
+      Boolean(z.physicsMode) ||
+      z.gravityOverride !== undefined ||
+      Boolean(z.gravityDirection) ||
+      Boolean(z.collisionType)
+    ) {
+      zone25dPhysicsCount += 1;
+    }
 
     let weatherPrompt: string | undefined;
     if (fogLayer) {
@@ -986,6 +1337,11 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       weatherPrompt = `dense knee-high silver-gray ${humanizeSlug(fogLayer.name ?? 'fog').toLowerCase()} curling slowly at ${pct} percent cover across the floor slabs`;
     } else if (rainLayer) {
       weatherPrompt = 'light steady drizzle dampening weathered stone surfaces';
+    } else if (resolvedTypedHazards.length > 0) {
+      const hazardNames = resolvedTypedHazards
+        .map((h) => (h.name?.trim() || humanizeSlug(h.id)).toLowerCase())
+        .join(' and ');
+      weatherPrompt = `lingering ${hazardNames} drifting across damp stone floors`;
     } else if ((z.hazards ?? []).length > 0) {
       weatherPrompt = 'drifting ancient dust and damp subterranean chill in the air';
     }
@@ -1000,7 +1356,18 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       }));
 
     const roomOccupants: RoomOccupant[] = entities
-      .filter((e) => e.zoneId === z.id)
+      .filter((e) => {
+        if (e.zoneId !== z.id) return false;
+        const cond = e.spawnCondition?.trim();
+        if (cond === 'never') {
+          skippedNeverSpawnCount += 1;
+          return false;
+        }
+        if (cond && cond !== 'always') {
+          conditionalSpawnCount += 1;
+        }
+        return true;
+      })
       .map((e) => {
         const mappedRole = mapEntityRole(e.role);
         const encounterMeta = extractEntityEncounterMetadata(e, mappedRole);
@@ -1095,8 +1462,25 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     };
   });
 
+  const rawStartingEquip = isPlainRecord(wf.playerTemplate?.startingEquipment)
+    ? wf.playerTemplate!.startingEquipment!
+    : undefined;
+  const startingEquipSlotsByItemId = new Map<string, string>();
+  const startingEquipItemIds: string[] = [];
+  if (rawStartingEquip) {
+    for (const [slotKey, itemIdRaw] of Object.entries(rawStartingEquip)) {
+      if (typeof itemIdRaw !== 'string') continue;
+      const itemId = itemIdRaw.trim();
+      if (!itemId) continue;
+      startingEquipItemIds.push(itemId);
+      if (!startingEquipSlotsByItemId.has(itemId)) {
+        startingEquipSlotsByItemId.set(itemId, slotKey.trim().toLowerCase());
+      }
+    }
+  }
+
   const rpgDialogues = convertWfDialogues(dialogues, entities);
-  const convertedItems = convertWfItems(items);
+  const convertedItems = convertWfItems(items, startingEquipSlotsByItemId);
   const rpgItems = convertedItems.items;
   const allImportedOccupants = rooms.flatMap((r) => r.occupants);
   const combatMappedOccupantCount = allImportedOccupants.filter(
@@ -1111,8 +1495,23 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
           (occ.lootItemIds && occ.lootItemIds.length > 0),
       ),
   ).length;
+  const combinedStartingInventory = Array.from(
+    new Set([
+      ...(wf.playerTemplate?.startingInventory ?? [])
+        .filter((s): s is string => typeof s === 'string')
+        .map((s) => s.trim())
+        .filter(Boolean),
+      ...startingEquipItemIds,
+    ]),
+  ).slice(0, 64);
+
   let rpgConfig: ProjectRpgConfig | undefined;
-  if (rpgDialogues.length > 0 || rpgItems.length > 0 || combatMappedOccupantCount > 0) {
+  if (
+    rpgDialogues.length > 0 ||
+    rpgItems.length > 0 ||
+    combatMappedOccupantCount > 0 ||
+    combinedStartingInventory.length > 0
+  ) {
     const dialogueProvenance: Record<string, RpgRecordProvenance> = {};
     for (const d of rpgDialogues) {
       dialogueProvenance[d.id] = {
@@ -1167,9 +1566,6 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
           .filter((t) => t.length > 0 && t.length <= 64),
       ),
     ).slice(0, 32);
-    const startingInventory = (wf.playerTemplate?.startingInventory ?? [])
-      .map((s) => s.trim())
-      .filter(Boolean);
     rpgConfig = {
       enabled: true,
       seed: 1,
@@ -1178,7 +1574,9 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       ...(playerStats ? { playerStats } : {}),
       ...(Object.keys(playerCombatStats).length > 0 ? { playerCombatStats } : {}),
       ...(playerTags.length > 0 ? { playerTags } : {}),
-      ...(startingInventory.length > 0 ? { startingInventory } : {}),
+      ...(combinedStartingInventory.length > 0
+        ? { startingInventory: combinedStartingInventory }
+        : {}),
       savePersistence: 'opt-in-browser',
       dialogues: rpgDialogues,
       items: rpgItems,
@@ -1195,11 +1593,26 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   if (entities.length > 0) {
     if (combatMappedOccupantCount > 0) {
       kept.push(
-        `entityPlacements (${entities.length}) -> RoomOccupant[] (${combatMappedOccupantCount} with combatStats/aiProfile/faction + baseSha256 provenance)`,
+        `entityPlacements (${allImportedOccupants.length}) -> RoomOccupant[] (${combatMappedOccupantCount} with combatStats/aiProfile/faction + baseSha256 provenance)`,
       );
-    } else {
-      simplified.push(`entityPlacements (${entities.length}) -> RoomOccupant[]`);
+    } else if (allImportedOccupants.length > 0) {
+      simplified.push(`entityPlacements (${allImportedOccupants.length}) -> RoomOccupant[]`);
     }
+  }
+  if (skippedNeverSpawnCount > 0) {
+    simplified.push(
+      `omitted ${skippedNeverSpawnCount} entityPlacement(s) with spawnCondition="never"`,
+    );
+  }
+  if (conditionalSpawnCount > 0) {
+    simplified.push(
+      `entityPlacements.spawnCondition (${conditionalSpawnCount}) imported unconditionally (runtime spawn gating not enforced in 1.x)`,
+    );
+  }
+  if (startingEquipItemIds.length > 0) {
+    simplified.push(
+      `playerTemplate.startingEquipment (${startingEquipItemIds.length} slot binding(s)) merged into startingInventory (equip in Bag)`,
+    );
   }
   if (ambientLayers.length > 0) kept.push(`ambientLayers (${ambientLayers.length}) -> AmbientSpec weather & Foley`);
   if (rpgDialogues.length > 0) {
@@ -1208,6 +1621,16 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   if (rpgItems.length > 0) {
     kept.push(
       `itemPlacements (${rpgItems.length}) -> project.rpg.items[] (${convertedItems.equipmentCount} enforced 5-slot equipment) with baseSha256 provenance`,
+    );
+  }
+  if (convertedItems.consumableCount > 0) {
+    simplified.push(
+      `itemPlacements slot="consumable" (${convertedItems.consumableCount}) preserved as inventory items`,
+    );
+  }
+  if (convertedItems.lootTableRefCount > 0) {
+    dropped.push(
+      `itemPlacements.lootTableId (${convertedItems.lootTableRefCount} weighted loot roll binding(s))`,
     );
   }
   if (convertedItems.strippedUnenforcedCount > 0) {
@@ -1247,7 +1670,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     }));
   if (hubs.length > 0) kept.push(`hubs (${hubs.length}) -> HubSpec[]`);
 
-  // Honest drop accounting
+  // Honest drop accounting across all World Forge 5.x layers
   const droppableFields: Array<[keyof WfRawProject, string]> = [
     ['buildCatalog', 'buildCatalog'],
     ['progressionTrees', 'progressionTrees'],
@@ -1263,6 +1686,8 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     ['tileLayers', 'tileLayers'],
     ['props', 'props'],
     ['propPlacements', 'propPlacements'],
+    ['assets', 'assets'],
+    ['assetPacks', 'assetPacks'],
     ['lootTables', 'lootTables'],
     ['presentation', 'WorldPresentation (dimetric 2:1 layer)'],
   ];
@@ -1272,12 +1697,23 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       dropped.push(label);
     }
   }
+  if (hazardDefs.length > 0 || totalHazardRefs > 0) {
+    simplified.push(
+      `hazardDefinitions (${hazardDefs.length} definition(s), ${totalHazardRefs} zone ref(s)) -> atmospheric cues only`,
+    );
+    dropped.push('hazardDefinitions (runtime damage/status/passability ticks)');
+  }
+  if (zone25dPhysicsCount > 0) {
+    dropped.push(
+      `zone 2.5D/physics hints on ${zone25dPhysicsCount} zone(s) (elevation/parallaxLayers/skylineRef/physicsMode)`,
+    );
+  }
 
   const sourceHash = computeDeterministicSourceHash(JSON.stringify(wf));
   const report: FidelityReport = { kept, simplified, dropped };
 
   const resolvedId = wf.id?.trim() || 'imported-world';
-  const resolvedName = wf.name?.trim() || 'Imported World';
+  const resolvedName = wf.name?.trim() || unwrapped.bundleName || 'Imported World';
   const resolvedGenre = wf.genre?.trim() || 'fantasy';
   const cleanedTones = (wf.tones ?? []).map((t) => t.trim()).filter(Boolean);
   const resolvedTones = cleanedTones.length > 0 ? cleanedTones : ['atmospheric'];
@@ -1285,6 +1721,10 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     `${resolvedGenre} ${resolvedName} ${resolvedId}`,
     resolvedTones,
   );
+
+  // Never fabricate "5.2.0" when WorldProject.schemaVersion is omitted (pre-stamp 4.x or unversioned JSON)
+  const resolvedWfVersion = wf.schemaVersion?.trim() || 'unversioned';
+  const sourceRoomIds = rooms.map((r) => r.id);
 
   const project: WalkWorldProject = WalkWorldProjectSchema.parse({
     schemaVersion: '1.0.0',
@@ -1305,7 +1745,12 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       format: 'world-forge',
       sourceProjectId: wf.id?.trim() || 'unknown',
       sourceHash,
-      worldForgeVersion: wf.schemaVersion?.trim() || '5.2.0',
+      worldForgeVersion: resolvedWfVersion,
+      envelope: unwrapped.envelope,
+      ...(unwrapped.bundleVersion !== undefined
+        ? { bundleVersion: unwrapped.bundleVersion }
+        : {}),
+      sourceRoomIds,
       importedAt: new Date().toISOString(),
       fidelity: report,
     },
@@ -1349,6 +1794,7 @@ export interface DroppedRoomAssetCaveat {
 export interface WfMergeResult extends WfImportResult {
   preservedAnchors: number;
   preservedOverrides: number;
+  preservedStudioRooms: number;
   preservedRpgRecords: number;
   fastForwardedRpgRecords: number;
   mergeConflicts: RpgReimportConflict[];
@@ -1472,20 +1918,54 @@ function mergeRpgRecordCollection<T extends { id: string }>(
 }
 
 /**
- * Non-destructive world-forge re-import: updates structural rooms/exits/districts from the new
- * .wfproject.json while preserving existing pinned anchors (canonical/architectural/entry/variant),
- * baked splats (including 3D occupant/hotspot/portal anchors), custom causal rules, locked
- * manualPromptOverrides, and 3-way `baseSha256`-merged `project.rpg` dialogues/items/quests.
+ * Provenance-aware 3-way World Forge re-import:
+ * - Rejects wrong-source re-imports (`WF_SOURCE_MISMATCH`) unless `allowSourceMismatch: true`.
+ * - Preserves Studio-authored rooms & their Studio exits/buildings/hubs automatically.
+ * - Requires explicit deletion confirmation (`WF_REIMPORT_DELETION_CONFIRM_REQUIRED`) before
+ *   dropping any upstream-removed World Forge room that holds pinned anchors, baked splats,
+ *   locked prompt overrides, or Studio-edited occupants.
+ * - Preserves `artPresetId`, `artDirectionPrompt`, room anchors/splats/overrides, and 3-way
+ *   `baseSha256`-merged `project.rpg` dialogues/items/quests/occupants.
  */
 export function mergeWorldForgeReimport(
   existing: WalkWorldProject,
   wfRaw: unknown,
+  options?: WfReimportOptions,
 ): WfMergeResult {
   const { project: fresh, report } = importFromWorldForge(wfRaw);
+  const incomingSourceId = fresh.importedFrom?.sourceProjectId ?? 'unknown';
+  const existingSourceId = existing.importedFrom?.sourceProjectId;
+
+  if (!options?.allowSourceMismatch) {
+    if (!existing.importedFrom || existing.importedFrom.format !== 'world-forge') {
+      throw new WfImportError(
+        'WF_SOURCE_MISMATCH',
+        `Cannot re-import World Forge project "${incomingSourceId}" into native Studio project "${existing.id}" without allowSourceMismatch: true.`,
+        409,
+      );
+    }
+    if (
+      existingSourceId &&
+      existingSourceId !== 'unknown' &&
+      incomingSourceId !== 'unknown' &&
+      existingSourceId !== incomingSourceId
+    ) {
+      throw new WfImportError(
+        'WF_SOURCE_MISMATCH',
+        `Source project ID mismatch: existing project was imported from "${existingSourceId}", incoming World Forge project is "${incomingSourceId}".`,
+        409,
+      );
+    }
+  }
+
   const existingById = new Map(existing.rooms.map((r) => [r.id, r]));
   const freshRoomIds = new Set(fresh.rooms.map((r) => r.id));
+  const trackedWfRoomIds = existing.importedFrom?.sourceRoomIds
+    ? new Set(existing.importedFrom.sourceRoomIds)
+    : null;
   let preservedAnchors = 0;
   let preservedOverrides = 0;
+  let preservedStudioRooms = 0;
 
   // Global 3-way baseSha256 merge for RoomOccupant records across all rooms (tracks moves without
   // duplicating occupants across old/new rooms and avoids cross-room provenance key collisions).
@@ -1712,8 +2192,111 @@ export function mergeWorldForgeReimport(
     };
   });
 
-  // Key occupant provenance as `occId` when unique across rooms (1.x schema/test compatibility)
-  // and `${roomId}::${occId}` when the same occupant ID appears in multiple rooms (no overwrite).
+  // Distinguish Studio-created rooms (preserve automatically) from upstream-removed World Forge
+  // rooms (drop cleanly if untouched; require explicit confirmation if they hold Studio assets/edits).
+  const preservedExtraRooms: RoomNode[] = [];
+  const preservedStudioRoomIds = new Set<string>();
+  const droppedRoomsWithAssets: DroppedRoomAssetCaveat[] = [];
+
+  for (const prevRoom of existing.rooms) {
+    if (freshRoomIds.has(prevRoom.id)) continue;
+    const hasAnchors = Boolean(
+      prevRoom.neural.canonicalAnchor ||
+        prevRoom.neural.architecturalAnchor ||
+        (prevRoom.neural.entryAnchors && Object.keys(prevRoom.neural.entryAnchors).length > 0) ||
+        (prevRoom.neural.variantAnchors && Object.keys(prevRoom.neural.variantAnchors).length > 0),
+    );
+    const hasBakedSplat = Boolean(prevRoom.neural.bakedSplat);
+    const hasLockedOverride = Boolean(
+      prevRoom.neural.lockOverride && prevRoom.neural.manualPromptOverride?.trim(),
+    );
+
+    let hasWfBaselineOccupant = false;
+    const studioOccupantIds: string[] = [];
+    prevRoom.occupants.forEach((prevOcc, idx) => {
+      const prov = getExistingOccProv(prevRoom.id, prevOcc.id);
+      if (prov?.source === 'world-forge') {
+        hasWfBaselineOccupant = true;
+      }
+      const slotKey = `${prevRoom.id}::${prevOcc.id}::${idx}`;
+      if (matchedExistingSlots.has(slotKey)) return; // occupant moved to a surviving room
+      const prevHash = computeRpgRecordSha256(prevOcc);
+      const isUnmodifiedWf =
+        prov?.source === 'world-forge' && !prov.editedInStudio && prevHash === prov.baseSha256;
+      if (!isUnmodifiedWf) {
+        studioOccupantIds.push(prevOcc.id);
+      }
+    });
+
+    const wasFromWorldForge = trackedWfRoomIds
+      ? trackedWfRoomIds.has(prevRoom.id)
+      : hasWfBaselineOccupant;
+
+    if (!wasFromWorldForge) {
+      // Studio-authored room: preserve room, assets, and unmatched occupants intact
+      const survivingOccs: RoomOccupant[] = [];
+      prevRoom.occupants.forEach((prevOcc, idx) => {
+        const slotKey = `${prevRoom.id}::${prevOcc.id}::${idx}`;
+        if (matchedExistingSlots.has(slotKey)) return;
+        survivingOccs.push(prevOcc);
+        const prevHash = computeRpgRecordSha256(prevOcc);
+        const prov = getExistingOccProv(prevRoom.id, prevOcc.id);
+        pendingOccProvenance.push({
+          roomId: prevRoom.id,
+          occId: prevOcc.id,
+          prov: prov ?? { source: 'studio', baseSha256: prevHash, editedInStudio: true },
+        });
+        preservedOccupantRecords += 1;
+      });
+      if (hasAnchors) preservedAnchors += 1;
+      if (hasLockedOverride) preservedOverrides += 1;
+      preservedExtraRooms.push({
+        ...prevRoom,
+        occupants: survivingOccs,
+      });
+      preservedStudioRoomIds.add(prevRoom.id);
+      preservedStudioRooms += 1;
+      continue;
+    }
+
+    if (hasAnchors || hasBakedSplat || hasLockedOverride || studioOccupantIds.length > 0) {
+      droppedRoomsWithAssets.push({
+        roomId: prevRoom.id,
+        roomName: prevRoom.name,
+        hasAnchors,
+        hasBakedSplat,
+        studioOccupantIds,
+      });
+      const details: string[] = [];
+      if (hasAnchors) details.push('pinned anchors');
+      if (hasBakedSplat) details.push('baked splat');
+      if (hasLockedOverride) details.push('locked prompt override');
+      if (studioOccupantIds.length > 0) {
+        details.push(`Studio-edited occupant(s): ${studioOccupantIds.join(', ')}`);
+      }
+      report.dropped.push(`removed/renamed room "${prevRoom.id}" (${details.join(', ')})`);
+    } else {
+      report.dropped.push(`removed unmodified upstream room "${prevRoom.id}"`);
+    }
+  }
+
+  if (droppedRoomsWithAssets.length > 0 && !options?.confirmDropRemovedRooms) {
+    const summaryList = droppedRoomsWithAssets.map((d) => d.roomId).join(', ');
+    throw new WfImportError(
+      'WF_REIMPORT_DELETION_CONFIRM_REQUIRED',
+      `Re-import would remove ${droppedRoomsWithAssets.length} upstream-deleted room(s) that hold Studio assets or edits (${summaryList}). Pass confirmDropRemovedRooms: true to confirm deletion.`,
+      409,
+      droppedRoomsWithAssets,
+    );
+  }
+
+  const allMergedRooms = [...mergedRooms, ...preservedExtraRooms];
+  const allMergedRoomIds = new Set(allMergedRooms.map((r) => r.id));
+  if (preservedStudioRooms > 0) {
+    report.kept.push(`preserved ${preservedStudioRooms} Studio-authored room(s) on re-import`);
+  }
+
+  // Recompute occupant provenance keys after appending any preserved Studio-only room occupants
   const mergedOccIdCounts = new Map<string, number>();
   for (const item of pendingOccProvenance) {
     mergedOccIdCounts.set(item.occId, (mergedOccIdCounts.get(item.occId) ?? 0) + 1);
@@ -1725,45 +2308,48 @@ export function mergeWorldForgeReimport(
     mergedOccupantProvenance[provKey] = item.prov;
   }
 
-  // Record explicit caveats for removed/renamed rooms that held pinned anchors, baked splats,
-  // or unmoved Studio-edited occupants instead of silently dropping them without a trace.
-  const droppedRoomsWithAssets: DroppedRoomAssetCaveat[] = [];
-  for (const prevRoom of existing.rooms) {
-    if (freshRoomIds.has(prevRoom.id)) continue;
-    const hasAnchors = Boolean(
-      prevRoom.neural.canonicalAnchor ||
-        prevRoom.neural.architecturalAnchor ||
-        (prevRoom.neural.entryAnchors && Object.keys(prevRoom.neural.entryAnchors).length > 0) ||
-        (prevRoom.neural.variantAnchors && Object.keys(prevRoom.neural.variantAnchors).length > 0),
-    );
-    const hasBakedSplat = Boolean(prevRoom.neural.bakedSplat);
-    const studioOccupantIds: string[] = [];
-    prevRoom.occupants.forEach((prevOcc, idx) => {
-      const slotKey = `${prevRoom.id}::${prevOcc.id}::${idx}`;
-      if (matchedExistingSlots.has(slotKey)) return; // occupant moved to a surviving room
-      const prevHash = computeRpgRecordSha256(prevOcc);
-      const prov = getExistingOccProv(prevRoom.id, prevOcc.id);
-      const isUnmodifiedWf =
-        prov?.source === 'world-forge' && !prov.editedInStudio && prevHash === prov.baseSha256;
-      if (!isUnmodifiedWf) {
-        studioOccupantIds.push(prevOcc.id);
-      }
-    });
-    if (hasAnchors || hasBakedSplat || studioOccupantIds.length > 0) {
-      droppedRoomsWithAssets.push({
-        roomId: prevRoom.id,
-        roomName: prevRoom.name,
-        hasAnchors,
-        hasBakedSplat,
-        studioOccupantIds,
-      });
-      const details: string[] = [];
-      if (hasAnchors) details.push('pinned anchors');
-      if (hasBakedSplat) details.push('baked splat');
-      if (studioOccupantIds.length > 0) {
-        details.push(`Studio-edited occupant(s): ${studioOccupantIds.join(', ')}`);
-      }
-      report.dropped.push(`removed/renamed room "${prevRoom.id}" (${details.join(', ')})`);
+  // Preserve Studio exits, buildings, and hubs touching preserved Studio-authored rooms
+  const mergedExits: ExitEdge[] = [...fresh.exits];
+  const mergedExitIds = new Set(mergedExits.map((e) => e.id));
+  for (const prevExit of existing.exits) {
+    if (mergedExitIds.has(prevExit.id)) continue;
+    const touchesStudioRoom =
+      preservedStudioRoomIds.has(prevExit.fromRoomId) ||
+      preservedStudioRoomIds.has(prevExit.toRoomId);
+    if (
+      touchesStudioRoom &&
+      allMergedRoomIds.has(prevExit.fromRoomId) &&
+      allMergedRoomIds.has(prevExit.toRoomId)
+    ) {
+      mergedExits.push(prevExit);
+      mergedExitIds.add(prevExit.id);
+    }
+  }
+
+  const mergedBuildings: BuildingSpec[] = [...fresh.buildings];
+  const mergedBuildingIds = new Set(mergedBuildings.map((b) => b.id));
+  for (const prevBldg of existing.buildings) {
+    if (mergedBuildingIds.has(prevBldg.id)) continue;
+    const touchesStudioRoom =
+      preservedStudioRoomIds.has(prevBldg.exteriorRoomId) ||
+      preservedStudioRoomIds.has(prevBldg.interiorRoomId);
+    if (
+      touchesStudioRoom &&
+      allMergedRoomIds.has(prevBldg.exteriorRoomId) &&
+      allMergedRoomIds.has(prevBldg.interiorRoomId)
+    ) {
+      mergedBuildings.push(prevBldg);
+      mergedBuildingIds.add(prevBldg.id);
+    }
+  }
+
+  const mergedHubs: HubSpec[] = [...fresh.hubs];
+  const mergedHubIds = new Set(mergedHubs.map((h) => h.id));
+  for (const prevHub of existing.hubs) {
+    if (mergedHubIds.has(prevHub.id)) continue;
+    if (preservedStudioRoomIds.has(prevHub.roomId) && allMergedRoomIds.has(prevHub.roomId)) {
+      mergedHubs.push(prevHub);
+      mergedHubIds.add(prevHub.id);
     }
   }
 
@@ -1834,12 +2420,31 @@ export function mergeWorldForgeReimport(
     };
   }
 
+  const resolvedStartingRoomId =
+    preservedStudioRoomIds.has(existing.startingRoomId) &&
+    allMergedRoomIds.has(existing.startingRoomId)
+      ? existing.startingRoomId
+      : allMergedRoomIds.has(fresh.startingRoomId)
+        ? fresh.startingRoomId
+        : allMergedRooms[0]!.id;
+
   const merged = WalkWorldProjectSchema.parse({
     ...fresh,
     id: existing.id,
+    artPresetId: existing.artPresetId ?? fresh.artPresetId,
     artDirectionPrompt: existing.artDirectionPrompt,
-    rooms: mergedRooms,
+    startingRoomId: resolvedStartingRoomId,
+    rooms: allMergedRooms,
+    exits: mergedExits,
+    buildings: mergedBuildings,
+    hubs: mergedHubs,
     ...(mergedRpg ? { rpg: mergedRpg } : {}),
+    importedFrom: fresh.importedFrom
+      ? {
+          ...fresh.importedFrom,
+          sourceRoomIds: fresh.rooms.map((r) => r.id),
+        }
+      : existing.importedFrom,
   });
 
   return {
@@ -1847,6 +2452,7 @@ export function mergeWorldForgeReimport(
     report,
     preservedAnchors,
     preservedOverrides,
+    preservedStudioRooms,
     preservedRpgRecords,
     fastForwardedRpgRecords,
     mergeConflicts,

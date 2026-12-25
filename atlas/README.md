@@ -1,6 +1,6 @@
 # charter-worlds: how it works
 
-Mapped at 2026-12-25 from commit 5f62469 by Atlas 1.29.0.
+Mapped at 2026-12-25 from commit b26bda9 by Atlas 1.29.0.
 
 ## What this is
 
@@ -8,9 +8,11 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 13 parts, mostly TypeScript (182 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2026-12-25 (24ee6a2)
+## What changed since 2026-12-25 (5f62469)
 
-Nothing structural changed since 2026-12-25; 1 file added and 14 changed content.
+- In test/e2e/studio-smoke.pw.ts, `run` gained a step, `locator`, after `create`.
+- In test/e2e/studio-smoke.pw.ts, `run` lost a step, `evaluate`.
+- 1 file added and 13 changed content, across 7 parts.
 
 ## What comes in
 
@@ -95,10 +97,10 @@ CI writes nothing this map can see.
 
 ## What tends to change together
 
+- **src/client/components/stage/StudioDialogueDrawer.tsx** and **src/player/dialogue-drawer.ts** changed together in 5 of 6 commits, and the client part and the player part import each other.
 - **bench/colab/gpu_iris.py** and **bench/colab/gpu_zing.py** changed together in 5 of 7 commits, inside the bench part.
 - **src/client/components/inspector/AnchorsTab.tsx** and **src/client/components/inspector/CastRulesTab.tsx** changed together in 6 of 9 commits, inside the client part.
 - **src/shared/standee-math.ts** and **src/shared/walk-grid-runtime.ts** changed together in 4 of 6 commits, inside the shared part.
-- **src/client/App.tsx** and **src/client/api.ts** changed together in 14 of 23 commits, inside the client part.
 - **src/client/api.ts** and **src/server/studio-server.ts** changed together in 13 of 22 commits, though neither part imports the other.
 
 Confidence is low: fewer than 25 source files reach 10 revisions in the window.
@@ -135,7 +137,7 @@ Read those in order to follow one pull request end to end.
 
 - 10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.
 - 21 writes and 41 reads use paths built at run time and are not named here.
-- 75 writes and 114 reads go to a path their caller passes, not to this repository.
+- 75 writes and 115 reads go to a path their caller passes, not to this repository.
 - 10 writes and 24 reads go to a temporary directory, not to this repository.
 - 15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.
 - 5 reads go to the directory the command is run in, not to this repository.

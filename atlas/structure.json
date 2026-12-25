@@ -135,7 +135,7 @@
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 25,
+      "testedBy": 26,
       "unresolvedSites": 0
     },
     {
@@ -1414,125 +1414,135 @@
             {
               "in": "handleImportWfFile",
               "kind": "catch",
-              "line": 757
+              "line": 734
+            },
+            {
+              "in": "handleImportWfFile",
+              "kind": "throw",
+              "line": 758
+            },
+            {
+              "in": "handleImportWfFile",
+              "kind": "catch",
+              "line": 786
             },
             {
               "in": "handleUploadAnchor",
               "kind": "catch",
-              "line": 795
+              "line": 824
             },
             {
               "in": "handleDeleteAnchor",
               "kind": "catch",
-              "line": 811
+              "line": 840
             },
             {
               "in": "handleUploadSplat",
               "kind": "catch",
-              "line": 855
+              "line": 884
             },
             {
               "in": "handleDeleteSplat",
               "kind": "catch",
-              "line": 871
+              "line": 900
             },
             {
               "in": "handleUploadOccupantSprite",
               "kind": "catch",
-              "line": 905
+              "line": 934
             },
             {
               "in": "handleUploadHotspotSprite",
               "kind": "catch",
-              "line": 947
+              "line": 976
             },
             {
               "in": "handleUploadHotspotSprite",
               "kind": "catch",
-              "line": 990
+              "line": 1019
             },
             {
               "in": "handleUploadDialogueNodeVoice",
               "kind": "catch",
-              "line": 1029
+              "line": 1058
             },
             {
               "in": "handleImportPoses",
               "kind": "catch",
-              "line": 1056
+              "line": 1085
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1110
+              "line": 1139
             },
             {
               "in": "handleExportBundle",
               "kind": "catch",
-              "line": 1140
+              "line": 1169
             },
             {
               "in": "handleExportPlayerZip",
               "kind": "catch",
-              "line": 1167
+              "line": 1196
             },
             {
               "in": "handleExportEngineZip",
               "kind": "catch",
-              "line": 1201
+              "line": 1230
             },
             {
               "in": "handleImportBundleFile",
               "kind": "catch",
-              "line": 1226
+              "line": 1255
             },
             {
               "in": "handleExportSplit",
               "kind": "catch",
-              "line": 1248
+              "line": 1277
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1289
+              "line": 1318
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1310
+              "line": 1339
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1338
+              "line": 1367
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1360
+              "line": 1389
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1375
+              "line": 1404
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1409
+              "line": 1438
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1428
+              "line": 1457
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1433
+              "line": 1462
             }
           ],
-          "hash": "edcaa5bdcc4b711c8fbdc1e6e89bd82e2cf203272c1b4befbf2370b1e8d9a736",
+          "hash": "f1a8cdcc169853743d828f6b4213820d75e6aaa782a53320749dd8721d5a4a1a",
           "importNames": [
             {
               "form": "import",
@@ -1643,65 +1653,65 @@
             {
               "in": "withRequestTimeout",
               "kind": "catch",
-              "line": 152
-            },
-            {
-              "in": "withRequestTimeout",
-              "kind": "throw",
-              "line": 155
-            },
-            {
-              "in": "withRequestTimeout",
-              "kind": "throw",
               "line": 161
+            },
+            {
+              "in": "withRequestTimeout",
+              "kind": "throw",
+              "line": 164
+            },
+            {
+              "in": "withRequestTimeout",
+              "kind": "throw",
+              "line": 170
             },
             {
               "in": "parseJsonResponse",
               "kind": "throw",
-              "line": 175
+              "line": 184
             },
             {
               "in": "parseJsonResponse",
               "kind": "catch",
-              "line": 186
+              "line": 196
             },
             {
               "in": "parseJsonResponse",
               "kind": "throw",
-              "line": 187
+              "line": 197
             },
             {
               "in": "loadRpgCheckpoint",
               "kind": "throw",
-              "line": 511
+              "line": 525
             },
             {
               "in": "fetchRoomSplatBytes",
               "kind": "throw",
-              "line": 893
+              "line": 907
             },
             {
               "in": "fetchRoomSplatBytes",
               "kind": "throw",
-              "line": 901
+              "line": 915
             },
             {
               "in": "downloadProjectBundle",
               "kind": "throw",
-              "line": 930
+              "line": 944
             },
             {
               "in": "downloadPlayerZip",
               "kind": "throw",
-              "line": 963
+              "line": 977
             },
             {
               "in": "downloadEngineZip",
               "kind": "throw",
-              "line": 999
+              "line": 1013
             }
           ],
-          "hash": "7a8eabcc63d81cc00de5de90ba066ef520bd14261c88caa88b3b1b515c0ca483",
+          "hash": "0af3b79b1a17945c95917556d58ffcaaca6c181b39c0be985f6e1246f533b294",
           "importsFiles": [
             "src/adapters/world-model-adapter.ts",
             "src/shared/living-schema.ts",
@@ -3474,6 +3484,10 @@
           "path": "fixtures/chapel-nave-sample.ply"
         },
         {
+          "hash": "7dac078697255d03fb682b3f0ef330eee38596c818910e5364c84fd7ae6d369e",
+          "path": "fixtures/chapel-threshold-v5.3.wfproject.json"
+        },
+        {
           "hash": "73da057a00a72e269b5b1c82885f936dd8e2d3b31d43a87147917e0bdfdf530c",
           "path": "fixtures/chapel-threshold.json"
         }
@@ -4162,7 +4176,7 @@
           "path": ".gitignore"
         },
         {
-          "hash": "5c68bac3cee0c5b0a0f4d59de05400b121adccb3ff52a7e518714dd8af24b428",
+          "hash": "4a55af9cc922104002e0d5db68fbd676ef1fae77f9c8ad63a44212c3ee30f10c",
           "path": "CHANGELOG.md"
         },
         {
@@ -8820,190 +8834,190 @@
             {
               "in": "assertSafeId",
               "kind": "throw",
-              "line": 101
+              "line": 103
             },
             {
               "in": "atomicWriteJson",
               "kind": "catch",
-              "line": 111
+              "line": 113
             },
             {
               "in": "atomicWriteJson",
               "kind": "throw",
-              "line": 113
+              "line": 115
             },
             {
               "in": "ensureSeededWorlds",
               "kind": "catch",
-              "line": 214
+              "line": 216
             },
             {
               "in": "listProjects",
               "kind": "catch",
-              "line": 245
+              "line": 247
             },
             {
               "in": "saveRoomAnchor",
               "kind": "throw",
-              "line": 357
+              "line": 371
             },
             {
               "in": "saveRoomAnchor",
               "kind": "throw",
-              "line": 359
+              "line": 373
             },
             {
               "in": "saveRoomAnchor",
               "kind": "catch",
-              "line": 390
+              "line": 404
             },
             {
               "in": "saveRoomAnchor",
               "kind": "throw",
-              "line": 392
+              "line": 406
             },
             {
               "in": "deleteRoomAnchor",
               "kind": "throw",
-              "line": 451
+              "line": 465
             },
             {
               "in": "deleteRoomAnchor",
               "kind": "throw",
-              "line": 453
+              "line": 467
             },
             {
               "in": "saveRoomSplat",
               "kind": "throw",
-              "line": 534
+              "line": 548
             },
             {
               "in": "saveRoomSplat",
               "kind": "throw",
-              "line": 536
+              "line": 550
             },
             {
               "in": "saveRoomSplat",
               "kind": "throw",
-              "line": 539
+              "line": 553
             },
             {
               "in": "saveRoomSplat",
               "kind": "catch",
-              "line": 563
+              "line": 577
             },
             {
               "in": "saveRoomSplat",
               "kind": "throw",
-              "line": 565
+              "line": 579
             },
             {
               "in": "deleteRoomSplat",
               "kind": "throw",
-              "line": 659
+              "line": 673
             },
             {
               "in": "deleteRoomSplat",
               "kind": "throw",
-              "line": 661
+              "line": 675
             },
             {
               "in": "saveOccupantSprite",
               "kind": "throw",
-              "line": 725
+              "line": 739
             },
             {
               "in": "saveOccupantSprite",
               "kind": "throw",
-              "line": 727
+              "line": 741
             },
             {
               "in": "saveOccupantSprite",
               "kind": "throw",
-              "line": 730
+              "line": 744
             },
             {
               "in": "saveOccupantSprite",
               "kind": "throw",
-              "line": 734
+              "line": 748
             },
             {
               "in": "saveOccupantSprite",
               "kind": "catch",
-              "line": 756
+              "line": 770
             },
             {
               "in": "saveOccupantSprite",
               "kind": "throw",
-              "line": 758
+              "line": 772
             },
             {
               "in": "saveHotspotSprite",
               "kind": "throw",
-              "line": 843
+              "line": 857
             },
             {
               "in": "saveHotspotSprite",
               "kind": "throw",
-              "line": 846
+              "line": 860
             },
             {
               "in": "saveHotspotSprite",
               "kind": "throw",
-              "line": 848
+              "line": 862
             },
             {
               "in": "saveHotspotSprite",
               "kind": "throw",
-              "line": 851
+              "line": 865
             },
             {
               "in": "saveHotspotSprite",
               "kind": "throw",
-              "line": 855
+              "line": 869
             },
             {
               "in": "saveHotspotSprite",
               "kind": "throw",
-              "line": 868
+              "line": 882
             },
             {
               "in": "saveHotspotSprite",
               "kind": "catch",
-              "line": 899
+              "line": 913
             },
             {
               "in": "saveHotspotSprite",
               "kind": "throw",
-              "line": 901
+              "line": 915
             },
             {
               "in": "saveVoiceStem",
               "kind": "throw",
-              "line": 1034
+              "line": 1048
             },
             {
               "in": "saveVoiceStem",
               "kind": "throw",
-              "line": 1055
+              "line": 1069
             },
             {
               "in": "saveVoiceStem",
               "kind": "catch",
-              "line": 1078
+              "line": 1092
             },
             {
               "in": "saveVoiceStem",
               "kind": "throw",
-              "line": 1080
+              "line": 1094
             },
             {
               "in": "saveVoiceStem",
               "kind": "throw",
-              "line": 1110
+              "line": 1124
             }
           ],
-          "hash": "e791b20d64f9d2be1c1f586ee62f2f2e2ab31f03f2f51420220edf7e2ebcdabd",
+          "hash": "4e7e8aa556b6b27efe15182d438bbe531519a096c40b0dd0012c9f2583581ff7",
           "importOrder": [
             "src/server/path-guard.ts",
             "src/server/anchor-codec.ts",
@@ -10171,150 +10185,150 @@
             {
               "in": "readStudioPackageVersion",
               "kind": "catch",
-              "line": 121
+              "line": 125
             },
             {
               "in": "isAllowedOrigin",
               "kind": "catch",
-              "line": 217
+              "line": 221
             },
             {
               "in": "readRawBody",
               "kind": "throw",
-              "line": 236
+              "line": 240
             },
             {
               "in": "readRawBody",
               "kind": "throw",
-              "line": 244
+              "line": 248
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 319
+              "line": 323
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 388
+              "line": 392
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 808
+              "line": 816
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 818
+              "line": 826
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1120
+              "line": 1128
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1126
+              "line": 1134
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1175
+              "line": 1183
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1181
+              "line": 1189
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1256
+              "line": 1264
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1262
+              "line": 1270
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1324
+              "line": 1332
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1330
+              "line": 1338
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1488
+              "line": 1496
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1499
+              "line": 1507
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1612
+              "line": 1620
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1658
+              "line": 1666
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1676
+              "line": 1684
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1715
+              "line": 1723
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1717
+              "line": 1725
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1731
+              "line": 1763
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1835
+              "line": 1867
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1844
+              "line": 1876
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1849
+              "line": 1881
             },
             {
               "in": "createStudioServer",
               "kind": "throw",
-              "line": 1858
+              "line": 1890
             },
             {
               "in": "createStudioServer",
               "kind": "catch",
-              "line": 1879
+              "line": 1911
             }
           ],
-          "hash": "10470e73ea1ee52fe89fb7cf2a9b6698df8dda34055b8b5093ac9174751a467d",
+          "hash": "6f60e886208f164b500da30ca4a8f86701366bf20d10fd820f50e6a3494d7257",
           "importsFiles": [
             "src/adapters/stub-adapter.ts",
             "src/adapters/world-model-adapter.ts",
@@ -10336,19 +10350,20 @@
             "src/shared/schema.ts",
             "src/shared/splat-codec.ts",
             "src/shared/splat-math.ts",
-            "src/shared/voice-text.ts"
+            "src/shared/voice-text.ts",
+            "src/shared/wf-importer.ts"
           ],
           "path": "src/server/studio-server.ts",
           "sequences": [
             {
               "calls": [
                 {
-                  "line": 224,
+                  "line": 228,
                   "name": "writeHead",
                   "target": null
                 },
                 {
-                  "line": 229,
+                  "line": 233,
                   "name": "end",
                   "target": null
                 }
@@ -10362,7 +10377,7 @@
               "calls": [
                 {
                   "branch": "Number.isFinite(declaredLen) && declaredLen > maxBytes",
-                  "line": 235,
+                  "line": 239,
                   "name": "resume",
                   "target": null
                 }
@@ -10376,7 +10391,7 @@
               "calls": [
                 {
                   "branch": "Number.isFinite(declaredLen) && declaredLen > maxBytes",
-                  "line": 235,
+                  "line": 239,
                   "name": "resume",
                   "target": null,
                   "via": "readRawBody"
@@ -10390,26 +10405,26 @@
             {
               "calls": [
                 {
-                  "line": 283,
+                  "line": 287,
                   "name": "readAnchorBuffer",
                   "target": null
                 },
                 {
-                  "line": 295,
+                  "line": 299,
                   "name": "compileRoomSeed",
                   "target": {
                     "file": "src/shared/prompt-compiler.ts"
                   }
                 },
                 {
-                  "line": 300,
+                  "line": 304,
                   "name": "lintWorldSeed",
                   "target": {
                     "file": "src/shared/prompt-compiler.ts"
                   }
                 },
                 {
-                  "line": 306,
+                  "line": 310,
                   "name": "measureWorldSetupWireBytes",
                   "target": {
                     "file": "src/shared/prompt-compiler.ts"
@@ -10424,7 +10439,7 @@
             {
               "calls": [
                 {
-                  "line": 335,
+                  "line": 339,
                   "name": "ensureSeededWorlds",
                   "receiver": "ProjectStore",
                   "target": {
@@ -10432,7 +10447,7 @@
                   }
                 },
                 {
-                  "line": 339,
+                  "line": 343,
                   "name": "SPLAT_MAX_BYTES",
                   "passed": true,
                   "target": {
@@ -10440,7 +10455,7 @@
                   }
                 },
                 {
-                  "line": 342,
+                  "line": 346,
                   "name": "RAW_PLY_INGEST_MAX_BYTES",
                   "passed": true,
                   "target": {
@@ -10448,7 +10463,7 @@
                   }
                 },
                 {
-                  "line": 348,
+                  "line": 352,
                   "name": "POSE_IMPORT_MAX_BYTES",
                   "passed": true,
                   "target": {
@@ -10456,14 +10471,14 @@
                   }
                 },
                 {
-                  "line": 351,
+                  "line": 355,
                   "name": "createSplatIngestMutex",
                   "target": {
                     "file": "src/server/splat-stream-ingest.ts"
                   }
                 },
                 {
-                  "line": 353,
+                  "line": 357,
                   "name": "BUNDLE_MAX_COMPRESSED_BYTES",
                   "passed": true,
                   "target": {
@@ -10471,19 +10486,19 @@
                   }
                 },
                 {
-                  "line": 224,
+                  "line": 228,
                   "name": "writeHead",
                   "target": null,
                   "via": "sendJson"
                 },
                 {
-                  "line": 229,
+                  "line": 233,
                   "name": "end",
                   "target": null,
                   "via": "sendJson"
                 },
                 {
-                  "line": 419,
+                  "line": 423,
                   "name": "verifyCsrfToken",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -10491,14 +10506,14 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/stage/cancel'",
-                  "line": 235,
+                  "line": 239,
                   "name": "resume",
                   "target": null,
                   "via": "readRawBody"
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/stage/cancel'",
-                  "line": 475,
+                  "line": 479,
                   "name": "verifyCsrfToken",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -10506,7 +10521,7 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/stage/cancel'",
-                  "line": 365,
+                  "line": 369,
                   "name": "getSnapshot",
                   "receiver": "SpendGuard",
                   "target": {
@@ -10516,7 +10531,7 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/stage/cancel'",
-                  "line": 366,
+                  "line": 370,
                   "name": "getPacificDateKey",
                   "target": {
                     "file": "src/server/spend-guard.ts"
@@ -10525,7 +10540,7 @@
                 },
                 {
                   "branch": "method === 'GET' && pathname === '/api/bootstrap'",
-                  "line": 512,
+                  "line": 516,
                   "name": "isGenie4SdkInstalled",
                   "target": {
                     "file": "src/server/stage-relay.ts"
@@ -10533,7 +10548,7 @@
                 },
                 {
                   "branch": "method === 'GET' && pathname === '/api/projects'",
-                  "line": 529,
+                  "line": 533,
                   "name": "listProjects",
                   "receiver": "ProjectStore",
                   "target": {
@@ -10542,7 +10557,7 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/projects'",
-                  "line": 541,
+                  "line": 545,
                   "name": "createProject",
                   "receiver": "ProjectStore",
                   "target": {
@@ -10551,14 +10566,14 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/projects'",
-                  "line": 283,
+                  "line": 287,
                   "name": "readAnchorBuffer",
                   "target": null,
                   "via": "compileProjectDiagnostics"
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/projects'",
-                  "line": 295,
+                  "line": 299,
                   "name": "compileRoomSeed",
                   "target": {
                     "file": "src/shared/prompt-compiler.ts"
@@ -10567,7 +10582,7 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/projects'",
-                  "line": 300,
+                  "line": 304,
                   "name": "lintWorldSeed",
                   "target": {
                     "file": "src/shared/prompt-compiler.ts"
@@ -10576,7 +10591,7 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/projects'",
-                  "line": 306,
+                  "line": 310,
                   "name": "measureWorldSetupWireBytes",
                   "target": {
                     "file": "src/shared/prompt-compiler.ts"
@@ -10585,7 +10600,7 @@
                 },
                 {
                   "branch": "method === 'POST' && pathname === '/api/projects/import-wf'",
-                  "line": 559,
+                  "line": 565,
                   "name": "importWorldForge",
                   "receiver": "ProjectStore",
                   "target": {
@@ -10654,7 +10669,7 @@
                       "target": null
                     }
                   ],
-                  "line": 597,
+                  "line": 605,
                   "name": "importProjectBundle",
                   "target": {
                     "file": "src/server/tar-bundle.ts"
@@ -10702,7 +10717,7 @@
                       "via": "collectExportProjectAssets"
                     }
                   ],
-                  "line": 621,
+                  "line": 629,
                   "name": "exportProjectBundle",
                   "target": {
                     "file": "src/server/tar-bundle.ts"
@@ -10710,7 +10725,7 @@
                 },
                 {
                   "branch": "method === 'GET'",
-                  "line": 640,
+                  "line": 648,
                   "name": "getProject",
                   "receiver": "ProjectStore",
                   "target": {
@@ -12154,7 +12169,7 @@
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 44,
+      "testedBy": 45,
       "unresolvedNamed": [
         {
           "path": "src/server/stage-relay.ts",
@@ -12993,7 +13008,7 @@
               "line": 568
             }
           ],
-          "hash": "68509ce0db12e3abd7ca06479a72184e3f204b0ed1cf1748f5e8e56008eabd85",
+          "hash": "dfabafa51a4b4df18fd12cd51539851c48fc9e3d816617e5136f0b46924d2814",
           "importNames": [
             {
               "form": "import",
@@ -13027,7 +13042,7 @@
             {
               "calls": [
                 {
-                  "line": 743,
+                  "line": 746,
                   "name": "assertNoForbiddenObjectKeys",
                   "target": {
                     "file": "src/shared/living-schema.ts"
@@ -13042,7 +13057,7 @@
             {
               "calls": [
                 {
-                  "line": 814,
+                  "line": 817,
                   "name": "selectDefaultArtPreset",
                   "target": {
                     "file": "src/shared/art-presets.ts"
@@ -13057,7 +13072,7 @@
             {
               "calls": [
                 {
-                  "line": 1788,
+                  "line": 1791,
                   "name": "selectDefaultArtPreset",
                   "target": {
                     "file": "src/shared/art-presets.ts"
@@ -14009,26 +14024,67 @@
             "importFromWorldForge",
             "mapWfZoneRect",
             "mergeWorldForgeReimport",
-            "resolveStartingRoomId"
+            "resolveStartingRoomId",
+            "unwrapWorldForgeEnvelope"
           ],
           "failurePaths": [
             {
+              "in": "unwrapWorldForgeEnvelope",
+              "kind": "throw",
+              "line": 391
+            },
+            {
+              "in": "unwrapWorldForgeEnvelope",
+              "kind": "throw",
+              "line": 402
+            },
+            {
+              "in": "unwrapWorldForgeEnvelope",
+              "kind": "throw",
+              "line": 419
+            },
+            {
+              "in": "unwrapWorldForgeEnvelope",
+              "kind": "throw",
+              "line": 429
+            },
+            {
+              "in": "unwrapWorldForgeEnvelope",
+              "kind": "throw",
+              "line": 436
+            },
+            {
+              "in": "unwrapWorldForgeEnvelope",
+              "kind": "throw",
+              "line": 443
+            },
+            {
               "in": "resolveStartingRoomId",
               "kind": "throw",
-              "line": 332
+              "line": 509
             },
             {
               "in": "importFromWorldForge",
               "kind": "throw",
-              "line": 891
+              "line": 1114
             },
             {
-              "in": "importFromWorldForge",
+              "in": "mergeWorldForgeReimport",
               "kind": "throw",
-              "line": 896
+              "line": 1941
+            },
+            {
+              "in": "mergeWorldForgeReimport",
+              "kind": "throw",
+              "line": 1953
+            },
+            {
+              "in": "mergeWorldForgeReimport",
+              "kind": "throw",
+              "line": 2285
             }
           ],
-          "hash": "19487aeecd68063bb004c1d6d1fedf618c5fcce19726f3f5041b70d63c05af1a",
+          "hash": "082857b7801c57b7b02bf973a1e827d6f134a88c8236311071e09f285f9425f4",
           "importsFiles": [
             "src/shared/art-presets.ts",
             "src/shared/living-schema.ts",
@@ -14046,14 +14102,14 @@
       "origin": "authored",
       "outsidePlaces": [
         {
-          "reads": 10,
+          "reads": 11,
           "where": [
             "caller"
           ],
           "writes": 0
         }
       ],
-      "outsideReads": 10,
+      "outsideReads": 11,
       "role": "code",
       "testRunners": [
         "vitest"
@@ -14249,7 +14305,7 @@
           "path": "site/src/content/docs/handbook/local-baking.md"
         },
         {
-          "hash": "404d88ed62b93309509d79bf59d7d2956e0f4c6390b3ccd74b7026ce35d70737",
+          "hash": "df693cca7796c342ccd595fc96a8b3ecdc2586905594d8641951f87d482b73a9",
           "path": "site/src/content/docs/handbook/reference.md"
         },
         {
@@ -14261,7 +14317,7 @@
           "path": "site/src/content/docs/handbook/town-audit.md"
         },
         {
-          "hash": "6a6a1b6a0539d2b9bd0d780c79a2a77d6f0e97b57d661da838fd2f7e64766d28",
+          "hash": "03eaf3b30844b7e7a6a41c3e5fb7c9b581dec7d0b4fada18739595e6e816e3ba",
           "path": "site/src/content/docs/handbook/usage.md"
         },
         {
@@ -14899,7 +14955,7 @@
         {
           "entry": "run",
           "entryRule": 1,
-          "hash": "60c8efdd9e2a7c3520a31f64706c91d635a981792e6bee910326f90e8e40c66d",
+          "hash": "15d9bd9efe426f9121002b9a30841e881fdba51d36556edb5686c31d5f148b85",
           "importNames": [
             {
               "form": "import",
@@ -15018,11 +15074,6 @@
                   "line": 231,
                   "name": "locator",
                   "target": null
-                },
-                {
-                  "line": 239,
-                  "name": "evaluate",
-                  "target": null
                 }
               ],
               "exported": false,
@@ -15033,7 +15084,7 @@
             {
               "calls": [
                 {
-                  "line": 447,
+                  "line": 466,
                   "name": "evaluate",
                   "target": null
                 }
@@ -15046,7 +15097,7 @@
             {
               "calls": [
                 {
-                  "line": 458,
+                  "line": 477,
                   "name": "evaluate",
                   "target": null
                 }
@@ -15059,22 +15110,40 @@
             {
               "calls": [
                 {
-                  "line": 513,
-                  "name": "waitFor",
-                  "target": null
-                },
-                {
-                  "line": 516,
-                  "name": "evaluate",
-                  "target": null
-                },
-                {
-                  "line": 520,
+                  "line": 528,
                   "name": "locator",
                   "target": null
                 },
                 {
-                  "line": 525,
+                  "line": 531,
+                  "name": "evaluate",
+                  "target": null
+                }
+              ],
+              "exported": false,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "panAndClickMobile3dPin"
+            },
+            {
+              "calls": [
+                {
+                  "line": 604,
+                  "name": "waitFor",
+                  "target": null
+                },
+                {
+                  "line": 607,
+                  "name": "evaluate",
+                  "target": null
+                },
+                {
+                  "line": 611,
+                  "name": "locator",
+                  "target": null
+                },
+                {
+                  "line": 616,
                   "name": "evaluate",
                   "target": null
                 }
@@ -15087,41 +15156,41 @@
             {
               "calls": [
                 {
-                  "line": 513,
+                  "line": 604,
                   "name": "waitFor",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 516,
+                  "line": 607,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 520,
+                  "line": 611,
                   "name": "locator",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 525,
+                  "line": 616,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 554,
+                  "line": 645,
                   "name": "waitFor",
                   "target": null
                 },
                 {
-                  "line": 556,
+                  "line": 647,
                   "name": "elementHandle",
                   "target": null
                 },
                 {
-                  "line": 557,
+                  "line": 648,
                   "name": "evaluate",
                   "target": null
                 }
@@ -15134,49 +15203,49 @@
             {
               "calls": [
                 {
-                  "line": 447,
+                  "line": 466,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertNoHorizontalOverflow"
                 },
                 {
-                  "line": 513,
+                  "line": 604,
                   "name": "waitFor",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 516,
+                  "line": 607,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 520,
+                  "line": 611,
                   "name": "locator",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 525,
+                  "line": 616,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 554,
+                  "line": 645,
                   "name": "waitFor",
                   "target": null,
                   "via": "assertDialogFocusTrapAndRestore"
                 },
                 {
-                  "line": 556,
+                  "line": 647,
                   "name": "elementHandle",
                   "target": null,
                   "via": "assertDialogFocusTrapAndRestore"
                 },
                 {
-                  "line": 557,
+                  "line": 648,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrapAndRestore"
@@ -15184,12 +15253,6 @@
                 {
                   "line": 231,
                   "name": "locator",
-                  "target": null,
-                  "via": "assertWebglCanvasNonBlank"
-                },
-                {
-                  "line": 239,
-                  "name": "evaluate",
                   "target": null,
                   "via": "assertWebglCanvasNonBlank"
                 },
@@ -15203,7 +15266,7 @@
                       }
                     }
                   ],
-                  "line": 906,
+                  "line": 997,
                   "name": "synthesizeDeterministicSpeechWav",
                   "target": {
                     "file": "src/server/voice-audio.ts"
@@ -15217,7 +15280,7 @@
                       "target": null
                     }
                   ],
-                  "line": 1074,
+                  "line": 1165,
                   "name": "decodeSafeUstar",
                   "target": {
                     "file": "src/server/tar-bundle.ts"
@@ -15263,14 +15326,14 @@
                       }
                     }
                   ],
-                  "line": 1711,
+                  "line": 1802,
                   "name": "synthesizeDeterministicSpeechWav",
                   "target": {
                     "file": "src/server/voice-audio.ts"
                   }
                 },
                 {
-                  "line": 1717,
+                  "line": 1808,
                   "name": "saveVoiceStem",
                   "receiver": "ProjectStore",
                   "target": {
@@ -15278,7 +15341,7 @@
                   }
                 },
                 {
-                  "line": 458,
+                  "line": 477,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertReducedMotionCollapsed"
@@ -15302,14 +15365,14 @@
                       "via": "safeSnapPose"
                     }
                   ],
-                  "line": 2916,
+                  "line": 3007,
                   "name": "decodeClipboardSaveCode",
                   "target": {
                     "file": "src/shared/snapshot-codec.ts"
                   }
                 },
                 {
-                  "line": 2925,
+                  "line": 3016,
                   "name": "create",
                   "target": {
                     "file": "src/shared/rpg-session.ts"
@@ -15334,24 +15397,31 @@
                       "via": "safeSnapPose"
                     }
                   ],
-                  "line": 3061,
+                  "line": 3152,
                   "name": "decodeClipboardSaveCode",
                   "target": {
                     "file": "src/shared/snapshot-codec.ts"
                   }
                 },
                 {
-                  "line": 3070,
+                  "line": 3161,
                   "name": "create",
                   "target": {
                     "file": "src/shared/rpg-session.ts"
                   }
+                },
+                {
+                  "line": 528,
+                  "name": "locator",
+                  "target": null,
+                  "via": "panAndClickMobile3dPin"
                 }
               ],
               "exported": false,
               "invokedAtTopLevel": true,
               "isDefaultExport": false,
-              "name": "run"
+              "name": "run",
+              "truncated": true
             }
           ]
         },
@@ -16293,7 +16363,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "9576113ca03bd6415a09640e43ac394c124baaa0b3be7e2c9e7522bc8d264cf3",
+          "hash": "7a69b4fe7d2b8f032fa8a5ffe1ce62b1a56ad7b239064be1193086c78bbd933d",
           "importNames": [
             {
               "form": "import",
@@ -17325,7 +17395,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "df2ee870983d7583a703bf25f7c45b69532f6aa013e0dee58a792f01dcd98127",
+          "hash": "d300a303b4690756c9ba72dfe94411c1faf9797f451ec93e48353bee68fefb27",
           "importNames": [
             {
               "form": "import",
@@ -18548,12 +18618,15 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "355fdae46de59e50886315ae49d44c6787c3b6ff6be5af6b15d44daf8db86ba7",
+          "hash": "82284e0e61c9fae22a8ed64a55f22b6d1743f18488c746a6a387a9c26d2850a4",
           "importNames": [
             {
               "form": "import",
-              "line": 5,
+              "line": 6,
               "names": [
+                {
+                  "name": "afterEach"
+                },
                 {
                   "name": "describe"
                 },
@@ -18570,6 +18643,7 @@
             }
           ],
           "importsFiles": [
+            "src/server/studio-server.ts",
             "src/shared/schema.ts",
             "src/shared/wf-importer.ts"
           ],
@@ -22143,8 +22217,8 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "5f6246931ca527c573aee96ced18144e26076685",
-    "tracked": 280
+    "commit": "b26bda97da7e64e8ab7a4fab35bdad31555150ed",
+    "tracked": 281
   },
   "landings": [
     {

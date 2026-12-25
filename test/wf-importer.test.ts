@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 MCP Tool Shop
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
 import {
   StrictSidecarSubmitActionParamsSchema,
   WalkWorldProjectSchema,
@@ -10,15 +12,31 @@ import {
   createStarterTownProject,
 } from '../src/shared/schema.js';
 import {
+  WfImportError,
   importFromWorldForge,
   mapWfZoneRect,
   mergeWorldForgeReimport,
   resolveStartingRoomId,
+  unwrapWorldForgeEnvelope,
 } from '../src/shared/wf-importer.js';
 
-const CHAPEL_FIXTURE = JSON.parse(
-  readFileSync(resolve(process.cwd(), 'fixtures/chapel-threshold.json'), 'utf8'),
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
+const CHAPEL_FIXTURE = JSON.parse(readFileSync(CHAPEL_FIXTURE_PATH, 'utf8'));
+const CHAPEL_V53_BUNDLE_GOLDEN = JSON.parse(
+  readFileSync(resolve(process.cwd(), 'fixtures/chapel-threshold-v5.3.wfproject.json'), 'utf8'),
 );
+
+const tempDirs: string[] = [];
+const runningServers: StudioServerInstance[] = [];
+
+afterEach(async () => {
+  while (runningServers.length > 0) {
+    await runningServers.pop()!.close();
+  }
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+});
 
 describe('wf-importer (world-forge@5.2.0 -> WalkWorldProject v1)', () => {
   it('imports real chapel-threshold.json with all 5 zones, gridRects, and spawnPointId resolution', () => {
@@ -231,5 +249,301 @@ describe('wf-importer (world-forge@5.2.0 -> WalkWorldProject v1)', () => {
     );
     expect(merged.project.rooms[0]!.neural.variantAnchors?.v1?.sha256).toBe(fakeAnchor.sha256);
     expect(merged.preservedOverrides).toBe(1);
+    // Unversioned WorldProject records honest 'unversioned' provenance rather than fabricating '5.2.0'
+    expect(imported.project.importedFrom?.worldForgeVersion).toBe('unversioned');
+    expect(imported.project.importedFrom?.envelope).toBe('bare-project');
+  });
+
+  it('imports real world-forge@5.3.0 serializeProject() ProjectBundle golden through POST /api/projects/import-wf and enforces .wfkit.json / source-mismatch / deletion-review gates', async () => {
+    const base = mkdtempSync(join(tmpdir(), 'charter-wf53-http-'));
+    tempDirs.push(base);
+    const srv = await createStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      worldsDir: join(base, 'worlds'),
+      ledgerPath: join(base, 'ledger.json'),
+      chapelFixturePath: CHAPEL_FIXTURE_PATH,
+    });
+    runningServers.push(srv);
+    const headers = {
+      'Content-Type': 'application/json',
+      'X-Charter-Token': srv.csrfToken,
+    };
+
+    // 1. Deliberately refuse `.wfkit.json` KitBundle envelopes with HTTP 422 WF_KIT_NOT_PROJECT
+    const kitBundle = {
+      bundleVersion: 1,
+      name: 'Gothic Abbey Kit',
+      description: 'Reusable starter kit',
+      icon: 'castle',
+      modes: ['dungeon', 'interior'],
+      tags: ['gothic'],
+      project: CHAPEL_V53_BUNDLE_GOLDEN.project,
+      presetRefs: { region: [], encounter: [] },
+      guideHints: {},
+      exportedAt: '2026-12-25T00:00:00.000Z',
+    };
+    const kitResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ wfJson: kitBundle }),
+    });
+    expect(kitResp.status).toBe(422);
+    expect((await kitResp.json()).error).toBe('WF_KIT_NOT_PROJECT');
+
+    // Also reject unsupported future ProjectBundle versions (422) and malformed bundles (400)
+    const futureBundleResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ wfJson: { ...CHAPEL_V53_BUNDLE_GOLDEN, bundleVersion: 99 } }),
+    });
+    expect(futureBundleResp.status).toBe(422);
+    expect((await futureBundleResp.json()).error).toBe('WF_UNSUPPORTED_BUNDLE_VERSION');
+
+    const badBundleResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ wfJson: { bundleVersion: 1, name: '' } }),
+    });
+    expect(badBundleResp.status).toBe(400);
+    expect((await badBundleResp.json()).error).toBe('WF_INVALID_BUNDLE');
+
+    // 2. Import real World Forge 5.3 serializeProject() ProjectBundle golden through POST /api/projects/import-wf
+    const importResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ wfJson: CHAPEL_V53_BUNDLE_GOLDEN }),
+    });
+    expect(importResp.status).toBe(200);
+    const importedData = (await importResp.json()) as {
+      project: ReturnType<typeof importFromWorldForge>['project'];
+      report: ReturnType<typeof importFromWorldForge>['report'];
+    };
+    const proj = importedData.project;
+    const report = importedData.report;
+
+    expect(proj.importedFrom?.envelope).toBe('project-bundle');
+    expect(proj.importedFrom?.bundleVersion).toBe(1);
+    expect(proj.importedFrom?.worldForgeVersion).toBe('5.3.0');
+    expect(proj.importedFrom?.sourceProjectId).toBe('chapel-threshold');
+    expect(proj.importedFrom?.sourceRoomIds).toEqual([
+      'chapel-entrance',
+      'chapel-nave',
+      'chapel-alcove',
+      'vestry-door',
+      'crypt-chamber',
+    ]);
+
+    // Verify P1 mappings: startingEquipment -> startingInventory, flag condition + hard entryGate -> ExitEdge, TransitionEntity -> ExitEdge
+    expect(proj.rpg?.startingInventory).toEqual(
+      expect.arrayContaining(['chapel-lantern', 'rusted-mace', 'bone-talisman']),
+    );
+    const cryptExit = proj.exits.find((e) => e.id === 'vestry-door--crypt-chamber')!;
+    expect(cryptExit.requiresFlag).toBe('vestry_seal');
+    expect(cryptExit.lockedMessage).toBe(
+      'The crypt stair is warded until you bear the vestry seal.',
+    );
+    const chuteExit = proj.exits.find((e) => e.id === 'alcove-crypt-chute')!;
+    expect(chuteExit.kind).toBe('stairs');
+    expect(chuteExit.bidirectional).toBe(false);
+    expect(chuteExit.requiresFlag).toBe('vestry_seal');
+
+    // Verify complete P1 fidelity & drop accounting
+    expect(report.kept.some((k) => k.includes('ProjectBundle v1 envelope unwrapped'))).toBe(true);
+    expect(report.simplified.some((s) => s.includes('playerTemplate.startingEquipment'))).toBe(true);
+    expect(report.simplified.some((s) => s.includes('transitions (1)'))).toBe(true);
+    expect(report.simplified.some((s) => s.includes('connection/entryGate conditions'))).toBe(true);
+    expect(report.simplified.some((s) => s.includes('entityPlacements.spawnCondition'))).toBe(true);
+    expect(report.simplified.some((s) => s.includes('hazardDefinitions'))).toBe(true);
+    expect(report.dropped).toContain('assets');
+    expect(report.dropped).toContain('assetPacks');
+    expect(report.dropped).toContain('lootTables');
+    expect(report.dropped.some((d) => d.includes('itemPlacements.lootTableId'))).toBe(true);
+    expect(report.dropped.some((d) => d.includes('hazardDefinitions'))).toBe(true);
+    expect(report.dropped.some((d) => d.includes('zone 2.5D/physics hints'))).toBe(true);
+
+    // 3. Studio adds a custom Studio-only room (`bell-annex`), a Studio exit, switches artPresetId,
+    //    and pins an anchor onto `chapel-alcove`
+    const studioEdited = structuredClone(proj);
+    studioEdited.artPresetId = 'storybook-gouache';
+    studioEdited.artDirectionPrompt = 'Storybook gouache illustration, matte paper grain.';
+    const alcove = studioEdited.rooms.find((r) => r.id === 'chapel-alcove')!;
+    alcove.neural.canonicalAnchor = {
+      relativePath: 'anchors/alcove.jpg',
+      mimeType: 'image/jpeg',
+      width: 1280,
+      height: 720,
+      byteLength: 1024,
+      sha256: 'b'.repeat(64),
+      architecturalOnly: false,
+      provenance: {
+        kind: 'manual-upload',
+        capturedAt: '2026-12-25T00:00:00.000Z',
+        synthIdWatermarked: false,
+        license: 'MIT',
+        commercialUseAllowed: true,
+      },
+    };
+    studioEdited.rooms.push({
+      ...structuredClone(alcove),
+      id: 'bell-annex',
+      name: 'Bell Annex',
+      occupants: [
+        {
+          id: 'bell-ringer',
+          name: 'Bell Ringer',
+          role: 'npc',
+          appearancePrompt: 'elderly cloaked bell ringer',
+          waitForTrigger: true,
+        },
+      ],
+    });
+    studioEdited.exits.push({
+      id: 'chapel-nave--bell-annex',
+      fromRoomId: 'chapel-nave',
+      toRoomId: 'bell-annex',
+      bidirectional: true,
+      kind: 'stairs',
+      visualPortalPrompt: 'narrow spiral stair to the bell annex',
+      transitionLabel: 'Climb to Bell Annex',
+    });
+
+    const saveStudioResp = await fetch(`${srv.url}/api/projects/${proj.id}`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify(studioEdited),
+    });
+    expect(saveStudioResp.status).toBe(200);
+
+    // 4. Reject wrong-source re-import with HTTP 409 WF_SOURCE_MISMATCH
+    const wrongSourceBundle = structuredClone(CHAPEL_V53_BUNDLE_GOLDEN);
+    wrongSourceBundle.project.id = 'totally-different-town';
+    const mismatchResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        wfJson: wrongSourceBundle,
+        targetProjectId: proj.id,
+      }),
+    });
+    expect(mismatchResp.status).toBe(409);
+    expect((await mismatchResp.json()).error).toBe('WF_SOURCE_MISMATCH');
+
+    // 5. Re-import same source: Studio-only room `bell-annex`, its exit, and `artPresetId` survive intact!
+    const reimportSameResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        wfJson: CHAPEL_V53_BUNDLE_GOLDEN,
+        targetProjectId: proj.id,
+      }),
+    });
+    expect(reimportSameResp.status).toBe(200);
+    const reimportedSame = (await reimportSameResp.json()) as {
+      project: typeof proj;
+      preservedStudioRooms: number;
+      preservedAnchors: number;
+    };
+    expect(reimportedSame.preservedStudioRooms).toBe(1);
+    expect(reimportedSame.project.artPresetId).toBe('storybook-gouache');
+    expect(reimportedSame.project.rooms.some((r) => r.id === 'bell-annex')).toBe(true);
+    expect(reimportedSame.project.exits.some((e) => e.id === 'chapel-nave--bell-annex')).toBe(true);
+
+    // 6. Upstream removes `chapel-alcove` (which holds a pinned Studio anchor) ->
+    //    blocks with HTTP 409 WF_REIMPORT_DELETION_CONFIRM_REQUIRED until confirmDropRemovedRooms: true!
+    const bundleWithoutAlcove = structuredClone(CHAPEL_V53_BUNDLE_GOLDEN);
+    bundleWithoutAlcove.project.zones = bundleWithoutAlcove.project.zones.filter(
+      (z: { id: string }) => z.id !== 'chapel-alcove',
+    );
+    bundleWithoutAlcove.project.connections = bundleWithoutAlcove.project.connections.filter(
+      (c: { fromZoneId: string; toZoneId: string }) =>
+        c.fromZoneId !== 'chapel-alcove' && c.toZoneId !== 'chapel-alcove',
+    );
+    bundleWithoutAlcove.project.transitions = [];
+
+    const blockedDropResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        wfJson: bundleWithoutAlcove,
+        targetProjectId: proj.id,
+      }),
+    });
+    expect(blockedDropResp.status).toBe(409);
+    const blockedBody = (await blockedDropResp.json()) as {
+      error: string;
+      droppedRoomsWithAssets: Array<{ roomId: string; hasAnchors: boolean }>;
+    };
+    expect(blockedBody.error).toBe('WF_REIMPORT_DELETION_CONFIRM_REQUIRED');
+    expect(blockedBody.droppedRoomsWithAssets).toEqual([
+      expect.objectContaining({ roomId: 'chapel-alcove', hasAnchors: true }),
+    ]);
+
+    // Confirming deletion succeeds while STILL preserving Studio-only `bell-annex`!
+    const confirmedDropResp = await fetch(`${srv.url}/api/projects/import-wf`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        wfJson: bundleWithoutAlcove,
+        targetProjectId: proj.id,
+        confirmDropRemovedRooms: true,
+      }),
+    });
+    expect(confirmedDropResp.status).toBe(200);
+    const confirmedBody = (await confirmedDropResp.json()) as {
+      project: typeof proj;
+      preservedStudioRooms: number;
+      droppedRoomsWithAssets: Array<{ roomId: string }>;
+    };
+    expect(confirmedBody.project.rooms.some((r) => r.id === 'chapel-alcove')).toBe(false);
+    expect(confirmedBody.project.rooms.some((r) => r.id === 'bell-annex')).toBe(true);
+    expect(confirmedBody.preservedStudioRooms).toBe(1);
+    expect(confirmedBody.droppedRoomsWithAssets.map((d) => d.roomId)).toEqual(['chapel-alcove']);
+  });
+
+  it('covers spawnCondition="never", soft entryGate, hazard weather cue, consumable items, and native-project re-import guard', () => {
+    expect(() => unwrapWorldForgeEnvelope(null)).toThrow(WfImportError);
+    const nativeStudio = createStarterTownProject();
+    expect(() => mergeWorldForgeReimport(nativeStudio, CHAPEL_V53_BUNDLE_GOLDEN)).toThrow(
+      /native Studio project/i,
+    );
+
+    const specialWf = {
+      id: 'hazard-watch',
+      name: 'Hazard Watch',
+      schemaVersion: '5.3.0',
+      zones: [
+        {
+          id: 'watch-yard',
+          name: 'Watch Yard',
+          gridX: 0,
+          gridY: 0,
+          gridWidth: 6,
+          gridHeight: 6,
+          hazardRefs: ['ember-ash'],
+          entryGate: { conditions: ['party-size:>=2'], mode: 'soft' as const },
+        },
+      ],
+      hazardDefinitions: [{ id: 'ember-ash', name: 'Ember Ash' }],
+      entityPlacements: [
+        { entityId: 'disabled-guard', zoneId: 'watch-yard', role: 'npc', spawnCondition: 'never' },
+      ],
+      itemPlacements: [
+        { itemId: 'healing-draught', zoneId: 'watch-yard', hidden: false, slot: 'consumable' },
+        { itemId: 'watch-pike', zoneId: 'watch-yard', hidden: false, statModifiers: { vigor: 2 } },
+      ],
+      playerTemplate: {
+        name: 'Warden',
+        startingEquipment: { weapon: 'watch-pike' },
+      },
+    };
+    const { project, report } = importFromWorldForge(specialWf);
+    expect(project.rooms[0]!.ambient.weatherPrompt).toContain('ember ash');
+    expect(project.rooms[0]!.occupants).toHaveLength(0);
+    // watch-pike inherited weapon slot from playerTemplate.startingEquipment!
+    expect(project.rpg?.items.find((i) => i.id === 'watch-pike')?.equipment?.slot).toBe('weapon');
+    expect(report.simplified.some((s) => s.includes('spawnCondition="never"'))).toBe(true);
+    expect(report.simplified.some((s) => s.includes('slot="consumable"'))).toBe(true);
+    expect(report.simplified.some((s) => s.includes('1 soft advisory gate'))).toBe(true);
   });
 });

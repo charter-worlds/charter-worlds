@@ -23,7 +23,7 @@ import type {
   WalkWorldProject,
 } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
-import type { FidelityReport } from '../shared/wf-importer.js';
+import type { DroppedRoomAssetCaveat, FidelityReport } from '../shared/wf-importer.js';
 
 export type ClientAnchorSlot =
   | 'canonical'
@@ -35,13 +35,21 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
   readonly expectedPath?: string;
+  readonly droppedRoomsWithAssets?: DroppedRoomAssetCaveat[];
 
-  constructor(message: string, status: number, code?: string, expectedPath?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    expectedPath?: string,
+    droppedRoomsWithAssets?: DroppedRoomAssetCaveat[],
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.expectedPath = expectedPath;
+    this.droppedRoomsWithAssets = droppedRoomsWithAssets;
   }
 }
 
@@ -113,6 +121,7 @@ interface ApiErrorBody {
   error?: string;
   message?: string;
   expectedPath?: string;
+  droppedRoomsWithAssets?: DroppedRoomAssetCaveat[];
 }
 
 let cachedCsrfToken = '';
@@ -179,6 +188,7 @@ async function parseJsonResponse<T>(resp: Response, fallbackContext?: string): P
       resp.status,
       errBody.error,
       errBody.expectedPath,
+      errBody.droppedRoomsWithAssets,
     );
   }
   try {
@@ -287,6 +297,8 @@ export async function importWorldForgeProject(
   params: {
     wfJson: unknown;
     targetProjectId?: string;
+    allowSourceMismatch?: boolean;
+    confirmDropRemovedRooms?: boolean;
   },
   opts?: ApiRequestOptions,
 ): Promise<
@@ -294,6 +306,8 @@ export async function importWorldForgeProject(
     report: FidelityReport;
     preservedAnchors: number;
     preservedOverrides: number;
+    preservedStudioRooms?: number;
+    droppedRoomsWithAssets?: DroppedRoomAssetCaveat[];
   }
 > {
   return requestJson(

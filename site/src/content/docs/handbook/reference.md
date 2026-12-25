@@ -96,7 +96,7 @@ Every `/api/*` request enforces a loopback `Origin` guard; every mutating reques
 | `/api/bootstrap` | `GET` | Loopback | Returns per-boot CSRF token, worker URL, spend summary, `stageWsPath: "/api/stage"`, and upload limits (`96 MiB` `.spz`, `256 MiB` streaming `.ply`) |
 | `/api/worker/probe` | `GET` | Loopback | Non-disruptive `worker.hello` probe against `:8090` (returns RAM cache if worker is busy, zero CUDA perturbation) |
 | `/api/projects` | `GET`, `POST` | CSRF on `POST` | List project summaries or create a new blank room/town project |
-| `/api/projects/import-wf` | `POST` | CSRF | One-way import or 3-way provenance-preserving re-import of a `world-forge` `.wfproject.json` |
+| `/api/projects/import-wf` | `POST` | CSRF | Import or 3-way re-import a `world-forge` `.wfproject.json` `ProjectBundle` or `WorldProject` (`422` on `.wfkit.json`, `409` on source mismatch or unconfirmed asset-room deletion) |
 | `/api/projects/import-bundle` | `POST` | CSRF | Import `.cwbundle.tgz` (`128 MiB` compressed / `256 MiB` decompressed cap, regular files only, SHA-256 verified, atomic commit) |
 | `/api/projects/:id` | `GET`, `PUT`, `DELETE` | CSRF on `PUT`/`DELETE` | Read, save (via `parseWalkWorldProject`), or delete a project |
 | `/api/projects/:id/bundle` | `GET` | Loopback | Stream deterministic `.cwbundle.tgz` (`?commercialOnly=1&stripNc=1`; HTTP `409` on NC block) |

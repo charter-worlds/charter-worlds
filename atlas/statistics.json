@@ -65,19 +65,20 @@
         ],
         "collapsed": false,
         "confidence": "low",
-        "importsAndCoChanges": [],
+        "importsAndCoChanges": [
+          "player"
+        ],
         "importsOnly": [
-          "player",
           "scripts",
           "test"
         ]
       },
-      "cohesion": 0.802587,
+      "cohesion": 0.623354,
       "cohesionDropped": false,
       "confidence": "full",
       "highWater": null,
       "name": "client",
-      "qualifyingSourceCommits": 42,
+      "qualifyingSourceCommits": 43,
       "rebaseline": null
     },
     {
@@ -117,19 +118,20 @@
         "coChangesOnly": [],
         "collapsed": false,
         "confidence": "low",
-        "importsAndCoChanges": [],
+        "importsAndCoChanges": [
+          "client"
+        ],
         "importsOnly": [
-          "client",
           "scripts",
           "test"
         ]
       },
-      "cohesion": 1,
+      "cohesion": 0.375,
       "cohesionDropped": false,
       "confidence": "low",
       "highWater": null,
       "name": "player",
-      "qualifyingSourceCommits": 22,
+      "qualifyingSourceCommits": 23,
       "rebaseline": null
     },
     {
@@ -243,7 +245,7 @@
       "confidence": "full",
       "highWater": null,
       "name": "test",
-      "qualifyingSourceCommits": 57,
+      "qualifyingSourceCommits": 60,
       "rebaseline": null
     }
   ],
@@ -281,8 +283,8 @@
         "path": ".github/dependabot.yml"
       },
       {
-        "commits": 12,
-        "lines": 250,
+        "commits": 13,
+        "lines": 252,
         "path": ".github/workflows/ci.yml"
       },
       {
@@ -416,8 +418,8 @@
         "path": "THIRD_PARTY_NOTICES.md"
       },
       {
-        "commits": 2,
-        "lines": 155,
+        "commits": 3,
+        "lines": 179,
         "path": "atlas/README.md"
       },
       {
@@ -426,18 +428,18 @@
         "path": "atlas/boundaries.yaml"
       },
       {
-        "commits": 2,
-        "lines": 1482,
+        "commits": 3,
+        "lines": 1516,
         "path": "atlas/page.json"
       },
       {
-        "commits": 2,
-        "lines": 4109,
+        "commits": 3,
+        "lines": 4651,
         "path": "atlas/statistics.json"
       },
       {
-        "commits": 2,
-        "lines": 23393,
+        "commits": 3,
+        "lines": 23621,
         "path": "atlas/structure.json"
       },
       {
@@ -786,8 +788,8 @@
         "path": "src/adapters/world-model-adapter.ts"
       },
       {
-        "commits": 29,
-        "lines": 6063,
+        "commits": 30,
+        "lines": 6116,
         "path": "src/client/App.tsx"
       },
       {
@@ -831,8 +833,8 @@
         "path": "src/client/components/PropMachineAuthoringPanel.tsx"
       },
       {
-        "commits": 2,
-        "lines": 920,
+        "commits": 3,
+        "lines": 926,
         "path": "src/client/components/QuickJumpPalette.tsx"
       },
       {
@@ -846,8 +848,8 @@
         "path": "src/client/components/SplatTransformPanel.tsx"
       },
       {
-        "commits": 2,
-        "lines": 572,
+        "commits": 3,
+        "lines": 576,
         "path": "src/client/components/StandeeTurntablePreview.tsx"
       },
       {
@@ -906,8 +908,8 @@
         "path": "src/client/components/stage/StageToolbar.tsx"
       },
       {
-        "commits": 4,
-        "lines": 327,
+        "commits": 5,
+        "lines": 331,
         "path": "src/client/components/stage/StudioDialogueDrawer.tsx"
       },
       {
@@ -916,8 +918,8 @@
         "path": "src/client/components/stage/StudioEncounterHud.tsx"
       },
       {
-        "commits": 4,
-        "lines": 816,
+        "commits": 5,
+        "lines": 843,
         "path": "src/client/components/stage/StudioRpgDrawers.tsx"
       },
       {
@@ -949,6 +951,11 @@
         "commits": 4,
         "lines": 24,
         "path": "src/client/main.tsx"
+      },
+      {
+        "commits": 1,
+        "lines": 59,
+        "path": "src/client/modal-focus.ts"
       },
       {
         "commits": 10,
@@ -986,18 +993,18 @@
         "path": "src/client/standee-pass.ts"
       },
       {
-        "commits": 20,
-        "lines": 3401,
+        "commits": 21,
+        "lines": 3403,
         "path": "src/client/styles.css"
       },
       {
-        "commits": 6,
-        "lines": 483,
+        "commits": 7,
+        "lines": 488,
         "path": "src/player/dialogue-drawer.ts"
       },
       {
-        "commits": 4,
-        "lines": 224,
+        "commits": 5,
+        "lines": 281,
         "path": "src/player/drawer-a11y.ts"
       },
       {
@@ -1016,18 +1023,18 @@
         "path": "src/player/index.html"
       },
       {
-        "commits": 27,
-        "lines": 3055,
+        "commits": 28,
+        "lines": 3067,
         "path": "src/player/main.ts"
       },
       {
-        "commits": 2,
-        "lines": 422,
+        "commits": 3,
+        "lines": 432,
         "path": "src/player/player-help.ts"
       },
       {
-        "commits": 14,
-        "lines": 2946,
+        "commits": 15,
+        "lines": 2950,
         "path": "src/player/player.css"
       },
       {
@@ -1051,8 +1058,8 @@
         "path": "src/player/save-slot-manager.ts"
       },
       {
-        "commits": 3,
-        "lines": 276,
+        "commits": 4,
+        "lines": 284,
         "path": "src/player/town-map-travel.ts"
       },
       {
@@ -1396,8 +1403,8 @@
         "path": "test/demo-init.test.ts"
       },
       {
-        "commits": 28,
-        "lines": 4844,
+        "commits": 31,
+        "lines": 5008,
         "path": "test/e2e/studio-smoke.pw.ts"
       },
       {
@@ -1751,9 +1758,9 @@
     "level": "low",
     "reason": "fewer than 25 source files reach 10 revisions in the window"
   },
-  "generatedAt": "2026-12-25T21:32:36.849Z",
+  "generatedAt": "2026-12-25T22:26:08.712Z",
   "generatedFrom": {
-    "commit": "5f6246931ca527c573aee96ced18144e26076685"
+    "commit": "b26bda97da7e64e8ab7a4fab35bdad31555150ed"
   },
   "packageImports": {
     "filesWithLeftOutImports": 0,
@@ -2957,16 +2964,23 @@
     {
       "a": "src/client/App.tsx",
       "b": "src/client/api.ts",
-      "either": 23,
+      "either": 24,
       "shared": 14,
-      "strength": 0.608696
+      "strength": 0.583333
     },
     {
       "a": "src/client/App.tsx",
       "b": "src/client/components/RoomInspector.tsx",
-      "either": 27,
+      "either": 28,
       "shared": 15,
-      "strength": 0.555556
+      "strength": 0.535714
+    },
+    {
+      "a": "src/client/App.tsx",
+      "b": "src/client/styles.css",
+      "either": 28,
+      "shared": 14,
+      "strength": 0.5
     },
     {
       "a": "src/client/api.ts",
@@ -2990,18 +3004,25 @@
       "strength": 0.666667
     },
     {
+      "a": "src/client/components/stage/StudioDialogueDrawer.tsx",
+      "b": "src/player/dialogue-drawer.ts",
+      "either": 6,
+      "shared": 5,
+      "strength": 0.833333
+    },
+    {
       "a": "src/player/dialogue-drawer.ts",
       "b": "src/player/rpg-engine.ts",
-      "either": 9,
+      "either": 10,
       "shared": 5,
-      "strength": 0.555556
+      "strength": 0.5
     },
     {
       "a": "src/player/main.ts",
       "b": "src/player/player.css",
-      "either": 22,
-      "shared": 11,
-      "strength": 0.5
+      "either": 23,
+      "shared": 12,
+      "strength": 0.521739
     },
     {
       "a": "src/server/project-store.ts",
@@ -3028,16 +3049,16 @@
     "floor": "fallen",
     "floorHeld": false,
     "floorTrigger": "revision-depth",
-    "headDate": "2026-12-25T16:02:04-05:00",
-    "inScopeFiles": 285,
+    "headDate": "2026-12-25T17:05:45-05:00",
+    "inScopeFiles": 286,
     "pinnedStart": null,
     "priorFloor": "fallen",
-    "qualifyingCommits": 109,
+    "qualifyingCommits": 112,
     "qualifyingMinimum": 30,
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-06-28T21:02:04.000Z",
+    "since": "2026-06-28T22:05:45.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",

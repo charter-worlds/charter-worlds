@@ -527,52 +527,65 @@ async function assertReducedMotionCollapsed(page: Page, contextLabel: string): P
 async function panAndClickMobile3dPin(page: Page, pinSelector: string): Promise<void> {
   const pin = page.locator(pinSelector).first();
   await pin.waitFor({ state: 'attached', timeout: 10_000 });
-  for (let step = 0; step < 10; step++) {
+  for (let step = 0; step < 6; step++) {
     const probe = await page.evaluate((sel) => {
       const target = document.querySelector<HTMLElement>(sel);
       const canvas = document.getElementById('splat-canvas');
-      if (!target || !canvas) return { unobstructed: false, sx: 300, sy: 180, dy: 0 };
-      const cr = canvas.getBoundingClientRect();
-      let sx = Math.round(cr.right - 28);
-      let sy = Math.round(cr.top + 56);
-      for (const candY of [cr.top + 56, cr.top + 110, cr.top + 165]) {
-        for (const candX of [cr.right - 28, cr.right - 72, cr.left + cr.width * 0.55]) {
-          const hitCanvas = document.elementFromPoint(candX, candY);
-          if (hitCanvas === canvas) {
-            sx = Math.round(candX);
-            sy = Math.round(candY);
-            break;
+      if (!target || !canvas) return { unobstructed: false, dy: -45 };
+      if (!target.hidden) {
+        const r = target.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const inBounds =
+          r.width > 4 &&
+          r.height > 4 &&
+          cx >= 8 &&
+          cy >= 8 &&
+          cx <= window.innerWidth - 8 &&
+          cy <= window.innerHeight - 8;
+        if (inBounds) {
+          const hit = document.elementFromPoint(cx, cy);
+          if (hit && (hit === target || target.contains(hit))) {
+            return { unobstructed: true, dy: 0 };
           }
         }
       }
-      if (target.hidden) {
-        return { unobstructed: false, sx, sy, dy: 0 };
-      }
-      const r = target.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const inBounds =
-        r.width > 4 &&
-        r.height > 4 &&
-        cx >= 8 &&
-        cy >= 8 &&
-        cx <= window.innerWidth - 8 &&
-        cy <= window.innerHeight - 8;
-      if (inBounds) {
-        const hit = document.elementFromPoint(cx, cy);
-        if (hit && (hit === target || target.contains(hit))) {
-          return { unobstructed: true, sx, sy, dy: 0 };
-        }
-      }
-      const dy =
-        cy > cr.top + cr.height * 0.52 ? 45 : cy < cr.top + cr.height * 0.24 ? -45 : 0;
-      return { unobstructed: false, sx, sy, dy };
+      // Dispatch real PointerEvent drag directly on #splat-canvas (works on Chromium, Firefox, and WebKit isMobile)
+      // Negative dy pitches camera slightly down so floor/altar pins rise above bottom-left #touch-pad;
+      // 6 steps * (-85 * 0.0045 = 22 deg) = 132 deg total sweep without wrapping 360 deg.
+      const cr = canvas.getBoundingClientRect();
+      const x0 = Math.round(cr.left + cr.width * 0.72);
+      const y0 = Math.round(cr.top + cr.height * 0.36);
+      canvas.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: 'touch',
+          clientX: x0,
+          clientY: y0,
+        }),
+      );
+      canvas.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: 'touch',
+          clientX: x0 - 85,
+          clientY: y0 - 40,
+        }),
+      );
+      canvas.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: 'touch',
+          clientX: x0 - 85,
+          clientY: y0 - 40,
+        }),
+      );
+      return { unobstructed: false, dy: -40 };
     }, pinSelector);
     if (probe.unobstructed) break;
-    await page.mouse.move(probe.sx, probe.sy);
-    await page.mouse.down();
-    await page.mouse.move(probe.sx - 140, probe.sy + probe.dy, { steps: 4 });
-    await page.mouse.up();
     await page.evaluate(
       () =>
         new Promise<void>((r) => {
@@ -1601,7 +1614,7 @@ async function run(): Promise<void> {
       naveForStandee.neural.bakedSplat.hotspotAnchors = {
         ...(naveForStandee.neural.bakedSplat.hotspotAnchors ?? {}),
         'altar-reliquary': {
-          position: [-0.45, 1.15, 0.7],
+          position: [0.32, 1.58, 0.55],
           propMachine: {
             initialState: 'sealed',
             states: [

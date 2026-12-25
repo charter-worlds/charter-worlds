@@ -127,26 +127,55 @@
     "fileCounts": {
       "added": 1,
       "assigned": 0,
-      "changed": 14,
+      "changed": 13,
       "moved": 0,
-      "parts": 4,
+      "parts": 7,
       "removed": 0,
       "unassigned": 0
     },
     "items": [
       {
+        "kind": "sequence",
+        "sentence": "In test/e2e/studio-smoke.pw.ts, `run` gained a step, `locator`, after `create`.",
+        "subjects": [
+          "test/e2e/studio-smoke.pw.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "In test/e2e/studio-smoke.pw.ts, `run` lost a step, `evaluate`.",
+        "subjects": [
+          "test/e2e/studio-smoke.pw.ts"
+        ]
+      },
+      {
         "kind": "counts",
-        "sentence": "Nothing structural changed since 2026-12-25; 1 file added and 14 changed content.",
+        "sentence": "1 file added and 13 changed content, across 7 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "24ee6a219b6bc36368869d1344173e108d7281c8",
-      "generatedAt": "2026-12-25T21:02:03.606Z"
+      "commit": "5f6246931ca527c573aee96ced18144e26076685",
+      "generatedAt": "2026-12-25T21:32:36.849Z"
     },
-    "unchanged": true
+    "unchanged": false
   },
   "changesTogether": [
+    {
+      "a": "src/client/components/stage/StudioDialogueDrawer.tsx",
+      "b": "src/player/dialogue-drawer.ts",
+      "either": 6,
+      "partLabels": [
+        "client",
+        "player"
+      ],
+      "parts": [
+        "client",
+        "player"
+      ],
+      "relation": "both",
+      "shared": 5
+    },
     {
       "a": "bench/colab/gpu_iris.py",
       "b": "bench/colab/gpu_zing.py",
@@ -193,21 +222,6 @@
       "shared": 4
     },
     {
-      "a": "src/client/App.tsx",
-      "b": "src/client/api.ts",
-      "either": 23,
-      "partLabels": [
-        "client",
-        "client"
-      ],
-      "parts": [
-        "client",
-        "client"
-      ],
-      "relation": "inside",
-      "shared": 14
-    },
-    {
       "a": "src/client/api.ts",
       "b": "src/server/studio-server.ts",
       "either": 22,
@@ -228,7 +242,7 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 16 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "5f6246931ca527c573aee96ced18144e26076685",
+  "commit": "b26bda97da7e64e8ab7a4fab35bdad31555150ed",
   "defaultBranch": "main",
   "derived": "13 parts, mostly TypeScript (182 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
@@ -974,11 +988,11 @@
       ]
     }
   ],
-  "generatedAt": "2026-12-25T21:32:36.849Z",
+  "generatedAt": "2026-12-25T22:26:08.712Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
     "21 writes and 41 reads use paths built at run time and are not named here.",
-    "75 writes and 114 reads go to a path their caller passes, not to this repository.",
+    "75 writes and 115 reads go to a path their caller passes, not to this repository.",
     "10 writes and 24 reads go to a temporary directory, not to this repository.",
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
     "5 reads go to the directory the command is run in, not to this repository.",
@@ -1453,12 +1467,12 @@
   "summaryFrom": "person",
   "testFiles": 73,
   "testedBy": {
-    "adapters": 25,
+    "adapters": 26,
     "bench": 1,
     "client": 12,
     "player": 6,
     "scripts": 2,
-    "server": 44,
+    "server": 45,
     "shared": 63
   },
   "testedCodeParts": 7,

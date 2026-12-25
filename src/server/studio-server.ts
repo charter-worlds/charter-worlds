@@ -24,6 +24,10 @@ import {
   type WalkWorldProject,
 } from '../shared/schema.js';
 import {
+  WfImportError,
+  type WfImportErrorCode,
+} from '../shared/wf-importer.js';
+import {
   SPRITE_UPLOAD_MAX_BYTES,
   SpriteCodecError,
   stitchTurnaroundFramesToPng,
@@ -546,19 +550,23 @@ export async function createStudioServer(
         return;
       }
 
-      // 3. One-way / non-destructive world-forge importer
+      // 3. One-way / 3-way provenance-aware world-forge importer
       if (method === 'POST' && pathname === '/api/projects/import-wf') {
         const body = (await readJsonBody(req)) as {
           wfJson?: unknown;
           targetProjectId?: string;
+          allowSourceMismatch?: boolean;
+          confirmDropRemovedRooms?: boolean;
         };
-        if (!body.wfJson || typeof body.wfJson !== 'object') {
+        if (!body.wfJson || typeof body.wfJson !== 'object' || Array.isArray(body.wfJson)) {
           sendJson(res, 400, { error: 'INVALID_PAYLOAD', message: 'Missing wfJson object' });
           return;
         }
         const imported = store.importWorldForge({
           wfJson: body.wfJson,
           targetProjectId: body.targetProjectId,
+          allowSourceMismatch: Boolean(body.allowSourceMismatch),
+          confirmDropRemovedRooms: Boolean(body.confirmDropRemovedRooms),
         });
         sendJson(res, 200, {
           ...imported,
@@ -1716,7 +1724,31 @@ export async function createStudioServer(
               if (err instanceof PathContainmentError) {
                 throw err;
               }
-              if (err instanceof ColmapParseError) {
+              if (err instanceof WfImportError) {
+        const wfMessages: Record<WfImportErrorCode, string> = {
+          WF_INVALID_JSON: 'Expected a valid World Forge JSON object.',
+          WF_KIT_NOT_PROJECT:
+            'Starter kit bundles (.wfkit.json) cannot be imported directly as world projects; export a .wfproject.json bundle from World Forge first.',
+          WF_INVALID_BUNDLE:
+            'Invalid World Forge ProjectBundle envelope (missing bundleVersion, name, or nested project).',
+          WF_UNSUPPORTED_BUNDLE_VERSION:
+            'Unsupported World Forge ProjectBundle version (expected bundleVersion 1).',
+          WF_EMPTY_ZONES: 'Cannot import a World Forge project with zero zones.',
+          WF_SOURCE_MISMATCH:
+            'Incoming World Forge project ID does not match the target project provenance; import as a new project or confirm source override.',
+          WF_REIMPORT_DELETION_CONFIRM_REQUIRED:
+            'Re-import removes upstream zones that hold Studio anchors, splats, or edited occupants; explicit deletion confirmation is required.',
+        };
+        sendJson(res, err.statusCode, {
+          error: err.code,
+          message: wfMessages[err.code] ?? 'World Forge import failed.',
+          ...(err.droppedRoomsWithAssets
+            ? { droppedRoomsWithAssets: err.droppedRoomsWithAssets }
+            : {}),
+        });
+        return;
+      }
+      if (err instanceof ColmapParseError) {
                 const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
                 if (status === 413) {
                   res.setHeader('Connection', 'close');
@@ -1897,6 +1929,30 @@ export async function createStudioServer(
           error: err.code,
           message: TAR_BUNDLE_PUBLIC_MESSAGES[err.code] ?? 'Bundle operation failed.',
           ...(err.offendingAssets ? { offendingAssets: err.offendingAssets } : {}),
+        });
+        return;
+      }
+      if (err instanceof WfImportError) {
+        const wfMessages: Record<WfImportErrorCode, string> = {
+          WF_INVALID_JSON: 'Expected a valid World Forge JSON object.',
+          WF_KIT_NOT_PROJECT:
+            'Starter kit bundles (.wfkit.json) cannot be imported directly as world projects; export a .wfproject.json bundle from World Forge first.',
+          WF_INVALID_BUNDLE:
+            'Invalid World Forge ProjectBundle envelope (missing bundleVersion, name, or nested project).',
+          WF_UNSUPPORTED_BUNDLE_VERSION:
+            'Unsupported World Forge ProjectBundle version (expected bundleVersion 1).',
+          WF_EMPTY_ZONES: 'Cannot import a World Forge project with zero zones.',
+          WF_SOURCE_MISMATCH:
+            'Incoming World Forge project ID does not match the target project provenance; import as a new project or confirm source override.',
+          WF_REIMPORT_DELETION_CONFIRM_REQUIRED:
+            'Re-import removes upstream zones that hold Studio anchors, splats, or edited occupants; explicit deletion confirmation is required.',
+        };
+        sendJson(res, err.statusCode, {
+          error: err.code,
+          message: wfMessages[err.code] ?? 'World Forge import failed.',
+          ...(err.droppedRoomsWithAssets
+            ? { droppedRoomsWithAssets: err.droppedRoomsWithAssets }
+            : {}),
         });
         return;
       }

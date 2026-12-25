@@ -728,7 +728,36 @@ export const App: React.FC = () => {
       const text = await file.text();
       const wfJson = JSON.parse(text);
       const targetProjectId = reimportIntoCurrent && project ? project.id : undefined;
-      const res = await importWorldForgeProject({ wfJson, targetProjectId });
+      let res: Awaited<ReturnType<typeof importWorldForgeProject>>;
+      try {
+        res = await importWorldForgeProject({ wfJson, targetProjectId });
+      } catch (firstErr) {
+        if (
+          targetProjectId &&
+          firstErr instanceof ApiError &&
+          firstErr.status === 409 &&
+          firstErr.code === 'WF_REIMPORT_DELETION_CONFIRM_REQUIRED'
+        ) {
+          const roomSummary =
+            firstErr.droppedRoomsWithAssets
+              ?.map((r) => `${r.roomName} (${r.roomId})`)
+              .join(', ') ?? 'removed upstream rooms';
+          const ok = window.confirm(
+            `Upstream World Forge file removes room(s) containing Studio anchors, splats, or edited occupants: ${roomSummary}.\n\nConfirm removing those upstream-deleted rooms?`,
+          );
+          if (!ok) {
+            showToast('Cancelled World Forge re-import; existing rooms and assets were kept intact.');
+            return;
+          }
+          res = await importWorldForgeProject({
+            wfJson,
+            targetProjectId,
+            confirmDropRemovedRooms: true,
+          });
+        } else {
+          throw firstErr;
+        }
+      }
       openProjectReqIdRef.current += 1;
       const concurrentSameProject =
         Boolean(targetProjectId) &&
@@ -1803,7 +1832,7 @@ export const App: React.FC = () => {
                 setReimportIntoCurrent(false);
                 wfFileInputRef.current?.click();
               }}
-              title="Import a world-forge@5.2.0 .wfproject.json as a new Charter World"
+              title="Import a World Forge .wfproject.json bundle or WorldProject JSON as a new Charter World"
             >
               Import world-forge
             </button>
@@ -1815,7 +1844,7 @@ export const App: React.FC = () => {
                   setReimportIntoCurrent(true);
                   wfFileInputRef.current?.click();
                 }}
-                title="Re-import updated world-forge JSON while preserving pinned anchors & locked prompts"
+                title="3-way re-import an updated .wfproject.json from the same source project (preserves Studio rooms, anchors & splats; prompts before dropping removed asset-bearing rooms)"
               >
                 Re-import (Keep Anchors)
               </button>
