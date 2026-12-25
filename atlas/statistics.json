@@ -1,0 +1,3092 @@
+{
+  "authorship": {
+    "parts": [],
+    "places": []
+  },
+  "boundaries": [
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": []
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": ".github",
+      "qualifyingSourceCommits": 0,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": [
+          "client",
+          "scripts",
+          "server",
+          "shared",
+          "test"
+        ]
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "adapters",
+      "qualifyingSourceCommits": 2,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": []
+      },
+      "cohesion": 1,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "bench",
+      "qualifyingSourceCommits": 12,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [
+          "server"
+        ],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": [
+          "player",
+          "scripts",
+          "test"
+        ]
+      },
+      "cohesion": 0.802587,
+      "cohesionDropped": false,
+      "confidence": "full",
+      "highWater": null,
+      "name": "client",
+      "qualifyingSourceCommits": 42,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": []
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "docs",
+      "qualifyingSourceCommits": 0,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": []
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "fixtures",
+      "qualifyingSourceCommits": 0,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": [
+          "client",
+          "scripts",
+          "test"
+        ]
+      },
+      "cohesion": 1,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "player",
+      "qualifyingSourceCommits": 22,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": [
+          "scripts"
+        ]
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "root",
+      "qualifyingSourceCommits": 9,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": [
+          "test"
+        ]
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "scripts",
+      "qualifyingSourceCommits": 8,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [
+          "client"
+        ],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": [
+          "adapters",
+          "scripts",
+          "test"
+        ]
+      },
+      "cohesion": 0.5,
+      "cohesionDropped": false,
+      "confidence": "full",
+      "highWater": null,
+      "name": "server",
+      "qualifyingSourceCommits": 45,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": [
+          "adapters",
+          "bench",
+          "client",
+          "player",
+          "scripts",
+          "server",
+          "test"
+        ]
+      },
+      "cohesion": 1,
+      "cohesionDropped": false,
+      "confidence": "full",
+      "highWater": null,
+      "name": "shared",
+      "qualifyingSourceCommits": 40,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": []
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "low",
+      "highWater": null,
+      "name": "site",
+      "qualifyingSourceCommits": 16,
+      "rebaseline": null
+    },
+    {
+      "breakage": {
+        "coChangesOnly": [],
+        "collapsed": false,
+        "confidence": "low",
+        "importsAndCoChanges": [],
+        "importsOnly": []
+      },
+      "cohesion": null,
+      "cohesionDropped": false,
+      "confidence": "full",
+      "highWater": null,
+      "name": "test",
+      "qualifyingSourceCommits": 57,
+      "rebaseline": null
+    }
+  ],
+  "churn": {
+    "definition": "commits is how many commits in the window touch the file, including merges and commits dropped from coupling. lines is added plus deleted in those commits.",
+    "files": [
+      {
+        "commits": 1,
+        "lines": 7,
+        "path": ".env.example"
+      },
+      {
+        "commits": 3,
+        "lines": 79,
+        "path": ".github/ISSUE_TEMPLATE/bug_report.yml"
+      },
+      {
+        "commits": 1,
+        "lines": 5,
+        "path": ".github/ISSUE_TEMPLATE/config.yml"
+      },
+      {
+        "commits": 1,
+        "lines": 29,
+        "path": ".github/ISSUE_TEMPLATE/feature_request.yml"
+      },
+      {
+        "commits": 1,
+        "lines": 13,
+        "path": ".github/PULL_REQUEST_TEMPLATE.md"
+      },
+      {
+        "commits": 2,
+        "lines": 21,
+        "path": ".github/dependabot.yml"
+      },
+      {
+        "commits": 11,
+        "lines": 246,
+        "path": ".github/workflows/ci.yml"
+      },
+      {
+        "commits": 1,
+        "lines": 48,
+        "path": ".github/workflows/codeql.yml"
+      },
+      {
+        "commits": 1,
+        "lines": 30,
+        "path": ".github/workflows/dependency-review.yml"
+      },
+      {
+        "commits": 1,
+        "lines": 45,
+        "path": ".github/workflows/fuzz.yml"
+      },
+      {
+        "commits": 10,
+        "lines": 180,
+        "path": ".github/workflows/pages.yml"
+      },
+      {
+        "commits": 10,
+        "lines": 722,
+        "path": ".github/workflows/release.yml"
+      },
+      {
+        "commits": 3,
+        "lines": 61,
+        "path": ".github/workflows/scorecard.yml"
+      },
+      {
+        "commits": 3,
+        "lines": 451,
+        "path": ".github/workflows/soak.yml"
+      },
+      {
+        "commits": 5,
+        "lines": 25,
+        "path": ".gitignore"
+      },
+      {
+        "commits": 14,
+        "lines": 193,
+        "path": "CHANGELOG.md"
+      },
+      {
+        "commits": 1,
+        "lines": 54,
+        "path": "CODE_OF_CONDUCT.md"
+      },
+      {
+        "commits": 3,
+        "lines": 110,
+        "path": "CONTRIBUTING.md"
+      },
+      {
+        "commits": 1,
+        "lines": 41,
+        "path": "GOVERNANCE.md"
+      },
+      {
+        "commits": 2,
+        "lines": 23,
+        "path": "LICENSE"
+      },
+      {
+        "commits": 9,
+        "lines": 651,
+        "path": "README.es.md"
+      },
+      {
+        "commits": 9,
+        "lines": 633,
+        "path": "README.fr.md"
+      },
+      {
+        "commits": 9,
+        "lines": 627,
+        "path": "README.hi.md"
+      },
+      {
+        "commits": 9,
+        "lines": 607,
+        "path": "README.it.md"
+      },
+      {
+        "commits": 9,
+        "lines": 645,
+        "path": "README.ja.md"
+      },
+      {
+        "commits": 18,
+        "lines": 733,
+        "path": "README.md"
+      },
+      {
+        "commits": 9,
+        "lines": 655,
+        "path": "README.pt-BR.md"
+      },
+      {
+        "commits": 9,
+        "lines": 611,
+        "path": "README.zh.md"
+      },
+      {
+        "commits": 10,
+        "lines": 154,
+        "path": "ROADMAP.md"
+      },
+      {
+        "commits": 1,
+        "lines": 33,
+        "path": "SCORECARD.md"
+      },
+      {
+        "commits": 14,
+        "lines": 214,
+        "path": "SECURITY.md"
+      },
+      {
+        "commits": 8,
+        "lines": 229,
+        "path": "SHIP_GATE.md"
+      },
+      {
+        "commits": 4,
+        "lines": 67,
+        "path": "THIRD_PARTY_NOTICES.md"
+      },
+      {
+        "commits": 1,
+        "lines": 36,
+        "path": "bench/colab/README.md"
+      },
+      {
+        "commits": 1,
+        "lines": 0,
+        "path": "bench/colab/chapel-nave-anchor.jpg"
+      },
+      {
+        "commits": 5,
+        "lines": 110,
+        "path": "bench/colab/colab-window.toml"
+      },
+      {
+        "commits": 2,
+        "lines": 577,
+        "path": "bench/colab/eval-matrix.json"
+      },
+      {
+        "commits": 3,
+        "lines": 160,
+        "path": "bench/colab/export-matrix.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 413,
+        "path": "bench/colab/flash_attn_shim.py"
+      },
+      {
+        "commits": 8,
+        "lines": 815,
+        "path": "bench/colab/gpu_flashworld.py"
+      },
+      {
+        "commits": 6,
+        "lines": 496,
+        "path": "bench/colab/gpu_iris.py"
+      },
+      {
+        "commits": 6,
+        "lines": 488,
+        "path": "bench/colab/gpu_zing.py"
+      },
+      {
+        "commits": 2,
+        "lines": 207,
+        "path": "bench/colab/metrics_cv.py"
+      },
+      {
+        "commits": 11,
+        "lines": 3241,
+        "path": "bench/colab/run_eval.py"
+      },
+      {
+        "commits": 4,
+        "lines": 1612,
+        "path": "bench/colab/test_bench_cpu.py"
+      },
+      {
+        "commits": 4,
+        "lines": 568,
+        "path": "bench/colab/vitals_monitor.py"
+      },
+      {
+        "commits": 6,
+        "lines": 2114,
+        "path": "bench/colab/ws_worker.py"
+      },
+      {
+        "commits": 4,
+        "lines": 683,
+        "path": "bench/colab/zing_optim.py"
+      },
+      {
+        "commits": 2,
+        "lines": 109,
+        "path": "docs/research/phase0-genie4-spike-report.md"
+      },
+      {
+        "commits": 3,
+        "lines": 62,
+        "path": "eslint.config.mjs"
+      },
+      {
+        "commits": 1,
+        "lines": 0,
+        "path": "fixtures}/chapel-nave-sample.ply"
+      },
+      {
+        "commits": 1,
+        "lines": 0,
+        "path": "fixtures}/chapel-threshold.json"
+      },
+      {
+        "commits": 23,
+        "lines": 5835,
+        "path": "package-lock.json"
+      },
+      {
+        "commits": 27,
+        "lines": 237,
+        "path": "package.json"
+      },
+      {
+        "commits": 1,
+        "lines": 96,
+        "path": "scripts/generate-prod-sbom.mjs"
+      },
+      {
+        "commits": 6,
+        "lines": 1048,
+        "path": "scripts/overlay-pages-demo.mjs"
+      },
+      {
+        "commits": 2,
+        "lines": 837,
+        "path": "scripts/run-soak-checks.mjs"
+      },
+      {
+        "commits": 2,
+        "lines": 244,
+        "path": "scripts/verify-reproducible-build.mjs"
+      },
+      {
+        "commits": 6,
+        "lines": 785,
+        "path": "scripts/verify-site-docs.mjs"
+      },
+      {
+        "commits": 1,
+        "lines": 4,
+        "path": "server}/anchor-codec.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 4,
+        "path": "server}/demo-splats.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 92,
+        "path": "site/astro.config.mjs"
+      },
+      {
+        "commits": 2,
+        "lines": 6108,
+        "path": "site/package-lock.json"
+      },
+      {
+        "commits": 2,
+        "lines": 21,
+        "path": "site/package.json"
+      },
+      {
+        "commits": 1,
+        "lines": 5,
+        "path": "site/public/favicon.svg"
+      },
+      {
+        "commits": 1,
+        "lines": 0,
+        "path": "site/public/showcase/chapel-nave.webp"
+      },
+      {
+        "commits": 1,
+        "lines": 0,
+        "path": "site/public/showcase/cloister-courtyard.webp"
+      },
+      {
+        "commits": 2,
+        "lines": 0,
+        "path": "site/src/assets/logo.png"
+      },
+      {
+        "commits": 1,
+        "lines": 28,
+        "path": "site/src/components/Search.astro"
+      },
+      {
+        "commits": 2,
+        "lines": 12,
+        "path": "site/src/content.config.ts"
+      },
+      {
+        "commits": 13,
+        "lines": 352,
+        "path": "site/src/content/docs/handbook/architecture.md"
+      },
+      {
+        "commits": 1,
+        "lines": 125,
+        "path": "site/src/content/docs/handbook/combat-and-equipment.md"
+      },
+      {
+        "commits": 1,
+        "lines": 102,
+        "path": "site/src/content/docs/handbook/contracts-and-schemas.md"
+      },
+      {
+        "commits": 8,
+        "lines": 294,
+        "path": "site/src/content/docs/handbook/engine-exports.md"
+      },
+      {
+        "commits": 12,
+        "lines": 326,
+        "path": "site/src/content/docs/handbook/getting-started.md"
+      },
+      {
+        "commits": 12,
+        "lines": 339,
+        "path": "site/src/content/docs/handbook/index.md"
+      },
+      {
+        "commits": 1,
+        "lines": 154,
+        "path": "site/src/content/docs/handbook/living-worlds.md"
+      },
+      {
+        "commits": 3,
+        "lines": 303,
+        "path": "site/src/content/docs/handbook/local-baking.md"
+      },
+      {
+        "commits": 13,
+        "lines": 457,
+        "path": "site/src/content/docs/handbook/reference.md"
+      },
+      {
+        "commits": 13,
+        "lines": 398,
+        "path": "site/src/content/docs/handbook/security.md"
+      },
+      {
+        "commits": 1,
+        "lines": 81,
+        "path": "site/src/content/docs/handbook/town-audit.md"
+      },
+      {
+        "commits": 11,
+        "lines": 388,
+        "path": "site/src/content/docs/handbook/usage.md"
+      },
+      {
+        "commits": 1,
+        "lines": 133,
+        "path": "site/src/content/docs/handbook/voices-and-audio.md"
+      },
+      {
+        "commits": 1,
+        "lines": 99,
+        "path": "site/src/content/docs/handbook/web-player-and-saves.md"
+      },
+      {
+        "commits": 1,
+        "lines": 1,
+        "path": "site/src/content/i18n/en.json"
+      },
+      {
+        "commits": 3,
+        "lines": 127,
+        "path": "site/src/pages/index.astro"
+      },
+      {
+        "commits": 15,
+        "lines": 456,
+        "path": "site/src/site-config.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 9,
+        "path": "site/src/styles/global.css"
+      },
+      {
+        "commits": 3,
+        "lines": 40,
+        "path": "site/src/styles/starlight-custom.css"
+      },
+      {
+        "commits": 1,
+        "lines": 5,
+        "path": "site/tsconfig.json"
+      },
+      {
+        "commits": 2,
+        "lines": 230,
+        "path": "spike/assertions/exp1-assertions.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 0,
+        "path": "spike/evidence/.gitkeep"
+      },
+      {
+        "commits": 2,
+        "lines": 184,
+        "path": "spike/evidence/exp1b-receipt.json"
+      },
+      {
+        "commits": 2,
+        "lines": 1366,
+        "path": "spike/evidence/spike-receipt.json"
+      },
+      {
+        "commits": 2,
+        "lines": 178,
+        "path": "spike/exp1b-worker.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 0,
+        "path": "spike/fixtures/chapel-nave-sample.ply"
+      },
+      {
+        "commits": 1,
+        "lines": 915,
+        "path": "spike/fixtures/chapel-threshold.json"
+      },
+      {
+        "commits": 3,
+        "lines": 2384,
+        "path": "spike/run-spike.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 190,
+        "path": "spike/ws-audit.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 2,
+        "path": "splat-worker-cache.ts}"
+      },
+      {
+        "commits": 4,
+        "lines": 190,
+        "path": "src/adapters/stub-adapter.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 87,
+        "path": "src/adapters/world-model-adapter.ts"
+      },
+      {
+        "commits": 29,
+        "lines": 6063,
+        "path": "src/client/App.tsx"
+      },
+      {
+        "commits": 17,
+        "lines": 2547,
+        "path": "src/client/api.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 371,
+        "path": "src/client/audit-navigation.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 1323,
+        "path": "src/client/components/CharacterAuthoringPanel.tsx"
+      },
+      {
+        "commits": 5,
+        "lines": 2187,
+        "path": "src/client/components/DialogueAuthoringPanel.tsx"
+      },
+      {
+        "commits": 7,
+        "lines": 605,
+        "path": "src/client/components/HotspotAuthoringPanel.tsx"
+      },
+      {
+        "commits": 4,
+        "lines": 1815,
+        "path": "src/client/components/ItemsAndQuestsPanel.tsx"
+      },
+      {
+        "commits": 3,
+        "lines": 361,
+        "path": "src/client/components/PortalAuthoringPanel.tsx"
+      },
+      {
+        "commits": 3,
+        "lines": 866,
+        "path": "src/client/components/PropMachineAuthoringPanel.tsx"
+      },
+      {
+        "commits": 2,
+        "lines": 920,
+        "path": "src/client/components/QuickJumpPalette.tsx"
+      },
+      {
+        "commits": 23,
+        "lines": 5564,
+        "path": "src/client/components/RoomInspector.tsx"
+      },
+      {
+        "commits": 3,
+        "lines": 765,
+        "path": "src/client/components/SplatTransformPanel.tsx"
+      },
+      {
+        "commits": 2,
+        "lines": 572,
+        "path": "src/client/components/StandeeTurntablePreview.tsx"
+      },
+      {
+        "commits": 2,
+        "lines": 130,
+        "path": "src/client/components/StudioErrorBoundary.tsx"
+      },
+      {
+        "commits": 5,
+        "lines": 1296,
+        "path": "src/client/components/TownGraphPane.tsx"
+      },
+      {
+        "commits": 3,
+        "lines": 535,
+        "path": "src/client/components/WalkGridPanel.tsx"
+      },
+      {
+        "commits": 24,
+        "lines": 4791,
+        "path": "src/client/components/WalkableStage.tsx"
+      },
+      {
+        "commits": 14,
+        "lines": 1482,
+        "path": "src/client/components/inspector/AnchorsTab.tsx"
+      },
+      {
+        "commits": 8,
+        "lines": 722,
+        "path": "src/client/components/inspector/CastRulesTab.tsx"
+      },
+      {
+        "commits": 3,
+        "lines": 502,
+        "path": "src/client/components/inspector/PromptWorldTab.tsx"
+      },
+      {
+        "commits": 1,
+        "lines": 222,
+        "path": "src/client/components/inspector/SpaceTab.tsx"
+      },
+      {
+        "commits": 1,
+        "lines": 54,
+        "path": "src/client/components/stage/PaidSpendModal.tsx"
+      },
+      {
+        "commits": 5,
+        "lines": 368,
+        "path": "src/client/components/stage/RpgHudPanel.tsx"
+      },
+      {
+        "commits": 2,
+        "lines": 217,
+        "path": "src/client/components/stage/StageToolbar.tsx"
+      },
+      {
+        "commits": 4,
+        "lines": 327,
+        "path": "src/client/components/stage/StudioDialogueDrawer.tsx"
+      },
+      {
+        "commits": 1,
+        "lines": 478,
+        "path": "src/client/components/stage/StudioEncounterHud.tsx"
+      },
+      {
+        "commits": 4,
+        "lines": 816,
+        "path": "src/client/components/stage/StudioRpgDrawers.tsx"
+      },
+      {
+        "commits": 7,
+        "lines": 337,
+        "path": "src/client/foley-synth.ts"
+      },
+      {
+        "commits": 8,
+        "lines": 739,
+        "path": "src/client/hooks/useBakedSplatViewport.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 450,
+        "path": "src/client/hooks/useProjectHistory.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 679,
+        "path": "src/client/hooks/useStageWsSession.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 12,
+        "path": "src/client/index.html"
+      },
+      {
+        "commits": 4,
+        "lines": 24,
+        "path": "src/client/main.tsx"
+      },
+      {
+        "commits": 10,
+        "lines": 959,
+        "path": "src/client/portal-overlay.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 80,
+        "path": "src/client/splat-decode.worker.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 153,
+        "path": "src/client/splat-lru-cache.ts"
+      },
+      {
+        "commits": 16,
+        "lines": 2474,
+        "path": "src/client/splat-renderer.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 35,
+        "path": "src/client/splat-worker-cache.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 374,
+        "path": "src/client/stage-client.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 696,
+        "path": "src/client/standee-pass.ts"
+      },
+      {
+        "commits": 20,
+        "lines": 3401,
+        "path": "src/client/styles.css"
+      },
+      {
+        "commits": 6,
+        "lines": 483,
+        "path": "src/player/dialogue-drawer.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 224,
+        "path": "src/player/drawer-a11y.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 755,
+        "path": "src/player/encounter-hud.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 358,
+        "path": "src/player/gamepad-input.ts"
+      },
+      {
+        "commits": 8,
+        "lines": 283,
+        "path": "src/player/index.html"
+      },
+      {
+        "commits": 27,
+        "lines": 3055,
+        "path": "src/player/main.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 422,
+        "path": "src/player/player-help.ts"
+      },
+      {
+        "commits": 14,
+        "lines": 2946,
+        "path": "src/player/player.css"
+      },
+      {
+        "commits": 3,
+        "lines": 462,
+        "path": "src/player/rpg-audio.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 1172,
+        "path": "src/player/rpg-drawers.ts"
+      },
+      {
+        "commits": 12,
+        "lines": 2072,
+        "path": "src/player/rpg-engine.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 705,
+        "path": "src/player/save-slot-manager.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 276,
+        "path": "src/player/town-map-travel.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 239,
+        "path": "src/player/town-map.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 393,
+        "path": "src/player/voice-stem-player.ts"
+      },
+      {
+        "commits": 6,
+        "lines": 2127,
+        "path": "src/server/bake-runner.ts"
+      },
+      {
+        "commits": 21,
+        "lines": 4738,
+        "path": "src/server/cli.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 1027,
+        "path": "src/server/colab-bake.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 483,
+        "path": "src/server/colmap-health.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 1091,
+        "path": "src/server/colmap-parser.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 1877,
+        "path": "src/server/demo-living.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 1156,
+        "path": "src/server/demo-splats.ts"
+      },
+      {
+        "commits": 9,
+        "lines": 2502,
+        "path": "src/server/engine-exporter.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 330,
+        "path": "src/server/engine-templates/godot.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 205,
+        "path": "src/server/engine-templates/guides.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 213,
+        "path": "src/server/engine-templates/ue5.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 634,
+        "path": "src/server/engine-templates/unity.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 776,
+        "path": "src/server/in-process-rpg.ts"
+      },
+      {
+        "commits": 6,
+        "lines": 327,
+        "path": "src/server/path-guard.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 82,
+        "path": "src/server/phase2-manifest.ts"
+      },
+      {
+        "commits": 6,
+        "lines": 630,
+        "path": "src/server/player-exporter.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 1405,
+        "path": "src/server/project-init.ts"
+      },
+      {
+        "commits": 19,
+        "lines": 1436,
+        "path": "src/server/project-store.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 1063,
+        "path": "src/server/sidecar-bridge.ts"
+      },
+      {
+        "commits": 9,
+        "lines": 1071,
+        "path": "src/server/spend-guard.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 640,
+        "path": "src/server/splat-baker.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 1521,
+        "path": "src/server/splat-stream-ingest.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 754,
+        "path": "src/server/sprite-codec.ts"
+      },
+      {
+        "commits": 16,
+        "lines": 4839,
+        "path": "src/server/stage-relay.ts"
+      },
+      {
+        "commits": 27,
+        "lines": 3008,
+        "path": "src/server/studio-server.ts"
+      },
+      {
+        "commits": 12,
+        "lines": 1562,
+        "path": "src/server/tar-bundle.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 573,
+        "path": "src/server/voice-audio.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 996,
+        "path": "src/server/voice-baker.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 94,
+        "path": "src/server/ws-audit.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 215,
+        "path": "src/server/zip-writer.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 196,
+        "path": "src/shared/anchor-codec.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 135,
+        "path": "src/shared/anchor-resolver.ts"
+      },
+      {
+        "commits": 8,
+        "lines": 289,
+        "path": "src/shared/art-presets.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 558,
+        "path": "src/shared/demo-splats.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 712,
+        "path": "src/shared/glb-writer.ts"
+      },
+      {
+        "commits": 12,
+        "lines": 1329,
+        "path": "src/shared/living-schema.ts"
+      },
+      {
+        "commits": 9,
+        "lines": 951,
+        "path": "src/shared/player-state.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 746,
+        "path": "src/shared/prompt-compiler.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 433,
+        "path": "src/shared/rpg-combat.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 1470,
+        "path": "src/shared/rpg-compile.ts"
+      },
+      {
+        "commits": 12,
+        "lines": 5299,
+        "path": "src/shared/rpg-session.ts"
+      },
+      {
+        "commits": 6,
+        "lines": 343,
+        "path": "src/shared/rpg-types.ts"
+      },
+      {
+        "commits": 9,
+        "lines": 436,
+        "path": "src/shared/rpg-visual-translator.ts"
+      },
+      {
+        "commits": 22,
+        "lines": 3820,
+        "path": "src/shared/schema.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 188,
+        "path": "src/shared/sha256.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 827,
+        "path": "src/shared/snapshot-codec.ts"
+      },
+      {
+        "commits": 10,
+        "lines": 1717,
+        "path": "src/shared/splat-codec.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 137,
+        "path": "src/shared/splat-lru-cache.ts"
+      },
+      {
+        "commits": 11,
+        "lines": 1577,
+        "path": "src/shared/splat-math.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 165,
+        "path": "src/shared/stage-protocol.ts"
+      },
+      {
+        "commits": 8,
+        "lines": 553,
+        "path": "src/shared/standee-math.ts"
+      },
+      {
+        "commits": 11,
+        "lines": 4143,
+        "path": "src/shared/town-audit.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 204,
+        "path": "src/shared/voice-text.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 591,
+        "path": "src/shared/walk-grid-runtime.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 926,
+        "path": "src/shared/walk-grid.ts"
+      },
+      {
+        "commits": 11,
+        "lines": 2379,
+        "path": "src/shared/wf-importer.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 83,
+        "path": "test/anchor-codec.test.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 1016,
+        "path": "test/bake-runner.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 708,
+        "path": "test/capture-envelope.test.ts"
+      },
+      {
+        "commits": 6,
+        "lines": 306,
+        "path": "test/cli.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 934,
+        "path": "test/client-player-runtime.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 417,
+        "path": "test/colab-bake.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 468,
+        "path": "test/colmap-health.test.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 1814,
+        "path": "test/coverage-uplift.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 270,
+        "path": "test/css-token-parity.test.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 468,
+        "path": "test/demo-init.test.ts"
+      },
+      {
+        "commits": 28,
+        "lines": 4844,
+        "path": "test/e2e/studio-smoke.pw.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 467,
+        "path": "test/engine-exporter.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 216,
+        "path": "test/fixtures/compat/v0.10.0-rpg.charter.json"
+      },
+      {
+        "commits": 1,
+        "lines": 301,
+        "path": "test/fixtures/compat/v0.11.0-living.charter.json"
+      },
+      {
+        "commits": 1,
+        "lines": 1412,
+        "path": "test/fixtures/compat/v0.12.0-living-showcase.charter.json"
+      },
+      {
+        "commits": 1,
+        "lines": 1,
+        "path": "test/fixtures/compat/v0.12.0-route-b-save.cw1.txt"
+      },
+      {
+        "commits": 1,
+        "lines": 171,
+        "path": "test/fixtures/compat/v0.9.0-walkthrough.charter.json"
+      },
+      {
+        "commits": 2,
+        "lines": 154,
+        "path": "test/fuzz/fuzz-config.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 174,
+        "path": "test/fuzz/importers-and-paths.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 345,
+        "path": "test/fuzz/living-worlds.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 137,
+        "path": "test/fuzz/portal-guard.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 266,
+        "path": "test/fuzz/pr11a-runtime.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 490,
+        "path": "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 138,
+        "path": "test/fuzz/sidecar-rpc.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 232,
+        "path": "test/fuzz/splat-codec.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 196,
+        "path": "test/fuzz/splat-transform.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 178,
+        "path": "test/fuzz/standee-and-collision.fuzz.test.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 219,
+        "path": "test/fuzz/tar-bundle.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 282,
+        "path": "test/fuzz/town-audit.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 161,
+        "path": "test/fuzz/walk-grid.fuzz.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 158,
+        "path": "test/fuzz/zip-writer.fuzz.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 33,
+        "path": "test/genie-sdk-types.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 314,
+        "path": "test/glb-writer.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 956,
+        "path": "test/living-authoring-and-exports.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 566,
+        "path": "test/living-schema-and-snapshot.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 360,
+        "path": "test/overlay-pages-demo.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 708,
+        "path": "test/player-export-and-zip.test.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 357,
+        "path": "test/player-immersion.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 263,
+        "path": "test/portal-overlay.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 1320,
+        "path": "test/pr11a-inventory-quests-props.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 1399,
+        "path": "test/pr11b-drawers-and-saves.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 1241,
+        "path": "test/pr11c-voice-baking-and-ducking.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 634,
+        "path": "test/pr11d-authoring-exports-compat.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 1216,
+        "path": "test/pr12a-combat-cognition-equipment.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 541,
+        "path": "test/pr12a-town-audit-combat.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 1451,
+        "path": "test/pr12b-encounter-hud-audio.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 1215,
+        "path": "test/pr12c-authoring-wf-merge-exports.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 559,
+        "path": "test/pr12d-living-showcase.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 190,
+        "path": "test/pr13b-site-docs-gate.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 220,
+        "path": "test/pr13c-soak-and-release-gate.test.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 148,
+        "path": "test/prompt-compiler.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 377,
+        "path": "test/rpg-compile.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 969,
+        "path": "test/rpg-runtime-and-dialogue.test.ts"
+      },
+      {
+        "commits": 7,
+        "lines": 870,
+        "path": "test/security-and-leaks.test.ts"
+      },
+      {
+        "commits": 6,
+        "lines": 1016,
+        "path": "test/sidecar-bridge.test.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 337,
+        "path": "test/spend-guard.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 469,
+        "path": "test/splat-atmosphere-and-collision.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 430,
+        "path": "test/splat-baker.test.ts"
+      },
+      {
+        "commits": 2,
+        "lines": 810,
+        "path": "test/splat-stream-ingest.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 305,
+        "path": "test/splat-transform.test.ts"
+      },
+      {
+        "commits": 6,
+        "lines": 749,
+        "path": "test/splat-viewer.test.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 870,
+        "path": "test/stage-relay.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 614,
+        "path": "test/standee-renderer-and-collision.test.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 59,
+        "path": "test/stub-adapter.test.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 540,
+        "path": "test/studio-server.test.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 839,
+        "path": "test/tar-bundle.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 714,
+        "path": "test/town-audit-living.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 534,
+        "path": "test/town-audit.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 323,
+        "path": "test/v1-compat-golden.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 468,
+        "path": "test/v1-public-types-and-contracts.test.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 413,
+        "path": "test/walk-grid.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 1976,
+        "path": "test/wave11-features.test.ts"
+      },
+      {
+        "commits": 5,
+        "lines": 237,
+        "path": "test/wf-importer.test.ts"
+      },
+      {
+        "commits": 1,
+        "lines": 16,
+        "path": "tsconfig.build.json"
+      },
+      {
+        "commits": 7,
+        "lines": 43,
+        "path": "tsconfig.client.json"
+      },
+      {
+        "commits": 2,
+        "lines": 20,
+        "path": "tsconfig.json"
+      },
+      {
+        "commits": 2,
+        "lines": 25,
+        "path": "tsconfig.server.json"
+      },
+      {
+        "commits": 4,
+        "lines": 84,
+        "path": "vite.config.ts"
+      },
+      {
+        "commits": 3,
+        "lines": 24,
+        "path": "vite.player.config.ts"
+      },
+      {
+        "commits": 4,
+        "lines": 34,
+        "path": "vitest.config.ts"
+      }
+    ]
+  },
+  "confidence": {
+    "level": "low",
+    "reason": "fewer than 20 source files reach 10 revisions in the window"
+  },
+  "generatedAt": "2026-12-25T20:59:19.163Z",
+  "generatedFrom": {
+    "commit": "ca1c7b92a7aedddbb33e6a3bc3bcc20d3f84d8bb"
+  },
+  "packageImports": {
+    "filesWithLeftOutImports": 0,
+    "importSitesNotPackageNames": 0,
+    "importSitesPackageInternal": 0,
+    "importSitesResolvedInRepository": 0,
+    "namesLeftOut": {},
+    "namesLeftOutOmitted": 0
+  },
+  "pairs": [
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.es.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.fr.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.hi.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.it.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.ja.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.md",
+      "either": 20,
+      "shared": 12,
+      "strength": 0.6
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.pt-BR.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "README.zh.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "ROADMAP.md",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "SECURITY.md",
+      "either": 15,
+      "shared": 12,
+      "strength": 0.8
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "SHIP_GATE.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "package-lock.json",
+      "either": 21,
+      "shared": 14,
+      "strength": 0.666667
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "package.json",
+      "either": 25,
+      "shared": 14,
+      "strength": 0.56
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 15,
+      "shared": 11,
+      "strength": 0.733333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 15,
+      "shared": 11,
+      "strength": 0.733333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 11,
+      "strength": 0.733333
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 11,
+      "strength": 0.6875
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 15,
+      "shared": 12,
+      "strength": 0.8
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 15,
+      "shared": 10,
+      "strength": 0.666667
+    },
+    {
+      "a": "CHANGELOG.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 13,
+      "strength": 0.8125
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.fr.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.hi.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.it.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.ja.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.md",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.pt-BR.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "README.zh.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.es.md",
+      "b": "SECURITY.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.es.md",
+      "b": "SHIP_GATE.md",
+      "either": 9,
+      "shared": 8,
+      "strength": 0.888889
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.hi.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.it.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.ja.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.md",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.pt-BR.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "README.zh.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.fr.md",
+      "b": "SECURITY.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.fr.md",
+      "b": "SHIP_GATE.md",
+      "either": 9,
+      "shared": 8,
+      "strength": 0.888889
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.it.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.ja.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.md",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.pt-BR.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.hi.md",
+      "b": "README.zh.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.hi.md",
+      "b": "SECURITY.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.hi.md",
+      "b": "SHIP_GATE.md",
+      "either": 9,
+      "shared": 8,
+      "strength": 0.888889
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "README.it.md",
+      "b": "README.ja.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.it.md",
+      "b": "README.md",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
+    },
+    {
+      "a": "README.it.md",
+      "b": "README.pt-BR.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.it.md",
+      "b": "README.zh.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.it.md",
+      "b": "SECURITY.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.it.md",
+      "b": "SHIP_GATE.md",
+      "either": 9,
+      "shared": 8,
+      "strength": 0.888889
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "README.ja.md",
+      "b": "README.md",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
+    },
+    {
+      "a": "README.ja.md",
+      "b": "README.pt-BR.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.ja.md",
+      "b": "README.zh.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.ja.md",
+      "b": "SECURITY.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.ja.md",
+      "b": "SHIP_GATE.md",
+      "either": 9,
+      "shared": 8,
+      "strength": 0.888889
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "README.md",
+      "b": "README.pt-BR.md",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
+    },
+    {
+      "a": "README.md",
+      "b": "README.zh.md",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
+    },
+    {
+      "a": "README.md",
+      "b": "SECURITY.md",
+      "either": 20,
+      "shared": 11,
+      "strength": 0.55
+    },
+    {
+      "a": "README.md",
+      "b": "package-lock.json",
+      "either": 24,
+      "shared": 15,
+      "strength": 0.625
+    },
+    {
+      "a": "README.md",
+      "b": "package.json",
+      "either": 27,
+      "shared": 16,
+      "strength": 0.592593
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 19,
+      "shared": 11,
+      "strength": 0.578947
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 19,
+      "shared": 11,
+      "strength": 0.578947
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 19,
+      "shared": 11,
+      "strength": 0.578947
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 20,
+      "shared": 11,
+      "strength": 0.55
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 19,
+      "shared": 12,
+      "strength": 0.631579
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 19,
+      "shared": 10,
+      "strength": 0.526316
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/site-config.ts",
+      "either": 21,
+      "shared": 12,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "README.zh.md",
+      "either": 9,
+      "shared": 9,
+      "strength": 1
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "SECURITY.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "SHIP_GATE.md",
+      "either": 9,
+      "shared": 8,
+      "strength": 0.888889
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "README.zh.md",
+      "b": "SECURITY.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.zh.md",
+      "b": "SHIP_GATE.md",
+      "either": 9,
+      "shared": 8,
+      "strength": 0.888889
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 8,
+      "strength": 0.5
+    },
+    {
+      "a": "ROADMAP.md",
+      "b": "SECURITY.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "ROADMAP.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 14,
+      "shared": 8,
+      "strength": 0.571429
+    },
+    {
+      "a": "ROADMAP.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "ROADMAP.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 14,
+      "shared": 7,
+      "strength": 0.5
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "SHIP_GATE.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "package-lock.json",
+      "either": 22,
+      "shared": 12,
+      "strength": 0.545455
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "package.json",
+      "either": 25,
+      "shared": 13,
+      "strength": 0.52
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 14,
+      "shared": 11,
+      "strength": 0.785714
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 12,
+      "strength": 0.923077
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 14,
+      "shared": 11,
+      "strength": 0.785714
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 15,
+      "shared": 11,
+      "strength": 0.733333
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 12,
+      "strength": 0.857143
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 14,
+      "shared": 10,
+      "strength": 0.714286
+    },
+    {
+      "a": "SECURITY.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 12,
+      "strength": 0.75
+    },
+    {
+      "a": "SHIP_GATE.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 12,
+      "shared": 8,
+      "strength": 0.666667
+    },
+    {
+      "a": "SHIP_GATE.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 12,
+      "shared": 8,
+      "strength": 0.666667
+    },
+    {
+      "a": "SHIP_GATE.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 12,
+      "shared": 8,
+      "strength": 0.666667
+    },
+    {
+      "a": "SHIP_GATE.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "SHIP_GATE.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 13,
+      "shared": 8,
+      "strength": 0.615385
+    },
+    {
+      "a": "SHIP_GATE.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 12,
+      "shared": 7,
+      "strength": 0.583333
+    },
+    {
+      "a": "SHIP_GATE.md",
+      "b": "site/src/site-config.ts",
+      "either": 15,
+      "shared": 8,
+      "strength": 0.533333
+    },
+    {
+      "a": "bench/colab/gpu_iris.py",
+      "b": "bench/colab/gpu_zing.py",
+      "either": 7,
+      "shared": 5,
+      "strength": 0.714286
+    },
+    {
+      "a": "bench/colab/gpu_iris.py",
+      "b": "bench/colab/run_eval.py",
+      "either": 10,
+      "shared": 5,
+      "strength": 0.5
+    },
+    {
+      "a": "bench/colab/gpu_zing.py",
+      "b": "bench/colab/run_eval.py",
+      "either": 10,
+      "shared": 5,
+      "strength": 0.5
+    },
+    {
+      "a": "package-lock.json",
+      "b": "package.json",
+      "either": 25,
+      "shared": 21,
+      "strength": 0.84
+    },
+    {
+      "a": "package-lock.json",
+      "b": "site/src/content/docs/handbook/architecture.md",
+      "either": 22,
+      "shared": 11,
+      "strength": 0.5
+    },
+    {
+      "a": "package-lock.json",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 22,
+      "shared": 11,
+      "strength": 0.5
+    },
+    {
+      "a": "package-lock.json",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 22,
+      "shared": 11,
+      "strength": 0.5
+    },
+    {
+      "a": "package-lock.json",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 22,
+      "shared": 12,
+      "strength": 0.545455
+    },
+    {
+      "a": "package-lock.json",
+      "b": "site/src/site-config.ts",
+      "either": 23,
+      "shared": 13,
+      "strength": 0.565217
+    },
+    {
+      "a": "package.json",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 25,
+      "shared": 13,
+      "strength": 0.52
+    },
+    {
+      "a": "package.json",
+      "b": "site/src/site-config.ts",
+      "either": 26,
+      "shared": 14,
+      "strength": 0.538462
+    },
+    {
+      "a": "site/src/content/docs/handbook/architecture.md",
+      "b": "site/src/content/docs/handbook/engine-exports.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "site/src/content/docs/handbook/architecture.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 13,
+      "shared": 11,
+      "strength": 0.846154
+    },
+    {
+      "a": "site/src/content/docs/handbook/architecture.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 12,
+      "shared": 12,
+      "strength": 1
+    },
+    {
+      "a": "site/src/content/docs/handbook/architecture.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 13,
+      "shared": 12,
+      "strength": 0.923077
+    },
+    {
+      "a": "site/src/content/docs/handbook/architecture.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 13,
+      "shared": 12,
+      "strength": 0.923077
+    },
+    {
+      "a": "site/src/content/docs/handbook/architecture.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 12,
+      "shared": 11,
+      "strength": 0.916667
+    },
+    {
+      "a": "site/src/content/docs/handbook/architecture.md",
+      "b": "site/src/site-config.ts",
+      "either": 15,
+      "shared": 12,
+      "strength": 0.8
+    },
+    {
+      "a": "site/src/content/docs/handbook/engine-exports.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 7,
+      "strength": 0.538462
+    },
+    {
+      "a": "site/src/content/docs/handbook/engine-exports.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 7,
+      "strength": 0.5
+    },
+    {
+      "a": "site/src/content/docs/handbook/engine-exports.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 7,
+      "strength": 0.5
+    },
+    {
+      "a": "site/src/content/docs/handbook/getting-started.md",
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 13,
+      "shared": 11,
+      "strength": 0.846154
+    },
+    {
+      "a": "site/src/content/docs/handbook/getting-started.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 14,
+      "shared": 11,
+      "strength": 0.785714
+    },
+    {
+      "a": "site/src/content/docs/handbook/getting-started.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 13,
+      "shared": 12,
+      "strength": 0.923077
+    },
+    {
+      "a": "site/src/content/docs/handbook/getting-started.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 10,
+      "strength": 0.769231
+    },
+    {
+      "a": "site/src/content/docs/handbook/getting-started.md",
+      "b": "site/src/site-config.ts",
+      "either": 15,
+      "shared": 12,
+      "strength": 0.8
+    },
+    {
+      "a": "site/src/content/docs/handbook/index.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 13,
+      "shared": 12,
+      "strength": 0.923077
+    },
+    {
+      "a": "site/src/content/docs/handbook/index.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 13,
+      "shared": 12,
+      "strength": 0.923077
+    },
+    {
+      "a": "site/src/content/docs/handbook/index.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 12,
+      "shared": 11,
+      "strength": 0.916667
+    },
+    {
+      "a": "site/src/content/docs/handbook/index.md",
+      "b": "site/src/site-config.ts",
+      "either": 15,
+      "shared": 12,
+      "strength": 0.8
+    },
+    {
+      "a": "site/src/content/docs/handbook/reference.md",
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 14,
+      "shared": 12,
+      "strength": 0.857143
+    },
+    {
+      "a": "site/src/content/docs/handbook/reference.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 11,
+      "strength": 0.846154
+    },
+    {
+      "a": "site/src/content/docs/handbook/reference.md",
+      "b": "site/src/site-config.ts",
+      "either": 16,
+      "shared": 12,
+      "strength": 0.75
+    },
+    {
+      "a": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/usage.md",
+      "either": 13,
+      "shared": 11,
+      "strength": 0.846154
+    },
+    {
+      "a": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/site-config.ts",
+      "either": 15,
+      "shared": 13,
+      "strength": 0.866667
+    },
+    {
+      "a": "site/src/content/docs/handbook/usage.md",
+      "b": "site/src/site-config.ts",
+      "either": 15,
+      "shared": 11,
+      "strength": 0.733333
+    },
+    {
+      "a": "src/client/App.tsx",
+      "b": "src/client/api.ts",
+      "either": 23,
+      "shared": 14,
+      "strength": 0.608696
+    },
+    {
+      "a": "src/client/App.tsx",
+      "b": "src/client/components/RoomInspector.tsx",
+      "either": 27,
+      "shared": 15,
+      "strength": 0.555556
+    },
+    {
+      "a": "src/client/api.ts",
+      "b": "src/server/studio-server.ts",
+      "either": 22,
+      "shared": 13,
+      "strength": 0.590909
+    },
+    {
+      "a": "src/client/components/CharacterAuthoringPanel.tsx",
+      "b": "src/client/components/inspector/CastRulesTab.tsx",
+      "either": 7,
+      "shared": 4,
+      "strength": 0.571429
+    },
+    {
+      "a": "src/client/components/inspector/AnchorsTab.tsx",
+      "b": "src/client/components/inspector/CastRulesTab.tsx",
+      "either": 9,
+      "shared": 6,
+      "strength": 0.666667
+    },
+    {
+      "a": "src/player/dialogue-drawer.ts",
+      "b": "src/player/rpg-engine.ts",
+      "either": 9,
+      "shared": 5,
+      "strength": 0.555556
+    },
+    {
+      "a": "src/player/main.ts",
+      "b": "src/player/player.css",
+      "either": 22,
+      "shared": 11,
+      "strength": 0.5
+    },
+    {
+      "a": "src/server/project-store.ts",
+      "b": "src/server/studio-server.ts",
+      "either": 22,
+      "shared": 13,
+      "strength": 0.590909
+    },
+    {
+      "a": "src/shared/standee-math.ts",
+      "b": "src/shared/walk-grid-runtime.ts",
+      "either": 6,
+      "shared": 4,
+      "strength": 0.666667
+    }
+  ],
+  "parameters": {
+    "appliedChangesetLimit": 50,
+    "changeset": 50,
+    "changesetFraction": 0.25,
+    "cohesionDrop": 0.2,
+    "couplingPopulation": "source",
+    "fallenShared": 3,
+    "floor": "fallen",
+    "floorHeld": false,
+    "floorTrigger": "revision-depth",
+    "headDate": "2026-12-25T15:30:29-05:00",
+    "inScopeFiles": 284,
+    "pinnedStart": null,
+    "priorFloor": null,
+    "qualifyingCommits": 107,
+    "qualifyingMinimum": 30,
+    "revisions": 5,
+    "shared": 10,
+    "sharedFloorUsed": 3,
+    "since": "2026-06-28T20:30:29.000Z",
+    "sourceExtensions": [
+      ".js",
+      ".mjs",
+      ".cjs",
+      ".jsx",
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".cts",
+      ".py",
+      ".rs",
+      ".gd"
+    ],
+    "sourceFileReach": 20,
+    "sourceFileRise": 25,
+    "sourceFilesReachingStrongFloor": 16,
+    "strength": 0.5,
+    "windowDays": 180
+  },
+  "strengthDefinition": "strength is the shared qualifying commits divided by either. either is the number of qualifying commits that touch either file."
+}

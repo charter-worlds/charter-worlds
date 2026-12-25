@@ -1,0 +1,54 @@
+summary: "Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter"
+boundaries:
+  - name: .github
+    globs:
+      - .github/**
+    role: config
+  - name: adapters
+    globs:
+      - src/adapters/**
+    role: code
+  - name: bench
+    globs:
+      - bench/**
+    role: code
+  - name: client
+    globs:
+      - src/client/**
+    role: code
+  - name: docs
+    globs:
+      - docs/**
+    role: docs
+  - name: fixtures
+    globs:
+      - fixtures/**
+    role: config
+  - name: player
+    globs:
+      - src/player/**
+    role: code
+  - name: root
+    globs:
+      - "*"
+    role: config
+  - name: scripts
+    globs:
+      - scripts/**
+    role: code
+  - name: server
+    globs:
+      - src/server/**
+    role: code
+  - name: shared
+    globs:
+      - src/shared/**
+    role: code
+  - name: site
+    globs:
+      - site/**
+    role: site
+  - name: test
+    globs:
+      - test/**
+    role: test

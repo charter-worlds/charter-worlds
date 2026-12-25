@@ -5,6 +5,26 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-rc.2] - 2026-12-25
+
+### Added
+- **Multi-Genre Starter Scaffolds, Headless CI `audit`, `import-sprite` Turnaround Stitcher & Local `bake --batch` (`Wave 11` CLI & Bakers):**
+  - Extended `charter-worlds init <dir>` with `--genre <gothic|frontier|scifi|noir>`, `--town` (solvable 3-room genre town scaffolds), `--name <title>`, and `--pretty` / `--human` output (`src/server/project-init.ts`).
+  - Added headless CI `charter-worlds audit <project-id | init-dir> [--commercial-only] [--strict] [--json]` (`src/server/cli.ts`) executing all 5 polynomial `auditTownReachability()` passes plus SPDX commercial asset checks with structured exit codes (`0` pass, `1` audit/license violation) and `$GITHUB_STEP_SUMMARY` tables.
+  - Added CLI-only `charter-worlds import-sprite` (`src/server/sprite-importer.ts`) importing single sheets, `1..8`-frame directional (`N,NE,E,SE,S,SW,W,NW`) turnaround folders, `prop-strip` sequences, or batch `--manifest <batch.json>` files into straight-RGBA border-dilated `<= 128 KiB` WebP standee/hotspot assets with SPDX provenance.
+  - Enabled sequential local `charter-worlds bake --batch <room=dir>` multi-room town baking alongside `--colab --batch` sharding, plus secret-free `GET /api/health` readiness and `POST /api/stage/cancel` endpoints on `studio-server.ts`.
+- **Studio `Ctrl+K` Quick-Jump, `25`-Step Undo/Redo & Live `StandeeTurntablePreview` (`Wave 11` Authoring Studio):**
+  - Added keyboard-first `Ctrl+K` / `Cmd+K` **Quick-Jump Command Palette** across rooms, occupants, hotspots, items, dialogues, quests, and inspector tabs, a `25`-step non-destructive project **Undo / Redo** stack (`Ctrl+Z` / `Ctrl+Shift+Z`), and an interactive 1/4/8-direction + `prop-strip` **`StandeeTurntablePreview`** widget in `CharacterAuthoringPanel` and `PropMachineAuthoringPanel`.
+- **Lazy Web Player `?` Controls Help, Town Map Fast-Travel, Standard Gamepad & Combat Log (`Wave 11` Standalone Player):**
+  - Added zero-boot-cost lazy chunks for **`?` / `H` Controls & Shortcuts Help** (`player-help-*.js`, `1.86 KiB` gz9), **Visited-Room Fast-Travel** inside the Fog-of-War SVG Town Map (`M`, blocked automatically during active encounters or across unsatisfied gate flags), **Standard Gamepad API** locomotion/look/action/drawer navigation (`gamepad-input-*.js`, `0.96 KiB` gz9), and a **Combat Log History** toggle inside the Encounter HUD, while splitting `foley-synth-*.js` (`1.40 KiB` gz9) and `town-map-*.js` (`1.81 KiB` gz9) so core `dist/player/assets/index-*.js` drops to **`26.39 KiB` (`27,026 B` gz9 `<= 27,500 B`)**.
+- **Expanded 2026 SPDX Generator Policy & Architectural Boundary Map (`@dogfood-lab/atlas@1.29.0`):**
+  - Expanded SPDX commercial vs. non-commercial model provenance detection (`SpatialLM`, `FLUX.2`, `LTX-2.3/2.5`, `NVIDIA Cosmos 3`, `HunyuanWorld`, `FlashWorld`, `LingBot-World`, `Zing-0.5`, `ABot-World-0.5 Iris`) across `town-audit.ts`, exports, and `bench/colab/`, and adopted a 13-boundary `@dogfood-lab/atlas@1.29.0` architectural map (`atlas/`, enforced in `ci.yml` with `unassigned: 0`).
+
+### Fixed
+- **12-Wave Dogfood Swarm Health, Security, Humanization & Accessibility Hardening (`Stages A–D`, `160` Findings Resolved):**
+  - Hardened fail-closed unknown dialogue condition evaluation (`src/shared/rpg-session.ts`), prototype-safe JSON/tar/save boundaries, `{ cause: err }` error-chain preservation across server/script rethrows, and Python `bench/colab/` offline CPU evaluation & vitals safety guards (`26/26` Python unit tests).
+  - Enforced WCAG 2.1 AA `>= 3.5:1` non-text UI contrast (1.4.11), `color-scheme: dark`, modal focus trapping & trigger focus restoration, `prefers-reduced-motion: reduce` across Studio, Web Player, and Starlight docs, and raised unified V8 test coverage to `429/429` Vitest tests across `65` suites (`91.41%` statements / `80.82%` branches / `92.96%` functions / `92.68%` lines).
+
 ## [1.0.0-rc.1] - 2026-12-13
 
 ### Added

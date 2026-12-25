@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable 3DGS &amp; neural room studio — bake commercial-safe Apache-2.0 rooms locally with <code>--max-splats</code> &amp; optional <code>pycolmap</code> global BA, stream-compact <code>.ply</code> scans up to 256 MiB (14× smaller <code>.spz</code> v3), publish a HiDPI <code>26.85 KiB</code> standalone Web Player (<a href="https://charter-worlds.github.io/charter-worlds/demo/">Try Live Dual-360° Demo →</a>), and export playable packs for Godot 4, Unity 6, Unreal Engine 5, and glTF / Blender 5.3.</strong>
+  <strong>Walkable 3DGS &amp; Living Worlds studio — bake commercial-safe Apache-2.0 rooms locally or on Colab, populate scenes with floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves &amp; <code>-18 LUFS</code> offline-baked voices, publish a HiDPI <code>26.39 KiB</code> standalone Web Player (<a href="https://charter-worlds.github.io/charter-worlds/demo/">Play The Chapel Threshold Living Demo →</a>), and export frozen <code>cw_schema_version: "1.0"</code> packs for Godot 4, Unity 6, Unreal Engine 5, and glTF / Blender 5.3.</strong>
 </p>
 
 <p align="center">
@@ -21,45 +21,58 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Crie localmente salas 3D Gaussian Splatting compatíveis com uso comercial Apache-2.0 a partir de vídeos ou fotos capturadas com dispositivos móveis (`facebook/map-anything-apache` + ajuste global opcional do pacote BSD-3 `pycolmap` + `Brush v0.3.0`), ou importe qualquer varredura do mundo real `.spz` / `.ply` de até `256 MiB` com compactação automática de streaming `14x` SH0 `.spz` v3. Nivele e classifique as salas a 60 FPS em um estúdio `$0.00` local-first WCAG 2.1 AA (`127.0.0.1:4310`), extraia dados de captura para criar uma colisão transitável de 10 cm (`WalkGrid` + binário glTF 2.0 `room.collision.glb`), publique um player web autônomo e leve, sem React HiDPI `26.85 KiB`, ou exporte pacotes reproduzíveis com gatilhos para **Godot 4, Unity 6, Unreal Engine 5 e glTF 2.0 (`KHR_gaussian_splatting`, verificado no Blender 5.3.0 nativo)**.
+Asseme localmente ambientes 3D Gaussian Splatting seguros para uso comercial e compatíveis com Apache-2.0, a partir de vídeos ou fotos capturadas com dispositivos móveis (`facebook/map-anything-apache` + ajuste global opcional do pacote BSD-3 `pycolmap` + `Brush v0.3.0`, ambiente único ou `--batch`) ou no Google Colab (`bake --colab`), ou importe qualquer varredura do mundo real `.spz` / `.ply` de até `256 MiB` com compactação de streaming automática `14x` SH0 `.spz` v3. Nivele e classifique os ambientes a 60 FPS em um estúdio `$0.00` local-first WCAG 2.1 AA (`127.0.0.1:4310` com `Ctrl+K` salto rápido, desfazer/refazer em `25` etapas e visualizações ao vivo de mesa giratória em 8 direções), crie ou importe via CLI (`import-sprite`) modelos 3D de personagens e objetos multi-estado `prop-strip` (`<= 128 KiB` com borda RGBA expandida WebP), crie encontros baseados em turnos, diálogos pacíficos, 5 opções de equipamentos, disposição/memória de NPCs, itens, negociação com comerciantes, missões em várias etapas e `-18 LUFS` arquivos de áudio Kokoro pré-renderizados offline (`bake-voices`) com auditoria de alcance em 5 etapas (`charter-worlds audit`), publique um player web independente e otimizado HiDPI `26.39 KiB` sem React (com 4 níveis de salvamento em sandbox, mapa da cidade com viagem rápida para ambientes visitados, controles padrão de gamepad, `?` sobreposição de ajuda, WebAudio efeitos sonoros ambiente e efeitos sonoros de RPG, legendas WCAG 2.1 AA e modelos 3D e elementos RPG estritamente "lazy" `5.49 KiB` + `123.20 KiB` puros para navegador), ou exporte pacotes de gatilhos congelados e aditivos `cw_schema_version: "1.0"` para **Godot 4, Unity 6, Unreal Engine 5 e glTF 2.0 (`KHR_gaussian_splatting`, verificado no Blender 5.3.0 nativo)**.
 
 | [Cloister Courtyard — 113k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/) | [Chapel Nave — 128k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 |---|---|
 | [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 
-*Explore a demonstração interativa dual-360° Apache-2.0/MIT **[Cloister Chapel Demo](https://charter-worlds.github.io/charter-worlds/demo/)** em WebGL2 (`huggingface.co/datasets/charter-worlds/demo-showcase` @ SHA imutável `f2b1fdbc`), ou crie salas finas de surfel `20.4k–21.8k` `.spz` v3 aprimoradas offline com `npx charter-worlds init ./my-world --demo`.*
+*Experimente a demonstração interativa dual-360° Apache-2.0/MIT **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** em WebGL2 (`huggingface.co/datasets/charter-worlds/demo-showcase` @ SHA imutável `f2b1fdbc`), crie uma demonstração RPG interativa offline com `npx charter-worlds init ./my-world --demo --living`, crie uma cidade inicial com vários gêneros selecionados com `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town` ou crie uma demonstração pura sem elementos de RPG com `npx charter-worlds init ./my-world --demo`.*
+
+> **Canais de lançamento:** A versão estável `@latest` no npm é `0.12.0` (`npx charter-worlds`). A versão candidata **`v1.0.0-rc.2`** (em fase de estabilização automatizada antes do lançamento final `v1.0.0`) está disponível via **`npx charter-worlds@next`**.
 
 ---
 
 ## Principais recursos
 
-- **Criação local de ambientes Apache-2.0 (`--max-splats` e ajuste global `pycolmap` opcional):** Execute apenas os comandos da linha de comando `charter-worlds doctor --bake`, `charter-worlds inspect colmap <dir>` e `charter-worlds bake <framesDir|clip.mp4> --room <id> --max-splats <N>` para reconstruir ambientes seguros para uso comercial SH0 com `facebook/map-anything-apache`, ajuste global opcional automático BSD-3 `pycolmap` (`1.74–2.56 cm` ATE de 360°), `OPPOSITE_VIEW_COLLAPSE` controle de qualidade e ajuste em três etapas (`0.60x` `points3D.bin` subamostragem de sementes + nativo `Brush v0.3.0 --max-splats` + ajuste pós-Brush).
-- **256 MiB Streaming `.ply` Compaction & Capture-Aware `WalkGrid`:** Ingestão progressiva de dados em formato de «slabs» `f_rest_*`, que são processados em tempo real e convertidos em dados RUB `.spz` v3 canônicos (`~14x` menores). Importação de poses do COLMAP `images.{bin,txt}` ou `capture.json` para derivar `captureEnvelope` limites, criação de um frustum-fan `WalkGrid` orientado para o hemisfério frontal, que detecta colisões com um disco de segurança `0.55 m`, implementação de um bloqueio de cone de guinada suave no Studio e utilização de um algoritmo binário determinístico glTF 2.0 `room.collision.glb` (`CW_Floor_Nav`, `CW_Wall_Collider`, `CW_Spawn`, `CW_Entry_*`, `CW_Portal_*`, `CW_Hotspot_*`).
-- **Reprodutor Web independente HiDPI `26.85 KiB` e Demonstração ao vivo em 360°:** Reprodutor HiDPI WebGL2 baseado em `ResizeObserver` (`preserveDrawingBuffer: false`, com ajuste de escala HiDPI EWA, alinhamento 3D CSS-px Retina `dpr=2` / móvel) que pode ser exportado para GitHub Páginas ou para o itch.io `.zip` (apenas para escrita, formato PKZIP) com `WalkGrid` restrição de área, touchpad móvel `44x44` px, névoa de profundidade da sala, Cartões de História seguros contra XSS, `Clues X/Y` contador, Mapa SVG da cidade com efeito de névoa de guerra (`M`), opção de ativação do ponteiro de bloqueio FPS (`L`), predefinições de qualidade, links profundos permitidos `#room=<id>`, efeitos sonoros acústicos da sala, armazenamento web zero e recurso de fallback 2D.
-- **Interface de tempo de execução compatível com vários mecanismos (`Web · Godot 4 · Unity 6 · UE5 · glTF / Blender 5.3`):** Execute `charter-worlds export engine <project> --target <godot|unity|ue5|gltf>` para gerar dados normalizados (SH0) que garantam a precisão (`.spz` v3, COLMAP `.ply` ou `KHR_gaussian_splatting` `.splat.glb` verificados nativamente no **Blender 5.3.0**), dados que estejam coregistrados (`room.collision.glb`, `world.cw.json`) e que ativem funções de tempo de execução sem a necessidade de plugins (`CharterRoomController.gd`, `Scripts/CharterRoomTriggers.cs` e UE5 `import_charter_world.py`, gerando `PlayerStart` e marcando `TriggerBox` atores).
-- **Ambiente de execução mínimo e cadeia de fornecimento verificável:** Inclui estritamente **3 dependências de tempo de execução** (`sharp`, `ws`, `zod`) — React é apenas para construção (`devDependencies`) e `@google/genai` é uma dependência opcional, carregada de forma preguiçosa com `GENIE_SDK_NOT_INSTALLED` e sem vazamento de tipo `.d.ts` — suportado por um ficheiro de bloqueio offline com 34 componentes CycloneDX SBOM (`scripts/generate-prod-sbom.mjs`), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) e `dependency-review.yml` com hash SHA.
-- **Portais 3D, Pontos de Interesse, Auditoria da Cidade e Pacotes Portáteis:** Sinalizadores de detecção de caminhos (`setsFlag` / `requiresFlag` / `lockedMessage`), detecção estática de áreas ou salas inacessíveis ou de bloqueios temporários através da **Auditoria da Cidade** e `bundle inspect`, aplicação de `--commercial-only` / `--strip-nc` restrições de licença SPDX em todos os pacotes, para jogadores na web e pacotes do motor do jogo, ou transmissão de modelos de mundo de código aberto (`Zing-0.5` / `Iris-5B`) e `@ai-rpg-engine/sidecar` Modo de Jogo.
+- **Mundos Vivos (`v1.0.0-rc.2` / `v0.12.0`) — Encontros, combate em turnos, cognição de NPCs, equipamento de 5 slots e demonstração *The Chapel Threshold*:** Crie encontros de combate em turnos, negociação pacífica `pacify-hostile`, cognição de NPCs segura por facção e memória limitada de testemunhas (`attitudeDelta`, `minAttitude`), conjuntos de equipamento de 5 slots (bônus de teste de habilidade com `effectiveStat()`), recuperação por retrocesso após derrota, consumíveis, escambo com mercadores `barter-swap`, missões de múltiplos estágios, miniaturas 3D giratórias em 1/4/8 direções e objetos 3D `prop-strip` de 1–8 quadros (`import-sprite`), além de vozes Kokoro pré-renderizadas offline a `-18 LUFS` (`bake-voices` via peer opcional `@mcptoolshop/voice-soundboard-core`). O `CharterRpgSession` puro para navegador (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) carrega sob demanda (`123.20 KiB` gz9, `0 B` em passeios puros) com HUD de encontro WCAG 2.1 AA + histórico de combate, inventário `Bag (I)`, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, indicador de disposição, efeitos e atenuação WebAudio, e salvamentos em sandbox de 4 níveis (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> códigos `CW1.`, zero acessos a armazenamento em passeios ou mundos `ephemeral`).
+- **Baking local e no Colab de salas e cidades Apache-2.0 (`--max-splats`, BA com `pycolmap`, `--batch` e `--colab`):** Execute exclusivamente via CLI `charter-worlds doctor --bake [--colab]`, `charter-worlds inspect colmap <dir>` e `charter-worlds bake` (sala única ou `--batch <room=dir>`) localmente ou via `@mcptoolshop/colab-compute` (particionamento `T4` / `2x T4`) com `facebook/map-anything-apache`, ajuste global de feixes BSD-3 opcional via `pycolmap` (`1.74–2.56 cm` ATE 360°), filtro `OPPOSITE_VIEW_COLLAPSE` e limitação de splats em 3 etapas (`Brush v0.3.0`).
+- **Compactação `.ply` em streaming de até 256 MiB e `WalkGrid` ciente da captura:** A ingestão progressiva em blocos remove `f_rest_*` em tempo real gerando `.spz` v3 RUB canônico (`~14x` menor). Importe poses COLMAP `images.{bin,txt}` ou `capture.json` para derivar limites `captureEnvelope`, colisão `WalkGrid` em leque de frustum no hemisfério frontal com disco de folga inicial de `0.55 m`, trava suave de cone de guinada no Studio e `room.collision.glb` glTF 2.0 binário congelado com `cw_schema_version: "1.0"` (`CW_Floor_Nav`, `CW_Wall_Collider`, `CW_Spawn`, `CW_Entry_*`, `CW_Portal_*`, `CW_Hotspot_*`, `CW_Occupant_*`).
+- **Web Player independente HiDPI de `26.39 KiB` e demonstração viva dual em 360°:** O player WebGL2 HiDPI orientado por `ResizeObserver` (núcleo `27,026 B` gz9 `<= 27.5 KiB`; módulos sob demanda `foley-synth`, `town-map`, `player-help`, `gamepad-input`, `standee-pass` e `rpg-engine`; `preserveDrawingBuffer: false`) exporta para o GitHub Pages ou para um `.zip` do itch.io (PKZIP somente escrita) com contenção de paredes `WalkGrid` e NPCs/objetos sólidos, compatibilidade com iframe sandbox opaco, touch pad móvel de `44x44` px, suporte a controle padrão (Gamepad), sobreposição de ajuda de comandos `?`, névoa de profundidade por sala, gavetas de história e RPG seguras contra XSS, contador `Clues X/Y`, mapa SVG com névoa de guerra (`M`) e viagem rápida para salas visitadas, trava opcional de ponteiro FPS (`L`), predefinições de qualidade, deep-links `#room=<id>` permitidos, Foley acústico com atenuação de voz WebAudio e efeitos de RPG, zero armazenamento web em passeios/mundos `ephemeral`, e fallback para âncora 2D.
+- **Pacotes multi-engine congelados `cw_schema_version: "1.0"` (`Web · Godot 4 · Unity 6 · UE5 · glTF / Blender 5.3`):** Execute `charter-worlds export engine <project> --target <godot|unity|ue5|gltf>` para emitir splats SH0 normalizados (`.spz` v3, `.ply` COLMAP ou `.splat.glb` `KHR_gaussian_splatting` ratificado e verificado nativamente no **Blender 5.3.0**), `room.collision.glb` corregistrado (`CW_Occupant_*` com extras aditivos de combate/facção, `CW_Hotspot_*` multiestado com `propMachine` e `prop-strip`, `cw_schema_version: "1.0"`), `world.cw.json` (`propStates[]`, `questsSummary[]`, `equipmentSummary` e `voiceStems[]` aditivos), `sprites/*` e `voices/*` declarados, `rpg/content-pack.json` opcional e gatilhos de tempo de execução sem dependência de plugins (`CharterRoomController.gd`, `Scripts/CharterRoomTriggers.cs` e `import_charter_world.py` para UE5).
+- **Auditoria polinomial de 5 etapas (`charter-worlds audit`), portões SPDX e cadeia de suprimentos verificável:** Verifique estaticamente a alcançabilidade de salas, flags, grades de itens, missões, sumidouros Tarjan-SCC de objetos, RNG, combate e bloqueio WalkGrid-NPC no Studio, `charter-worlds audit` e `bundle inspect`; aplique portões de licença SPDX `--commercial-only` / `--strip-nc` em pacotes, Web Players, sprites, vozes e exportações de engine, sustentado por `13` dependências de execução estritamente permissivas (`0` React, peers opcionais `@google/genai` e `@mcptoolshop/voice-soundboard-core`), um SBOM CycloneDX offline de `45` componentes fixado ao lockfile (`scripts/generate-prod-sbom.mjs`), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), verificações de fronteira `@dogfood-lab/atlas@1.29.0` e `dependency-review.yml` fixado por SHA.
 
 ---
 
-## Guia rápido (`$0.00` Estúdio local, criação, player e exportação para engine)
+## Início rápido (`$0.00` estúdio local, criação, player e exportação para engine)
 
 Requer **Node.js `>= 22.0.0`** (testado em Linux, macOS e Windows).
 
 ```bash
-# Scaffold the 3-room MIT interactive demo locally ($0, 20.4k-21.8k thin-surfel .spz v3)
-npx charter-worlds init ./my-world --demo
+# Scaffold The Chapel Threshold Living RPG Showcase ($0, 7 MIT WebP standees & 2-frame props, combat + parley)
+npx charter-worlds@next init ./my-world --demo --living
+
+# Or scaffold a curated multi-genre 3-room starter town (gothic | frontier | scifi | noir)
+npx charter-worlds@next init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
+
+# Audit reachability, quests, combat & commercial-safe SPDX provenance headlessly
+npx charter-worlds@next audit ./my-world --commercial-only
 
 # Play the demo immediately in zero-chrome read-only Player Mode
-npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
+npx charter-worlds@next play cloister-chapel-demo --data-dir ./my-world
 
 # Start the local authoring Studio (http://127.0.0.1:4310)
-npx charter-worlds --data-dir ./my-world
+npx charter-worlds@next --data-dir ./my-world
 
-# Optional: check local Apache-2.0 baking toolchain and bake a splat-capped room
+# Optional: import 1/4/8-direction turnaround standees or prop-strip sheets from CLI
+charter-worlds import-sprite ./my-world --room chapel-nave --occupant oathbound-sentinel --frames-dir ./sentinel-8dir --license MIT
+
+# Optional: check local Apache-2.0 baking toolchain (or Google Colab T4 / 2x T4 sharded baking)
 charter-worlds doctor --bake
+charter-worlds doctor --bake --colab --json
 charter-worlds inspect colmap ./my-scan/sparse/0 --json
 charter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000
+charter-worlds bake --batch cloister-courtyard=./courtyard-frames --batch chapel-nave=./nave-frames --data-dir ./my-world --colab --colab-gpu T4 --colab-cap 5.0 --dry-run
 
 # Export a static Web Player folder + itch.io-ready .zip (commercial-safe)
 charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
@@ -76,11 +89,15 @@ charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commer
 ```text
 Usage:
   charter-worlds [options]
-  charter-worlds init <dir> [--demo] [--force]
-  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds init <dir> [--demo] [--living] [--town] [--genre <gothic|frontier|scifi|noir>] [--name <title>] [--force] [--pretty] [--json]
+  charter-worlds audit <project-id | init-dir> [--data-dir <dir>] [--commercial-only] [--strict] [--json]
+  charter-worlds import-sprite <project-id | init-dir> [--data-dir <dir>] (--room <id> (--occupant <id> | --hotspot <id> [--state <id>]) (--sheet <file> | --frames-dir <dir>) | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>] [--attribution <text>] [--generator <id>] [--dry-run] [--json]
+  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
-  charter-worlds doctor --bake [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--colab-shape <standard|high-mem>] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-cap <cu>] [--colab-workers <n>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake --batch <room=dir> [--batch <room=dir>...] [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-cap <cu>] [--colab-workers <n>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
@@ -94,11 +111,12 @@ Options:
   --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
   --log-level <level>      Log verbosity: silent|normal|verbose|debug (default: normal)
   --debug                  Include redacted stack traces on fatal errors
+  --json                   Emit machine-readable JSON output
   -V, --version            Show version and exit
   -h, --help               Show this help message and exit
 ```
 
-### Construa, verifique e audite a partir do código-fonte
+### Crie, verifique e audite a partir do código-fonte
 
 ```bash
 git clone https://github.com/charter-worlds/charter-worlds.git
@@ -124,44 +142,44 @@ python bench/colab/run_eval.py --mode local-cpu --max-cells 4
 python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 ```
 
-Use a **Sonda do Worker** na barra superior (`GET /api/worker/probe`) dentro do Estúdio para inspecionar `worker.hello` recursos sem interromper o estado atual da GPU.
+Use a **Sonda do Worker** na barra superior (`GET /api/worker/probe`) dentro do estúdio para inspecionar `worker.hello` recursos sem interromper o estado atual da GPU.
 
 ---
 
 ## Segurança, modelo de ameaças e matriz de confiança
 
-- **Dados acessados versus não acessados:** Armazena o JSON do mundo criado pelo utilizador, âncoras JPEG, ficheiros `.spz` carregados (limite de `96 MiB`), e dados de ambiente `.ply` transmitidos em fluxo (limite de `256 MiB`, formato binário progressivo-slab LE, limite `32 MiB` ASCII, limite de análise do cabeçalho `16 KiB`, mutex de execução única, limite de tempo de transmissão `30 s`), ficheiros de pose COLMAP (limite `16 MiB`), `.cwbundle.tgz` arquivos (limite `256 MiB` gzip-bomb, proteção tar que permite apenas ficheiros regulares, SHA-256 verificação), o Web Player estático e as exportações multi-motor (apenas escrita em PKZIP, superfície de análise ZIP nula) e os registos locais de gastos/sessão, estritamente dentro de `--data-dir` ou em caminhos de exportação explícitos. Recolhe **telemetria nula**.
-- **Isolamento em ambiente de execução e isolamento do «baker» apenas via CLI:** Restringe-se estritamente a `127.0.0.1`, a menos que `--allow-non-loopback` seja fornecido (`PERM_NON_LOOPBACK_HOST`, saída `1`). `src/server/bake-runner.ts` é importado exclusivamente por `src/server/cli.ts` (importação transitiva nula a partir de `studio-server.ts`), rejeita os primeiros argumentos `-` e os links simbólicos, aplica as listas de permissões `realpathSync` + nome de ficheiro executável, executa com `shell: false`, define `PYTHONNOUSERSITE=1` e remove todos os tokens ambientais dos ambientes secundários. O Studio aplica `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), transmissão de RAM apenas de leitura com lista de permissões de enumeração em `/export/engine.zip`, lista de permissões de ambiente secundário + `__proto__` bloqueio + limites de enquadramento LSP, SHA-256 CSRF seguro em termos de tempo + CSP estrito (`z.config({ jitless: true })`) e cargas úteis RLE limitadas por Zod `WalkGrid`. O servidor `play` serve `dist/player/` a partir de uma lista de permissões pré-carregada no arranque e apenas dos ficheiros de âncora do projeto declarados (`0` CodeQL alertas, `405` em mutações).
-- **Saída de rede, higiene da cadeia de fornecimento e limites de gastos:** As chamadas de saída estão desativadas por predefinição; as transmissões em fluxo para a nuvem (opt-in) `genie-4` requerem `GEMINI_API_KEY`, o par opcional `@google/genai` e limites persistentes `SpendGuard`. A rotação de credenciais (`OSPS-BR-07.02`) e a governação de SCA/licenças (`OSPS-VM-05`) estão documentadas em [SECURITY.md](SECURITY.md) e [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Dados acessados vs. não acessados:** Armazena o JSON do mundo criado pelo usuário, âncoras JPEG, `.spz` carregados (limite de `96 MiB`), e dados de sala transmitidos `.ply` (`256 MiB`, binário LE progressivo, limite de `32 MiB`, limite ASCII, `16 KiB`, mutex de execução única, `30 s`, tempo limite da transmissão), arquivos de pose COLMAP (limite de `16 MiB`), `.cwbundle.tgz` (limite de `256 MiB`, proteção tar apenas para arquivos regulares, SHA-256, verificação), Web Player estático e exportações multi-engine (PKZIP somente para gravação, superfície de análise ZIP zero), e registros locais de gastos/sessão estritamente dentro de `--data-dir` ou caminhos de exportação explícitos. Coleta **telemetria zero**.
+- **Contenção em sandbox de tempo de execução e isolamento do "baker" apenas via CLI:** Vincula-se estritamente a `127.0.0.1`, a menos que `--allow-non-loopback` seja fornecido (`PERM_NON_LOOPBACK_HOST`, saída `1`). `bake-runner.ts`, `colab-bake.ts`, `sprite-importer.ts` e `voice-baker.ts` são importados exclusivamente por `src/server/cli.ts` (importação transitiva zero de `studio-server.ts`), rejeita as flags e links simbólicos iniciais `-`, aplica `realpathSync` + listas de permissão de nomes de arquivos executáveis, executa com `shell: false`, define `PYTHONNOUSERSITE=1` e remove todos os tokens ambientais dos ambientes filhos. O Studio aplica `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), streaming de RAM somente leitura com lista de permissão de enumeração em `/export/engine.zip`, `GET /api/health` sem segredos, lista de permissão de ambiente secundário + `__proto__`, bloqueio + limites de quadro LSP, SHA-256 CSRF seguro em termos de tempo + CSP estrito (`z.config({ jitless: true })`) e cargas úteis RLE limitadas por Zod `WalkGrid`. O servidor `play` serve `dist/player/` a partir de uma lista de permissão pré-carregada no início e apenas âncoras de projeto declaradas (`0`, CodeQL alertas, `405` em mutações).
+- **Saída de rede, higiene da cadeia de suprimentos e limites de gastos:** As chamadas de saída são desativadas por padrão; a ativação de "bursts" de nuvem `genie-4` requer `GEMINI_API_KEY`, o "peer" opcional `@google/genai` e limites persistentes `SpendGuard`. A rotação de credenciais (`OSPS-BR-07.02`) e a governança de SCA/licenças (`OSPS-VM-05`) estão documentadas em [SECURITY.md](SECURITY.md) e [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-| Controle de confiança e verificação | Status v0.8.0 | Verificação |
+| Controle de Confiança e Verificação | v1.0.0-rc.2 Status | Verificação |
 |---|---|---|
-| OpenSSF Melhores práticas e linha de base OSPS | #17933: Aprovado com 100% · Prata 98% | Linha de base OSPS L1 100% e L2 100%; Pontuação fixada de dependências, fuzzing, vulnerabilidades, SAST, testes de CI, empacotamento e 5ª versão imutável consecutiva |
-| Análise estática (CodeQL) | 0 alertas abertos | Zero alertas abertos no servidor, cliente, player, ingestor de streaming, gate COLMAP, criador CLI e exportadores de engine |
-| Testes automatizados de unidade, matemática e tempo de execução | Aprovado (221/221) | 39 conjuntos de testes Vitest (sem jsdom), incluindo 4 máquinas de estado de tempo de execução do navegador/reprodutor, bake --max-splats, sobreposição HF com falha segura e controles de sandbox |
-| Teste baseado em propriedades | Aprovado (9 conjuntos de testes) | Conjuntos de testes de verificação rápida direta que abrangem WalkGrid RLE, codecs, transformações, alcance, tar, zip, caminhos e RPC de sidecar |
-| Barreira unificada de cobertura de código V8 | >= 90% / 80% | Barreira rígida de CI (92,9% de instruções, 82,6% de ramificações) em módulos compartilhados, servidor, adaptadores e tempo de execução do navegador/reprodutor |
-| Teste WebGL2 e WCAG 2.1 AA em 3 navegadores | 0 violações (23 auditorias) | Playwright WebGL2 + axe-core em Chromium e Firefox (ubuntu-24.04) e WebKit (macos-15); importação nativa de Blender 5.3.0 .splat.glb/.collision.glb verificada |
-| Tempo de execução leve e SBOM CycloneDX offline | 3 dependências de tempo de execução · 34 nós SBOM | Apenas sharp, ws, zod em tempo de execução (0 React, 0 @google/genai); scripts fixados no arquivo lockfile-pinned scripts/generate-prod-sbom.mjs, THIRD_PARTY_NOTICES.md, dependência fixada por SHA dependency-review.yml |
-| Construção reproduzível e atestações | REPRODUCIBLE_BUILD_OK | Paridade de construção entre plataformas em cliente, reprodutor, servidor e pacote npm; Node 24 OIDC, proveniência Sigstore, SHA256SUMS e GitHub Lançamentos Imutáveis |
-| Itens OpenSSF Gold de várias organizações | Marcos aberto | Organização com um único mantenedor (fator de risco 1); caminho com vários mantenedores documentado em GOVERNANCE.md |
+| OpenSSF Melhores Práticas e Linha de Base OSPS | #17933: Aprovado em 100% · Prata 98% | Linha de Base OSPS L1 100% e L2 100%; Scorecard com dependências fixas, fuzzing, vulnerabilidades, SAST, testes de CI, empacotamento e lançamentos imutáveis consecutivos |
+| Análise estática e mapa de limites | 0 CodeQL alertas · 13 partes do Atlas | Zero alertas abertos CodeQL em servidor, cliente, player, codecs, tempo de execução RPG, "bakers" e exportadores; verificação @dogfood-lab/atlas 1.29.0 (0 não atribuídos) |
+| Testes automatizados de unidade, matemática e tempo de execução | Aprovado (429/429 + 26 py) | 65 suítes Vitest (zero jsdom) + 26 testes de referência de CPU Python cobrindo rotas do Living Showcase, combate/cognição/equipamento/memória, v0.9.0–v0.12.0, CLI de auditoria/importação de sprite, exportações de esquema congelado 1.0 e controles de sandbox |
+| Fuzzing baseado em propriedades e testes de carga | Aprovado (13 suítes + 7 dias de teste de carga) | Suítes de teste rápido direto + daily soak.yml (1.000 cargas úteis adversárias DoS e teste de carga de vazamento de memória de 500 sessões < 32 MiB) em Living Worlds, codecs, WalkGrid RLE, alcance, tar, zip, caminhos e RPC secundário |
+| Portão unificado de cobertura de código V8 | >= 90% / 80% | Portão de CI rígido (91,41% de instruções, 80,82% de ramificações, 92,96% de funções, 92,68% de linhas) em módulos compartilhados, servidor, adaptadores e tempo de execução do navegador/player |
+| 3 navegadores WebGL2 e CI WCAG 2.1 AA | 0 violações (80 auditorias) | Playwright WebGL2 + axe-core em Chromium e Firefox (ubuntu-24.04) e WebKit (macos-15); 4 tempos de execução stateHash + iframe isolado opaco CW1. recarregar; 26,39 KiB, player principal gz9; importação nativa do Blender 5.3.0 verificada |
+| Tempo de execução permissivo e SBOM offline CycloneDX | 13 dependências permissivas · 45 nós SBOM | Tempo de execução puramente MIT/Apache-2.0 (0 React, 0 @google/genai, 0 voice-soundboard-core); scripts/generate-prod-sbom.mjs com arquivos de dependência fixos, THIRD_PARTY_NOTICES.md, SHA-pinned dependency-review.yml |
+| Construção reproduzível e atestações | REPRODUCIBLE_BUILD_OK | Paridade de construção entre plataformas em cliente, player, servidor e npm pack; Node 24 OIDC, proveniência Sigstore, SHA256SUMS e GitHub, lançamentos imutáveis |
+| Itens Gold multi-organização OpenSSF | Marcos abertos | Organização de um único mantenedor (fator de risco 1); caminho multi-mantenedor documentado em GOVERNANCE.md |
 
 Verifique qualquer lançamento de forma independente:
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-0.8.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 
-Relate vulnerabilidades de forma privada através de [GitHub Avisos de Segurança](https://github.com/charter-worlds/charter-worlds/security/advisories/new) ou consulte [SECURITY.md](SECURITY.md).
+Relate vulnerabilidades em particular através de [GitHub Avisos de Segurança](https://github.com/charter-worlds/charter-worlds/security/advisories/new) ou consulte [SECURITY.md](SECURITY.md).
 
 ---
 
 ## Documentação
 
-- **[Demonstração ao vivo de 3DGS dual 360°](https://charter-worlds.github.io/charter-worlds/demo/)** · **[Página de destino](https://charter-worlds.github.io/charter-worlds/)**
-- **[Manual Starlight](https://charter-worlds.github.io/charter-worlds/handbook/)** — Primeiros passos, Modo Estúdio e Reprodução, Criação local de sala Apache-2.0, Guia de exportação para vários mecanismos (Godot 4 · Unity 6 · UE5 · glTF / Blender 5.3), Referência de CLI/Protocolo, Arquitetura e Matriz de Segurança e Confiança
+- **[Demonstração 3DGS Dual-360° ao vivo](https://charter-worlds.github.io/charter-worlds/demo/)** · **[Página de destino](https://charter-worlds.github.io/charter-worlds/)**
+- **[Manual Starlight](https://charter-worlds.github.io/charter-worlds/handbook/)** — Primeiros passos, Modo Studio e de reprodução, Criação de sala local Apache-2.0, Guia de exportação multi-engine (Godot 4 · Unity 6 · UE5 · glTF / Blender 5.3), Referência de CLI/Protocolo, Arquitetura e Matriz de Segurança e Confiança
 - **[Governança](GOVERNANCE.md)** · **[Roteiro](ROADMAP.md)** · **[Avisos de terceiros](THIRD_PARTY_NOTICES.md)** · **[Guia de contribuição](CONTRIBUTING.md)** · **[Código de conduta](CODE_OF_CONDUCT.md)** · **[Registro de alterações](CHANGELOG.md)**
 
 ---

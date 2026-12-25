@@ -1,0 +1,1452 @@
+{
+  "authored": [
+    ".github/",
+    "docs/",
+    "fixtures/",
+    "root",
+    "site/"
+  ],
+  "breaks": [
+    {
+      "doors": 7,
+      "importedBy": [
+        "adapters",
+        "bench",
+        "client",
+        "player",
+        "scripts",
+        "server"
+      ],
+      "importedByTests": [
+        "test"
+      ],
+      "kind": "part",
+      "name": "shared",
+      "partLabel": "shared",
+      "spawnedBy": [
+        "scripts"
+      ]
+    },
+    {
+      "doors": 7,
+      "importedBy": [
+        "client",
+        "server",
+        "shared"
+      ],
+      "importedByTests": [
+        "test"
+      ],
+      "kind": "part",
+      "name": "adapters",
+      "partLabel": "adapters",
+      "spawnedBy": [
+        "scripts"
+      ]
+    },
+    {
+      "doors": 7,
+      "importedBy": [
+        "adapters"
+      ],
+      "importedByTests": [
+        "test"
+      ],
+      "kind": "part",
+      "name": "server",
+      "partLabel": "server",
+      "spawnedBy": [
+        "scripts"
+      ]
+    },
+    {
+      "doors": 4,
+      "importedBy": [
+        "player"
+      ],
+      "importedByTests": [
+        "test"
+      ],
+      "kind": "part",
+      "name": "client",
+      "partLabel": "client",
+      "spawnedBy": [
+        "scripts"
+      ]
+    },
+    {
+      "doors": 4,
+      "importedBy": [
+        "client"
+      ],
+      "importedByTests": [
+        "test"
+      ],
+      "kind": "part",
+      "name": "player",
+      "partLabel": "player",
+      "spawnedBy": [
+        "scripts"
+      ]
+    },
+    {
+      "doors": 4,
+      "importedBy": [],
+      "importedByTests": [],
+      "kind": "part",
+      "name": "root",
+      "partLabel": "the repository root",
+      "spawnedBy": [
+        "scripts"
+      ]
+    },
+    {
+      "doors": 4,
+      "importedBy": [],
+      "importedByTests": [
+        "test"
+      ],
+      "kind": "part",
+      "name": "scripts",
+      "partLabel": "scripts"
+    },
+    {
+      "kind": "place",
+      "readers": [
+        ".github",
+        "bench"
+      ],
+      "target": "bench/colab/eval-matrix.json",
+      "tests": 1,
+      "writers": [
+        "bench"
+      ]
+    }
+  ],
+  "changes": {
+    "first": true
+  },
+  "changesTogether": [
+    {
+      "a": "bench/colab/gpu_iris.py",
+      "b": "bench/colab/gpu_zing.py",
+      "either": 7,
+      "partLabels": [
+        "bench",
+        "bench"
+      ],
+      "parts": [
+        "bench",
+        "bench"
+      ],
+      "relation": "inside",
+      "shared": 5
+    },
+    {
+      "a": "src/client/components/inspector/AnchorsTab.tsx",
+      "b": "src/client/components/inspector/CastRulesTab.tsx",
+      "either": 9,
+      "partLabels": [
+        "client",
+        "client"
+      ],
+      "parts": [
+        "client",
+        "client"
+      ],
+      "relation": "inside",
+      "shared": 6
+    },
+    {
+      "a": "src/shared/standee-math.ts",
+      "b": "src/shared/walk-grid-runtime.ts",
+      "either": 6,
+      "partLabels": [
+        "shared",
+        "shared"
+      ],
+      "parts": [
+        "shared",
+        "shared"
+      ],
+      "relation": "inside",
+      "shared": 4
+    },
+    {
+      "a": "src/client/App.tsx",
+      "b": "src/client/api.ts",
+      "either": 23,
+      "partLabels": [
+        "client",
+        "client"
+      ],
+      "parts": [
+        "client",
+        "client"
+      ],
+      "relation": "inside",
+      "shared": 14
+    },
+    {
+      "a": "src/client/api.ts",
+      "b": "src/server/studio-server.ts",
+      "either": 22,
+      "partLabels": [
+        "client",
+        "server"
+      ],
+      "parts": [
+        "client",
+        "server"
+      ],
+      "relation": "none",
+      "shared": 13
+    }
+  ],
+  "changesTogetherNote": [
+    "Confidence is low: fewer than 20 source files reach 10 revisions in the window.",
+    "Window: 180 days; a pair counts from 3 shared commits, since 16 source files reach 10 revisions; the floor rises to 10 when 25 do."
+  ],
+  "changesTogetherWithTests": 0,
+  "commit": "ca1c7b92a7aedddbb33e6a3bc3bcc20d3f84d8bb",
+  "defaultBranch": "main",
+  "derived": "13 parts, mostly TypeScript (181 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
+  "doors": [
+    {
+      "checks": [
+        "eslint.config.mjs",
+        "scripts/",
+        "test/",
+        "vitest.config.ts"
+      ],
+      "checksCount": 4,
+      "checksMore": 1,
+      "file": ".github/workflows/ci.yml",
+      "id": ".github/workflows/ci.yml",
+      "landings": [],
+      "name": "CI",
+      "programs": [
+        "git"
+      ],
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "adapters",
+          "depth": 0,
+          "files": 2
+        },
+        {
+          "boundary": "bench",
+          "depth": 0,
+          "files": 7
+        },
+        {
+          "boundary": "client",
+          "depth": 0,
+          "files": 39
+        },
+        {
+          "boundary": "player",
+          "depth": 0,
+          "files": 13
+        },
+        {
+          "boundary": "root",
+          "depth": 0,
+          "files": 4
+        },
+        {
+          "boundary": "scripts",
+          "depth": 0,
+          "files": 5
+        },
+        {
+          "boundary": "server",
+          "depth": 0,
+          "files": 31
+        },
+        {
+          "boundary": "shared",
+          "depth": 0,
+          "files": 24
+        },
+        {
+          "boundary": "site",
+          "depth": 0,
+          "files": 6
+        },
+        {
+          "boundary": "test",
+          "depth": 0,
+          "files": 67
+        }
+      ],
+      "runs": [
+        "bench/colab/run_eval.py",
+        "scripts/verify-reproducible-build.mjs",
+        "scripts/verify-site-docs.mjs",
+        "src/server/cli.ts",
+        "test/e2e/studio-smoke.pw.ts",
+        "bench/colab/test_bench_cpu.py",
+        "site/astro.config.mjs",
+        "site/src/",
+        "src/",
+        "test/anchor-codec.test.ts",
+        "test/bake-runner.test.ts",
+        "test/capture-envelope.test.ts",
+        "test/cli.test.ts",
+        "test/client-player-runtime.test.ts",
+        "test/colab-bake.test.ts",
+        "test/colmap-health.test.ts",
+        "test/css-token-parity.test.ts",
+        "test/demo-init.test.ts",
+        "test/engine-exporter.test.ts",
+        "test/fuzz/importers-and-paths.fuzz.test.ts",
+        "test/fuzz/living-worlds.fuzz.test.ts",
+        "test/fuzz/portal-guard.fuzz.test.ts",
+        "test/fuzz/pr11a-runtime.fuzz.test.ts",
+        "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
+        "test/fuzz/sidecar-rpc.fuzz.test.ts",
+        "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/standee-and-collision.fuzz.test.ts",
+        "test/fuzz/tar-bundle.fuzz.test.ts",
+        "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/walk-grid.fuzz.test.ts",
+        "test/fuzz/zip-writer.fuzz.test.ts",
+        "test/genie-sdk-types.test.ts",
+        "test/glb-writer.test.ts",
+        "test/living-authoring-and-exports.test.ts",
+        "test/living-schema-and-snapshot.test.ts",
+        "test/overlay-pages-demo.test.ts",
+        "test/player-export-and-zip.test.ts",
+        "test/player-immersion.test.ts",
+        "test/portal-overlay.test.ts",
+        "test/pr11a-inventory-quests-props.test.ts",
+        "test/pr11b-drawers-and-saves.test.ts",
+        "test/pr11c-voice-baking-and-ducking.test.ts",
+        "test/pr11d-authoring-exports-compat.test.ts",
+        "test/pr12a-combat-cognition-equipment.test.ts",
+        "test/pr12a-town-audit-combat.test.ts",
+        "test/pr12b-encounter-hud-audio.test.ts",
+        "test/pr12c-authoring-wf-merge-exports.test.ts",
+        "test/pr12d-living-showcase.test.ts",
+        "test/pr13b-site-docs-gate.test.ts",
+        "test/pr13c-soak-and-release-gate.test.ts",
+        "test/prompt-compiler.test.ts",
+        "test/rpg-compile.test.ts",
+        "test/rpg-runtime-and-dialogue.test.ts",
+        "test/security-and-leaks.test.ts",
+        "test/sidecar-bridge.test.ts",
+        "test/spend-guard.test.ts",
+        "test/splat-atmosphere-and-collision.test.ts",
+        "test/splat-baker.test.ts",
+        "test/splat-stream-ingest.test.ts",
+        "test/splat-transform.test.ts",
+        "test/splat-viewer.test.ts",
+        "test/stage-relay.test.ts",
+        "test/standee-renderer-and-collision.test.ts",
+        "test/stub-adapter.test.ts",
+        "test/studio-server.test.ts",
+        "test/tar-bundle.test.ts",
+        "test/town-audit-living.test.ts",
+        "test/town-audit.test.ts",
+        "test/v1-compat-golden.test.ts",
+        "test/v1-public-types-and-contracts.test.ts",
+        "test/walk-grid.test.ts",
+        "test/wave11-features.test.ts",
+        "test/wf-importer.test.ts",
+        "vite.config.ts",
+        "vite.player.config.ts"
+      ],
+      "runsCount": 76,
+      "runsMore": 181,
+      "sends": [],
+      "stages": [],
+      "triggers": [
+        "on a pull request",
+        "on a push to main",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [
+        "eslint.config.mjs",
+        "scripts/",
+        "test/",
+        "vitest.config.ts"
+      ],
+      "checksCount": 4,
+      "checksMore": 1,
+      "file": ".github/workflows/release.yml",
+      "id": ".github/workflows/release.yml",
+      "landings": [],
+      "name": "Release",
+      "programs": [
+        "git"
+      ],
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "adapters",
+          "depth": 0,
+          "files": 2
+        },
+        {
+          "boundary": "client",
+          "depth": 0,
+          "files": 39
+        },
+        {
+          "boundary": "player",
+          "depth": 0,
+          "files": 13
+        },
+        {
+          "boundary": "root",
+          "depth": 0,
+          "files": 4
+        },
+        {
+          "boundary": "scripts",
+          "depth": 0,
+          "files": 5
+        },
+        {
+          "boundary": "server",
+          "depth": 0,
+          "files": 31
+        },
+        {
+          "boundary": "shared",
+          "depth": 0,
+          "files": 24
+        },
+        {
+          "boundary": "site",
+          "depth": 0,
+          "files": 6
+        },
+        {
+          "boundary": "test",
+          "depth": 0,
+          "files": 67
+        }
+      ],
+      "runs": [
+        "scripts/generate-prod-sbom.mjs",
+        "scripts/verify-reproducible-build.mjs",
+        "scripts/verify-site-docs.mjs",
+        "src/server/cli.ts",
+        "site/astro.config.mjs",
+        "site/src/",
+        "src/",
+        "test/anchor-codec.test.ts",
+        "test/bake-runner.test.ts",
+        "test/capture-envelope.test.ts",
+        "test/cli.test.ts",
+        "test/client-player-runtime.test.ts",
+        "test/colab-bake.test.ts",
+        "test/colmap-health.test.ts",
+        "test/css-token-parity.test.ts",
+        "test/demo-init.test.ts",
+        "test/engine-exporter.test.ts",
+        "test/fuzz/importers-and-paths.fuzz.test.ts",
+        "test/fuzz/living-worlds.fuzz.test.ts",
+        "test/fuzz/portal-guard.fuzz.test.ts",
+        "test/fuzz/pr11a-runtime.fuzz.test.ts",
+        "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
+        "test/fuzz/sidecar-rpc.fuzz.test.ts",
+        "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/standee-and-collision.fuzz.test.ts",
+        "test/fuzz/tar-bundle.fuzz.test.ts",
+        "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/walk-grid.fuzz.test.ts",
+        "test/fuzz/zip-writer.fuzz.test.ts",
+        "test/genie-sdk-types.test.ts",
+        "test/glb-writer.test.ts",
+        "test/living-authoring-and-exports.test.ts",
+        "test/living-schema-and-snapshot.test.ts",
+        "test/overlay-pages-demo.test.ts",
+        "test/player-export-and-zip.test.ts",
+        "test/player-immersion.test.ts",
+        "test/portal-overlay.test.ts",
+        "test/pr11a-inventory-quests-props.test.ts",
+        "test/pr11b-drawers-and-saves.test.ts",
+        "test/pr11c-voice-baking-and-ducking.test.ts",
+        "test/pr11d-authoring-exports-compat.test.ts",
+        "test/pr12a-combat-cognition-equipment.test.ts",
+        "test/pr12a-town-audit-combat.test.ts",
+        "test/pr12b-encounter-hud-audio.test.ts",
+        "test/pr12c-authoring-wf-merge-exports.test.ts",
+        "test/pr12d-living-showcase.test.ts",
+        "test/pr13b-site-docs-gate.test.ts",
+        "test/pr13c-soak-and-release-gate.test.ts",
+        "test/prompt-compiler.test.ts",
+        "test/rpg-compile.test.ts",
+        "test/rpg-runtime-and-dialogue.test.ts",
+        "test/security-and-leaks.test.ts",
+        "test/sidecar-bridge.test.ts",
+        "test/spend-guard.test.ts",
+        "test/splat-atmosphere-and-collision.test.ts",
+        "test/splat-baker.test.ts",
+        "test/splat-stream-ingest.test.ts",
+        "test/splat-transform.test.ts",
+        "test/splat-viewer.test.ts",
+        "test/stage-relay.test.ts",
+        "test/standee-renderer-and-collision.test.ts",
+        "test/stub-adapter.test.ts",
+        "test/studio-server.test.ts",
+        "test/tar-bundle.test.ts",
+        "test/town-audit-living.test.ts",
+        "test/town-audit.test.ts",
+        "test/v1-compat-golden.test.ts",
+        "test/v1-public-types-and-contracts.test.ts",
+        "test/walk-grid.test.ts",
+        "test/wave11-features.test.ts",
+        "test/wf-importer.test.ts",
+        "vite.config.ts",
+        "vite.player.config.ts"
+      ],
+      "runsCount": 74,
+      "runsMore": 179,
+      "sends": [
+        "publishes a package to npm, chosen by the tag",
+        "creates a GitHub release",
+        "uploads files to the release"
+      ],
+      "stages": [],
+      "triggers": [
+        "when a tag matching `v*` is pushed",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/soak.yml",
+      "id": ".github/workflows/soak.yml",
+      "landings": [],
+      "name": "Stabilization Soak",
+      "programs": [
+        "git"
+      ],
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "adapters",
+          "depth": 0,
+          "files": 2
+        },
+        {
+          "boundary": "client",
+          "depth": 0,
+          "files": 39
+        },
+        {
+          "boundary": "player",
+          "depth": 0,
+          "files": 13
+        },
+        {
+          "boundary": "root",
+          "depth": 0,
+          "files": 2
+        },
+        {
+          "boundary": "scripts",
+          "depth": 0,
+          "files": 3
+        },
+        {
+          "boundary": "server",
+          "depth": 0,
+          "files": 31
+        },
+        {
+          "boundary": "shared",
+          "depth": 0,
+          "files": 24
+        },
+        {
+          "boundary": "site",
+          "depth": 0,
+          "files": 6
+        },
+        {
+          "boundary": "test",
+          "depth": 0,
+          "files": 15
+        }
+      ],
+      "runs": [
+        "scripts/run-soak-checks.mjs",
+        "scripts/verify-reproducible-build.mjs",
+        "scripts/verify-site-docs.mjs",
+        "test/e2e/studio-smoke.pw.ts",
+        "site/astro.config.mjs",
+        "site/src/",
+        "src/",
+        "test/fuzz/importers-and-paths.fuzz.test.ts",
+        "test/fuzz/living-worlds.fuzz.test.ts",
+        "test/fuzz/portal-guard.fuzz.test.ts",
+        "test/fuzz/pr11a-runtime.fuzz.test.ts",
+        "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
+        "test/fuzz/sidecar-rpc.fuzz.test.ts",
+        "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/standee-and-collision.fuzz.test.ts",
+        "test/fuzz/tar-bundle.fuzz.test.ts",
+        "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/walk-grid.fuzz.test.ts",
+        "test/fuzz/zip-writer.fuzz.test.ts",
+        "vite.config.ts",
+        "vite.player.config.ts"
+      ],
+      "runsCount": 22,
+      "runsMore": 127,
+      "sends": [],
+      "stages": [],
+      "triggers": [
+        "on a schedule (`17 7 * * *`)",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/pages.yml",
+      "id": ".github/workflows/pages.yml",
+      "landings": [],
+      "name": "Deploy site to GitHub Pages",
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "adapters",
+          "depth": 0,
+          "files": 2
+        },
+        {
+          "boundary": "client",
+          "depth": 0,
+          "files": 39
+        },
+        {
+          "boundary": "player",
+          "depth": 0,
+          "files": 13
+        },
+        {
+          "boundary": "root",
+          "depth": 0,
+          "files": 2
+        },
+        {
+          "boundary": "scripts",
+          "depth": 0,
+          "files": 2
+        },
+        {
+          "boundary": "server",
+          "depth": 0,
+          "files": 31
+        },
+        {
+          "boundary": "shared",
+          "depth": 0,
+          "files": 24
+        },
+        {
+          "boundary": "site",
+          "depth": 0,
+          "files": 6
+        }
+      ],
+      "runs": [
+        "scripts/overlay-pages-demo.mjs",
+        "scripts/verify-site-docs.mjs",
+        "src/server/cli.ts",
+        "site/astro.config.mjs",
+        "site/src/",
+        "src/",
+        "vite.config.ts",
+        "vite.player.config.ts"
+      ],
+      "runsCount": 8,
+      "runsMore": 113,
+      "sends": [
+        "deploys the site on main"
+      ],
+      "stages": [],
+      "triggers": [
+        "on a push to main touching 19 paths",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/fuzz.yml",
+      "id": ".github/workflows/fuzz.yml",
+      "landings": [],
+      "name": "Fuzz",
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "test",
+          "depth": 0,
+          "files": 14
+        },
+        {
+          "boundary": "server",
+          "depth": 1,
+          "files": 31
+        },
+        {
+          "boundary": "shared",
+          "depth": 1,
+          "files": 23
+        },
+        {
+          "boundary": "adapters",
+          "depth": 2,
+          "files": 2
+        }
+      ],
+      "runs": [
+        "test/fuzz/importers-and-paths.fuzz.test.ts",
+        "test/fuzz/living-worlds.fuzz.test.ts",
+        "test/fuzz/portal-guard.fuzz.test.ts",
+        "test/fuzz/pr11a-runtime.fuzz.test.ts",
+        "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
+        "test/fuzz/sidecar-rpc.fuzz.test.ts",
+        "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/standee-and-collision.fuzz.test.ts",
+        "test/fuzz/tar-bundle.fuzz.test.ts",
+        "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/walk-grid.fuzz.test.ts",
+        "test/fuzz/zip-writer.fuzz.test.ts"
+      ],
+      "runsCount": 13,
+      "runsMore": 10,
+      "sends": [],
+      "stages": [],
+      "triggers": [
+        "on a schedule (`17 5 * * 0`), Sunday at 05:17 UTC",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/codeql.yml",
+      "id": ".github/workflows/codeql.yml",
+      "landings": [],
+      "name": "CodeQL",
+      "pushes": false,
+      "reach": [],
+      "runs": [],
+      "runsCount": 0,
+      "runsMore": 0,
+      "sends": [
+        "scans code with CodeQL"
+      ],
+      "stages": [],
+      "triggers": [
+        "on a pull request to main",
+        "on a push to main",
+        "on a schedule (`37 6 * * 1`), Monday at 06:37 UTC",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/dependency-review.yml",
+      "id": ".github/workflows/dependency-review.yml",
+      "landings": [],
+      "name": "Dependency Review",
+      "pushes": false,
+      "reach": [],
+      "runs": [],
+      "runsCount": 0,
+      "runsMore": 0,
+      "sends": [
+        "reviews dependency changes"
+      ],
+      "stages": [],
+      "triggers": [
+        "on a pull request"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": ".github/workflows/scorecard.yml",
+      "id": ".github/workflows/scorecard.yml",
+      "landings": [],
+      "name": "OpenSSF Scorecard",
+      "pushes": false,
+      "reach": [],
+      "runs": [],
+      "runsCount": 0,
+      "runsMore": 0,
+      "sends": [
+        "uploads a SARIF report to code scanning"
+      ],
+      "stages": [],
+      "triggers": [
+        "on a `branch_protection_rule` event",
+        "on a schedule (`29 17 * * 5`), Friday at 17:29 UTC",
+        "or by hand"
+      ]
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": "package.json",
+      "id": "package.json#charter-worlds",
+      "kind": "command",
+      "landings": [],
+      "name": "charter-worlds",
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "server",
+          "depth": 0,
+          "files": 31
+        },
+        {
+          "boundary": "shared",
+          "depth": 1,
+          "files": 22
+        },
+        {
+          "boundary": "adapters",
+          "depth": 2,
+          "files": 2
+        }
+      ],
+      "runs": [
+        "src/server/cli.ts"
+      ],
+      "runsCount": 1,
+      "runsMore": 0,
+      "sends": [],
+      "stages": [],
+      "triggers": []
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": "package.json",
+      "id": "package.json#charter-worlds",
+      "kind": "package",
+      "landings": [],
+      "name": "charter-worlds",
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "server",
+          "depth": 0,
+          "files": 23
+        },
+        {
+          "boundary": "shared",
+          "depth": 0,
+          "files": 22
+        },
+        {
+          "boundary": "adapters",
+          "depth": 1,
+          "files": 2
+        }
+      ],
+      "runs": [
+        "src/shared/schema.ts",
+        "src/server/studio-server.ts",
+        "src/shared/splat-codec.ts"
+      ],
+      "runsCount": 3,
+      "runsMore": 0,
+      "sends": [],
+      "stages": [],
+      "triggers": [],
+      "unpublished": true
+    }
+  ],
+  "duplicates": [],
+  "duplicatesLead": null,
+  "duplicatesNote": [],
+  "edges": [
+    {
+      "from": "adapters",
+      "fromTests": false,
+      "to": "server"
+    },
+    {
+      "from": "adapters",
+      "fromTests": false,
+      "to": "shared"
+    },
+    {
+      "from": "client",
+      "fromTests": false,
+      "to": "adapters"
+    },
+    {
+      "from": "client",
+      "fromTests": false,
+      "to": "player"
+    },
+    {
+      "from": "client",
+      "fromTests": false,
+      "to": "shared"
+    },
+    {
+      "from": "player",
+      "fromTests": false,
+      "to": "client"
+    },
+    {
+      "from": "player",
+      "fromTests": false,
+      "to": "shared"
+    },
+    {
+      "from": "scripts",
+      "fromTests": false,
+      "to": "shared"
+    },
+    {
+      "from": "server",
+      "fromTests": false,
+      "to": "adapters"
+    },
+    {
+      "from": "server",
+      "fromTests": false,
+      "to": "shared"
+    },
+    {
+      "from": "shared",
+      "fromTests": false,
+      "to": "adapters"
+    }
+  ],
+  "engine": "1.29.0",
+  "generated": [
+    {
+      "place": "bench/colab/eval-matrix.json",
+      "writers": [
+        "bench/colab/export-matrix.ts"
+      ]
+    }
+  ],
+  "generatedAt": "2026-12-25T20:59:19.163Z",
+  "limits": [
+    "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
+    "21 writes and 41 reads use paths built at run time and are not named here.",
+    "75 writes and 114 reads go to a path their caller passes, not to this repository.",
+    "10 writes and 24 reads go to a temporary directory, not to this repository.",
+    "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
+    "5 reads go to the directory the command is run in, not to this repository.",
+    "52 commands are built at run time and not followed, 40 of them in tests.",
+    "Statistics confidence is low: fewer than 20 source files reach 10 revisions in the window."
+  ],
+  "mainDoor": ".github/workflows/ci.yml",
+  "partLabels": {
+    ".github": ".github",
+    "adapters": "adapters",
+    "bench": "bench",
+    "client": "client",
+    "docs": "docs",
+    "fixtures": "fixtures",
+    "player": "player",
+    "root": "the repository root",
+    "scripts": "scripts",
+    "server": "server",
+    "shared": "shared",
+    "site": "the site",
+    "test": "test"
+  },
+  "parts": 13,
+  "readers": [],
+  "repo": "charter-worlds/charter-worlds",
+  "sequences": [
+    {
+      "alternatives": [
+        {
+          "steps": [
+            {
+              "name": "join",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`join`"
+            }
+          ],
+          "when": "!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…"
+        },
+        {
+          "steps": [
+            {
+              "name": "getProject",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`getProject`",
+              "receiver": "ProjectStore"
+            },
+            {
+              "name": "sortDirectionalFramePaths",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`sortDirectionalFramePaths`"
+            },
+            {
+              "name": "stitchTurnaroundFramesToPng",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`stitchTurnaroundFramesToPng`"
+            },
+            {
+              "name": "saveOccupantSprite",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`saveOccupantSprite`",
+              "receiver": "ProjectStore"
+            },
+            {
+              "name": "saveHotspotSprite",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`saveHotspotSprite`",
+              "receiver": "ProjectStore"
+            }
+          ],
+          "when": "importSpriteCmd"
+        },
+        {
+          "steps": [
+            {
+              "name": "normalizeColabBakeConfig",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`normalizeColabBakeConfig`"
+            },
+            {
+              "name": "runColabBakeDoctor",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`runColabBakeDoctor`"
+            }
+          ],
+          "when": "doctorCmd.colab"
+        },
+        {
+          "steps": [
+            {
+              "name": "runBakeDoctor",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`runBakeDoctor`"
+            }
+          ],
+          "when": "doctorCmd"
+        },
+        {
+          "steps": [
+            {
+              "name": "bakeTownColab",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`bakeTownColab`"
+            },
+            {
+              "name": "bakeTownLocal",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`bakeTownLocal`"
+            }
+          ],
+          "when": "bakeCmd.batchRooms && bakeCmd.batchRooms.length > 0"
+        },
+        {
+          "steps": [
+            {
+              "name": "bakeRoomColab",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`bakeRoomColab`"
+            }
+          ],
+          "when": "bakeCmd.colab && bakeCmd.colabConfig"
+        },
+        {
+          "steps": [
+            {
+              "name": "join",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`join`"
+            },
+            {
+              "name": "join",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`join`"
+            }
+          ],
+          "when": "!isInitGenreKey(raw)"
+        }
+      ],
+      "entry": "runCli",
+      "file": "src/server/cli.ts",
+      "inner": [
+        {
+          "file": "src/server/colab-bake.ts",
+          "name": "bakeTownColab",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`bakeTownColab`",
+          "steps": [
+            {
+              "name": "validateBakeInput",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`validateBakeInput`"
+            },
+            {
+              "name": "inspectColmapDir",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`inspectColmapDir`"
+            },
+            {
+              "name": "ingestSplatStream",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`ingestSplatStream`"
+            },
+            {
+              "name": "decodeSplatBytes",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`decodeSplatBytes`"
+            },
+            {
+              "name": "extractWalkGrid",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`extractWalkGrid`"
+            }
+          ]
+        },
+        {
+          "file": "src/server/colab-bake.ts",
+          "name": "bakeRoomColab",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`bakeRoomColab`",
+          "steps": [
+            {
+              "name": "validateBakeInput",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`validateBakeInput`"
+            },
+            {
+              "name": "validateBakeInput",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`validateBakeInput`"
+            },
+            {
+              "name": "inspectColmapDir",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`inspectColmapDir`"
+            },
+            {
+              "name": "ingestSplatStream",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`ingestSplatStream`"
+            },
+            {
+              "name": "decodeSplatBytes",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`decodeSplatBytes`"
+            },
+            {
+              "name": "extractWalkGrid",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`extractWalkGrid`"
+            }
+          ]
+        },
+        {
+          "file": "src/server/bake-runner.ts",
+          "name": "bakeTownLocal",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`bakeTownLocal`",
+          "steps": [
+            {
+              "name": "inspectColmapDir",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`inspectColmapDir`"
+            },
+            {
+              "name": "ingestSplatStream",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`ingestSplatStream`"
+            },
+            {
+              "name": "decodeSplatBytes",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`decodeSplatBytes`"
+            },
+            {
+              "name": "extractWalkGrid",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`extractWalkGrid`"
+            }
+          ]
+        },
+        {
+          "file": "src/server/bake-runner.ts",
+          "name": "bakeRoomLocal",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`bakeRoomLocal`",
+          "steps": [
+            {
+              "name": "inspectColmapDir",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`inspectColmapDir`"
+            },
+            {
+              "name": "ingestSplatStream",
+              "part": "server",
+              "partLabel": "server",
+              "phrase": "`ingestSplatStream`"
+            },
+            {
+              "name": "decodeSplatBytes",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`decodeSplatBytes`"
+            },
+            {
+              "name": "extractWalkGrid",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`extractWalkGrid`"
+            }
+          ]
+        }
+      ],
+      "part": "server",
+      "partLabel": "server",
+      "phrase": "`runCli`",
+      "steps": [
+        {
+          "name": "auditProjectWorkspace",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`auditProjectWorkspace`"
+        },
+        {
+          "name": "includes",
+          "part": "shared",
+          "partLabel": "shared",
+          "phrase": "`includes`"
+        },
+        {
+          "name": "inspectColmapDir",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`inspectColmapDir`"
+        },
+        {
+          "name": "bakeProjectVoices",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`bakeProjectVoices`"
+        },
+        {
+          "name": "isBakePreset",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`isBakePreset`"
+        },
+        {
+          "name": "normalizeColabBakeConfig",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`normalizeColabBakeConfig`"
+        },
+        {
+          "name": "bakeRoomLocal",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`bakeRoomLocal`"
+        },
+        {
+          "count": 3,
+          "name": null,
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`project-init.ts`"
+        }
+      ]
+    },
+    {
+      "entry": "run",
+      "file": "test/e2e/studio-smoke.pw.ts",
+      "inner": [
+        {
+          "file": "src/shared/snapshot-codec.ts",
+          "name": "decodeClipboardSaveCode",
+          "part": "shared",
+          "partLabel": "shared",
+          "phrase": "`decodeClipboardSaveCode`",
+          "steps": [
+            {
+              "name": "computeCanonicalStateHash",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`computeCanonicalStateHash`"
+            },
+            {
+              "name": "sampleWalkGridFloorY",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`sampleWalkGridFloorY`"
+            }
+          ]
+        },
+        {
+          "file": "src/shared/snapshot-codec.ts",
+          "name": "decodeClipboardSaveCode",
+          "part": "shared",
+          "partLabel": "shared",
+          "phrase": "`decodeClipboardSaveCode`",
+          "steps": [
+            {
+              "name": "computeCanonicalStateHash",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`computeCanonicalStateHash`"
+            },
+            {
+              "name": "sampleWalkGridFloorY",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`sampleWalkGridFloorY`"
+            }
+          ]
+        }
+      ],
+      "part": "test",
+      "partLabel": "test",
+      "phrase": "`run`",
+      "steps": [
+        {
+          "name": "synthesizeDeterministicSpeechWav",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`synthesizeDeterministicSpeechWav`"
+        },
+        {
+          "name": "decodeSafeUstar",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`decodeSafeUstar`"
+        },
+        {
+          "name": "synthesizeDeterministicSpeechWav",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`synthesizeDeterministicSpeechWav`"
+        },
+        {
+          "name": "saveVoiceStem",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`saveVoiceStem`",
+          "receiver": "ProjectStore"
+        },
+        {
+          "name": "decodeClipboardSaveCode",
+          "part": "shared",
+          "partLabel": "shared",
+          "phrase": "`decodeClipboardSaveCode`"
+        },
+        {
+          "name": "create",
+          "part": "shared",
+          "partLabel": "shared",
+          "phrase": "`create`"
+        },
+        {
+          "name": "decodeClipboardSaveCode",
+          "part": "shared",
+          "partLabel": "shared",
+          "phrase": "`decodeClipboardSaveCode`"
+        },
+        {
+          "name": "create",
+          "part": "shared",
+          "partLabel": "shared",
+          "phrase": "`create`"
+        }
+      ]
+    }
+  ],
+  "startDoor": ".github/workflows/ci.yml",
+  "startHere": [
+    ".github/workflows/ci.yml",
+    "src/server/cli.ts",
+    "src/shared/schema.ts",
+    "src/shared/art-presets.ts"
+  ],
+  "summary": "Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter",
+  "summaryFrom": "person",
+  "testFiles": 73,
+  "testedBy": {
+    "adapters": 25,
+    "bench": 1,
+    "client": 12,
+    "player": 6,
+    "scripts": 2,
+    "server": 44,
+    "shared": 63
+  },
+  "testedCodeParts": 7,
+  "unnamedWrites": 21,
+  "unread": [],
+  "unreadFiles": 0,
+  "unreadNote": [],
+  "untested": [],
+  "untestedNote": [],
+  "written": 1
+}

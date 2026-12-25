@@ -1,6 +1,6 @@
 ---
 title: Standalone Web Player, 4-Tier Saves & Hosting
-description: Deploy the 26.71 KiB core standalone WebGL2 Player to itch.io or GitHub Pages with zero COOP/COEP headers, understand lazy standee/RPG chunk splitting, opaque sandboxed iframe support, 4-tier SaveSlotManager and CW1. codes, and full keyboard/touch/screen-reader accessibility.
+description: Deploy the 26.39 KiB core standalone WebGL2 Player to itch.io or GitHub Pages with zero COOP/COEP headers, understand lazy standee/RPG/utility chunk splitting, opaque sandboxed iframe support, 4-tier SaveSlotManager and CW1. codes, and full keyboard/gamepad/touch/screen-reader accessibility.
 ---
 
 Every Charter Worlds project exports to a self-contained static HTML/JS/CSS Web Player (`dist/player/`) in under `50 ms` — with **zero React**, **zero runtime Zod**, **zero external CDN requests**, and **zero server backend required**.
@@ -13,10 +13,14 @@ The standalone Web Player splits cleanly so pure 3DGS architectural walkthroughs
 
 | Chunk (`dist/player/assets/`) | Measured gz9 Size | CI Hard Cap | Loaded When |
 | :--- | :---: | :---: | :--- |
-| `index-*.js` *(Core WebGL2 Player, `WalkGrid`, Portals, Lore, Map, Foley)* | **`26.71 KiB`** (`27,346 B`) | `<= 27,500 B` | Always |
-| `splat-decode.worker-*.js` *(Off-thread `.spz`/`.ply` decoder)* | `12.33 kB` raw | — | On first baked 3DGS room |
-| `standee-pass-*.js` *(Bucket-interleaved WebGL2 `TEXTURE_2D_ARRAY`)* | **`5.20 KiB`** (`5,325 B`) | — | Lazy — only when a room contains placed standees or prop sprites |
-| `rpg-engine-*.js` *(`@ai-rpg-engine/*@4.1.0`, `@mcptoolshop/roll`, HUD/Drawers, Saves, Audio)* | **`122.05 KiB`** (`124,975 B`) | `<= 128,000 B` | Lazy — **omitted completely (`0 B` on disk)** on pure walkthrough exports! |
+| `index-*.js` *(Core WebGL2 Player, `WalkGrid`, Portals, Lore)* | **`26.39 KiB`** (`27,026 B`) | `<= 27,500 B` | Always |
+| `splat-decode.worker-*.js` *(Off-thread `.spz`/`.ply` decoder)* | `4.83 KiB` (`4,947 B`) | — | On first baked 3DGS room |
+| `foley-synth-*.js` *(Procedural room WebAudio Foley & ducking)* | `1.40 KiB` (`1,434 B`) | — | Asynchronous preload after boot |
+| `town-map-*.js` *(Fog-of-War SVG Town Map + Visited Fast-Travel)* | `1.81 KiB` (`1,855 B`) | — | Lazy — on `M` / Town Map open |
+| `player-help-*.js` *(`?` / `H` Controls & Shortcuts Help drawer)* | `1.86 KiB` (`1,903 B`) | — | Lazy — on `?` / `H` / Help click |
+| `gamepad-input-*.js` *(Standard Gamepad locomotion, look & UI focus)* | `0.96 KiB` (`986 B`) | — | Lazy — on `gamepadconnected` |
+| `standee-pass-*.js` *(Bucket-interleaved WebGL2 `TEXTURE_2D_ARRAY`)* | **`5.49 KiB`** (`5,626 B`) | — | Lazy — only when a room contains placed standees or prop sprites |
+| `rpg-engine-*.js` *(`@ai-rpg-engine/*@4.1.0`, `@mcptoolshop/roll`, HUD/Drawers, Saves, Audio)* | **`123.20 KiB`** (`126,154 B`) | `<= 128,000 B` | Lazy — **omitted completely (`0 B` on disk)** on pure walkthrough exports! |
 
 ---
 
@@ -86,7 +90,8 @@ Every Web Player view — boot plaque, live WebGL2 stage, Lore Card, Fog-of-War 
 | **`E`** | Interact with reticle target / dismiss Lore Card | Avoids Chromium's `Esc` Pointer-Lock cooldown |
 | **`Space` / `Enter`** | Dismiss Lore Card / activate focused button | Always accessible via keyboard focus |
 | **`R`** | Reset camera pose to current room spawn | Live stage |
-| **`M`** | Toggle Fog-of-War SVG Town Map drawer | Live stage (shows visited rooms, current ring, dashed `?` neighbors, locked doors) |
+| **`M`** | Toggle Fog-of-War SVG Town Map drawer (with click-to-Fast-Travel to visited rooms when clear of combat/locks) | Live stage (shows visited rooms, current ring, dashed `?` neighbors, locked doors) |
+| **`?` / `H`** | Toggle Controls & Keyboard/Gamepad Shortcuts Help drawer | Live stage |
 | **`I`** | Toggle **Bag & 5-Slot Equipment** drawer | RPG-enabled worlds |
 | **`J`** | Toggle **Quest Journal** drawer | RPG-enabled worlds |
 | **`1` – `9`** (`Digit1..9`) | Select dialogue choice, prop transition, combat action (`1` Strike · `2` Guard · `3` Reposition/Brace · `4` Use Item · `5` Disengage), or Defeat recovery (`1` Rewind · `2` Press On) | Active RPG drawer or Encounter HUD |

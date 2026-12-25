@@ -5,7 +5,7 @@ description: Install Charter Worlds, scaffold The Chapel Threshold Living RPG Sh
 
 This guide takes you from zero to walking, editing, and exporting a multi-room 3D Gaussian Splatting RPG in under five minutes — completely offline (`$0.00`, zero API keys, zero external model downloads required).
 
-> **Release Channels:** Stable `@latest` on npm is `0.12.0` (`npx charter-worlds`). To test the **`v1.0.0-rc.1`** release candidate during its 7-day stabilization soak, substitute `npx charter-worlds@next` for `npx charter-worlds`.
+> **Release Channels:** Stable `@latest` on npm is `0.12.0` (`npx charter-worlds`). To test the **`v1.0.0-rc.2`** release candidate during its stabilization soak, substitute `npx charter-worlds@next` for `npx charter-worlds`.
 
 ---
 
@@ -28,6 +28,7 @@ This guide takes you from zero to walking, editing, and exporting a multi-room 3
 | :--- | :--- | :--- |
 | `npx charter-worlds init ./my-world --demo --living` | ***The Chapel Threshold*** (`cloister-chapel-demo`): 3 rooms (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor), 4 NPCs, 7 synthesized MIT WebP standees & 2-frame props, 7 items (including 4 equippable pieces & 1 consumable), 1 multi-stage quest (`Cross the Crypt Threshold`), combat + peaceful parley | Exploring every Living Worlds RPG feature offline |
 | `npx charter-worlds init ./my-walkthrough --demo` | 3-room pure 3DGS walkthrough (`20.4k–21.8k` thin-surfel `.spz` v3 rooms, 3D doorway portals, clues, zero RPG scripts) | Pure architectural walkthroughs (`0 B` RPG payload) |
+| `npx charter-worlds@next init ./my-town --genre <gothic\|frontier\|scifi\|noir> --town --pretty` | Solvable 3-room starter town tailored to `gothic`, `frontier`, `scifi`, or `noir` lighting, Foley, and exits | Bootstrapping a multi-room genre town in one command |
 | `npx charter-worlds init ./my-blank` | Clean 1-room starter project ready for your own `.spz`/`.ply` scan or `bake` output | Starting an original room or town from scratch |
 
 Add `--force` to overwrite an existing project JSON inside `<dir>`, and `--json` for machine-readable init receipts (which is also the default stdout format).
@@ -100,7 +101,7 @@ A quick 60-second tour of the Studio workspace:
    - **Anchors:** `.spz`/`.ply` uploads, `SplatTransform`, AABB crop, COLMAP pose import, `WalkGrid`, 3D portals, 3D character standees, and 3D multi-state props.
    - **Prompt:** Neural prompt compiler & optional `genie-4` / local worker controls.
    - **World:** Town-level RPG toggles, save persistence mode, and metadata.
-4. **Topbar `Town Audit`:** Runs all 5 polynomial verification passes (`< 5 ms`) and lets you click any diagnostic to jump straight to the exact room, occupant, item, dialogue node, or quest stage.
+4. **Topbar `Town Audit` & `Ctrl+K` Quick-Jump:** Runs all 5 polynomial verification passes (`< 5 ms`, also runnable headlessly via `charter-worlds audit`), pairs with `25`-step `Ctrl+Z` / `Ctrl+Shift+Z` Undo/Redo and `Ctrl+K` quick-jump search, and lets you click any diagnostic to jump straight to the exact room, occupant, item, dialogue node, or quest stage.
 
 ---
 

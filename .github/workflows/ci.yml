@@ -53,6 +53,10 @@ jobs:
         if: matrix.node-version == 24
         run: node scripts/verify-reproducible-build.mjs
 
+      - name: Verify Atlas architectural boundary map
+        if: matrix.node-version == 24
+        run: npx --yes @dogfood-lab/atlas@1.29.0 check
+
       - name: Client & player bundle secret & server-import check
         run: |
           if ! (test -d dist/client && test -d dist/player); then
