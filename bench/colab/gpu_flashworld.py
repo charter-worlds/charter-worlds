@@ -253,6 +253,16 @@ def build_orbit_cameras(n_frames: int = 24, width: int = 704, height: int = 480)
     return cams
 
 
+def clear_stale_cell_artifacts(in_dir: Path, out_dir: Path, cid: str) -> Path:
+    """Remove stale input JSONs and any prior output directory for `cid` before invoking cli.py."""
+    for old_json in in_dir.glob("*.json"):
+        old_json.unlink()
+    scene_dir = out_dir / cid
+    if scene_dir.exists():
+        shutil.rmtree(scene_dir)
+    return scene_dir
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--flash-repo", required=True)
@@ -330,9 +340,8 @@ def main() -> int:
             break
 
         cid = cell["cellId"]
-        # Remove stale input JSONs so cli.py bakes exactly one scene per invocation for true wall-clock timing
-        for old_json in in_dir.glob("*.json"):
-            old_json.unlink()
+        # Remove stale input JSONs and prior output artifacts so cli.py cannot leave stale files to be re-scored
+        clear_stale_cell_artifacts(in_dir, out_dir, cid)
 
         seed_img = seeds_dir / f"{cell['roomId']}__{cell['artPresetId']}.png"
         if not seed_img.exists() and args.chapel_anchor and Path(args.chapel_anchor).exists():

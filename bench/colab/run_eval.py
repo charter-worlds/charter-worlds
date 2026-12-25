@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,6 +34,23 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parent
 _FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+_GATE_KEYS: tuple[tuple[str, str], ...] = (
+    ("G1", "gate1_return_gaze_permanence"),
+    ("G2", "gate2_action_fidelity"),
+    ("G3", "gate3_style_durability"),
+    ("G4", "gate4_steering_and_occupant"),
+    ("G5", "gate5_5090_portability"),
+)
+_RUNNER_MODULES: tuple[str, ...] = (
+    "flash_attn_shim.py",
+    "metrics_cv.py",
+    "gpu_zing.py",
+    "gpu_iris.py",
+    "gpu_flashworld.py",
+    "vitals_monitor.py",
+    "zing_optim.py",
+    "ws_worker.py",
+)
 
 # Verified 40-char commit SHAs for reproducible, supply-chain-pinned eval checkouts.
 PINNED_REPO_COMMITS: dict[str, str] = {
@@ -233,9 +251,13 @@ def verify_watchdog_preflight(
 
 
 def assert_gpu_idle_vram(phase_label: str, max_idle_mib: float = 3500.0, wait_s: float = 20.0) -> float:
-    """Wait up to wait_s for WDDM VRAM reclamation between phases and assert <= max_idle_mib."""
+    """Wait up to wait_s for WDDM VRAM reclamation between phases and assert <= max_idle_mib.
+
+    Fails closed by raising RuntimeError on persistent nvidia-smi polling failures instead of returning -1.0.
+    """
     deadline = time.monotonic() + wait_s
-    last_mib = -1.0
+    last_mib: float | None = None
+    last_error: str | None = None
     while True:
         try:
             proc = subprocess.run(
@@ -244,18 +266,35 @@ def assert_gpu_idle_vram(phase_label: str, max_idle_mib: float = 3500.0, wait_s:
                 text=True,
                 timeout=5,
             )
-            if proc.returncode == 0 and proc.stdout.strip():
+            if proc.returncode != 0:
+                last_error = (proc.stderr or proc.stdout or f"nvidia-smi rc={proc.returncode}").strip()
+            elif not proc.stdout.strip():
+                last_error = "nvidia-smi returned empty output"
+            else:
                 last_mib = float(proc.stdout.strip().splitlines()[0].strip())
+                last_error = None
                 if last_mib <= max_idle_mib:
                     print(f"[vram-idle:{phase_label}] OK: {last_mib:.0f} MiB <= {max_idle_mib:.0f} MiB", flush=True)
                     return last_mib
-        except Exception:
-            return -1.0
+        except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
+            last_error = f"{type(exc).__name__}: {exc}"
         if time.monotonic() >= deadline:
+            if last_mib is None:
+                raise RuntimeError(
+                    f"[{phase_label}] Inter-phase VRAM check failed: persistent nvidia-smi failure "
+                    f"({last_error or 'no telemetry'})"
+                )
+            if last_error:
+                raise RuntimeError(
+                    f"[{phase_label}] Inter-phase VRAM failed to drop below {max_idle_mib:.0f} MiB "
+                    f"(last={last_mib:.0f} MiB; last error: {last_error})"
+                )
             raise RuntimeError(
                 f"[{phase_label}] Inter-phase VRAM failed to drop below {max_idle_mib:.0f} MiB (still {last_mib:.0f} MiB)"
             )
-        time.sleep(2.0)
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(2.0, remaining))
 
 
 def set_phase_marker(phase_file: str, label: str) -> None:
@@ -485,13 +524,25 @@ def run_gpu_phases(
         if not path.exists():
             return
         rows = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(rows, list):
+            raise ValueError(f"Expected JSON array in {path}, got {type(rows).__name__}")
         for r in rows:
+            if not isinstance(r, dict) or "modelId" not in r or not isinstance(r.get("metrics"), dict):
+                raise KeyError(f"Malformed result record in {path}: missing modelId or metrics dict")
             meta = models_by_id[r["modelId"]]
             r["metrics"]["precision_mode"] = hw.precision_mode
             r["metrics"]["gpu_total_vram_gib"] = hw.vram_gib
             r["gates"] = evaluate_5_gates(r["metrics"], thresholds, meta)
             all_records.append(r)
         sync_incremental_bundle()
+
+    def safe_ingest_on_error(phase_key: str, tag: str, path: Path) -> None:
+        try:
+            ingest_results_file(path)
+        except (json.JSONDecodeError, KeyError, OSError, TypeError, ValueError) as ingest_exc:
+            ingest_msg = f"Failed to ingest {path.name}: {type(ingest_exc).__name__}: {ingest_exc}"
+            phase_errors[f"{phase_key}_ingest"] = ingest_msg
+            print(f"[{tag}] WARNING: {ingest_msg}", flush=True)
 
     # ── PHASE 1: seedleap/zing-0.5 (Apache-2.0) ─────────────────────────────
     if "zing" in enabled_phases and not soft_aborted():
@@ -581,8 +632,8 @@ def run_gpu_phases(
             run_cmd(zing_cmd, env=env, timeout=1800)
             ingest_results_file(artifacts_dir / "zing_results.json")
         except Exception as exc:
-            ingest_results_file(artifacts_dir / "zing_results.json")
             phase_errors["zing-0.5"] = f"{type(exc).__name__}: {exc}"
+            safe_ingest_on_error("zing-0.5", "phase1:zing", artifacts_dir / "zing_results.json")
             print(f"[phase1:zing] ERROR: {phase_errors['zing-0.5']}", flush=True)
             sync_incremental_bundle()
         if args.assert_idle_vram:
@@ -683,8 +734,8 @@ def run_gpu_phases(
             run_cmd(iris_cmd, env=env, timeout=1800)
             ingest_results_file(artifacts_dir / "iris_results.json")
         except Exception as exc:
-            ingest_results_file(artifacts_dir / "iris_results.json")
             phase_errors["abot-world-0.5-iris-5b"] = f"{type(exc).__name__}: {exc}"
+            safe_ingest_on_error("abot-world-0.5-iris-5b", "phase2:iris", artifacts_dir / "iris_results.json")
             print(f"[phase2:iris] ERROR: {phase_errors['abot-world-0.5-iris-5b']}", flush=True)
             sync_incremental_bundle()
         if args.assert_idle_vram:
@@ -775,8 +826,8 @@ def run_gpu_phases(
             run_cmd(flash_cmd, env=base_env, timeout=720)
             ingest_results_file(artifacts_dir / "flashworld_results.json")
         except Exception as exc:
-            ingest_results_file(artifacts_dir / "flashworld_results.json")
             phase_errors["flashworld"] = f"{type(exc).__name__}: {exc}"
+            safe_ingest_on_error("flashworld", "phase3:flashworld", artifacts_dir / "flashworld_results.json")
             print(f"[phase3:flashworld] ERROR (non-fatal to Phases 1-2): {phase_errors['flashworld']}", flush=True)
             sync_incremental_bundle()
         if args.assert_idle_vram:
@@ -786,6 +837,73 @@ def run_gpu_phases(
     return all_records, phase_errors
 
 
+def format_error_markdown_block(phase_key: str, message: str) -> list[str]:
+    """Render an error string inside a dynamically sized fenced code block (and <details> if multi-line/long)."""
+    body = message.rstrip("\r\n")
+    max_run = max((len(m.group(0)) for m in re.finditer(r"`+", body)), default=0)
+    fence = "`" * max(3, max_run + 1)
+    fence_lines = [f"{fence}text", body, fence]
+    if "\n" in body or len(body) > 200:
+        return [
+            f"### `{phase_key}`",
+            "",
+            "<details>",
+            "<summary>Error details</summary>",
+            "",
+            *fence_lines,
+            "",
+            "</details>",
+            "",
+        ]
+    return [f"### `{phase_key}`", "", *fence_lines, ""]
+
+
+def validate_colab_window_inputs(
+    toml_path: Path,
+    root_dir: Path,
+    required_files: tuple[str, ...],
+) -> list[str]:
+    """Validate that colab-window.toml [inputs].files exist on disk and cover all required runner files."""
+    data = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+    inputs_section = data.get("inputs")
+    if not isinstance(inputs_section, dict):
+        raise ValueError(f"Missing [inputs] section in {toml_path}")
+    inputs_root = (root_dir / str(inputs_section.get("root", "."))).resolve()
+    entries = inputs_section.get("files")
+    if not isinstance(entries, list) or not entries:
+        raise ValueError(f"Missing or empty [inputs].files in {toml_path}")
+
+    listed_names: set[str] = set()
+    verified_src: list[str] = []
+    for entry in entries:
+        if not isinstance(entry, dict) or not entry.get("src"):
+            raise ValueError(f"Malformed [inputs].files entry in {toml_path}: {entry!r}")
+        src = str(entry["src"])
+        dst = str(entry.get("dst") or src)
+        src_path = (inputs_root / src).resolve()
+        if not src_path.exists():
+            raise FileNotFoundError(f"Missing colab-window.toml input file: {src_path} (listed as {src!r})")
+        listed_names.add(Path(src).name)
+        listed_names.add(Path(dst).name)
+        verified_src.append(src)
+
+    missing_required = [name for name in required_files if name not in listed_names]
+    if missing_required:
+        raise ValueError(
+            f"colab-window.toml [inputs].files is missing required file(s): {', '.join(missing_required)}"
+        )
+    return verified_src
+
+
+def _compute_run_exit_code(mode: str, results_count: int, phase_errors: dict[str, str], allow_partial: bool) -> int:
+    if mode == "gpu":
+        if results_count == 0:
+            return 1
+        if phase_errors and not allow_partial:
+            return 1
+    return 0
+
+
 def write_markdown_report(
     out_path: Path,
     mode: str,
@@ -793,7 +911,15 @@ def write_markdown_report(
     summary: dict[str, Any],
     results: list[dict[str, Any]],
     phase_errors: dict[str, str],
+    thresholds: dict[str, Any] | None = None,
 ) -> None:
+    th = thresholds if thresholds is not None else (summary.get("rubric_thresholds") or {})
+    g1_min = float(th.get("gate1_returnGazeCosineMin", 0.85))
+    g2_req = int(th.get("gate2_actionDirectionsRequired", 4))
+    g3_min = float(th.get("gate3_sharpnessRetentionMin", 0.65))
+    g5_vram = float(th.get("gate5_maxBf16VramGib", 28.0))
+    g5_setup = float(th.get("gate5_maxSetupSeconds", 720.0))
+
     lines = [
         "# Charter Worlds — Track B Open-Source World-Model Eval Report",
         "",
@@ -803,26 +929,64 @@ def write_markdown_report(
         f"- **Cells Evaluated:** `{len(results)}`",
         f"- **Pass Rate:** `{summary['passed_cells']}/{summary['total_cells']}`",
         "",
+        "## Rubric Thresholds",
+        "",
+        f"- **G1 Return-Gaze Cosine:** `>= {g1_min:.2f}`",
+        f"- **G2 Action Directions:** `{g2_req}/4`",
+        f"- **G3 Sharpness Retention:** `>= {g3_min:.2f}`",
+        "- **G4 Mid-Stream Steering:** required when model supports mid-session text steering",
+        f"- **G5 5090 Portability:** Peak VRAM `<= {g5_vram:.1f} GiB`, Setup `<= {g5_setup:.0f}s`",
+        "",
         "## Per-Model Aggregate Scores",
         "",
-        "| Model | Cells Passed | Mean FPS | Mean Return-Gaze Cosine | Mean Action Dirs (/4) | Mean Sharpness Retention | Max Peak VRAM (GiB) |",
-        "|---|---:|---:|---:|---:|---:|---:|",
+        (
+            f"| Model | Status | Cells Passed | Mean FPS | Mean TTFF (ms) | Mean Setup (s) | "
+            f"Mean Return-Gaze Cosine (>={g1_min:.2f}) | Mean Action Dirs ({g2_req}/4) | "
+            f"Mean Sharpness Retention (>={g3_min:.2f}) | Max Peak VRAM (GiB, <={g5_vram:.1f}) |"
+        ),
+        "|---|---|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for model_id, agg in summary["by_model"].items():
+        status = agg.get("status") or ("PASS" if agg["total"] > 0 and agg["passed"] == agg["total"] else "FAIL")
+        ttff_str = f"{agg['mean_ttff_ms']:.1f}" if agg.get("mean_ttff_ms") is not None else "N/A"
+        setup_str = f"{agg['mean_setup_seconds']:.2f}" if agg.get("mean_setup_seconds") is not None else "N/A"
         vram_str = f"{agg['max_peak_vram_gib']:.2f}" if agg["max_peak_vram_gib"] is not None else "N/A"
         lines.append(
-            f"| `{model_id}` | {agg['passed']}/{agg['total']} | {agg['mean_fps']:.2f} | "
-            f"{agg['mean_return_cosine']:.4f} | {agg['mean_action_dirs']:.2f} | "
-            f"{agg['mean_sharpness_retention']:.3f} | {vram_str} |"
+            f"| `{model_id}` | {status} | {agg['passed']}/{agg['total']} | {agg['mean_fps']:.2f} | "
+            f"{ttff_str} | {setup_str} | {agg['mean_return_cosine']:.4f} | {agg['mean_action_dirs']:.2f} | "
+            f"{agg['mean_sharpness_retention']:.4f} | {vram_str} |"
         )
+
+    if any(isinstance(agg.get("gate_counts"), dict) for agg in summary["by_model"].values()):
+        lines.extend(
+            [
+                "",
+                "## Per-Model Gate Status",
+                "",
+                "| Model | G1 | G2 | G3 | G4 | G5 |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for model_id, agg in summary["by_model"].items():
+            gc = agg.get("gate_counts") or {}
+            total = int(agg["total"])
+            cells = []
+            for label, key in _GATE_KEYS:
+                passed = int(gc.get(key, 0))
+                tag = "PASS" if total > 0 and passed == total else "FAIL"
+                cells.append(f"{passed}/{total} {tag}")
+            lines.append(f"| `{model_id}` | {' | '.join(cells)} |")
 
     lines.extend(
         [
             "",
             "## Art Presets Ranked by Style Durability",
             "",
-            "| Art Preset | Mean Sharpness Retention | Mean Return-Gaze Cosine |",
-            "|---|---:|---:|",
+            (
+                f"| Art Preset | Cells | Mean Sharpness Retention (>={g3_min:.2f}) | "
+                f"Mean Return-Gaze Cosine (>={g1_min:.2f}) |"
+            ),
+            "|---|---:|---:|---:|",
         ]
     )
     for preset_id, agg in sorted(
@@ -831,13 +995,14 @@ def write_markdown_report(
         reverse=True,
     ):
         lines.append(
-            f"| `{preset_id}` | {agg['mean_sharpness_retention']:.3f} | {agg['mean_return_cosine']:.4f} |"
+            f"| `{preset_id}` | {int(agg.get('total', 0))} | "
+            f"{agg['mean_sharpness_retention']:.4f} | {agg['mean_return_cosine']:.4f} |"
         )
 
     if phase_errors:
         lines.extend(["", "## Phase Errors / Warnings", ""])
         for k, v in phase_errors.items():
-            lines.append(f"- **`{k}`:** `{v}`")
+            lines.extend(format_error_markdown_block(str(k), str(v)))
 
     if mode == "local-cpu":
         lines.extend(
@@ -851,26 +1016,133 @@ def write_markdown_report(
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+class _EvalHelpFormatter(argparse.ArgumentDefaultsHelpFormatter, argparse.RawDescriptionHelpFormatter):
+    """Preserve epilog line breaks while showing default values for CLI options."""
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Charter Worlds Track B Open-Source World-Model Eval Runner",
+        formatter_class=_EvalHelpFormatter,
+        epilog=(
+            "Modes:\n"
+            "  validate-setup   Probe hardware, compile-check all runner/test modules, validate pinned SHAs\n"
+            "                   and colab-window.toml [inputs].files, and emit setup.log (no GPU spend).\n"
+            "  local-cpu        Run deterministic $0 offline rehearsal over eval-matrix.json to verify\n"
+            "                   5-Gate scoring, progress files, eval_summary.json, report.md, and bundle_out/.\n"
+            "  gpu              Execute selected model phases (Zing-0.5, Iris-5B, FlashWorld) in isolated\n"
+            "                   venvs on CUDA hardware and exit non-zero on empty results or phase_errors\n"
+            "                   unless --allow-partial is passed."
+        ),
+    )
+    core_group = parser.add_argument_group("Execution & Matrix")
+    core_group.add_argument(
+        "--mode",
+        choices=["validate-setup", "local-cpu", "gpu"],
+        required=True,
+        help="Execution mode (see Modes section below).",
+    )
+    core_group.add_argument(
+        "--matrix",
+        default="eval-matrix.json",
+        help="Path to the eval matrix JSON manifest (resolved relative to cwd, then bench/colab/).",
+    )
+    core_group.add_argument(
+        "--max-cells",
+        type=int,
+        default=0,
+        help="Cap number of cells evaluated in --mode local-cpu (0 runs all cells).",
+    )
+    core_group.add_argument(
+        "--phases",
+        default="zing,iris,flashworld",
+        help="Comma-separated model phases to execute in --mode gpu.",
+    )
+    core_group.add_argument(
+        "--allow-partial",
+        action="store_true",
+        help="Exit 0 in --mode gpu even when phase_errors is non-empty, as long as >=1 cell succeeded.",
+    )
+
+    env_group = parser.add_argument_group("Environment & Runtime")
+    env_group.add_argument(
+        "--work-root",
+        default="",
+        help="Working root for cloned repos, venvs, shims, and weights (defaults to /content/cw_work or repo _work).",
+    )
+    env_group.add_argument(
+        "--base-python",
+        default="",
+        help="Base Python interpreter used to create isolated per-model venvs (defaults to current sys.executable).",
+    )
+    env_group.add_argument(
+        "--inherit-site-packages",
+        default="",
+        help="Optional site-packages directory inherited via zz_inherited_site.pth after pip install.",
+    )
+    env_group.add_argument(
+        "--hf-home",
+        default="",
+        help="Optional HF_HOME cache directory exported to model subprocesses.",
+    )
+    env_group.add_argument(
+        "--memory-fraction",
+        type=float,
+        default=0.86,
+        help="Per-process CUDA VRAM memory fraction cap forwarded to GPU model runners.",
+    )
+
+    safety_group = parser.add_argument_group("Watchdog & Safety Controls")
+    safety_group.add_argument(
+        "--pilot-gate",
+        action="store_true",
+        help="Run a VRAM/temperature safety check after cell 1 of each phase and abort the phase on breach.",
+    )
+    safety_group.add_argument(
+        "--pilot-only",
+        action="store_true",
+        help="Run only cell 1 of each enabled phase (implies pilot gate check).",
+    )
+    safety_group.add_argument(
+        "--assert-idle-vram",
+        action="store_true",
+        help="Wait for nvidia-smi VRAM reclamation between phases and fail closed if polling fails or leaks persist.",
+    )
+    safety_group.add_argument(
+        "--watchdog-script",
+        default="",
+        help="Optional Watchdog PowerShell script path checked before each GPU phase.",
+    )
+    safety_group.add_argument(
+        "--watchdog-config",
+        default="",
+        help="Optional Watchdog config path passed with --watchdog-script.",
+    )
+    safety_group.add_argument(
+        "--watchdog-tripped-file",
+        default="",
+        help="Abort any GPU phase if this Watchdog TRIPPED marker file exists.",
+    )
+    safety_group.add_argument(
+        "--phase-file",
+        default="",
+        help="Optional file updated with the current phase marker for vitals_monitor.py.",
+    )
+    safety_group.add_argument(
+        "--soft-abort-file",
+        default="",
+        help="Optional sentinel file watched to trigger graceful flush and stop between phases/cells.",
+    )
+    safety_group.add_argument(
+        "--allow-unpinned-repos",
+        action="store_true",
+        help="Allow cloning upstream model repos without a pinned 40-char commit SHA (unsafe override).",
+    )
+    return parser
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Charter Worlds Track B Open-Source World-Model Eval Runner")
-    parser.add_argument("--mode", choices=["validate-setup", "local-cpu", "gpu"], required=True)
-    parser.add_argument("--matrix", default="eval-matrix.json")
-    parser.add_argument("--max-cells", type=int, default=0)
-    parser.add_argument("--work-root", default="")
-    parser.add_argument("--base-python", default="")
-    parser.add_argument("--inherit-site-packages", default="")
-    parser.add_argument("--hf-home", default="")
-    parser.add_argument("--phases", default="zing,iris,flashworld")
-    parser.add_argument("--memory-fraction", type=float, default=0.86)
-    parser.add_argument("--pilot-gate", action="store_true")
-    parser.add_argument("--pilot-only", action="store_true")
-    parser.add_argument("--assert-idle-vram", action="store_true")
-    parser.add_argument("--watchdog-script", default="")
-    parser.add_argument("--watchdog-config", default="")
-    parser.add_argument("--watchdog-tripped-file", default="")
-    parser.add_argument("--phase-file", default="")
-    parser.add_argument("--soft-abort-file", default="")
-    parser.add_argument("--allow-unpinned-repos", action="store_true")
+    parser = build_parser()
     args = parser.parse_args()
 
     setup_start = time.perf_counter()
@@ -884,21 +1156,21 @@ def main() -> int:
     hw = detect_hardware(args.mode)
 
     if args.mode == "validate-setup":
-        # Verify helper modules parse cleanly on Python 3.11+ before any GPU spend
-        for mod_file in (
-            "flash_attn_shim.py",
-            "metrics_cv.py",
-            "gpu_zing.py",
-            "gpu_iris.py",
-            "gpu_flashworld.py",
-            "vitals_monitor.py",
-            "zing_optim.py",
-            "ws_worker.py",
-        ):
+        # Verify helper modules (and CPU test suite) parse cleanly on Python 3.11+ before any GPU spend
+        for mod_file in (*_RUNNER_MODULES, "test_bench_cpu.py"):
             p = ROOT / mod_file
             if not p.exists():
                 raise FileNotFoundError(f"Missing required runner module: {p}")
             compile(p.read_text(encoding="utf-8"), str(p), "exec")
+
+        toml_path = ROOT / "colab-window.toml"
+        colab_inputs: list[str] = []
+        if toml_path.exists():
+            colab_inputs = validate_colab_window_inputs(
+                toml_path,
+                ROOT,
+                (*_RUNNER_MODULES, "run_eval.py", "eval-matrix.json"),
+            )
 
         for repo_url, repo_sha in PINNED_REPO_COMMITS.items():
             _validate_commit_sha(repo_sha)
@@ -917,6 +1189,7 @@ def main() -> int:
             "skip_cutlass_source_compile": hw.skip_cutlass_source_compile,
             "zing_attn_flags": hw.zing_attn_flags,
             "pinned_repo_commits": dict(PINNED_REPO_COMMITS),
+            "colab_window_inputs": colab_inputs,
             "matrix_cells": len(matrix["cells"]),
             "models": [
                 {"id": m["id"], "hfRepo": m["hfRepo"], "license": m["license"]}
@@ -970,18 +1243,29 @@ def main() -> int:
         if not sub:
             continue
         fps_vals = [float(r["metrics"]["effective_fps"]) for r in sub if r["metrics"].get("effective_fps") is not None]
+        ttff_vals = [float(r["metrics"]["ttff_ms"]) for r in sub if r["metrics"].get("ttff_ms") is not None]
+        setup_vals = [float(r["metrics"]["setup_seconds"]) for r in sub if r["metrics"].get("setup_seconds") is not None]
         cos_vals = [float(r["metrics"]["return_gaze_cosine"]) for r in sub if r["metrics"].get("return_gaze_cosine") is not None]
         dir_vals = [float(r["metrics"]["action_directions_verified"]) for r in sub if r["metrics"].get("action_directions_verified") is not None]
         sharp_vals = [float(r["metrics"]["sharpness_retention_ratio"]) for r in sub if r["metrics"].get("sharpness_retention_ratio") is not None]
         vram_vals = [float(r["metrics"]["peak_vram_gib"]) for r in sub if r["metrics"].get("peak_vram_gib") is not None]
+        passed_count = sum(1 for r in sub if r["gates"]["all_gates_passed"])
+        gate_counts = {
+            gate_key: sum(1 for r in sub if r.get("gates", {}).get(gate_key))
+            for _label, gate_key in _GATE_KEYS
+        }
         by_model[mid] = {
             "total": len(sub),
-            "passed": sum(1 for r in sub if r["gates"]["all_gates_passed"]),
+            "passed": passed_count,
+            "status": "PASS" if len(sub) > 0 and passed_count == len(sub) else "FAIL",
             "mean_fps": round(sum(fps_vals) / len(fps_vals), 2) if fps_vals else 0.0,
+            "mean_ttff_ms": round(sum(ttff_vals) / len(ttff_vals), 1) if ttff_vals else None,
+            "mean_setup_seconds": round(sum(setup_vals) / len(setup_vals), 2) if setup_vals else None,
             "mean_return_cosine": round(sum(cos_vals) / len(cos_vals), 4) if cos_vals else 0.0,
             "mean_action_dirs": round(sum(dir_vals) / len(dir_vals), 2) if dir_vals else 0.0,
             "mean_sharpness_retention": round(sum(sharp_vals) / len(sharp_vals), 4) if sharp_vals else 0.0,
             "max_peak_vram_gib": round(max(vram_vals), 2) if vram_vals else None,
+            "gate_counts": gate_counts,
         }
 
     by_preset: dict[str, Any] = {}
@@ -1008,13 +1292,14 @@ def main() -> int:
         },
         "total_cells": len(results),
         "passed_cells": sum(1 for r in results if r["gates"]["all_gates_passed"]),
+        "rubric_thresholds": dict(thresholds),
         "by_model": by_model,
         "by_preset": by_preset,
         "phase_errors": phase_errors,
     }
 
     Path("eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    write_markdown_report(Path("report.md"), args.mode, hw, summary, results, phase_errors)
+    write_markdown_report(Path("report.md"), args.mode, hw, summary, results, phase_errors, thresholds=thresholds)
 
     # Pack all outputs + keyframe strips into a single collected directory (`bundle_out`) so
     # colab-runner downloads them in one pass with minimal cleanup_reserve overhead.
@@ -1034,9 +1319,7 @@ def main() -> int:
         f"(phase_errors={len(phase_errors)}) -> eval_summary.json, bundle_out/",
         flush=True,
     )
-    if args.mode == "gpu" and len(results) == 0:
-        return 1
-    return 0
+    return _compute_run_exit_code(args.mode, len(results), phase_errors, args.allow_partial)
 
 
 if __name__ == "__main__":

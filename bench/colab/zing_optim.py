@@ -19,6 +19,42 @@ try:
 except Exception:
     _sageattn = None
 
+SUPPORTED_SAGE_HEAD_DIMS: tuple[int, ...] = (64, 96, 128)
+
+
+def _can_use_sageattn(
+    sage_fn: Any,
+    qb: torch.Tensor,
+    kb: torch.Tensor,
+    vb: torch.Tensor,
+    *,
+    deterministic: bool = False,
+) -> bool:
+    """Return True only when tensors satisfy SageAttention CUDA/dtype/head_dim constraints."""
+    if (
+        sage_fn is None
+        or deterministic
+        or not qb.is_cuda
+        or not kb.is_cuda
+        or not vb.is_cuda
+    ):
+        return False
+    supported_dtypes = (torch.float16, torch.bfloat16)
+    if qb.dtype not in supported_dtypes or kb.dtype != qb.dtype or vb.dtype != qb.dtype:
+        return False
+    if qb.shape[1] != kb.shape[1] or kb.shape[1] != vb.shape[1]:
+        return False
+    if kb.shape[2] < 256:
+        return False
+    head_dim = int(qb.shape[-1])
+    if (
+        head_dim not in SUPPORTED_SAGE_HEAD_DIMS
+        or int(kb.shape[-1]) != head_dim
+        or int(vb.shape[-1]) != head_dim
+    ):
+        return False
+    return True
+
 
 def _fixed_tiled_decode(self_vae: Any, z: torch.Tensor, return_dict: bool = True) -> Any:
     """Fix diffusers 0.35.0 AutoencoderKLWan.tiled_decode for patch_size=2 (Wan2.2):
@@ -237,11 +273,12 @@ def verify_chunked_vae_parity(vae: Any, *, device: str = "cuda:0") -> dict[str, 
     }
 
 
-def patch_zing_zero_sync_attention(use_sage: bool = True) -> dict[str, Any]:
-    """Eliminate all `.item()` GPU->CPU syncs on batch==1 in `zing_v0_5.model.attention`."""
-    import zing_v0_5.model.attention as attn_mod  # type: ignore
-
-    sage_fn = _sageattn if use_sage else None
+def _build_zero_sync_attention_varlen(
+    *,
+    sage_fn: Any,
+    assume_unpadded: bool = False,
+) -> Any:
+    """Build batch==1 varlen attention dispatch with active-length slicing and SageAttention guards."""
 
     def zero_sync_flash_attention_varlen(
         query: torch.Tensor,
@@ -252,15 +289,42 @@ def patch_zing_zero_sync_attention(use_sage: bool = True) -> dict[str, Any]:
         deterministic: bool,
     ) -> torch.Tensor:
         if query_lengths.numel() == 1:
-            qb = query.transpose(0, 1).unsqueeze(0)  # [1, H, Lq, D]
-            kb = key.transpose(0, 1).unsqueeze(0)    # [1, Hk, Lk, D]
-            vb = value.transpose(0, 1).unsqueeze(0)
-            if (
-                sage_fn is not None
-                and not deterministic
-                and qb.is_cuda
-                and qb.shape[1] == kb.shape[1]
-                and kb.shape[2] >= 256
+            if key_lengths.numel() != 1:
+                raise ValueError(
+                    f"query_lengths and key_lengths must both have length 1 on fast path, "
+                    f"got {query_lengths.numel()} and {key_lengths.numel()}"
+                )
+            if assume_unpadded:
+                q_active, k_active, v_active = query, key, value
+                q_len = int(query.shape[0])
+                total_q = q_len
+            else:
+                total_q = int(query.shape[0])
+                total_k = int(key.shape[0])
+                total_v = int(value.shape[0])
+                q_len = int(query_lengths[0].item())
+                k_len = int(key_lengths[0].item())
+                if q_len < 0 or q_len > total_q:
+                    raise ValueError(f"Invalid query_lengths[0]={q_len} for total_q={total_q}")
+                if k_len < 0 or k_len > total_k or k_len > total_v:
+                    raise ValueError(
+                        f"Invalid key_lengths[0]={k_len} for total_k={total_k}, total_v={total_v}"
+                    )
+                if q_len == 0 or k_len == 0:
+                    return torch.zeros_like(query)
+                q_active = query[:q_len]
+                k_active = key[:k_len]
+                v_active = value[:k_len]
+
+            qb = q_active.transpose(0, 1).unsqueeze(0)  # [1, H, Lq, D]
+            kb = k_active.transpose(0, 1).unsqueeze(0)  # [1, Hk, Lk, D]
+            vb = v_active.transpose(0, 1).unsqueeze(0)
+            if _can_use_sageattn(
+                sage_fn,
+                qb,
+                kb,
+                vb,
+                deterministic=deterministic,
             ):
                 ab = sage_fn(qb, kb, vb, tensor_layout="HND", is_causal=False)
             else:
@@ -272,7 +336,12 @@ def patch_zing_zero_sync_attention(use_sage: bool = True) -> dict[str, Any]:
                     is_causal=False,
                     enable_gqa=(kb.shape[1] != qb.shape[1]),
                 )
-            return ab.squeeze(0).transpose(0, 1)
+            active_out = ab.squeeze(0).transpose(0, 1)
+            if q_len == total_q:
+                return active_out
+            out = torch.zeros_like(query)
+            out[:q_len] = active_out
+            return out
 
         from flash_attn import flash_attn_varlen_func
 
@@ -292,10 +361,31 @@ def patch_zing_zero_sync_attention(use_sage: bool = True) -> dict[str, Any]:
             deterministic=deterministic,
         )
 
-    attn_mod.flash_attention_varlen = zero_sync_flash_attention_varlen
+    return zero_sync_flash_attention_varlen
+
+
+def patch_zing_zero_sync_attention(
+    use_sage: bool = True,
+    *,
+    assume_unpadded: bool = False,
+) -> dict[str, Any]:
+    """Patch `zing_v0_5.model.attention.flash_attention_varlen` for batch==1 SDPA/SageAttention dispatch.
+
+    By default (`assume_unpadded=False`), slices q/k/v to active `query_lengths`/`key_lengths`
+    so padded batch-size-1 inputs cannot attend over padding tokens. Pass `assume_unpadded=True`
+    only when callers guarantee packed unpadded inputs and require zero `.item()` GPU->CPU syncs.
+    """
+    import zing_v0_5.model.attention as attn_mod  # type: ignore
+
+    sage_fn = _sageattn if use_sage else None
+    attn_mod.flash_attention_varlen = _build_zero_sync_attention_varlen(
+        sage_fn=sage_fn,
+        assume_unpadded=assume_unpadded,
+    )
     return {
         "patched": True,
         "sageattn_enabled": bool(sage_fn is not None),
+        "assume_unpadded": bool(assume_unpadded),
     }
 
 

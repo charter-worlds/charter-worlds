@@ -7,13 +7,64 @@ and Lk >= 256) or PyTorch's bundled FlashAttention-2 CUDA kernel (`scaled_dot_pr
 
 from __future__ import annotations
 
-import torch
-import torch.nn.functional as F
+from typing import Any
+
+try:
+    import torch  # type: ignore
+    import torch.nn.functional as F  # type: ignore
+except ModuleNotFoundError:
+    torch = None  # type: ignore[assignment]
+    F = None  # type: ignore[assignment]
 
 try:
     from sageattention import sageattn as _sageattn  # type: ignore
 except Exception:
     _sageattn = None
+
+SUPPORTED_SAGE_HEAD_DIMS: tuple[int, ...] = (64, 96, 128)
+
+
+def _require_torch() -> None:
+    if torch is None or F is None:
+        raise RuntimeError(
+            "PyTorch is not installed; flash_attn_shim requires torch for attention execution."
+        )
+
+
+def _can_use_sageattn(
+    qb: Any,
+    kb: Any,
+    vb: Any,
+    *,
+    dropout_p: float = 0.0,
+    deterministic: bool = False,
+) -> bool:
+    """Return True only when tensors satisfy installed SageAttention CUDA/dtype/head_dim constraints."""
+    if (
+        torch is None
+        or _sageattn is None
+        or deterministic
+        or dropout_p != 0.0
+        or not qb.is_cuda
+        or not kb.is_cuda
+        or not vb.is_cuda
+    ):
+        return False
+    supported_dtypes = (torch.float16, torch.bfloat16)
+    if qb.dtype not in supported_dtypes or kb.dtype != qb.dtype or vb.dtype != qb.dtype:
+        return False
+    if qb.shape[1] != kb.shape[1] or kb.shape[1] != vb.shape[1]:
+        return False
+    if kb.shape[2] < 256:
+        return False
+    head_dim = int(qb.shape[-1])
+    if (
+        head_dim not in SUPPORTED_SAGE_HEAD_DIMS
+        or int(kb.shape[-1]) != head_dim
+        or int(vb.shape[-1]) != head_dim
+    ):
+        return False
+    return True
 
 
 def _build_window_mask(
@@ -52,6 +103,7 @@ def _dispatch_sdpa_or_sage(
     window_size: tuple[int, int] = (-1, -1),
     deterministic: bool = False,
 ) -> torch.Tensor:
+    _require_torch()
     # qb, kb, vb: [B, H, L, D]
     mask = _build_window_mask(
         int(qb.shape[2]),
@@ -87,13 +139,12 @@ def _dispatch_sdpa_or_sage(
             enable_gqa=(kb.shape[1] != qb.shape[1]),
         )
 
-    if (
-        _sageattn is not None
-        and not deterministic
-        and dropout_p == 0.0
-        and qb.is_cuda
-        and qb.shape[1] == kb.shape[1]
-        and kb.shape[2] >= 256
+    if _can_use_sageattn(
+        qb,
+        kb,
+        vb,
+        dropout_p=dropout_p,
+        deterministic=deterministic,
     ):
         return _sageattn(
             qb,
@@ -129,6 +180,7 @@ def flash_attn_varlen_func(
     deterministic: bool = False,
     **_kwargs,
 ) -> torch.Tensor:
+    _require_torch()
     # Shapes: q [total_q, nheads, headdim], k/v [total_k, nheads_k, headdim]
     batch_q = int(cu_seqlens_q.numel()) - 1
     batch_k = int(cu_seqlens_k.numel()) - 1
@@ -180,6 +232,7 @@ def flash_attn_func(
     deterministic: bool = False,
     **_kwargs,
 ) -> torch.Tensor:
+    _require_torch()
     # Shapes: [B, L, H, D]
     qb = q.transpose(1, 2)
     kb = k.transpose(1, 2)
