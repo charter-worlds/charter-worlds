@@ -14,16 +14,105 @@ z.config({ jitless: true });
 export const LIVING_SPDX_LICENSES = [
   'Apache-2.0',
   'MIT',
+  'BSD-3-Clause',
   'CC0-1.0',
   'CC-BY-4.0',
   'CC-BY-SA-4.0',
+  'CC-BY-NC-4.0',
   'CC-BY-NC-SA-4.0',
+  'OpenMDW-1.1',
   'PROPRIETARY',
   'NOASSERTION',
   'UNSPECIFIED',
 ] as const;
 
-const LivingSpdxLicenseSchema = z.enum(LIVING_SPDX_LICENSES);
+export const SPDX_ASSET_LICENSES = LIVING_SPDX_LICENSES;
+export const SpdxAssetLicenseSchema = z.enum(SPDX_ASSET_LICENSES);
+export type SpdxAssetLicense = z.infer<typeof SpdxAssetLicenseSchema>;
+
+export function isLicenseCommerciallyPermissive(license: SpdxAssetLicense): boolean {
+  return (
+    license !== 'CC-BY-NC-SA-4.0' &&
+    license !== 'CC-BY-NC-4.0' &&
+    license !== 'NOASSERTION'
+  );
+}
+
+/**
+ * Infers conservative SPDX license provenance from a generator or provider ID using ordered
+ * word/token-boundary matchers (never bare substring checks).
+ * - lingbot-world-1 / lingbot-world-v1 / lingbot-v1 -> Apache-2.0 (commercialUseAllowed: true)
+ * - flashworld* / lingbot-world-2 / lingbot-world-v2 / lingbot-world-infinity -> CC-BY-NC-SA-4.0 (false)
+ * - spatiallm / spatial-lm -> CC-BY-NC-4.0 (false); spatialgen -> MIT (true)
+ * - flux.2-klein-4b / flux-schnell -> Apache-2.0 (true)
+ * - flux.2-dev / flux.2-klein-9b / flux-1-dev -> NOASSERTION (false)
+ * - ltx-2 / ltx-2.3 / ltx-2.5 / ltx-video-2 -> NOASSERTION (false)
+ * - nvidia-cosmos / NVIDIA Cosmos 3 / cosmos-3 -> OpenMDW-1.1 (true)
+ * - hy-world / hunyuanworld / hunyuan-world / hunyuan3d / hunyuanvideo -> NOASSERTION (false)
+ * - zing-0.5 / iris-5b / abot-world-0.5 / synthetic -> Apache-2.0 (true)
+ * - genie-4 / genie-4-cloud -> PROPRIETARY (true under Paid Services terms)
+ * - manual / unknown -> UNSPECIFIED (true)
+ */
+export function inferAssetLicenseProvenance(generatorOrProviderId?: string): {
+  license: SpdxAssetLicense;
+  commercialUseAllowed: boolean;
+} {
+  const key = (generatorOrProviderId ?? '').trim().toLowerCase();
+  if (!key) {
+    return { license: 'UNSPECIFIED', commercialUseAllowed: true };
+  }
+  if (/(?:^|[^a-z0-9])lingbot(?:[-_\s]?world)?[-_\s]?v?1(?![0-9])/.test(key)) {
+    return { license: 'Apache-2.0', commercialUseAllowed: true };
+  }
+  if (/(?:^|[^a-z0-9])(?:flashworld|flash-world|lingbot)(?=$|[^a-z0-9])/.test(key)) {
+    return { license: 'CC-BY-NC-SA-4.0', commercialUseAllowed: false };
+  }
+  if (/(?:^|[^a-z0-9])spatial[-_\s]?lm(?=$|[^a-z0-9])/.test(key)) {
+    return { license: 'CC-BY-NC-4.0', commercialUseAllowed: false };
+  }
+  if (/(?:^|[^a-z0-9])spatial[-_\s]?gen(?=$|[^a-z0-9])/.test(key)) {
+    return { license: 'MIT', commercialUseAllowed: true };
+  }
+  if (
+    /(?:^|[^a-z0-9])flux(?:[.\-_\s]?[12])?(?:[^a-z0-9]+(?:klein[-_\s]?4b|schnell))(?=$|[^a-z0-9])/.test(
+      key,
+    )
+  ) {
+    return { license: 'Apache-2.0', commercialUseAllowed: true };
+  }
+  if (
+    /(?:^|[^a-z0-9])flux(?:[.\-_\s]?[12])?(?:[^a-z0-9]+(?:dev|klein[-_\s]?9b|pro|max|flex))(?=$|[^a-z0-9])/.test(
+      key,
+    )
+  ) {
+    return { license: 'NOASSERTION', commercialUseAllowed: false };
+  }
+  if (/(?:^|[^a-z0-9])ltx(?:[-_\s]?video)?[-_\s]?v?2(?![0-9])/.test(key)) {
+    return { license: 'NOASSERTION', commercialUseAllowed: false };
+  }
+  if (
+    /(?:^|[^a-z0-9])(?:nvidia[-_\s]+cosmos|cosmos[-_\s]?(?:v?[1-9]|predict|transfer|reason|world))(?=$|[^a-z0-9])/.test(
+      key,
+    )
+  ) {
+    return { license: 'OpenMDW-1.1', commercialUseAllowed: true };
+  }
+  if (
+    /(?:^|[^a-z0-9])(?:hy[-_\s]?world|hunyuan(?:[-_\s]?(?:world|3d|video))?)(?=$|[^a-z0-9])/.test(
+      key,
+    )
+  ) {
+    return { license: 'NOASSERTION', commercialUseAllowed: false };
+  }
+  if (/(?:^|[^a-z0-9])(?:zing|iris|abot(?:[-_\s]?world)?|synthetic)(?=$|[^a-z0-9])/.test(key)) {
+    return { license: 'Apache-2.0', commercialUseAllowed: true };
+  }
+  if (/(?:^|[^a-z0-9])genie(?=$|[^a-z0-9])/.test(key)) {
+    return { license: 'PROPRIETARY', commercialUseAllowed: true };
+  }
+  return { license: 'UNSPECIFIED', commercialUseAllowed: true };
+}
+
 const LivingSafeFlagIdSchema = z
   .string()
   .trim()
@@ -269,20 +358,39 @@ export const SafeRelativeAssetPathSchema = z
 
 export const StandeeProvenanceSchema = z
   .object({
-    license: LivingSpdxLicenseSchema.default('UNSPECIFIED'),
+    license: SpdxAssetLicenseSchema.optional(),
     commercialUseAllowed: z.boolean().optional(),
     attribution: z.string().min(1).max(320).optional(),
     generatorId: z.string().min(1).max(120).optional(),
     createdAt: z.string().min(1).max(64).optional(),
+    sourcePipeline: z.string().min(1).max(120).optional(),
+    sourceAssetSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    clipAuditPassed: z.boolean().optional(),
   })
   .transform((p) => {
-    const permissive = p.license !== 'CC-BY-NC-SA-4.0' && p.license !== 'NOASSERTION';
+    const inferred = inferAssetLicenseProvenance(p.generatorId);
+    const license = p.license ?? inferred.license;
+    const permissive = isLicenseCommerciallyPermissive(license);
+    const requested =
+      p.commercialUseAllowed ??
+      (p.license !== undefined ? permissive : inferred.commercialUseAllowed);
+    const commercialUseAllowed = permissive ? requested : false;
     return {
       ...p,
-      commercialUseAllowed: permissive ? (p.commercialUseAllowed ?? true) : false,
+      license,
+      commercialUseAllowed,
     };
   });
 export type StandeeProvenance = z.infer<typeof StandeeProvenanceSchema>;
+
+export const TurnaroundCalibrationSchema = z.object({
+  directionOrder: z.enum(['cw', 'ccw']).default('cw'),
+  azimuthOffsetDeg: z.number().finite().min(-180).max(180).default(0),
+  footBaselineRatio: z.number().finite().min(0).max(0.35).optional(),
+  splitPullForwardMeters: z.number().finite().min(0).max(0.5).default(0.15),
+  contactShadowRadiusMeters: z.number().finite().min(0.05).max(0.6).default(0.28),
+});
+export type TurnaroundCalibration = z.infer<typeof TurnaroundCalibrationSchema>;
 
 export const StandeeVisualSchema = z
   .object({
@@ -296,6 +404,7 @@ export const StandeeVisualSchema = z
     worldHeightMeters: z.number().finite().min(0.25).max(4.0).default(1.72),
     worldWidthMeters: z.number().finite().min(0.15).max(1.6).default(0.72),
     premultipliedAlpha: z.boolean().default(true),
+    turnaroundCalibration: TurnaroundCalibrationSchema.optional(),
     provenance: StandeeProvenanceSchema.optional(),
   })
   .superRefine((v, ctx) => {

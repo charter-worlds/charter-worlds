@@ -12,8 +12,11 @@ import {
   ProjectRpgConfigSchema,
   PropStateMachineSchema,
   SafeRelativeAssetPathSchema,
+  SpdxAssetLicenseSchema,
   StandeeVisualSchema,
   assertNoForbiddenObjectKeys,
+  inferAssetLicenseProvenance,
+  isLicenseCommerciallyPermissive,
   validatePassthroughExtensionKeys,
 } from './living-schema.js';
 
@@ -98,66 +101,6 @@ export const AmbientSpecSchema = z.object({
   localAmbientStem: z.string().optional(),
 });
 export type AmbientSpec = z.infer<typeof AmbientSpecSchema>;
-
-export const SPDX_ASSET_LICENSES = [
-  'Apache-2.0',
-  'MIT',
-  'CC0-1.0',
-  'CC-BY-4.0',
-  'CC-BY-SA-4.0',
-  'CC-BY-NC-SA-4.0',
-  'PROPRIETARY',
-  'NOASSERTION',
-  'UNSPECIFIED',
-] as const;
-
-export const SpdxAssetLicenseSchema = z.enum(SPDX_ASSET_LICENSES);
-export type SpdxAssetLicense = z.infer<typeof SpdxAssetLicenseSchema>;
-
-export function isLicenseCommerciallyPermissive(license: SpdxAssetLicense): boolean {
-  return license !== 'CC-BY-NC-SA-4.0' && license !== 'NOASSERTION';
-}
-
-/**
- * Infers conservative SPDX license provenance from a generator or provider ID.
- * - lingbot-world-1 / lingbot-v1 -> Apache-2.0 (commercialUseAllowed: true)
- * - flashworld / lingbot-world-2 / lingbot-world-infinity -> CC-BY-NC-SA-4.0 (commercialUseAllowed: false)
- * - hy-world / hunyuanworld -> NOASSERTION (commercialUseAllowed: false)
- * - zing-0.5 / iris-5b / abot-world-0.5 / synthetic -> Apache-2.0 (commercialUseAllowed: true)
- * - genie-4* -> PROPRIETARY (commercialUseAllowed: true under Paid Services terms)
- * - manual / unknown -> UNSPECIFIED (commercialUseAllowed: true)
- */
-export function inferAssetLicenseProvenance(generatorOrProviderId?: string): {
-  license: SpdxAssetLicense;
-  commercialUseAllowed: boolean;
-} {
-  const key = (generatorOrProviderId ?? '').trim().toLowerCase();
-  if (/(?:^|[^a-z0-9])lingbot(?:[-_\s]?world)?[-_\s]?v?1(?![0-9])/.test(key)) {
-    return { license: 'Apache-2.0', commercialUseAllowed: true };
-  }
-  if (key.includes('flashworld') || key.includes('lingbot')) {
-    return { license: 'CC-BY-NC-SA-4.0', commercialUseAllowed: false };
-  }
-  if (
-    key.includes('hy-world') ||
-    key.includes('hunyuanworld') ||
-    key.includes('hunyuan-world')
-  ) {
-    return { license: 'NOASSERTION', commercialUseAllowed: false };
-  }
-  if (
-    key.includes('zing') ||
-    key.includes('iris') ||
-    key.includes('abot') ||
-    key.includes('synthetic')
-  ) {
-    return { license: 'Apache-2.0', commercialUseAllowed: true };
-  }
-  if (key.includes('genie')) {
-    return { license: 'PROPRIETARY', commercialUseAllowed: true };
-  }
-  return { license: 'UNSPECIFIED', commercialUseAllowed: true };
-}
 
 export const AnchorProvenanceSchema = z
   .object({
@@ -948,18 +891,943 @@ export function createBlankRoomProject(
   });
 }
 
-/** Create a starter 3-room walkable town (Square + Inn + Workshop) demonstrating street <-> interior links. */
+export type StarterTownTemplateId =
+  | 'harbor-frontier'
+  | 'scifi-outpost'
+  | 'noir-district'
+  | 'desert-frontier';
+
+export interface StarterTownTemplateMeta {
+  readonly id: StarterTownTemplateId;
+  readonly name: string;
+  readonly defaultProjectName: string;
+  readonly defaultGenre: string;
+  readonly description: string;
+  readonly hostPackId: string;
+}
+
+export const STARTER_TOWN_TEMPLATES: readonly StarterTownTemplateMeta[] = [
+  {
+    id: 'harbor-frontier',
+    name: 'Harbor Frontier',
+    defaultProjectName: 'Harbor Crossing',
+    defaultGenre: 'low-fantasy frontier',
+    description:
+      'Coastal crossroads with a cobblestone market square, warm hearth inn, and brass clockmaker workshop.',
+    hostPackId: 'salt-road-ledger',
+  },
+  {
+    id: 'scifi-outpost',
+    name: 'Sci-Fi Outpost',
+    defaultProjectName: 'Meridian Relay',
+    defaultGenre: 'sci-fi outpost',
+    description:
+      'Frontier orbital relay with a pressurized docking concourse, glowing hydroponics bay, and signal tower.',
+    hostPackId: 'neon-lockbox',
+  },
+  {
+    id: 'noir-district',
+    name: 'Noir District',
+    defaultProjectName: 'Rainline Precinct',
+    defaultGenre: 'noir detective',
+    description:
+      'Rain-slick midnight street linking a shuttered detective office and a warm tungsten late-night diner.',
+    hostPackId: 'gaslight-detective',
+  },
+  {
+    id: 'desert-frontier',
+    name: 'Desert Frontier',
+    defaultProjectName: 'Sunwell Caravanserai',
+    defaultGenre: 'desert frontier',
+    description:
+      'Sun-baked oasis plaza linking a shaded caravanserai hall and a cool limestone cistern workshop.',
+    hostPackId: 'dust-devils-bargain',
+  },
+] as const;
+
+export function selectStarterTownTemplateForGenre(genre: string): StarterTownTemplateId {
+  const g = genre.toLowerCase();
+  if (/\b(sci-?fi|space|outpost|orbital|cyber|cyberpunk|neon|starship|station)\b/.test(g)) {
+    return 'scifi-outpost';
+  }
+  if (/\b(noir|detective|mystery|victorian|hardboiled)\b/.test(g)) {
+    return 'noir-district';
+  }
+  if (/\b(desert|western|west|dune|oasis|canyon|arid|badlands)\b/.test(g)) {
+    return 'desert-frontier';
+  }
+  return 'harbor-frontier';
+}
+
+function getStarterTownTemplateMeta(templateId: StarterTownTemplateId): StarterTownTemplateMeta {
+  return (
+    STARTER_TOWN_TEMPLATES.find((t) => t.id === templateId) ?? STARTER_TOWN_TEMPLATES[0]!
+  );
+}
+
+function buildScifiOutpostTemplateBody(projectName: string): Pick<
+  WalkWorldProject,
+  'startingRoomId' | 'districts' | 'rooms' | 'exits' | 'buildings' | 'hubs'
+> {
+  return {
+    startingRoomId: 'docking-concourse',
+    districts: [
+      {
+        id: 'orbital-ring',
+        name: 'Outer Docking Ring',
+        architecturePrompt:
+          'Riveted alloy bulkheads, pressurized glass walkways, and amber hazard beacons',
+        moodPrompt: 'Quiet night shift aboard a weathered frontier relay station',
+        safety: 'safe',
+        tags: ['outpost', 'hub'],
+      },
+    ],
+    rooms: [
+      {
+        id: 'docking-concourse',
+        name: 'Docking Concourse',
+        scaleKind: 'street',
+        districtId: 'orbital-ring',
+        graphRect: { gridX: 12, gridY: 2, gridWidth: 18, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing on grated steel deck plates inside the frontier docking concourse',
+        architectureAndMaterials:
+          'Brushed alloy ribs and weathered ceramic bulkhead panels arch above cargo pallets, sodium corridor lamps, and a reinforced viewport looking onto distant stars.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'warm amber sodium bay lamps contrasting cool cyan deck strips across worn steel grating',
+          weatherPrompt: 'Thin chilled vapor curling softly from overhead thermal vents',
+          foleyAudioCues: [
+            'boot steps clanking lightly on steel deck grating',
+            'low steady hum of station ventilation fans',
+            'distant pneumatic hiss from a cargo pressure valve',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'cargo-beacon',
+            name: 'Docking Beacon Pylon',
+            visualPrompt:
+              'a weathered alloy cargo beacon pylon pulsing softly with amber guidance lights at the concourse center',
+            distanceHint: 'midground',
+          },
+        ],
+        occupants: [
+          {
+            id: 'deck-quartermaster',
+            name: 'Quartermaster Solis',
+            role: 'npc',
+            appearancePrompt:
+              'a calm station quartermaster in a patched slate flight jacket carrying a rugged inspection slate',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Cargo lock three is sealed for the night. Check the hydroponics bay or the comms relay if you need supplies.',
+            engineEntityId: 'deck-quartermaster',
+          },
+        ],
+        interactables: [
+          {
+            id: 'concourse-beacon-switch',
+            name: 'Beacon Relay Lever',
+            visualPrompt: 'a heavy ceramic-handled guidance lever bolted to the beacon pylon',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Cycle Docking Beacon',
+            impulsePrompt:
+              'The amber guidance lamps along the docking pylon brighten in sequence, washing the grated deck in warm orange light',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-beacon',
+              triggerSubject: 'the weathered alloy docking beacon pylon',
+              effectDescription:
+                'the amber guidance lights pulse brighter across the steel deck plates with a soft relay click',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'hydroponics-bay',
+        name: 'Hydroponics Bay',
+        scaleKind: 'interior-room',
+        districtId: 'orbital-ring',
+        graphRect: { gridX: 2, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing just inside the curved pressurized threshold of the station hydroponics bay',
+        architectureAndMaterials:
+          'Curved matte-white ceramic ribs frame tiered ceramic planters overflowing with ferns and citrus saplings beneath suspended warm spectrum lamps.',
+        ambient: {
+          timeOfDay: 'day',
+          lightingPrompt:
+            'soft rose-amber grow lamps mingling with cool mist and verdant green leaf shadows',
+          foleyAudioCues: [
+            'gentle water trickling through ceramic irrigation troughs',
+            'soft rubber-soled footsteps on damp deck tiles',
+            'quiet misting sprayers hissing over broad leaves',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'central-planter-well',
+            name: 'Central Nursery Well',
+            visualPrompt:
+              'a circular tiled nursery basin supporting a gnarled dwarf citrus tree beneath warm glass lamps',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [
+          {
+            id: 'botanist-chen',
+            name: 'Botanist Lin',
+            role: 'merchant',
+            appearancePrompt:
+              'an attentive outpost botanist in a canvas utility vest trimming citrus shoots beside a ceramic tray',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Fresh tea leaf and dry rations are ready. The relay technician left a spare conduit cell on the upper bench.',
+            engineEntityId: 'botanist-chen',
+          },
+        ],
+        interactables: [
+          {
+            id: 'mister-valve',
+            name: 'Irrigation Valve Wheel',
+            visualPrompt: 'a painted brass irrigation wheel mounted along the central nursery basin',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Open Misting Valve',
+            impulsePrompt:
+              'Fine silver mist rises across the citrus leaves, catching warm amber beams from the overhead grow lamps',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-hydroponics',
+              triggerSubject: 'the circular tiled nursery basin',
+              effectDescription:
+                'fine irrigation mist drifts gently upward through the warm grow-lamp beams',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'comms-relay',
+        name: 'Comms Relay Room',
+        scaleKind: 'interior-room',
+        districtId: 'orbital-ring',
+        graphRect: { gridX: 22, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing inside a quiet orbital communications relay room',
+        architectureAndMaterials:
+          'Ribbed acoustic wall panels and dark slate equipment racks surround a central brass-and-ceramic antenna gimbal beneath a tall armored skylight.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'focused cyan indicator glow and warm tungsten desk lamps gleaming across brushed alloy cabinets',
+          foleyAudioCues: [
+            'soft mechanical clicking of ceramic relay switches',
+            'low quiet cooling fan airflow inside tall racks',
+            'gentle boot steps on insulated rubber flooring',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'signal-gimbal',
+            name: 'Deep-Space Gimbal Core',
+            visualPrompt:
+              'a suspended brass-and-ceramic directional antenna gimbal rotating slowly under the armored dome',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [],
+        interactables: [
+          {
+            id: 'gimbal-align-switch',
+            name: 'Antenna Alignment Lever',
+            visualPrompt: 'a heavy matte-black toggle handle set beside the gimbal pedestal',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Align Dish Gimbal',
+            impulsePrompt:
+              'The brass-and-ceramic antenna gimbal turns smoothly into alignment as cool cyan reflections sweep the acoustic panels',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-gimbal',
+              triggerSubject: 'the directional antenna gimbal',
+              effectDescription:
+                'the gimbal rings rotate smoothly into focus with a soft resonant hum',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+    ],
+    exits: [
+      {
+        id: 'docking-concourse--hydroponics-bay',
+        fromRoomId: 'docking-concourse',
+        toRoomId: 'hydroponics-bay',
+        bidirectional: true,
+        kind: 'door',
+        visualPortalPrompt:
+          'a curved pressurized hatchway framed by warm green foliage glowing through reinforced glass',
+        transitionLabel: 'Enter Hydroponics Bay',
+        transitionNarration:
+          'The pressure seal cycles open, releasing warm humid air scented with citrus leaf and damp soil.',
+      },
+      {
+        id: 'docking-concourse--comms-relay',
+        fromRoomId: 'docking-concourse',
+        toRoomId: 'comms-relay',
+        bidirectional: true,
+        kind: 'door',
+        visualPortalPrompt:
+          'a ribbed steel bulkhead door beneath a steady cyan corridor beacon',
+        transitionLabel: 'Enter Comms Relay Room',
+        transitionNarration:
+          'The insulated hatch slides clear, revealing the quiet hush of the relay racks.',
+      },
+    ],
+    buildings: [
+      {
+        id: 'bldg-hydroponics-bay',
+        name: 'Hydroponics Bay',
+        exteriorRoomId: 'docking-concourse',
+        interiorRoomId: 'hydroponics-bay',
+        entryExitId: 'docking-concourse--hydroponics-bay',
+        facadeVisualPrompt:
+          'the ribbed ceramic bulkhead facade of the Hydroponics Bay with warm glowing glass portholes',
+      },
+      {
+        id: 'bldg-comms-relay',
+        name: 'Comms Relay Room',
+        exteriorRoomId: 'docking-concourse',
+        interiorRoomId: 'comms-relay',
+        entryExitId: 'docking-concourse--comms-relay',
+        facadeVisualPrompt:
+          'the armored slate facade of the Comms Relay Room topped by bundled conduit pipes',
+      },
+    ],
+    hubs: [
+      {
+        id: 'hub-concourse',
+        name: `${projectName} Concourse`,
+        roomId: 'docking-concourse',
+        services: ['resupply', 'comms', 'transit'],
+      },
+    ],
+  };
+}
+
+function buildNoirDistrictTemplateBody(projectName: string): Pick<
+  WalkWorldProject,
+  'startingRoomId' | 'districts' | 'rooms' | 'exits' | 'buildings' | 'hubs'
+> {
+  return {
+    startingRoomId: 'rainline-alley',
+    districts: [
+      {
+        id: 'midtown-ward',
+        name: 'Rainline Ward',
+        architecturePrompt:
+          'Dark brick tenements, cast-iron fire escapes, and wet asphalt reflecting warm streetlamps',
+        moodPrompt: 'Late-night drizzle settling over a quiet detective quarter',
+        safety: 'tense',
+        tags: ['noir', 'hub'],
+      },
+    ],
+    rooms: [
+      {
+        id: 'rainline-alley',
+        name: 'Rainline Street',
+        scaleKind: 'street',
+        districtId: 'midtown-ward',
+        graphRect: { gridX: 12, gridY: 2, gridWidth: 18, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing on rain-slick dark pavement along a quiet midnight street',
+        architectureAndMaterials:
+          'Soaked brick facades, iron fire escapes, and shuttered storefront awnings line a narrow city block lit by glowing tungsten streetlamps.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'warm tungsten streetlamp pools reflecting sharply across wet dark asphalt and drifting mist',
+          weatherPrompt: 'Steady midnight drizzle tapping softly across tin awnings',
+          foleyAudioCues: [
+            'steady rainfall tapping on wet pavement and tin awnings',
+            'leather shoe footsteps splashing softly in shallow puddles',
+            'distant low rumble of a late night streetcar',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'corner-lamp-post',
+            name: 'Cast-Iron Corner Lamp',
+            visualPrompt:
+              'a tall fluted cast-iron streetlamp casting a warm amber halo through drifting rain',
+            distanceHint: 'midground',
+          },
+        ],
+        occupants: [
+          {
+            id: 'newsstand-keeper',
+            name: 'Lou at the Corner Stand',
+            role: 'npc',
+            appearancePrompt:
+              'a sharp-eyed night watchman in a dark wool coat standing beside a shuttered wooden kiosk',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Rough night out here. The precinct office upstairs still has a desk lamp burning, and the diner coffee is fresh.',
+            engineEntityId: 'newsstand-keeper',
+          },
+        ],
+        interactables: [
+          {
+            id: 'street-callbox',
+            name: 'Iron Police Callbox',
+            visualPrompt: 'a weathered dark-blue iron callbox bolted to the brick corner pillar',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Check Callbox Lamp',
+            impulsePrompt:
+              'The small frosted glass lamp atop the iron callbox flickers to life, casting warm ripples across the wet brick',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-callbox',
+              triggerSubject: 'the cast-iron streetlamp near the brick corner',
+              effectDescription:
+                'its warm tungsten halo brightens softly through the falling rain',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'precinct-office',
+        name: 'Detective Office',
+        scaleKind: 'interior-room',
+        districtId: 'midtown-ward',
+        graphRect: { gridX: 2, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing just inside the frosted-glass door of a dimly lit detective office',
+        architectureAndMaterials:
+          'Wood-paneled wainscoting, slatted venetian blinds, and steel filing cabinets frame a heavy mahogany desk beneath a green-glass banker lamp.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'sliced amber streetlamp beams through venetian blinds meeting a focused emerald banker lamp',
+          foleyAudioCues: [
+            'rain drumming steadily against tall frosted office windows',
+            'slow wooden creak of ceiling fan blades turning overhead',
+            'quiet footsteps across worn herringbone parquet floors',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'case-desk',
+            name: 'Mahogany Case Desk',
+            visualPrompt:
+              'a scarred mahogany desk stacked with twine-bound case folders beneath a glowing green banker lamp',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [],
+        interactables: [
+          {
+            id: 'venetian-blind-cord',
+            name: 'Venetian Blind Cord',
+            visualPrompt: 'a braided cotton cord hanging beside the rain-streaked office window',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Tilt Blinds',
+            impulsePrompt:
+              'The wooden venetian blinds tilt smoothly, sweeping bright diagonal bands of streetlamp glow across the mahogany desk',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-office-lamp',
+              triggerSubject: 'the mahogany case desk',
+              effectDescription:
+                'the green banker lamp glows warmer, highlighting rain-streaked shadows on the blinds',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'late-night-diner',
+        name: 'Late-Night Diner',
+        scaleKind: 'interior-room',
+        districtId: 'midtown-ward',
+        graphRect: { gridX: 22, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing inside a warm chrome-and-tile late-night corner diner',
+        architectureAndMaterials:
+          'Checkered linoleum tiles, curved chrome counter stools, and fogged plate-glass windows enclose a cozy row of leather booths and gleaming coffee urns.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'warm amber pendant lamps reflecting softly across polished chrome counters and steamy glass',
+          foleyAudioCues: [
+            'gentle percolating hiss of chrome coffee urns',
+            'ceramic mugs clinking softly on the laminate counter',
+            'muffled rainfall pattering against fogged plate glass',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'coffee-counter',
+            name: 'Chrome Coffee Counter',
+            visualPrompt:
+              'a long polished chrome diner counter topped with steaming glass coffee carafes and ceramic mugs',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [
+          {
+            id: 'diner-cook',
+            name: 'Nora Behind the Counter',
+            role: 'merchant',
+            appearancePrompt:
+              'a steady night-shift diner proprietor in a crisp apron wiping down the chrome counter',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Take a booth and dry off. Nobody crosses Rainline Street after midnight without a story.',
+            engineEntityId: 'diner-cook',
+          },
+        ],
+        interactables: [
+          {
+            id: 'coffee-urn-tap',
+            name: 'Chrome Coffee Urn',
+            visualPrompt: 'a gleaming twin-spout chrome coffee urn steaming softly on the back bar',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Pour Hot Coffee',
+            impulsePrompt:
+              'Warm curls of white steam billow upward from the chrome urn, catching the golden glow of the diner pendants',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-diner-steam',
+              triggerSubject: 'the long polished chrome diner counter',
+              effectDescription:
+                'warm fragrant steam rises gently from the glass coffee carafes under the pendant lamps',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+    ],
+    exits: [
+      {
+        id: 'rainline-alley--precinct-office',
+        fromRoomId: 'rainline-alley',
+        toRoomId: 'precinct-office',
+        bidirectional: true,
+        kind: 'door',
+        visualPortalPrompt:
+          'a recessed dark-wood office entry beneath a glowing frosted transom window',
+        transitionLabel: 'Enter Detective Office',
+        transitionNarration:
+          'You shake rain from your coat and step inside the hushed wood-paneled office.',
+      },
+      {
+        id: 'rainline-alley--late-night-diner',
+        fromRoomId: 'rainline-alley',
+        toRoomId: 'late-night-diner',
+        bidirectional: true,
+        kind: 'door',
+        visualPortalPrompt:
+          'a warm amber-lit diner doorway framed by fogged plate-glass windows',
+        transitionLabel: 'Enter Late-Night Diner',
+        transitionNarration:
+          'A small brass door chime clicks softly as warm coffee steam greets you from the counter.',
+      },
+    ],
+    buildings: [
+      {
+        id: 'bldg-precinct-office',
+        name: 'Detective Office',
+        exteriorRoomId: 'rainline-alley',
+        interiorRoomId: 'precinct-office',
+        entryExitId: 'rainline-alley--precinct-office',
+        facadeVisualPrompt:
+          'the weathered brownstone facade of the Detective Office with glowing slatted blinds upstairs',
+      },
+      {
+        id: 'bldg-late-night-diner',
+        name: 'Late-Night Diner',
+        exteriorRoomId: 'rainline-alley',
+        interiorRoomId: 'late-night-diner',
+        entryExitId: 'rainline-alley--late-night-diner',
+        facadeVisualPrompt:
+          'the curved stainless-and-brick corner facade of the Late-Night Diner glowing warmly into the rain',
+      },
+    ],
+    hubs: [
+      {
+        id: 'hub-rainline',
+        name: `${projectName} Corner`,
+        roomId: 'rainline-alley',
+        services: ['leads', 'coffee', 'shelter'],
+      },
+    ],
+  };
+}
+
+function buildDesertFrontierTemplateBody(projectName: string): Pick<
+  WalkWorldProject,
+  'startingRoomId' | 'districts' | 'rooms' | 'exits' | 'buildings' | 'hubs'
+> {
+  return {
+    startingRoomId: 'sunwell-plaza',
+    districts: [
+      {
+        id: 'oasis-court',
+        name: 'Sunwell Oasis',
+        architecturePrompt:
+          'Lime-washed adobe walls, carved sandstone arches, and woven indigo shade canopies',
+        moodPrompt: 'Warm late-afternoon stillness over a desert caravan crossroads',
+        safety: 'safe',
+        tags: ['desert', 'hub'],
+      },
+    ],
+    rooms: [
+      {
+        id: 'sunwell-plaza',
+        name: 'Sunwell Plaza',
+        scaleKind: 'courtyard',
+        districtId: 'oasis-court',
+        graphRect: { gridX: 12, gridY: 2, gridWidth: 18, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing on sun-warmed sandstone flagstones inside a desert oasis plaza',
+        architectureAndMaterials:
+          'Thick ochre plaster walls, carved limestone colonnades, and billowing indigo cloth canopies shade a broad courtyard centered around a terraced stone water basin.',
+        ambient: {
+          timeOfDay: 'day',
+          lightingPrompt:
+            'luminous late-afternoon desert sunlight slicing through woven shade canopies onto warm terracotta and plaster',
+          weatherPrompt: 'Dry warm breeze lifting faint golden dust motes across the sunlit arches',
+          foleyAudioCues: [
+            'sandal footsteps crunching softly on dusty sandstone flagstones',
+            'clear cool water spilling across terraced stone well steps',
+            'warm desert breeze snapping woven canvas shade awnings',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'terraced-sunwell',
+            name: 'Terraced Sunwell Basin',
+            visualPrompt:
+              'a carved sandstone cistern basin inlaid with faded verdigris ceramic tiles at the center of the courtyard',
+            distanceHint: 'midground',
+          },
+        ],
+        occupants: [
+          {
+            id: 'caravan-guide',
+            name: 'Guide Tariq',
+            role: 'npc',
+            appearancePrompt:
+              'a weathered desert caravan guide in layered linen robes and an indigo headscarf resting near the shade pillars',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Peace on the road, traveler. Cool water awaits inside the caravanserai hall, and the cistern workshop stays shaded till sundown.',
+            engineEntityId: 'caravan-guide',
+          },
+        ],
+        interactables: [
+          {
+            id: 'plaza-wind-chimes',
+            name: 'Hammered Copper Chimes',
+            visualPrompt: 'a cluster of hammered copper wind chimes hung along the sandstone arcade',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Ring Copper Chimes',
+            impulsePrompt:
+              'The hammered copper chimes sway gently in the sunlit breeze, flashing warm bronze highlights across the plastered arcade',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-sunwell',
+              triggerSubject: 'the carved sandstone cistern basin',
+              effectDescription:
+                'clear water ripples brightly across the verdigris tiles as golden dust drifts through the sunbeams',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'caravanserai-hall',
+        name: 'Caravanserai Hall',
+        scaleKind: 'interior-room',
+        districtId: 'oasis-court',
+        graphRect: { gridX: 2, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing beneath a cool vaulted lime-plaster archway inside the caravanserai hall',
+        architectureAndMaterials:
+          'Domed plaster vaults, woven crimson kilim rugs, and carved cedar screens frame low brass tea tables bathed in soft amber shafts from high clerestory openings.',
+        ambient: {
+          timeOfDay: 'dusk',
+          lightingPrompt:
+            'golden dust-filled shafts from high arched clerestories meeting pierced brass hanging lanterns',
+          foleyAudioCues: [
+            'soft footsteps muffled across woven wool carpets',
+            'quiet pour of spiced tea into hammered brass cups',
+            'distant wind hushed behind thick earthen walls',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'brass-tea-brazier',
+            name: 'Pierced Brass Tea Brazier',
+            visualPrompt:
+              'a wide hammered brass tea brazier surrounded by woven floor cushions beneath a painted plaster dome',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [
+          {
+            id: 'host-amina',
+            name: 'Amina the Caravanserai Keeper',
+            role: 'merchant',
+            appearancePrompt:
+              'a poised caravanserai keeper in ochre and indigo woven textiles pouring tea beside a carved cedar counter',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Rest out of the sun. The water engineer in the cistern workshop keeps spare bronze seals for long crossings.',
+            engineEntityId: 'host-amina',
+          },
+        ],
+        interactables: [
+          {
+            id: 'hanging-brass-lantern',
+            name: 'Pierced Brass Lantern',
+            visualPrompt: 'a large pierced-brass lantern suspended over the tea brazier',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Kindle Hanging Lantern',
+            impulsePrompt:
+              'Warm star-shaped patterns of amber light bloom outward across the vaulted plaster dome from the pierced brass lantern',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-caravanserai',
+              triggerSubject: 'the wide hammered brass tea brazier',
+              effectDescription:
+                'fragrant steam curls upward through the golden shafts of light beneath the plaster dome',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'cistern-workshop',
+        name: 'Cistern Workshop',
+        scaleKind: 'interior-room',
+        districtId: 'oasis-court',
+        graphRect: { gridX: 22, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing inside a cool stone cistern workshop beside recessed water channels',
+        architectureAndMaterials:
+          'Dressed limestone arches, terracotta aqueduct conduits, and timber drafting benches surround a narrow stone channel carrying clear spring water.',
+        ambient: {
+          timeOfDay: 'day',
+          lightingPrompt:
+            'cool reflected turquoise light bouncing off the stone water channel onto warm limestone vaults',
+          foleyAudioCues: [
+            'clear spring water murmuring steadily along carved stone channels',
+            'quiet footsteps echoing softly off cool limestone arches',
+            'gentle bronze valve creak against weathered timber',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'bronze-sluice-wheel',
+            name: 'Bronze Sluice Wheel',
+            visualPrompt:
+              'a spoked bronze waterwheel and geared limestone sluice gate straddling the far spring channel',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [],
+        interactables: [
+          {
+            id: 'sluice-lever',
+            name: 'Sluice Gate Lever',
+            visualPrompt: 'a timber-and-bronze sluice lever anchored beside the limestone channel',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Turn Sluice Wheel',
+            impulsePrompt:
+              'The spoked bronze waterwheel turns smoothly, sending shimmering turquoise ripples along the limestone vault',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-sluice',
+              triggerSubject: 'the spoked bronze waterwheel',
+              effectDescription:
+                'its bronze paddles turn slowly, casting dancing turquoise reflections onto the stone arches',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+    ],
+    exits: [
+      {
+        id: 'sunwell-plaza--caravanserai-hall',
+        fromRoomId: 'sunwell-plaza',
+        toRoomId: 'caravanserai-hall',
+        bidirectional: true,
+        kind: 'archway',
+        visualPortalPrompt:
+          'a deep carved cedar-and-plaster archway draped with indigo woven curtains',
+        transitionLabel: 'Enter Caravanserai Hall',
+        transitionNarration:
+          'You part the heavy indigo drapes and step out of the glare into cool cedar-scented shade.',
+      },
+      {
+        id: 'sunwell-plaza--cistern-workshop',
+        fromRoomId: 'sunwell-plaza',
+        toRoomId: 'cistern-workshop',
+        bidirectional: true,
+        kind: 'door',
+        visualPortalPrompt:
+          'a recessed limestone workshop archway set beneath terracotta water spouts',
+        transitionLabel: 'Enter Cistern Workshop',
+        transitionNarration:
+          'Cool air rises from the underground stone channels as you step beneath the limestone vault.',
+      },
+    ],
+    buildings: [
+      {
+        id: 'bldg-caravanserai-hall',
+        name: 'Caravanserai Hall',
+        exteriorRoomId: 'sunwell-plaza',
+        interiorRoomId: 'caravanserai-hall',
+        entryExitId: 'sunwell-plaza--caravanserai-hall',
+        facadeVisualPrompt:
+          'the lime-washed domed facade of the Caravanserai Hall with deep shaded sandstone arches',
+      },
+      {
+        id: 'bldg-cistern-workshop',
+        name: 'Cistern Workshop',
+        exteriorRoomId: 'sunwell-plaza',
+        interiorRoomId: 'cistern-workshop',
+        entryExitId: 'sunwell-plaza--cistern-workshop',
+        facadeVisualPrompt:
+          'the low dressed-limestone facade of the Cistern Workshop framed by terracotta conduits',
+      },
+    ],
+    hubs: [
+      {
+        id: 'hub-sunwell',
+        name: `${projectName} Plaza`,
+        roomId: 'sunwell-plaza',
+        services: ['shelter', 'provisions', 'water'],
+      },
+    ],
+  };
+}
+
+/**
+ * Create a starter 3-room walkable town demonstrating street/courtyard <-> interior links ($0 offline).
+ * Defaults to `'harbor-frontier'` when `templateId` is omitted so existing callers behave identically.
+ */
 export function createStarterTownProject(
-  name: string = 'Harbor Crossing',
-  genre: string = 'low-fantasy frontier',
+  name?: string,
+  genre?: string,
+  templateId: StarterTownTemplateId = 'harbor-frontier',
 ): WalkWorldProject {
-  const id = slugifyId(name, 'harbor-crossing');
-  const resolvedGenre = genre.trim() || 'low-fantasy frontier';
+  const meta = getStarterTownTemplateMeta(templateId);
+  const resolvedName = (name ?? '').trim() || meta.defaultProjectName;
+  const resolvedGenre = (genre ?? '').trim() || meta.defaultGenre;
+  const id = slugifyId(resolvedName, slugifyId(meta.defaultProjectName, 'harbor-crossing'));
   const preset = selectDefaultArtPreset(resolvedGenre);
+
+  if (templateId === 'scifi-outpost') {
+    return WalkWorldProjectSchema.parse({
+      schemaVersion: '1.0.0',
+      id,
+      name: resolvedName,
+      genre: resolvedGenre,
+      tones: [...preset.tones],
+      artPresetId: preset.id,
+      artDirectionPrompt: preset.artDirectionPrompt,
+      ...buildScifiOutpostTemplateBody(resolvedName),
+    });
+  }
+  if (templateId === 'noir-district') {
+    return WalkWorldProjectSchema.parse({
+      schemaVersion: '1.0.0',
+      id,
+      name: resolvedName,
+      genre: resolvedGenre,
+      tones: [...preset.tones],
+      artPresetId: preset.id,
+      artDirectionPrompt: preset.artDirectionPrompt,
+      ...buildNoirDistrictTemplateBody(resolvedName),
+    });
+  }
+  if (templateId === 'desert-frontier') {
+    return WalkWorldProjectSchema.parse({
+      schemaVersion: '1.0.0',
+      id,
+      name: resolvedName,
+      genre: resolvedGenre,
+      tones: [...preset.tones],
+      artPresetId: preset.id,
+      artDirectionPrompt: preset.artDirectionPrompt,
+      ...buildDesertFrontierTemplateBody(resolvedName),
+    });
+  }
+
   return WalkWorldProjectSchema.parse({
     schemaVersion: '1.0.0',
     id,
-    name: name.trim() || 'Harbor Crossing',
+    name: resolvedName,
     genre: resolvedGenre,
     tones: [...preset.tones],
     artPresetId: preset.id,

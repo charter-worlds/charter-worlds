@@ -11,10 +11,23 @@
 export const MAX_ACTIVE_STANDEES = 32;
 export const MAX_PROP_QUAD_WIDTH_METERS = 0.8;
 export const MAX_CONTACT_SHADOW_RADIUS_METERS = 0.28;
+export const DEFAULT_STANDEE_SPLIT_PULL_FORWARD_METERS = 0.15;
+export const DEFAULT_STANDEE_SPLIT_NEAR_FLOOR_METERS = 0.05;
 export const STANDEE_HYSTERESIS_DEG = 3.0;
 export const STANDEE_YAW_FREEZE_DIST_METERS = 0.45;
 export const STANDEE_FADE_NEAR_METERS = 0.3;
 export const STANDEE_FADE_FAR_METERS = 0.55;
+
+export interface StandeeSplitDepthOptions {
+  readonly splitPullForwardMeters?: number;
+  readonly nearFloorMeters?: number;
+}
+
+export interface StandeeDirectionCalibrationOptions {
+  readonly directionOrder?: 'cw' | 'ccw';
+  readonly azimuthOffsetDeg?: number;
+  readonly hysteresisDeg?: number;
+}
 
 /** Clamps single-quad prop width to <= 0.80 m so wide props never cut deeply across floor/wall splats. */
 export function clampStandeeWidthMeters(kind: 'occupant' | 'prop', widthMeters: number): number {
@@ -24,7 +37,7 @@ export function clampStandeeWidthMeters(kind: 'occupant' | 'prop', widthMeters: 
 
 /**
  * Computes standee split depth in view-space `-cam.z` with steep-stair downward pitch bias:
- * `d_split = d_foot - 0.15 - max(0, -H * sin(pitch))`
+ * `d_split = d_foot - pull - max(0, -H * sin(pitch))`
  * When pitching downward (`cameraPitchRad < 0`), background stair/wall splats behind the head
  * are shifted behind the standee split plane so they never clip the character's head.
  */
@@ -32,9 +45,23 @@ export function computeStandeeSplitDepth(
   viewFootDepth: number,
   worldHeightMeters: number,
   cameraPitchRad: number,
+  options?: StandeeSplitDepthOptions,
 ): number {
-  const pitchBias = Math.max(0, -worldHeightMeters * Math.sin(cameraPitchRad));
-  return Math.max(0.05, viewFootDepth - 0.15 - pitchBias);
+  const pullRaw = options?.splitPullForwardMeters;
+  const pull =
+    typeof pullRaw === 'number' && Number.isFinite(pullRaw)
+      ? Math.max(0, Math.min(0.5, pullRaw))
+      : DEFAULT_STANDEE_SPLIT_PULL_FORWARD_METERS;
+  const nearRaw = options?.nearFloorMeters;
+  const nearFloor =
+    typeof nearRaw === 'number' && Number.isFinite(nearRaw)
+      ? Math.max(0.01, nearRaw)
+      : DEFAULT_STANDEE_SPLIT_NEAR_FLOOR_METERS;
+  const safeFoot = Number.isFinite(viewFootDepth) ? viewFootDepth : nearFloor;
+  const safeHeight = Number.isFinite(worldHeightMeters) ? Math.max(0, worldHeightMeters) : 0;
+  const safePitch = Number.isFinite(cameraPitchRad) ? cameraPitchRad : 0;
+  const pitchBias = Math.max(0, -safeHeight * Math.sin(safePitch));
+  return Math.max(nearFloor, safeFoot - pull - pitchBias);
 }
 
 export interface StandeeSliceItem {
@@ -123,6 +150,7 @@ function normalizeSignedDeg(deg: number): number {
 /**
  * Selects the turnaround sprite layer index (`0..frameCount-1`) from relative camera azimuth
  * with `±3°` hysteresis around sector boundaries to prevent rapid flickering when strafing.
+ * Accepts optional turnaround calibration (`directionOrder`, `azimuthOffsetDeg`, `hysteresisDeg`).
  */
 export function selectStandeeDirectionLayer(
   frameCount: number,
@@ -132,24 +160,45 @@ export function selectStandeeDirectionLayer(
   cameraX: number,
   cameraZ: number,
   prevLayer: number,
+  calibration?: StandeeDirectionCalibrationOptions,
 ): number {
-  if (frameCount <= 1) return 0;
+  if (!Number.isFinite(frameCount) || frameCount <= 1) return 0;
+  const safePrev =
+    Number.isInteger(prevLayer) && prevLayer >= 0 && prevLayer < frameCount ? prevLayer : -1;
+  if (
+    !Number.isFinite(standeeX) ||
+    !Number.isFinite(standeeZ) ||
+    !Number.isFinite(cameraX) ||
+    !Number.isFinite(cameraZ)
+  ) {
+    return safePrev >= 0 ? safePrev : 0;
+  }
   const dx = cameraX - standeeX;
   const dz = cameraZ - standeeZ;
   if (dx * dx + dz * dz < 1e-8) {
-    return prevLayer >= 0 && prevLayer < frameCount ? prevLayer : 0;
+    return safePrev >= 0 ? safePrev : 0;
   }
+
+  const safeFacing = Number.isFinite(facingYawDeg) ? facingYawDeg : 0;
+  const offsetRaw = calibration?.azimuthOffsetDeg;
+  const offsetDeg = typeof offsetRaw === 'number' && Number.isFinite(offsetRaw) ? offsetRaw : 0;
+  const hystRaw = calibration?.hysteresisDeg;
+  const hystDeg =
+    typeof hystRaw === 'number' && Number.isFinite(hystRaw)
+      ? Math.max(0, Math.min(15, hystRaw))
+      : STANDEE_HYSTERESIS_DEG;
+  const sign = calibration?.directionOrder === 'ccw' ? -1 : 1;
 
   // Matches Charter OpenGL -Z forward convention: yaw=0 faces -Z; vector toward camera has yaw = atan2(-dx, -dz)
   const toCamDeg = (Math.atan2(-dx, -dz) * 180) / Math.PI;
-  const relDeg = normalizeSignedDeg(toCamDeg - facingYawDeg);
+  const relDeg = normalizeSignedDeg(sign * (toCamDeg - safeFacing - offsetDeg));
   const step = 360 / frameCount;
 
-  if (prevLayer >= 0 && prevLayer < frameCount) {
-    const prevCenter = normalizeSignedDeg(prevLayer * step);
+  if (safePrev >= 0) {
+    const prevCenter = normalizeSignedDeg(safePrev * step);
     const delta = Math.abs(normalizeSignedDeg(relDeg - prevCenter));
-    if (delta <= step * 0.5 + STANDEE_HYSTERESIS_DEG) {
-      return prevLayer;
+    if (delta <= step * 0.5 + hystDeg) {
+      return safePrev;
     }
   }
 

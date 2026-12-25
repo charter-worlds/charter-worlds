@@ -10,6 +10,7 @@ export interface ArtStylePreset {
   id: string;
   name: string;
   tagline: string;
+  modelNotes?: string;
   artDirectionPrompt: string;
   recommendedGrain: GrainOverlayKind;
   tones: string[];
@@ -24,7 +25,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     id: 'storybook-gouache',
     name: 'Storybook Gouache',
     tagline:
-      'Recommended #1 (Zing-0.5 3/3 pass) — Matte opaque gouache pigment with warm bounce light & lived-in charm',
+      'Matte opaque gouache brushwork with warm golden-hour bounce light and lived-in architectural charm',
+    modelNotes:
+      'Recommended #1 (Zing-0.5 3/3 pass); matte pigment planes stay stable across 480p-720p world models.',
     artDirectionPrompt:
       'Warm matte gouache illustration with opaque brushwork, sunlit golden-hour bounce light, tactile timber and brick planes, and gentle atmospheric perspective',
     recommendedGrain: 'paper',
@@ -38,7 +41,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     id: 'chiaroscuro-oil-impasto',
     name: 'Chiaroscuro Oil Impasto',
     tagline:
-      'Recommended #2 (Zing-0.5 3/3 pass) — Bold gallery brushwork & amber pools of light hiding 480p softness as canvas texture',
+      'Bold gallery impasto brushwork and glowing amber pools of light framed by deep velvety shadows',
+    modelNotes:
+      'Recommended #2 (Zing-0.5 3/3 pass); thick oil brushwork naturally reads 480p softness as canvas texture.',
     artDirectionPrompt:
       'Stylized dark-fantasy oil painting with thick impasto brushwork, rich amber chiaroscuro, bold architectural silhouettes, and deep velvety shadows',
     recommendedGrain: 'canvas',
@@ -51,7 +56,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
   {
     id: 'tinted-ink-woodcut',
     name: 'Tinted Ink & Woodcut',
-    tagline: 'Hand-carved ink contours over mineral wash — holds crisp structure across 4-step causal rollouts',
+    tagline:
+      'Hand-carved ink contours over muted mineral watercolor washes with crisp architectural silhouettes',
+    modelNotes: 'High-contrast linework preserves crisp structure across 4-step causal rollouts.',
     artDirectionPrompt:
       'Hand-inked woodcut engraving tinted with muted ochre and slate watercolor washes, bold architectural contours, cross-hatched stonework, and uncluttered focal silhouettes',
     recommendedGrain: 'paper',
@@ -64,7 +71,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
   {
     id: 'weathered-fresco',
     name: 'Weathered Fresco',
-    tagline: 'Mineral plaster & sun-faded pigments — turns temporal smoothness into authentic fresco depth',
+    tagline:
+      'Sun-faded mineral plaster with terracotta, verdigris, and dusty shafts of monumental light',
+    modelNotes: 'Broad lime-plaster color fields turn temporal smoothness into authentic fresco depth.',
     artDirectionPrompt:
       'Sun-weathered mineral fresco painting on aged lime plaster with terracotta, verdigris, and limestone tones, luminous dust-filled shafts of light, and monumental geometry',
     recommendedGrain: 'canvas',
@@ -77,7 +86,8 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
   {
     id: 'noir-charcoal',
     name: 'Noir Charcoal & Rain',
-    tagline: 'High-contrast charcoal wash with wet tungsten reflections — sleek detective mood',
+    tagline: 'High-contrast charcoal wash with rain-slick tungsten reflections and moody detective shadows',
+    modelNotes: 'Tuned for wet specular highlights and stark shadow silhouettes in 480p-720p world models.',
     artDirectionPrompt:
       'Atmospheric charcoal and ink-wash noir illustration with rain-slick specular reflections, warm tungsten practical lamps, drifting mist, and stark architectural shadows',
     recommendedGrain: 'paper',
@@ -87,10 +97,27 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     swatchHex: ['#14161a', '#5b6675', '#e2a84b'],
     contrastMode: 'dark',
   },
+  {
+    id: 'retro-scifi-gouache',
+    name: 'Retro Sci-Fi Matte',
+    tagline:
+      'Brushed-alloy bulkheads, cool cyan console haze, and warm amber sodium corridors with painted concept-art depth',
+    modelNotes:
+      'Painterly industrial shading avoids sterile CGI shimmer and stays coherent across 480p-720p world models.',
+    artDirectionPrompt:
+      'Painterly retro sci-fi concept art with brushed alloy bulkheads, weathered ceramic composite panels, cool cyan atmospheric haze contrasting warm amber corridor lamps, and clean monumental silhouettes',
+    recommendedGrain: 'canvas',
+    tones: ['industrial', 'atmospheric', 'frontier'],
+    bestFor: 'Orbital outposts, docking bays, sci-fi stations, cyber corridors',
+    badge: 'Sci-Fi Outpost',
+    swatchHex: ['#12202b', '#3fa7b8', '#e09145'],
+    contrastMode: 'dark',
+  },
 ] as const;
 
 export const DEFAULT_TOWN_ART_PRESET_ID = 'storybook-gouache';
 export const DEFAULT_DARK_ART_PRESET_ID = 'chiaroscuro-oil-impasto';
+export const DEFAULT_SCIFI_ART_PRESET_ID = 'retro-scifi-gouache';
 
 export function getArtStylePreset(id: string | undefined): ArtStylePreset | undefined {
   if (!id) return undefined;
@@ -99,6 +126,7 @@ export function getArtStylePreset(id: string | undefined): ArtStylePreset | unde
 
 /**
  * Selects a curated default art preset from genre and tone cues:
+ * - `retro-scifi-gouache` for scifi / sci-fi / space / outpost / orbital / cyber / neon worlds
  * - `noir-charcoal` for noir / detective / mystery / rain worlds
  * - `weathered-fresco` for fresco / desert / sanctuary / ruin worlds
  * - `tinted-ink-woodcut` for woodcut / engraving / print / ink / historic worlds
@@ -111,7 +139,9 @@ export function selectDefaultArtPreset(
 ): ArtStylePreset {
   const text = `${genre ?? ''} ${(tones ?? []).join(' ')}`.toLowerCase();
   let targetId: string;
-  if (/\b(noir|detective|mystery|rain|rainy|hardboiled)\b/.test(text)) {
+  if (/\b(sci-?fi|space|outpost|orbital|cyber|cyberpunk|starship|station|neon)\b/.test(text)) {
+    targetId = DEFAULT_SCIFI_ART_PRESET_ID;
+  } else if (/\b(noir|detective|mystery|rain|rainy|hardboiled)\b/.test(text)) {
     targetId = 'noir-charcoal';
   } else if (/\b(fresco|desert|sanctuary|ruin|ruins|plaster|terracotta|monumental)\b/.test(text)) {
     targetId = 'weathered-fresco';
