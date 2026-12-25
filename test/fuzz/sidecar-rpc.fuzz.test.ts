@@ -14,8 +14,9 @@ import {
   encodeLspFrame,
   type StatePatch,
 } from '../../src/server/sidecar-bridge.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 250));
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 
 describe('Fuzz: Sidecar LSP Frame Reader & State Patch Sandbox', () => {
   it('round-trips arbitrary JSON-RPC payloads across arbitrary chunk split boundaries', () => {
@@ -49,7 +50,7 @@ describe('Fuzz: Sidecar LSP Frame Reader & State Patch Sandbox', () => {
           expect(reader.bufferedBytes).toBe(0);
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -78,7 +79,7 @@ describe('Fuzz: Sidecar LSP Frame Reader & State Patch Sandbox', () => {
           }
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -114,7 +115,7 @@ describe('Fuzz: Sidecar LSP Frame Reader & State Patch Sandbox', () => {
           expect(beforeKeys.has(k)).toBe(true);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

@@ -246,31 +246,73 @@ async function startBuiltStudioCli(dataDir: string): Promise<StartedServer> {
   const url = await new Promise<string>((resolveUrl, rejectUrl) => {
     let stdout = '';
     let stderr = '';
-    const timeout = setTimeout(() => {
-      rejectUrl(new Error(`Timed out waiting for Studio CLI to bind.\nstdout:\n${stdout}\nstderr:\n${stderr}`));
-    }, 15_000);
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timeout);
+      child.stdout?.off('data', onData);
+      child.stderr?.off('data', onStderr);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
 
     const onData = (chunk: Buffer) => {
       stdout += chunk.toString('utf8');
       const match = stdout.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/i);
-      if (match?.[1]) {
-        clearTimeout(timeout);
+      if (match?.[1] && !settled) {
+        settled = true;
+        cleanup();
+        child.stdout?.resume();
+        child.stderr?.resume();
         resolveUrl(match[1]);
       }
     };
 
-    child.stdout?.on('data', onData);
-    child.stderr?.on('data', (chunk: Buffer) => {
+    const onStderr = (chunk: Buffer) => {
       stderr += chunk.toString('utf8');
-    });
-    child.once('error', (err) => {
-      clearTimeout(timeout);
+    };
+
+    const onError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       rejectUrl(err);
-    });
-    child.once('exit', (code) => {
-      clearTimeout(timeout);
+    };
+
+    const onExit = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       rejectUrl(new Error(`Studio CLI exited prematurely with code ${String(code)}.\nstderr:\n${stderr}`));
-    });
+    };
+
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (child.exitCode === null && !child.killed) {
+        const killFallback = setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }, 2_000);
+        killFallback.unref?.();
+        child.once('exit', () => clearTimeout(killFallback));
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          clearTimeout(killFallback);
+        }
+      }
+      rejectUrl(new Error(`Timed out waiting for Studio CLI to bind.\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+    }, 15_000);
+
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onStderr);
+    child.once('error', onError);
+    child.once('exit', onExit);
   });
 
   const stop = async () => {
@@ -2001,7 +2043,11 @@ async function run(): Promise<void> {
 
     // Confirm zero storage getter touches on an `ephemeral` RPG world even after opening Bag, Quests, and Saves!
     const ephemeralPage = await walkthroughSpyContext.newPage();
+    const ephemeralConsoleErrors: string[] = [];
     const ephemeralErrors: string[] = [];
+    ephemeralPage.on('console', (msg) => {
+      if (msg.type() === 'error') ephemeralConsoleErrors.push(msg.text());
+    });
     ephemeralPage.on('pageerror', (err) => ephemeralErrors.push(err.message));
     const ephResp = await ephemeralPage.goto(`${staticServer.url}/demo-ephemeral/index.html`, {
       waitUntil: 'networkidle',
@@ -2020,6 +2066,20 @@ async function run(): Promise<void> {
       ephemeralStorageTouches,
       0,
       `Ephemeral RPG world must touch 0 localStorage/sessionStorage/indexedDB getters; got ${ephemeralStorageTouches}`,
+    );
+    const ephemeralCspViolations = await ephemeralPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    assert.deepEqual(
+      ephemeralCspViolations,
+      [],
+      `Expected 0 CSP violations on ephemeral world: ${JSON.stringify(ephemeralCspViolations)}`,
+    );
+    assert.deepEqual(
+      ephemeralConsoleErrors,
+      [],
+      `Unexpected console.error on ephemeral world: ${JSON.stringify(ephemeralConsoleErrors)}`,
     );
     assert.deepEqual(ephemeralErrors, [], `Unexpected pageerror on ephemeral world: ${JSON.stringify(ephemeralErrors)}`);
     await ephemeralPage.close();
@@ -2070,6 +2130,11 @@ async function run(): Promise<void> {
     assert.ok(sandboxCode.startsWith('CW1.'), `Expected valid CW1. code in sandbox iframe, got "${sandboxCode}"`);
     await sSavesDrawer.getByRole('button', { name: /Load CW1\. Code/i }).click();
     await sFrame.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 15_000 });
+    assert.deepEqual(
+      sandboxConsoleErrors,
+      [],
+      `Expected 0 console.error messages inside sandbox="allow-scripts" iframe, got: ${JSON.stringify(sandboxConsoleErrors)}`,
+    );
     assert.deepEqual(
       sandboxPageErrors,
       [],
@@ -2658,6 +2723,14 @@ async function run(): Promise<void> {
       `4-runtime parity mismatch (Node -> ${browserEngine} -> Node post-epilogue live stateHash)`,
     );
     nodePostEpilogue.dispose();
+    const livingSandboxCspViolations = await livingSandboxPage.evaluate(
+      () => ((window as unknown as Record<string, unknown>).__charterCspViolations as CspViolationRecord[] | undefined) ?? [],
+    );
+    assert.deepEqual(
+      livingSandboxCspViolations,
+      [],
+      `Expected 0 CSP violations on PR 12D living sandbox host: ${JSON.stringify(livingSandboxCspViolations)}`,
+    );
     await livingSandboxPage.close();
 
     assert.deepEqual(livingHttpErrors, [], `Expected 0 HTTP 404/error responses on PR 12D Living Showcase: ${JSON.stringify(livingHttpErrors)}`);
@@ -2785,6 +2858,8 @@ async function run(): Promise<void> {
     );
 
     // 7F. PR 13B: Dual-Theme (dark + light) Landing Page & 14-Page Starlight Handbook WCAG 2.1 AA Audit
+    const siteConsoleErrors: string[] = [];
+    const sitePageErrors: string[] = [];
     if (browserEngine === 'chromium') {
       const hasBuiltSite = existsSync(join(SITE_DIST_DIR, 'index.html'));
       if (process.env.CI) {
@@ -2823,8 +2898,6 @@ async function run(): Promise<void> {
 
         const siteContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
         const sitePage = await siteContext.newPage();
-        const siteConsoleErrors: string[] = [];
-        const sitePageErrors: string[] = [];
         const siteHttpErrors: string[] = [];
         sitePage.on('console', (msg) => {
           if (msg.type() === 'error') siteConsoleErrors.push(msg.text());
@@ -2948,10 +3021,33 @@ async function run(): Promise<void> {
             cspViolations.length +
             playerCspViolations.length +
             demoCspViolations.length +
-            deepCspViolations.length,
+            deepCspViolations.length +
+            ephemeralCspViolations.length +
+            combatCspViolations.length +
+            routeACspViolations.length +
+            routeBCspViolations.length +
+            livingSandboxCspViolations.length +
+            mobileCspViolations.length,
           consoleErrors:
-            consoleErrors.length + playerConsoleErrors.length + demoConsoleErrors.length,
-          pageErrors: pageErrors.length + playerPageErrors.length + demoPageErrors.length,
+            consoleErrors.length +
+            playerConsoleErrors.length +
+            demoConsoleErrors.length +
+            ephemeralConsoleErrors.length +
+            sandboxConsoleErrors.length +
+            combatConsoleErrors.length +
+            livingConsoleErrors.length +
+            mobileConsoleErrors.length +
+            siteConsoleErrors.length,
+          pageErrors:
+            pageErrors.length +
+            playerPageErrors.length +
+            demoPageErrors.length +
+            ephemeralErrors.length +
+            sandboxPageErrors.length +
+            combatPageErrors.length +
+            livingPageErrors.length +
+            mobilePageErrors.length +
+            sitePageErrors.length,
           axeAuditsPassed,
           playerBundleGzipBytes,
           splatWorkerUrl,

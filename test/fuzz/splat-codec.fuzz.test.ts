@@ -15,8 +15,9 @@ import {
   type DecodedSplatCloud,
 } from '../../src/shared/splat-codec.js';
 import { clampPositionToSpawnRadius } from '../../src/shared/splat-math.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 250));
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 
 function makeValidCloudArb(): fc.Arbitrary<DecodedSplatCloud> {
   return fc
@@ -140,7 +141,7 @@ describe('Fuzz: Splat Codec (.ply / .spz) & Pose Math Invariants', () => {
           expect(err).toBeInstanceOf(Error);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -180,7 +181,7 @@ describe('Fuzz: Splat Codec (.ply / .spz) & Pose Math Invariants', () => {
           }
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -208,7 +209,7 @@ describe('Fuzz: Splat Codec (.ply / .spz) & Pose Math Invariants', () => {
           expect(res.y).toBeLessThanOrEqual(sy + 0.8 + 1e-9);
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

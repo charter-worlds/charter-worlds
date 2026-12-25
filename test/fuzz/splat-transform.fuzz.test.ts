@@ -21,8 +21,9 @@ import {
   type SplatBasisPreset,
   type SplatTransform,
 } from '../../src/shared/splat-math.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const FUZZ_RUNS = Number.parseInt(process.env.FUZZ_RUNS ?? '250', 10);
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 
 const presetArb: fc.Arbitrary<SplatBasisPreset> = fc.constantFrom(
   'opengl-y-up',
@@ -56,7 +57,7 @@ describe('SplatTransform Property-Based Fuzzing (fast-check)', () => {
           expect(Math.abs(prod[i]! - (i % 4 === 0 ? 1 : 0))).toBeLessThan(1e-4);
         }
       }),
-      { numRuns: FUZZ_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -80,7 +81,7 @@ describe('SplatTransform Property-Based Fuzzing (fast-check)', () => {
         expect(Math.abs(back[1] - p[1])).toBeLessThan(tol);
         expect(Math.abs(back[2] - p[2])).toBeLessThan(tol);
       }),
-      { numRuns: FUZZ_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -129,7 +130,7 @@ describe('SplatTransform Property-Based Fuzzing (fast-check)', () => {
         expect(Math.abs(ptBack[1] - pose.position[1])).toBeLessThan(0.02);
         expect(Math.abs(ptBack[2] - pose.position[2])).toBeLessThan(0.02);
       }),
-      { numRuns: FUZZ_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -168,7 +169,7 @@ describe('SplatTransform Property-Based Fuzzing (fast-check)', () => {
           expect(Number.isFinite(res.horizHalfExtent)).toBe(true);
         },
       ),
-      { numRuns: FUZZ_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

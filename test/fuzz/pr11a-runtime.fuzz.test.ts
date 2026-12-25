@@ -17,6 +17,7 @@ import {
   WALK_CELL_BLOCKED,
   type DecodedWalkGrid,
 } from '../../src/shared/walk-grid-runtime.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
 function makeFuzzWalkGrid(): DecodedWalkGrid {
   const width = 40;
@@ -158,7 +159,7 @@ describe('PR 11A Property-Based Fuzzing (fast-check)', () => {
           expect(aligned).toBeLessThanOrEqual(SPRITE_MAX_DIM_PX);
         },
       ),
-      { numRuns: 200 },
+      fuzzAssertOptions(200),
     );
   });
 
@@ -183,7 +184,7 @@ describe('PR 11A Property-Based Fuzzing (fast-check)', () => {
           }
         },
       ),
-      { numRuns: 150 },
+      fuzzAssertOptions(150),
     );
   });
 
@@ -246,7 +247,7 @@ describe('PR 11A Property-Based Fuzzing (fast-check)', () => {
           s3.dispose();
         },
       ),
-      { numRuns: 35 },
+      fuzzAssertOptions(35),
     );
   });
 });

@@ -20,11 +20,11 @@ import {
 } from '../../src/shared/schema.js';
 import { decodeClipboardSaveCode } from '../../src/shared/snapshot-codec.js';
 import { auditTownReachability, isExitLocked } from '../../src/shared/town-audit.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const ENV_RUNS = Number(process.env.CHARTER_FUZZ_RUNS ?? 60);
-const METAMORPHIC_RUNS = Math.max(12, Math.min(ENV_RUNS, 200));
-const ORACLE_RUNS = Math.max(20, Math.min(ENV_RUNS, 400));
-const OPTIONAL_SEED = process.env.CW_FUZZ_SEED ? Number(process.env.CW_FUZZ_SEED) : undefined;
+// Caps lifted (was 200/400) so soak.yml CHARTER_FUZZ_RUNS=600 scales both suites; interruptAfterTimeLimit bounds wall time.
+const METAMORPHIC_OPTIONS = fuzzAssertOptions(60, { minRuns: 12, interruptAfterTimeLimit: 4_000 });
+const ORACLE_OPTIONS = fuzzAssertOptions(60, { minRuns: 20, interruptAfterTimeLimit: 4_000 });
 
 function makePhase12FuzzProject(): WalkWorldProject {
   const base = createStarterTownProject('Fuzz Cloister', 'dark fantasy');
@@ -247,11 +247,7 @@ describe('PR 13A — Phase 12 Combat, Equipment & Campaign Memory Property-Based
           current.dispose();
         },
       ),
-      {
-        numRuns: METAMORPHIC_RUNS,
-        interruptAfterTimeLimit: 4_000,
-        ...(OPTIONAL_SEED !== undefined ? { seed: OPTIONAL_SEED } : {}),
-      },
+      METAMORPHIC_OPTIONS,
     );
   });
 
@@ -440,11 +436,7 @@ describe('PR 13A — Phase 12 Combat, Equipment & Campaign Memory Property-Based
 
         session.dispose();
       }),
-      {
-        numRuns: ORACLE_RUNS,
-        interruptAfterTimeLimit: 4_000,
-        ...(OPTIONAL_SEED !== undefined ? { seed: OPTIONAL_SEED } : {}),
-      },
+      ORACLE_OPTIONS,
     );
   });
 });
