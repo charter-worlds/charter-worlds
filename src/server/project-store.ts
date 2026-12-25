@@ -793,6 +793,8 @@ export class ProjectStore {
       },
     };
 
+    const prevRelPath = existingAnchor?.standeeVisual?.relativePath;
+
     splat.occupantAnchors = {
       ...(splat.occupantAnchors ?? {}),
       [occ.id]: {
@@ -810,6 +812,7 @@ export class ProjectStore {
     };
 
     const saved = this.saveProject(project);
+    this.unlinkOrphanSpriteIfUnreferenced(saved, safeProjectId, prevRelPath, standeeVisual.relativePath);
     return { project: saved, standeeVisual, qualityUsed: encoded.qualityUsed };
   }
 
@@ -954,13 +957,47 @@ export class ProjectStore {
           standeeVisual,
         };
 
+    const prevRelPath = existingVisual?.relativePath;
     splat.hotspotAnchors = {
       ...(splat.hotspotAnchors ?? {}),
       [ia.id]: nextPin,
     };
 
     const saved = this.saveProject(project);
+    this.unlinkOrphanSpriteIfUnreferenced(saved, safeProjectId, prevRelPath, standeeVisual.relativePath);
     return { project: saved, standeeVisual, qualityUsed: encoded.qualityUsed };
+  }
+
+  private unlinkOrphanSpriteIfUnreferenced(
+    project: WalkWorldProject,
+    safeProjectId: string,
+    prevRelPath: string | undefined,
+    nextRelPath: string,
+  ): void {
+    if (!prevRelPath || prevRelPath === nextRelPath || !prevRelPath.startsWith('sprites/')) return;
+    const stillReferenced = project.rooms.some((r) => {
+      const sp = r.neural.bakedSplat;
+      if (!sp) return false;
+      for (const a of Object.values(sp.occupantAnchors ?? {})) {
+        if (a.standeeVisual?.relativePath === prevRelPath) return true;
+      }
+      for (const p of Object.values(sp.hotspotAnchors ?? {})) {
+        if (p.standeeVisual?.relativePath === prevRelPath) return true;
+        for (const st of p.propMachine?.states ?? []) {
+          if (st.standeeVisual?.relativePath === prevRelPath) return true;
+        }
+      }
+      return false;
+    });
+    if (stillReferenced) return;
+    const prevName = prevRelPath.slice('sprites/'.length);
+    if (!SAFE_SPRITE_FILENAME_RE.test(prevName)) return;
+    const prevDisk = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/sprites/${prevName}`,
+      { mustExist: true },
+    );
+    if (prevDisk) rmSync(prevDisk, { force: true });
   }
 
   readSpriteBuffer(projectId: string, filename: string): Buffer | null {

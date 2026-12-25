@@ -188,3 +188,43 @@ export function verifyCsrfToken(
   const b = createHash('sha256').update(expected, 'utf8').digest();
   return timingSafeEqual(a, b);
 }
+
+export type LogLevel = 'silent' | 'normal' | 'verbose' | 'debug';
+
+const LOG_LEVEL_RANK: Readonly<Record<LogLevel, number>> = Object.freeze({
+  silent: 0,
+  normal: 1,
+  verbose: 2,
+  debug: 3,
+});
+
+/** Redacts Google/Gemini API keys and configured secret env values from diagnostic strings. */
+export function redactSecrets(input: string): string {
+  let out = input.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[REDACTED]');
+  for (const envKey of ['GEMINI_API_KEY', 'GOOGLE_API_KEY']) {
+    const val = process.env[envKey];
+    if (val && val.length >= 6) {
+      out = out.split(val).join('[REDACTED]');
+    }
+  }
+  return out;
+}
+
+export function shouldLogAtLevel(configured: LogLevel | undefined, required: Exclude<LogLevel, 'silent'>): boolean {
+  const effective: LogLevel = configured ?? 'normal';
+  return LOG_LEVEL_RANK[effective] >= LOG_LEVEL_RANK[required];
+}
+
+export function logServerEvent(
+  configured: LogLevel | undefined,
+  required: Exclude<LogLevel, 'silent'>,
+  component: string,
+  event: string,
+  fields?: Record<string, unknown>,
+): void {
+  if (!shouldLogAtLevel(configured, required)) return;
+  const payload = fields
+    ? ` ${redactSecrets(JSON.stringify(fields))}`
+    : '';
+  console.error(`[charter-worlds:${component}] ${redactSecrets(event)}${payload}`);
+}

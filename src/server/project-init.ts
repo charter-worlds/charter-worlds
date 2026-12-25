@@ -21,11 +21,15 @@ import {
   generateDemoNaveSpz,
   generateSyntheticCryptAnchorJpeg,
 } from './demo-splats.js';
+import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import {
   ANCHOR_HEIGHT,
   ANCHOR_WIDTH,
   WalkWorldProjectSchema,
   createBlankRoomProject,
+  createStarterTownProject,
+  slugifyId,
+  type AmbientSpec,
   type WalkWorldProject,
 } from '../shared/schema.js';
 import { auditTownReachability } from '../shared/town-audit.js';
@@ -40,7 +44,6 @@ const DEMO_PROJECT_JSON_REL = 'worlds/cloister-chapel-demo/project.charter.json'
 const DEMO_COURTYARD_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/cloister-courtyard.spz';
 const DEMO_NAVE_SPLAT_REL = 'worlds/cloister-chapel-demo/splats/chapel-nave.spz';
 const DEMO_CRYPT_ANCHOR_REL = 'worlds/cloister-chapel-demo/anchors/crypt-threshold.jpg';
-const STARTER_PROJECT_JSON_REL = 'worlds/starter-room/project.charter.json';
 
 export class ProjectInitError extends Error {
   readonly code: 'INIT_TARGET_EXISTS' | 'INIT_INVALID_PROJECT';
@@ -51,16 +54,205 @@ export class ProjectInitError extends Error {
   }
 }
 
+export const INIT_GENRES = ['gothic', 'frontier', 'scifi', 'noir'] as const;
+export type InitGenreKey = (typeof INIT_GENRES)[number];
+
+export function isInitGenreKey(value: string): value is InitGenreKey {
+  return (INIT_GENRES as readonly string[]).includes(value);
+}
+
+interface GenreStarterTemplate {
+  readonly genreLabel: string;
+  readonly defaultRoomName: string;
+  readonly defaultTownName: string;
+  readonly tonesHint: readonly string[];
+  readonly districtName: string;
+  readonly districtArchitecture: string;
+  readonly districtMood: string;
+  readonly roomName: string;
+  readonly povOpeningClause: string;
+  readonly architectureAndMaterials: string;
+  readonly timeOfDay: AmbientSpec['timeOfDay'];
+  readonly lightingPrompt: string;
+  readonly weatherPrompt?: string;
+  readonly foleyAudioCues: readonly [string, string, string];
+  readonly landmarkName: string;
+  readonly landmarkPrompt: string;
+  readonly interactableName: string;
+  readonly interactablePrompt: string;
+  readonly actionLabel: string;
+  readonly impulsePrompt: string;
+  readonly townDistrictName: string;
+  readonly townArchitecturePrompt: string;
+  readonly townMoodPrompt: string;
+  readonly townLightingPrompt: string;
+  readonly townWeatherPrompt?: string;
+  readonly townFoleyCues: readonly [string, string, string];
+}
+
+const GENRE_STARTER_TEMPLATES: Readonly<Record<InitGenreKey, GenreStarterTemplate>> = Object.freeze({
+  gothic: {
+    genreLabel: 'dark gothic',
+    defaultRoomName: 'Starter Room',
+    defaultTownName: 'Ashen Cloister',
+    tonesHint: ['atmospheric', 'solemn', 'dark'],
+    districtName: 'Cloister Ward',
+    districtArchitecture: 'Weathered limestone arches, candlelit flagstones, and wrought-iron sconces',
+    districtMood: 'Quiet nocturnal stillness beneath vaulted stone',
+    roomName: 'Sanctuary Chamber',
+    povOpeningClause: 'First-person POV standing inside a candlelit stone sanctuary chamber at night',
+    architectureAndMaterials:
+      'Tall vaulted limestone walls, damp flagstones, and iron-banded oak doors frame a narrow lancet window overlooking moonlight.',
+    timeOfDay: 'night',
+    lightingPrompt: 'warm amber tallow candlelight contrasting with cool silver moonlight through tall lancets',
+    weatherPrompt: 'Cool night mist drifting past the stone mullions',
+    foleyAudioCues: [
+      'soft footsteps echoing across damp stone flagstones',
+      'distant night wind through arched stone cloisters',
+      'quiet crackle of tallow candles in iron sconces',
+    ],
+    landmarkName: 'Carved Stone Lectern',
+    landmarkPrompt: 'a weathered limestone lectern holding a bound iron-clasped codex',
+    interactableName: 'Iron Sanctuary Lantern',
+    interactablePrompt: 'a hammered wrought-iron lantern hanging beside the carved lectern',
+    actionLabel: 'Lift Sanctuary Lantern',
+    impulsePrompt: 'The wrought-iron lantern flares warmly, casting amber shadows across the vaulted limestone',
+    townDistrictName: 'Old Cloister Quarter',
+    townArchitecturePrompt: 'Damp cobblestone lanes framed by pointed limestone gables and hanging iron lanterns',
+    townMoodPrompt: 'Moonlit dusk settling over an austere stone parish',
+    townLightingPrompt: 'cool silver moonlight over wet flagstones with warm amber lantern pools',
+    townWeatherPrompt: 'Low nocturnal mist threading between stone buttresses',
+    townFoleyCues: [
+      'measured footsteps on damp limestone cobbles',
+      'distant bell resonance drifting across the courtyard',
+      'night breeze rustling ivy along weathered masonry',
+    ],
+  },
+  frontier: {
+    genreLabel: 'low-fantasy frontier',
+    defaultRoomName: 'Outpost Bunkhouse',
+    defaultTownName: 'Harbor Crossing',
+    tonesHint: ['lived-in', 'warm', 'frontier'],
+    districtName: 'Timberland Outpost',
+    districtArchitecture: 'Rough-hewn cedar planks, red-brick hearths, and hammered tin lanterns',
+    districtMood: 'Sun-baked dusk settling across a busy frontier crossroads',
+    roomName: 'Outpost Common Room',
+    povOpeningClause: 'First-person POV standing just inside a cedar-timber frontier common room at dusk',
+    architectureAndMaterials:
+      'Rough-hewn pine walls, scarred plank floors, and heavy canvas shutters frame a wide brick hearth and map table.',
+    timeOfDay: 'dusk',
+    lightingPrompt: 'golden-hour sunset slanting through open shutters to meet warm oil-lamp glow',
+    weatherPrompt: 'Dry evening breeze carrying red canyon dust outside',
+    foleyAudioCues: [
+      'boots creaking across worn pine floorboards',
+      'dry frontier wind brushing timber eaves',
+      'steady crackle of cedar embers in the brick hearth',
+    ],
+    landmarkName: 'Surveyor Map Table',
+    landmarkPrompt: 'a heavy pine table covered with hand-inked trail charts and brass dividers',
+    interactableName: 'Tin Oil Lantern',
+    interactablePrompt: 'a dented tin storm lantern resting beside the rolled trail maps',
+    actionLabel: 'Trim Oil Lantern',
+    impulsePrompt: 'The storm lantern brightens with a steady golden flame, illuminating every ink contour on the map',
+    townDistrictName: 'Crossroads Strip',
+    townArchitecturePrompt: 'Timber boardwalks, brick supply depots, and swinging iron trail lanterns',
+    townMoodPrompt: 'Warm twilight settling over a lively frontier trade post',
+    townLightingPrompt: 'amber sunset horizon paired with warm oil lamps glowing beneath wooden awnings',
+    townWeatherPrompt: 'Warm twilight breeze sweeping gently down the main street',
+    townFoleyCues: [
+      'boots drumming lightly along wooden boardwalk planks',
+      'distant canvas awnings snapping in the evening breeze',
+      'soft clink of harness rings outside the timber depot',
+    ],
+  },
+  scifi: {
+    genreLabel: 'sci-fi orbital station',
+    defaultRoomName: 'Deck Observation Bay',
+    defaultTownName: 'Meridian Station',
+    tonesHint: ['crisp', 'historic', 'industrial'],
+    districtName: 'Concourse Ring',
+    districtArchitecture: 'Riveted composite bulkheads, ribbed deck grating, and recessed amber utility strips',
+    districtMood: 'Quiet low-gravity hum inside an orbital transit bay',
+    roomName: 'Observation Concourse',
+    povOpeningClause: 'First-person POV standing inside a pressurized orbital observation bay',
+    architectureAndMaterials:
+      'Brushed ceramic-alloy bulkheads, ribbed steel deck plates, and armored viewport mullions overlook deep starlit twilight.',
+    timeOfDay: 'night',
+    lightingPrompt: 'cool slate-blue viewport bounce light balanced by warm amber deck strip luminaires',
+    foleyAudioCues: [
+      'muted magnetic boot steps on ribbed alloy decking',
+      'steady low-frequency hum of life-support circulation',
+      'soft pneumatic hiss from a distant bulkhead seal',
+    ],
+    landmarkName: 'Starboard Telemetry Console',
+    landmarkPrompt: 'a sloped ceramic-and-steel station console angled beneath the armored viewport',
+    interactableName: 'Aux Illumination Switch',
+    interactablePrompt: 'a tactile yellow-and-black bulkhead breaker handle mounted beside the console',
+    actionLabel: 'Engage Deck Worklights',
+    impulsePrompt: 'Overhead amber worklights hum to full brightness, casting sharp highlights across the riveted hull ribs',
+    townDistrictName: 'Transit Habitat Ring',
+    townArchitecturePrompt: 'Modular alloy corridors, reinforced airlock hatches, and warm ceramic transit alcoves',
+    townMoodPrompt: 'Controlled industrial stillness across a lived-in orbital hub',
+    townLightingPrompt: 'crisp overhead sodium-amber task strips contrasting cool viewport rim light',
+    townFoleyCues: [
+      'measured footsteps across metallic concourse grating',
+      'steady turbine hum vibrating softly through the hull',
+      'distant airlock pressure vent cycling cleanly',
+    ],
+  },
+  noir: {
+    genreLabel: 'hardboiled noir detective',
+    defaultRoomName: 'Rainy Precinct Office',
+    defaultTownName: 'Ashford Dockside',
+    tonesHint: ['moody', 'noir', 'tense'],
+    districtName: 'Midtown Rain Quarter',
+    districtArchitecture: 'Dark varnished wainscot, frosted office glass, and rain-slick slate ledges',
+    districtMood: 'Late-night drizzle and coiled suspense beneath flickering tungsten lamps',
+    roomName: 'Detective Office',
+    povOpeningClause: 'First-person POV standing inside a dimly lit fourth-floor detective office during night rain',
+    architectureAndMaterials:
+      'Dark oak wainscoting, battered filing cabinets, and venetian blinds cast stark shadow stripes across rain-streaked glass.',
+    timeOfDay: 'night',
+    lightingPrompt: 'sharp warm tungsten desk-lamp cone slicing through cool rain-slick window reflections',
+    weatherPrompt: 'Steady midnight rain streaming down the frosted office window',
+    foleyAudioCues: [
+      'steady midnight rain drumming against glass panes',
+      'creak of worn leather shoes on waxed parquet wood',
+      'distant low rumble of a late streetcar down the wet avenue',
+    ],
+    landmarkName: 'Venetian Window Blinds',
+    landmarkPrompt: 'slatted aluminum blinds framing wet streetlamp glow through rain-beaded glass',
+    interactableName: 'Green Banker Lamp',
+    interactablePrompt: 'a heavy brass-and-emerald banker lamp angled over scattered case folders',
+    actionLabel: 'Pull Lamp Chain',
+    impulsePrompt: 'The emerald banker lamp clicks on with a sharp warm glow, throwing crisp shadow bars across the desk',
+    townDistrictName: 'Wet Dockside Alley',
+    townArchitecturePrompt: 'Rain-slick brick alleys, cast-iron fire escapes, and warm tungsten doorway lamps',
+    townMoodPrompt: 'Tense midnight stillness after a coastal downpour',
+    townLightingPrompt: 'high-contrast charcoal shadows pierced by warm tungsten practical lamps and wet asphalt reflections',
+    townWeatherPrompt: 'Fine cold rain glistening over cobblestones and iron awnings',
+    townFoleyCues: [
+      'wet leather footsteps splashing softly across dark cobbles',
+      'steady trickle of rainwater pouring from tin downspouts',
+      'distant foghorn echoing low across the darkened harbor',
+    ],
+  },
+});
+
 export interface InitCharterWorkspaceOptions {
   targetDir: string;
   demo?: boolean;
   living?: boolean;
+  town?: boolean;
+  genre?: InitGenreKey;
+  name?: string;
   force?: boolean;
 }
 
 export interface InitCharterWorkspaceResult {
   action: 'init';
-  mode: 'demo' | 'demo-living' | 'starter';
+  mode: 'demo' | 'demo-living' | 'starter' | 'town';
+  genre?: InitGenreKey;
   targetDir: string;
   projectId: string;
   projectName: string;
@@ -465,18 +657,36 @@ export async function initCharterWorkspace(
 ): Promise<InitCharterWorkspaceResult> {
   const demo = Boolean(options.demo);
   const living = Boolean(options.living);
+  const town = Boolean(options.town);
   const force = Boolean(options.force);
+  const genre: InitGenreKey = options.genre ?? 'gothic';
   if (living && !demo) {
     throw new ProjectInitError(
       'INIT_INVALID_PROJECT',
       '--living requires --demo (Living Showcase is built on top of the 3-room cloister-chapel-demo).',
     );
   }
+  if (town && demo) {
+    throw new ProjectInitError(
+      'INIT_INVALID_PROJECT',
+      '--town cannot be combined with --demo (--demo already scaffolds the 3-room cloister-chapel-demo).',
+    );
+  }
+  const template = GENRE_STARTER_TEMPLATES[genre];
+  const customName = options.name?.trim() || undefined;
   const targetAbs = resolve(options.targetDir);
   mkdirSync(targetAbs, { recursive: true });
   const targetReal = realpathSync(targetAbs);
 
-  const projectRel = demo ? DEMO_PROJECT_JSON_REL : STARTER_PROJECT_JSON_REL;
+  const resolvedNonDemoName = customName ?? (town ? template.defaultTownName : template.defaultRoomName);
+  const resolvedNonDemoId = town
+    ? slugifyId(resolvedNonDemoName, `${genre}-town`)
+    : customName
+      ? slugifyId(customName, STARTER_PROJECT_ID)
+      : STARTER_PROJECT_ID;
+  const projectRel = demo
+    ? DEMO_PROJECT_JSON_REL
+    : `worlds/${resolvedNonDemoId}/project.charter.json`;
   const existing = hasExistingProjectFiles(targetReal, projectRel);
   if (existing && !force) {
     throw new ProjectInitError(
@@ -551,18 +761,144 @@ export async function initCharterWorkspace(
     };
   }
 
+  const preset = selectDefaultArtPreset(template.genreLabel, template.tonesHint);
+
+  if (town) {
+    const baseTown = createStarterTownProject(resolvedNonDemoName, template.genreLabel);
+    const townProject = WalkWorldProjectSchema.parse({
+      ...baseTown,
+      schemaVersion: '1.0.0',
+      id: resolvedNonDemoId,
+      name: resolvedNonDemoName,
+      genre: template.genreLabel,
+      tones: [...preset.tones],
+      artPresetId: preset.id,
+      artDirectionPrompt: preset.artDirectionPrompt,
+      districts: baseTown.districts.map((d, idx) =>
+        idx === 0
+          ? {
+              ...d,
+              name: template.townDistrictName,
+              architecturePrompt: template.townArchitecturePrompt,
+              moodPrompt: template.townMoodPrompt,
+              tags: [...new Set([...d.tags, genre])],
+            }
+          : d,
+      ),
+      rooms: baseTown.rooms.map((r, idx) =>
+        idx === 0
+          ? {
+              ...r,
+              ambient: {
+                ...r.ambient,
+                timeOfDay: template.timeOfDay,
+                lightingPrompt: template.townLightingPrompt,
+                ...(template.townWeatherPrompt ? { weatherPrompt: template.townWeatherPrompt } : {}),
+                foleyAudioCues: [...template.townFoleyCues],
+              },
+            }
+          : r,
+      ),
+    });
+    const audit = auditTownReachability(townProject);
+    if (!audit.solvable || audit.findings.some((f) => f.severity === 'error')) {
+      throw new ProjectInitError(
+        'INIT_INVALID_PROJECT',
+        `Generated ${genre} town failed reachability audit (${audit.findings.map((f) => f.code).join(', ')})`,
+      );
+    }
+    const projectJsonPath = writeContained(
+      projectRel,
+      JSON.stringify(townProject, null, 2) + '\n',
+    );
+    return {
+      action: 'init',
+      mode: 'town',
+      genre,
+      targetDir: targetReal,
+      projectId: townProject.id,
+      projectName: townProject.name,
+      projectJsonPath,
+      roomCount: townProject.rooms.length,
+      splatCount: 0,
+      anchorCount: 0,
+      discoverableCount: audit.discoverableCount,
+      solvable: audit.solvable,
+      filesWritten,
+    };
+  }
+
+  const baseStarter = createBlankRoomProject(resolvedNonDemoName, template.genreLabel);
+  const firstRoom = baseStarter.rooms[0]!;
   const starter = WalkWorldProjectSchema.parse({
-    ...createBlankRoomProject('Starter Room', 'dark gothic'),
-    id: STARTER_PROJECT_ID,
+    ...baseStarter,
+    schemaVersion: '1.0.0',
+    id: resolvedNonDemoId,
+    name: resolvedNonDemoName,
+    genre: template.genreLabel,
+    tones: [...preset.tones],
+    artPresetId: preset.id,
+    artDirectionPrompt: preset.artDirectionPrompt,
+    districts: baseStarter.districts.map((d, idx) =>
+      idx === 0
+        ? {
+            ...d,
+            name: template.districtName,
+            architecturePrompt: template.districtArchitecture,
+            moodPrompt: template.districtMood,
+            tags: [...new Set([...d.tags, genre])],
+          }
+        : d,
+    ),
+    rooms: [
+      {
+        ...firstRoom,
+        name: template.roomName,
+        povOpeningClause: template.povOpeningClause,
+        architectureAndMaterials: template.architectureAndMaterials,
+        ambient: {
+          timeOfDay: template.timeOfDay,
+          lightingPrompt: template.lightingPrompt,
+          ...(template.weatherPrompt ? { weatherPrompt: template.weatherPrompt } : {}),
+          foleyAudioCues: [...template.foleyAudioCues],
+        },
+        landmarks: [
+          {
+            id: 'main-landmark',
+            name: template.landmarkName,
+            visualPrompt: template.landmarkPrompt,
+            distanceHint: 'far',
+          },
+        ],
+        interactables: [
+          {
+            id: 'starter-lamp',
+            name: template.interactableName,
+            visualPrompt: template.interactablePrompt,
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: template.actionLabel,
+            impulsePrompt: template.impulsePrompt,
+          },
+        ],
+      },
+    ],
   });
+  const audit = auditTownReachability(starter);
+  if (!audit.solvable || audit.findings.some((f) => f.severity === 'error')) {
+    throw new ProjectInitError(
+      'INIT_INVALID_PROJECT',
+      `Generated ${genre} starter failed reachability audit (${audit.findings.map((f) => f.code).join(', ')})`,
+    );
+  }
   const projectJsonPath = writeContained(
-    STARTER_PROJECT_JSON_REL,
+    projectRel,
     JSON.stringify(starter, null, 2) + '\n',
   );
-  const audit = auditTownReachability(starter);
   return {
     action: 'init',
     mode: 'starter',
+    genre,
     targetDir: targetReal,
     projectId: starter.id,
     projectName: starter.name,

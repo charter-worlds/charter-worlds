@@ -24,7 +24,7 @@ import type {
   BundleOmittedAsset,
   WalkWorldProject,
 } from '../shared/schema.js';
-import { SECURITY_HEADERS, resolveContainedPath } from './path-guard.js';
+import { SECURITY_HEADERS, logServerEvent, resolveContainedPath, type LogLevel } from './path-guard.js';
 import { ProjectStore } from './project-store.js';
 import {
   TarBundleError,
@@ -92,6 +92,8 @@ export interface StartPlayerServerOptions {
   port?: number;
   dataDir?: string;
   playerDistDir?: string;
+  logLevel?: LogLevel;
+  version?: string;
 }
 
 export interface PlayerServerInstance {
@@ -107,6 +109,17 @@ export interface PlayerServerInstance {
 
 function sha256Hex(buf: Buffer): string {
   return createHash('sha256').update(buf).digest('hex');
+}
+
+function readPlayerPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(PACKAGE_ROOT, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    return typeof pkg.version === 'string' && pkg.version ? pkg.version : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
 }
 
 export function resolvePlayerDistDir(customDir?: string): string {
@@ -364,6 +377,8 @@ export async function startPlayerServer(
 ): Promise<PlayerServerInstance> {
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 4315;
+  const startedAtMs = Date.now();
+  const serviceVersion = options.version ?? readPlayerPackageVersion();
   const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
   const staticDistAssets = new Map<string, { data: Buffer; mime: string }>();
   for (const entry of collectPlayerDistEntries(playerDistReal)) {
@@ -481,11 +496,27 @@ export async function startPlayerServer(
     }
 
     const relPath = decodedPath === '/' ? 'index.html' : decodedPath.replace(/^\/+/, '');
+    if (relPath === 'health') {
+      const payload = JSON.stringify({
+        ok: true,
+        service: 'charter-worlds-player',
+        version: serviceVersion,
+        uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+        projectId,
+        sourceKind,
+      });
+      sendPlayerResponse(res, method, 200, 'application/json; charset=utf-8', payload, {
+        'Cache-Control': 'no-store',
+      });
+      return;
+    }
+
     if (
       relPath.includes('\0') ||
       relPath.includes('\\') ||
       relPath.split('/').some((seg) => seg === '..')
     ) {
+      logServerEvent(options.logLevel, 'verbose', 'player', 'forbidden_path', { path: rawPathPart });
       sendPlayerResponse(res, method, 403, 'text/plain; charset=utf-8', 'Forbidden');
       return;
     }
@@ -527,6 +558,11 @@ export async function startPlayerServer(
   const addr = server.address();
   const actualPort = typeof addr === 'object' && addr ? addr.port : port;
   const hostDisplay = host.includes(':') ? `[${host}]` : host;
+  logServerEvent(options.logLevel, 'verbose', 'player', 'listening', {
+    url: `http://${hostDisplay}:${actualPort}`,
+    projectId,
+    sourceKind,
+  });
 
   return {
     server,
