@@ -23,9 +23,7 @@ export function buildTownMapModel(
   const neighborIds = new Set<string>();
   for (const ex of project.exits) {
     if (visitedRoomIds.has(ex.fromRoomId) && !visitedRoomIds.has(ex.toRoomId)) neighborIds.add(ex.toRoomId);
-    if (ex.bidirectional && visitedRoomIds.has(ex.toRoomId) && !visitedRoomIds.has(ex.fromRoomId)) {
-      neighborIds.add(ex.fromRoomId);
-    }
+    if (ex.bidirectional && visitedRoomIds.has(ex.toRoomId) && !visitedRoomIds.has(ex.fromRoomId)) neighborIds.add(ex.fromRoomId);
   }
   const visible = project.rooms.filter((r) => visitedRoomIds.has(r.id) || neighborIds.has(r.id));
   const posById = new Map<string, { cx: number; cy: number }>();
@@ -35,17 +33,14 @@ export function buildTownMapModel(
     const cx = (g ? g.gridX + g.gridWidth * 0.5 : idx * 24) * 14;
     const cy = (g ? g.gridY + g.gridHeight * 0.5 : 0) * 14;
     posById.set(r.id, { cx, cy });
-    if (cx < minX) minX = cx;
-    if (cy < minY) minY = cy;
-    if (cx > maxX) maxX = cx;
-    if (cy > maxY) maxY = cy;
+    if (cx < minX) minX = cx; if (cy < minY) minY = cy;
+    if (cx > maxX) maxX = cx; if (cy > maxY) maxY = cy;
     const state = r.id === currentRoomId ? 'current' : visitedRoomIds.has(r.id) ? 'visited' : 'neighbor';
     return { id: r.id, label: state === 'neighbor' ? '?' : r.name, cx, cy, state };
   });
   const edges: TownMapModel['edges'] = [];
   for (const ex of project.exits) {
-    const a = posById.get(ex.fromRoomId);
-    const b = posById.get(ex.toRoomId);
+    const a = posById.get(ex.fromRoomId), b = posById.get(ex.toRoomId);
     if (a && b && (visitedRoomIds.has(ex.fromRoomId) || visitedRoomIds.has(ex.toRoomId))) {
       edges.push({ id: ex.id, x1: a.cx, y1: a.cy, x2: b.cx, y2: b.cy, locked: isExitLocked(ex, activeFlags) });
     }
@@ -71,9 +66,7 @@ export function renderTownMapSvg<T extends SvgNodeLike<T> = SVGElement>(
   host.textContent = '';
   const svg = el('svg', { viewBox: model.viewBox, class: 'player-map-svg', role: 'img', 'aria-label': `Town map showing ${model.nodes.length} discovered or adjacent rooms` });
   for (const e of model.edges) {
-    svg.appendChild(
-      el('line', { x1: String(e.x1), y1: String(e.y1), x2: String(e.x2), y2: String(e.y2), class: e.locked ? 'map-edge locked' : 'map-edge' }),
-    );
+    svg.appendChild(el('line', { x1: String(e.x1), y1: String(e.y1), x2: String(e.x2), y2: String(e.y2), class: e.locked ? 'map-edge locked' : 'map-edge' }));
   }
   for (const n of model.nodes) {
     const g = el('g', { class: `map-node ${n.state}` });
@@ -84,4 +77,12 @@ export function renderTownMapSvg<T extends SvgNodeLike<T> = SVGElement>(
     svg.appendChild(g);
   }
   (host as Pick<SvgNodeLike<T>, 'appendChild'>).appendChild(svg);
+}
+export function trapMapTab(el: HTMLElement, ev: KeyboardEvent): void {
+  if (ev.key !== 'Tab') return;
+  const f = Array.from(el.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex]:not([tabindex="-1"])')).filter((n) => !n.hidden && !n.closest('[hidden]'));
+  ev.preventDefault();
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement as HTMLElement);
+  f[ev.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : i < 0 || i >= f.length - 1 ? 0 : i + 1]!.focus();
 }

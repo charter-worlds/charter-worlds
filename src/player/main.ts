@@ -120,6 +120,11 @@ async function bootPlayer(): Promise<void> {
   const headerEl = titleEl.closest('header');
   const footerEl = exitBarEl.parentElement;
 
+  const setStatus = (text: string, state = ''): void => {
+    statusEl.textContent = text;
+    statusEl.dataset.state = state;
+  };
+
   let project: WalkWorldProject;
   try {
     const res = await fetch('./project.charter.json');
@@ -128,7 +133,7 @@ async function bootPlayer(): Promise<void> {
     }
     project = validatePlayerProject(await res.json());
   } catch (err) {
-    statusEl.textContent = `Load error: ${err instanceof Error ? err.message : String(err)}`;
+    setStatus(`Load error: ${err instanceof Error ? err.message : String(err)}`, 'error');
     bootTitleEl.textContent = 'Unable to Load World';
     bootSubtitleEl.textContent =
       'Serve this exported player folder over HTTP (e.g. GitHub Pages, itch.io, or charter-worlds play).';
@@ -140,6 +145,7 @@ async function bootPlayer(): Promise<void> {
   titleEl.textContent = project.name;
   bootTitleEl.textContent = project.name;
   bootEnterBtn.textContent = `Enter ${project.name}`;
+  bootEnterBtn.focus();
 
   if (document.fullscreenEnabled) {
     fullscreenBtn.hidden = false;
@@ -298,6 +304,7 @@ async function bootPlayer(): Promise<void> {
       : undefined;
   };
 
+  let rpgLoadWarn = '';
   if (project.rpg && project.rpg.enabled !== false) {
     try {
       const rpgMod = await import('./rpg-engine.js');
@@ -333,8 +340,10 @@ async function bootPlayer(): Promise<void> {
           onApplySnapshot: (req) => enterRoom(req.roomId, undefined, req.narration, req),
         },
       });
-    } catch {
+    } catch (err) {
       rpg = null;
+      console.error('Failed to load RPG engine:', err);
+      rpgLoadWarn = 'RPG features unavailable — running in walkthrough mode.';
     }
   }
 
@@ -741,6 +750,22 @@ async function bootPlayer(): Promise<void> {
   canvasEl.addEventListener('pointerup', endDrag);
   canvasEl.addEventListener('pointercancel', endDrag);
   canvasEl.addEventListener('lostpointercapture', endDrag);
+  canvasEl.addEventListener('webglcontextlost', (ev) => {
+    ev.preventDefault();
+    teardownRenderer();
+    showAnchorFallback(activeRoomObj);
+    setStatus(`${activeRoomObj.name} · WebGL lost (2D fallback)`, 'error');
+    narrationBarEl.textContent = 'WebGL context lost — switched to 2D room view.';
+  });
+  canvasEl.addEventListener('webglcontextrestored', () => {
+    if (activeRoomObj.neural.bakedSplat) {
+      void enterRoom(currentRoomId, undefined, 'WebGL context restored.', {
+        skipRpgEnterZone: true,
+        skipAutosave: true,
+        keepSession: true,
+      });
+    }
+  });
 
   window.addEventListener('blur', clearHeldInput);
   document.addEventListener('visibilitychange', () => {
@@ -770,7 +795,10 @@ async function bootPlayer(): Promise<void> {
   window.addEventListener('keydown', (ev) => {
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (!bootOverlayEl.hidden) {
-      if (ev.key === 'Enter') {
+      if (ev.key === 'Tab') {
+        ev.preventDefault();
+        if (!bootEnterBtn.hidden) bootEnterBtn.focus();
+      } else if (ev.key === 'Enter' && !bootEnterBtn.hidden) {
         ev.preventDefault();
         bootEnterBtn.click();
       }
@@ -799,6 +827,16 @@ async function bootPlayer(): Promise<void> {
       return;
     }
 
+    if (!mapDrawerEl.hidden) {
+      if (ev.key === 'Tab') {
+        townMapMod?.trapMapTab(mapDrawerEl, ev);
+      } else if (!typing && ev.code === 'KeyM' && !ev.repeat) {
+        ev.preventDefault();
+        closeMapDrawer();
+      }
+      return;
+    }
+
     // Non-blocking Lore Card dismissal via E / Space / Enter with repeat guard (Chromium Esc cooldown lock)
     if (!loreCardEl.hidden && (ev.code === 'KeyE' || ev.code === 'Space' || ev.code === 'Enter')) {
       if (ev.repeat) return;
@@ -812,12 +850,9 @@ async function bootPlayer(): Promise<void> {
     if (ev.code === 'KeyM') {
       if (ev.repeat) return;
       ev.preventDefault();
-      if (mapDrawerEl.hidden) void openMapDrawer();
-      else closeMapDrawer();
+      void openMapDrawer();
       return;
     }
-
-    if (!mapDrawerEl.hidden) return;
 
     if (ev.code === 'KeyL' && pointerLockSupported) {
       if (ev.repeat) return;
@@ -885,7 +920,7 @@ async function bootPlayer(): Promise<void> {
 
     anchorRoomNameEl.textContent = room.name;
     anchorRoomDescEl.textContent = `${room.povOpeningClause}. ${room.architectureAndMaterials}`;
-    statusEl.textContent = `${room.name} · 2D Room Still`;
+    setStatus(`${room.name} · 2D Room Still`);
     renderInspectBar(room);
   }
 
@@ -963,7 +998,7 @@ async function bootPlayer(): Promise<void> {
     anchorFallbackEl.hidden = true;
     syncCanvasBackingSize();
     canvasEl.setAttribute('aria-label', `Interactive 3D Gaussian Splat view of ${room.name}`);
-    statusEl.textContent = `Loading ${room.name}…`;
+    setStatus(`Loading ${room.name}…`, 'loading');
 
     const cacheKey = `${project.id}:${room.id}:${splat.sha256}:${decodeMaxSplats}`;
     try {
@@ -1157,12 +1192,12 @@ async function bootPlayer(): Promise<void> {
           const fps = Math.round((fpsFrames * 1000) / (ts - fpsStart));
           fpsFrames = 0;
           fpsStart = ts;
-          statusEl.textContent = fmtStatus(fps);
+          setStatus(fmtStatus(fps));
         }
       };
 
       activeRenderer.render();
-      statusEl.textContent = fmtStatus(60);
+      setStatus(fmtStatus(60));
       if (!opts?.keepSession) {
         notifyRoomEntered(room.id, fromRoomId, entryPose, opts?.skipRpgEnterZone);
       }
@@ -1174,7 +1209,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   syncModalInert();
-  await enterRoom(currentRoomId);
+  await enterRoom(currentRoomId, undefined, rpgLoadWarn || undefined);
 }
 
 void bootPlayer();
