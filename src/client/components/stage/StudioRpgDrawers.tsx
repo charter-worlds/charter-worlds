@@ -12,6 +12,7 @@ import type {
   QuestJournalEntryView,
   SkillCheckOutcome,
 } from '../../../shared/rpg-types.js';
+import { SNAPSHOT_MAX_JSON_BYTES } from '../../../shared/snapshot-codec.js';
 import type { StudioRpgLoadMismatch } from '../../api.js';
 
 export type StudioRpgDrawerKind = 'none' | 'bag' | 'quests' | 'saves';
@@ -546,6 +547,25 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
     }
   };
 
+  const handleImportSaveFile = async (file: File) => {
+    if (file.size > SNAPSHOT_MAX_JSON_BYTES) {
+      setSaveFeedback({
+        text: `Save file "${file.name}" (${(file.size / 1024).toFixed(1)} KiB) exceeds the 512 KiB (${SNAPSHOT_MAX_JSON_BYTES.toLocaleString()} bytes) limit.`,
+        tone: 'error',
+      });
+      return;
+    }
+    try {
+      const rawJson = await file.text();
+      await runLoad({ rawJson }, file.name);
+    } catch (err) {
+      setSaveFeedback({
+        text: `Failed to read "${file.name}": ${err instanceof Error ? err.message : String(err)}`,
+        tone: 'error',
+      });
+    }
+  };
+
   return (
     <div
       id="studio-saves-drawer"
@@ -655,7 +675,7 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
                   const file = ev.target.files?.[0];
                   ev.target.value = '';
                   if (!file) return;
-                  void file.text().then((rawJson) => void runLoad({ rawJson }, file.name));
+                  void handleImportSaveFile(file);
                 }}
               />
             </div>
