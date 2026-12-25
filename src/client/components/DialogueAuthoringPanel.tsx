@@ -291,7 +291,11 @@ export const DialogueAuthoringPanel: React.FC<DialogueAuthoringPanelProps> = ({
     const timer = window.setTimeout(() => {
       const el = document.getElementById(targetDomId) ?? document.getElementById('dlg-panel-root');
       if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const reduceMotion =
+          typeof window !== 'undefined' &&
+          typeof window.matchMedia === 'function' &&
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
         el.focus();
       }
     }, 30);

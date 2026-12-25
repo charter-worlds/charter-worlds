@@ -15,10 +15,7 @@ import {
   type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../../../shared/schema.js';
-import {
-  generateSyntheticChapelSplatPly,
-  type SplatFormat,
-} from '../../../shared/splat-codec.js';
+import type { SplatFormat } from '../../../shared/splat-codec.js';
 import {
   coTransformPoseAndPortals,
   computeAutoCenterAndFloor,
@@ -263,6 +260,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
     setUploadingSplat(true);
     setAnchorError(null);
     try {
+      const { generateSyntheticChapelSplatPly } = await import('../../../shared/splat-codec.js');
       const bytes = generateSyntheticChapelSplatPly(42);
       await onUploadSplat(room.id, bytes, 'ply', 'synthetic-chapel-sample');
     } catch (err) {

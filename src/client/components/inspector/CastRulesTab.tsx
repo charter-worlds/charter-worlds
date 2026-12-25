@@ -59,7 +59,11 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
     if (!auditFocusTarget?.nonce || !auditFocusTarget.occupantId) return;
     const el = document.getElementById(`cast-occ-card-${auditFocusTarget.occupantId}`);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
       el.focus();
     }
   }, [auditFocusTarget?.nonce, auditFocusTarget?.occupantId]);
