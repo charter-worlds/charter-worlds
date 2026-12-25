@@ -1993,6 +1993,11 @@ async function run(): Promise<void> {
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
     await demoPage.close();
+    const deepCspViolations = await deepLinkPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    await deepLinkPage.close();
 
     // Confirm zero storage getter touches on an `ephemeral` RPG world even after opening Bag, Quests, and Saves!
     const ephemeralPage = await walkthroughSpyContext.newPage();
@@ -2867,10 +2872,6 @@ async function run(): Promise<void> {
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
     await walkthroughSpyContext.close();
-    const deepCspViolations = await deepLinkPage.evaluate(() => {
-      const win = window as unknown as Record<string, unknown>;
-      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
-    });
 
     assert.deepEqual(
       cspViolations,
