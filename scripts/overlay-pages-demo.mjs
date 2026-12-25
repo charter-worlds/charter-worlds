@@ -370,6 +370,30 @@ function writeFileAtomic(targetPath, data) {
   }
 }
 
+const DEFAULT_MAX_FETCH_BYTES = 64 * 1024 * 1024;
+const CLI_USAGE =
+  'Usage: node scripts/overlay-pages-demo.mjs --workspace <dir> [--cache-dir <dir>]';
+
+class NonRetryableFetchError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'NonRetryableFetchError';
+  }
+}
+
+function isRetryableHttpStatus(status) {
+  return status === 408 || status === 429 || (status >= 500 && status < 600);
+}
+
+function validateFlagValue(flagName, value) {
+  if (value === undefined || value.length === 0 || value.startsWith('--')) {
+    throw new Error(
+      `Invalid or missing value for ${flagName}: expected a non-empty path that does not start with "--". ${CLI_USAGE}`,
+    );
+  }
+  return value;
+}
+
 export async function fetchBytesWithRetry(
   url,
   {
@@ -378,6 +402,7 @@ export async function fetchBytesWithRetry(
     maxRetries = 3,
     baseDelayMs = 1000,
     timeoutMs = 60_000,
+    maxBytes = DEFAULT_MAX_FETCH_BYTES,
   } = {},
 ) {
   let lastError = null;
@@ -396,11 +421,76 @@ export async function fetchBytesWithRetry(
         },
       });
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status} ${response.statusText || ''}`.trim());
+        const statusMsg = `HTTP ${response.status} ${response.statusText || ''}`.trim();
+        if (!isRetryableHttpStatus(response.status)) {
+          await response.body?.cancel?.().catch(() => undefined);
+          throw new NonRetryableFetchError(`non-retryable ${statusMsg}`);
+        }
+        throw new Error(statusMsg);
       }
+      if (response.url) {
+        let finalUrl;
+        try {
+          finalUrl = new URL(response.url);
+        } catch {
+          await response.body?.cancel?.().catch(() => undefined);
+          throw new NonRetryableFetchError(`invalid final redirect URL "${response.url}"`);
+        }
+        if (finalUrl.protocol !== 'https:') {
+          await response.body?.cancel?.().catch(() => undefined);
+          throw new NonRetryableFetchError(
+            `refusing non-HTTPS final URL "${response.url}" (expected https:)`,
+          );
+        }
+      }
+
+      const contentLengthRaw =
+        response.headers && typeof response.headers.get === 'function'
+          ? response.headers.get('content-length')
+          : null;
+      if (contentLengthRaw !== null && contentLengthRaw !== '') {
+        const declaredBytes = Number(contentLengthRaw);
+        if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+          await response.body?.cancel?.().catch(() => undefined);
+          throw new NonRetryableFetchError(
+            `response Content-Length ${declaredBytes} exceeds limit ${maxBytes} bytes`,
+          );
+        }
+      }
+
+      if (response.body && typeof response.body.getReader === 'function') {
+        const reader = response.body.getReader();
+        const chunks = [];
+        let totalBytes = 0;
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            totalBytes += value.byteLength;
+            if (totalBytes > maxBytes) {
+              await reader.cancel().catch(() => undefined);
+              throw new NonRetryableFetchError(`response body exceeds limit ${maxBytes} bytes`);
+            }
+            chunks.push(Buffer.from(value));
+          }
+        } finally {
+          reader.releaseLock?.();
+        }
+        return Buffer.concat(chunks, totalBytes);
+      }
+
       const arr = await response.arrayBuffer();
+      if (arr.byteLength > maxBytes) {
+        throw new NonRetryableFetchError(
+          `response body length ${arr.byteLength} exceeds limit ${maxBytes} bytes`,
+        );
+      }
       return Buffer.from(arr);
     } catch (err) {
+      if (err instanceof NonRetryableFetchError) {
+        throw new Error(`Failed to fetch ${url}: ${err.message}`);
+      }
       lastError = err instanceof Error ? err : new Error(String(err));
       if (attempt < totalAttempts) {
         const delayMs = baseDelayMs * 2 ** (attempt - 1);
@@ -426,13 +516,13 @@ export function parseOverlayArgs(argv) {
     if (arg === '--help' || arg === '-h') {
       help = true;
     } else if (arg === '--workspace') {
-      workspaceDir = argv[++i] ?? '';
+      workspaceDir = validateFlagValue('--workspace', argv[++i]);
     } else if (arg.startsWith('--workspace=')) {
-      workspaceDir = arg.slice('--workspace='.length);
+      workspaceDir = validateFlagValue('--workspace', arg.slice('--workspace='.length));
     } else if (arg === '--cache-dir') {
-      cacheDir = argv[++i] ?? '';
+      cacheDir = validateFlagValue('--cache-dir', argv[++i]);
     } else if (arg.startsWith('--cache-dir=')) {
-      cacheDir = arg.slice('--cache-dir='.length);
+      cacheDir = validateFlagValue('--cache-dir', arg.slice('--cache-dir='.length));
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -442,7 +532,7 @@ export function parseOverlayArgs(argv) {
     return { help: true, workspaceDir: '', cacheDir: '' };
   }
   if (!workspaceDir) {
-    throw new Error('Missing required --workspace <dir> argument.');
+    throw new Error(`Missing required --workspace <dir> argument. ${CLI_USAGE}`);
   }
   return {
     help: false,
@@ -528,12 +618,15 @@ function readVerifiedCacheFile(cacheFilePath, expectedSha256, expectedByteLength
   if (st.isSymbolicLink() || !st.isFile()) {
     throw new Error(`Cache entry "${cacheFilePath}" must be a regular file (not a symlink).`);
   }
-  const bytes = readFileSync(cacheFilePath);
-  const actualSha = sha256Hex(bytes);
-  if (actualSha !== expectedSha256) {
+  if (expectedByteLength !== undefined && st.size !== expectedByteLength) {
     return null;
   }
+  const bytes = readFileSync(cacheFilePath);
   if (expectedByteLength !== undefined && bytes.byteLength !== expectedByteLength) {
+    return null;
+  }
+  const actualSha = sha256Hex(bytes);
+  if (actualSha !== expectedSha256) {
     return null;
   }
   return bytes;
@@ -603,6 +696,7 @@ export async function overlayPagesDemo({
         maxRetries,
         baseDelayMs,
         timeoutMs,
+        ...(spec.byteLength !== undefined ? { maxBytes: spec.byteLength } : {}),
       });
       const actualSha = sha256Hex(fetched);
       if (actualSha !== spec.sha256) {
@@ -710,7 +804,8 @@ export async function overlayPagesDemo({
   });
 
   const effectiveAuditor =
-    auditTownReachability ?? (isLivingRpg ? (await loadSharedModules()).auditTownReachability : null);
+    auditTownReachability ??
+    (!deps && isLivingRpg ? (await loadSharedModules()).auditTownReachability : null);
   let auditSummary = null;
   if (effectiveAuditor) {
     const audit = effectiveAuditor(validatedProject);
@@ -762,7 +857,7 @@ if (isDirectCliRun()) {
     if (parsed.help) {
       console.log(
         [
-          'Usage: node scripts/overlay-pages-demo.mjs --workspace <dir> [--cache-dir <dir>]',
+          CLI_USAGE,
           '',
           `Overlays pinned Showcase PR 2 baked rooms from huggingface.co/datasets/${DEMO_SHOWCASE_HF_REPO}`,
           `at commit ${DEMO_SHOWCASE_HF_COMMIT_SHA} onto a demo workspace with fail-closed SHA-256 verification.`,
