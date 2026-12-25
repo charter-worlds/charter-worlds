@@ -48,7 +48,7 @@ import {
 } from '../client/splat-renderer.js';
 import type { CharterRpgSnapshotPose } from '../shared/snapshot-codec.js';
 import type { LazyPlayerRpgController } from './rpg-engine.js';
-import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
+type TownMapModule = typeof import('./town-map.js');
 
 interface EnterRoomOptions {
   overridePose?: CharterRpgSnapshotPose;
@@ -223,6 +223,13 @@ async function bootPlayer(): Promise<void> {
   let activeRoomIs3D = false;
 
   let rpg: LazyPlayerRpgController | null = null;
+  let townMapMod: TownMapModule | null = null;
+  let mapOpenSeq = 0;
+  let pendingBootEntry: {
+    roomId: string;
+    fromRoomId?: string;
+    entryPose: CharterRpgSnapshotPose;
+  } | null = null;
   const getActiveFlags = (): ReadonlySet<string> => (rpg ? rpg.getActiveFlags() : localFlags);
 
   const keysHeld = new Set<string>();
@@ -242,7 +249,24 @@ async function bootPlayer(): Promise<void> {
   const clearHeldInput = (): void => {
     keysHeld.clear();
     touchHeld.forward = touchHeld.backward = touchHeld.left = touchHeld.right = false;
+    dragState.active = false;
+    dragState.pointerId = -1;
     pendingLook.yaw = pendingLook.pitch = 0;
+  };
+
+  const notifyRoomEntered = (
+    roomId: string,
+    fromRoomId: string | undefined,
+    entryPose: CharterRpgSnapshotPose,
+    skip?: boolean,
+  ): void => {
+    const bootOpen = !bootOverlayEl.hidden;
+    pendingBootEntry = bootOpen && !skip ? { roomId, fromRoomId, entryPose } : null;
+    rpg?.onRoomEntered(roomId, {
+      fromRoomId,
+      entryPose,
+      skipEngageOnEntry: Boolean(skip || bootOpen),
+    });
   };
 
   const unlockPointer = (): void => {
@@ -323,15 +347,27 @@ async function bootPlayer(): Promise<void> {
     loreCardEl.hidden = true;
   }
 
-  function openMapDrawer(): void {
+  function syncTownMap(): void {
+    if (!townMapMod) return;
+    townMapMod.renderTownMapSvg(
+      mapSvgHostEl,
+      townMapMod.buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
+    );
+  }
+
+  async function openMapDrawer(): Promise<void> {
     if (!bootOverlayEl.hidden || rpg?.isEncounterOpen()) return;
+    const seq = ++mapOpenSeq;
+    try {
+      townMapMod ??= await import('./town-map.js');
+    } catch {
+      return;
+    }
+    if (seq !== mapOpenSeq || !bootOverlayEl.hidden || rpg?.isEncounterOpen()) return;
     rpg?.closeAllDrawers(false);
     clearHeldInput();
     unlockPointer();
-    renderTownMapSvg(
-      mapSvgHostEl,
-      buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
-    );
+    syncTownMap();
     mapDrawerEl.hidden = false;
     mapToggleBtn.setAttribute('aria-expanded', 'true');
     syncModalInert();
@@ -339,6 +375,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function closeMapDrawer(restoreFocus = true): void {
+    mapOpenSeq++;
     if (mapDrawerEl.hidden) return;
     mapDrawerEl.hidden = true;
     mapToggleBtn.setAttribute('aria-expanded', 'false');
@@ -376,7 +413,7 @@ async function bootPlayer(): Promise<void> {
 
   fpsLookBtn.addEventListener('click', togglePointerLock);
   mapToggleBtn.addEventListener('click', () => {
-    if (mapDrawerEl.hidden) openMapDrawer();
+    if (mapDrawerEl.hidden) void openMapDrawer();
     else closeMapDrawer();
   });
   mapCloseBtn.addEventListener('click', () => closeMapDrawer());
@@ -504,6 +541,18 @@ async function bootPlayer(): Promise<void> {
     showLoreCard(ia.name, ia.inspectText?.trim() || ia.visualPrompt, note);
   }
 
+  function activateExit(
+    targetId: string,
+    exit: (typeof activeConnectedExits)[number]['exit'],
+  ): void {
+    if (isExitLocked(exit, getActiveFlags())) {
+      announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
+      return;
+    }
+    foley.playThresholdLatch();
+    void enterRoom(targetId, currentRoomId, exit.transitionNarration);
+  }
+
   function renderInspectBar(room: RoomNode): void {
     inspectBarEl.textContent = '';
     const flags = getActiveFlags();
@@ -555,13 +604,7 @@ async function bootPlayer(): Promise<void> {
       const suffix = locked ? ' (Locked)' : ` → ${targetName}`;
       btn.appendChild(document.createTextNode(`${exit.transitionLabel}${suffix}`));
       btn.addEventListener('click', () => {
-        if (isModalOpen()) return;
-        if (isExitLocked(exit, getActiveFlags())) {
-          announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
-          return;
-        }
-        foley.playThresholdLatch();
-        void enterRoom(targetId, room.id, exit.transitionNarration);
+        if (!isModalOpen()) activateExit(targetId, exit);
       });
       exitBarEl.appendChild(btn);
     });
@@ -579,12 +622,7 @@ async function bootPlayer(): Promise<void> {
       portalController.setHotspots(buildHotspotItems(activeRoomObj));
       portalController.setOccupants(buildOccupantItems(activeRoomObj));
     }
-    if (!mapDrawerEl.hidden) {
-      renderTownMapSvg(
-        mapSvgHostEl,
-        buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
-      );
-    }
+    if (!mapDrawerEl.hidden) syncTownMap();
   }
 
   const portalController = new PortalOverlayController(portalHostEl, {
@@ -618,6 +656,14 @@ async function bootPlayer(): Promise<void> {
     setAudioMuted(false);
     foley.playThresholdLatch();
     window.focus();
+    const deferred = pendingBootEntry;
+    pendingBootEntry = null;
+    if (deferred && deferred.roomId === currentRoomId) {
+      rpg?.onRoomEntered(deferred.roomId, {
+        fromRoomId: deferred.fromRoomId,
+        entryPose: deferred.entryPose,
+      });
+    }
   });
 
   resetPoseBtn.addEventListener('click', () => {
@@ -686,6 +732,12 @@ async function bootPlayer(): Promise<void> {
   };
   canvasEl.addEventListener('pointerup', endDrag);
   canvasEl.addEventListener('pointercancel', endDrag);
+  canvasEl.addEventListener('lostpointercapture', endDrag);
+
+  window.addEventListener('blur', clearHeldInput);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearHeldInput();
+  });
 
   for (const btn of touchPadEl.querySelectorAll<HTMLButtonElement>('[data-move]')) {
     const dir = btn.dataset.move as keyof typeof touchHeld;
@@ -751,7 +803,7 @@ async function bootPlayer(): Promise<void> {
     if (ev.code === 'KeyM') {
       if (ev.repeat) return;
       ev.preventDefault();
-      if (mapDrawerEl.hidden) openMapDrawer();
+      if (mapDrawerEl.hidden) void openMapDrawer();
       else closeMapDrawer();
       return;
     }
@@ -785,16 +837,10 @@ async function bootPlayer(): Promise<void> {
     }
 
     if (ev.key >= '1' && ev.key <= '9') {
-      const idx = Number(ev.key) - 1;
-      const hit = activeConnectedExits[idx];
+      const hit = activeConnectedExits[Number(ev.key) - 1];
       if (hit) {
         ev.preventDefault();
-        if (isExitLocked(hit.exit, getActiveFlags())) {
-          announceLockedDoor(hit.exit.transitionLabel, hit.exit.lockedMessage);
-          return;
-        }
-        foley.playThresholdLatch();
-        void enterRoom(hit.targetId, currentRoomId, hit.exit.transitionNarration);
+        activateExit(hit.targetId, hit.exit);
         return;
       }
     }
@@ -884,11 +930,12 @@ async function bootPlayer(): Promise<void> {
     const fallback2D = (): void => {
       teardownRenderer();
       showAnchorFallback(room, fromRoomId);
-      rpg?.onRoomEntered(room.id, {
+      notifyRoomEntered(
+        room.id,
         fromRoomId,
-        entryPose: opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
-        skipEngageOnEntry: Boolean(opts?.skipRpgEnterZone),
-      });
+        opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
+        opts?.skipRpgEnterZone,
+      );
     };
 
     const splat = room.neural.bakedSplat;
@@ -1103,11 +1150,7 @@ async function bootPlayer(): Promise<void> {
 
       activeRenderer.render();
       statusEl.textContent = fmtStatus(60);
-      rpg?.onRoomEntered(room.id, {
-        fromRoomId,
-        entryPose,
-        skipEngageOnEntry: Boolean(opts?.skipRpgEnterZone),
-      });
+      notifyRoomEntered(room.id, fromRoomId, entryPose, opts?.skipRpgEnterZone);
       rafId = window.requestAnimationFrame(loop);
     } catch {
       if (mySeq !== loadSeq) return;
