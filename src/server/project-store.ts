@@ -502,6 +502,15 @@ export class ProjectStore {
       moveRadiusMeters: number;
     };
     transform?: SplatTransform;
+    portalAnchors?: BakedSplatRef['portalAnchors'];
+    hotspotAnchors?: BakedSplatRef['hotspotAnchors'];
+    occupantAnchors?: BakedSplatRef['occupantAnchors'];
+    walkGrid?: BakedSplatRef['walkGrid'];
+    walkOverrides?: BakedSplatRef['walkOverrides'];
+    cropBox?: BakedSplatRef['cropBox'];
+    atmosphere?: BakedSplatRef['atmosphere'];
+    captureEnvelope?: BakedSplatRef['captureEnvelope'];
+    resetMetadata?: boolean;
   }): Promise<{
     project: WalkWorldProject;
     splatRef: BakedSplatRef;
@@ -542,7 +551,8 @@ export class ProjectStore {
     }
     const sha256 = createHash('sha256').update(params.buffer).digest('hex');
 
-    const existingPose = room.neural.bakedSplat?.spawnPose;
+    const prevSplat = params.resetMetadata ? undefined : room.neural.bakedSplat;
+    const existingPose = prevSplat?.spawnPose;
     const isOriginCam = inspected.format === 'spz' && !(params.generatorId ?? '').startsWith('synthetic');
     const resolvedPose = params.spawnPose ?? existingPose ?? (
       isOriginCam
@@ -572,7 +582,15 @@ export class ProjectStore {
         ? isLicenseCommerciallyPermissive(params.license)
         : inferredSplatLicense.commercialUseAllowed);
 
-    const resolvedTransform = params.transform ?? room.neural.bakedSplat?.transform;
+    const resolvedTransform = params.transform ?? prevSplat?.transform;
+    const resolvedPortalAnchors = params.portalAnchors ?? prevSplat?.portalAnchors;
+    const resolvedHotspotAnchors = params.hotspotAnchors ?? prevSplat?.hotspotAnchors;
+    const resolvedOccupantAnchors = params.occupantAnchors ?? prevSplat?.occupantAnchors;
+    const resolvedWalkGrid = params.walkGrid ?? prevSplat?.walkGrid;
+    const resolvedWalkOverrides = params.walkOverrides ?? prevSplat?.walkOverrides;
+    const resolvedCropBox = params.cropBox ?? prevSplat?.cropBox;
+    const resolvedAtmosphere = params.atmosphere ?? prevSplat?.atmosphere;
+    const resolvedCaptureEnvelope = params.captureEnvelope ?? prevSplat?.captureEnvelope;
 
     const splatRef: BakedSplatRef = {
       relativePath: `splats/${filename}`,
@@ -585,10 +603,16 @@ export class ProjectStore {
         yawDeg: resolvedPose.yawDeg,
         moveRadiusMeters: Math.max(0.25, Math.min(25, resolvedPose.moveRadiusMeters)),
       },
-      ...(room.neural.bakedSplat?.entryPoses
-        ? { entryPoses: room.neural.bakedSplat.entryPoses }
-        : {}),
+      ...(prevSplat?.entryPoses ? { entryPoses: prevSplat.entryPoses } : {}),
       ...(resolvedTransform ? { transform: resolvedTransform } : {}),
+      ...(resolvedPortalAnchors ? { portalAnchors: resolvedPortalAnchors } : {}),
+      ...(resolvedHotspotAnchors ? { hotspotAnchors: resolvedHotspotAnchors } : {}),
+      ...(resolvedOccupantAnchors ? { occupantAnchors: resolvedOccupantAnchors } : {}),
+      ...(resolvedWalkGrid ? { walkGrid: resolvedWalkGrid } : {}),
+      ...(resolvedWalkOverrides ? { walkOverrides: resolvedWalkOverrides } : {}),
+      ...(resolvedCropBox ? { cropBox: resolvedCropBox } : {}),
+      ...(resolvedAtmosphere ? { atmosphere: resolvedAtmosphere } : {}),
+      ...(resolvedCaptureEnvelope ? { captureEnvelope: resolvedCaptureEnvelope } : {}),
       provenance: {
         generatorId: resolvedGeneratorId,
         sourceAnchorSha256,

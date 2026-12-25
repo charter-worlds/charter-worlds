@@ -133,6 +133,7 @@ export type {
 export interface StudioServerOptions {
   host?: string;
   port?: number;
+  allowNonLoopback?: boolean;
   worldsDir: string;
   ledgerPath: string;
   activeRescuePath?: string;
@@ -284,11 +285,12 @@ export async function createStudioServer(
   options: StudioServerOptions,
 ): Promise<StudioServerInstance> {
   const host = options.host ?? '127.0.0.1';
-  if (!isLoopbackHost(host)) {
+  if (!isLoopbackHost(host) && !options.allowNonLoopback) {
     throw new Error(
-      `Refusing non-loopback bind host "${host}". Charter Worlds studio binds strictly to 127.0.0.1.`,
+      `Refusing non-loopback bind host "${host}". Charter Worlds studio binds strictly to 127.0.0.1 unless allowNonLoopback is explicitly enabled.`,
     );
   }
+  const urlHost = host.includes(':') ? `[${host}]` : host;
 
   const csrfToken = randomBytes(32).toString('hex');
   const stubAdapter = new StubWorldModelAdapter();
@@ -367,7 +369,7 @@ export async function createStudioServer(
         return;
       }
 
-      const urlObj = new URL(rawReqUrl, `http://${host}`);
+      const urlObj = new URL(rawReqUrl, `http://${urlHost}`);
       const pathname = decodeURIComponent(urlObj.pathname);
 
       // Origin guard on every /api/* request
@@ -1787,7 +1789,7 @@ export async function createStudioServer(
     store,
     csrfToken,
     port: actualPort,
-    url: `http://${host}:${actualPort}`,
+    url: `http://${urlHost}:${actualPort}`,
     close: async () => {
       inProcessRpgManager.stop();
       await sidecarManager.close();

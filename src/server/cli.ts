@@ -2013,6 +2013,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
   const instance = await createStudioServer({
     host: opts.host,
     port: opts.port,
+    allowNonLoopback: opts.allowNonLoopback,
     worldsDir: resolve(opts.dataDir, 'worlds'),
     ledgerPath: resolve(opts.dataDir, 'spend-ledger.json'),
     activeRescuePath: resolve(opts.dataDir, 'active-genie4-session.json'),
