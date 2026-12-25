@@ -441,7 +441,10 @@ async function startBuiltStudioCli(dataDir: string): Promise<StartedServer> {
 }
 
 async function assertZeroAxeViolations(page: Page, contextLabel: string): Promise<void> {
+  // setLegacyMode(true) runs axe.run() directly inside `page` (all audited pages are single-frame)
+  // instead of opening/closing a transient about:blank tab on every audit that steals modal focus.
   const results = await new AxeBuilder({ page })
+    .setLegacyMode(true)
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .analyze();
 
@@ -523,25 +526,59 @@ async function assertReducedMotionCollapsed(page: Page, contextLabel: string): P
 
 async function panAndClickMobile3dPin(page: Page, pinSelector: string): Promise<void> {
   const pin = page.locator(pinSelector).first();
-  await pin.waitFor({ state: 'visible', timeout: 10_000 });
-  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp'] as const) {
-    const obstructed = await page.evaluate((sel) => {
+  await pin.waitFor({ state: 'attached', timeout: 10_000 });
+  for (let step = 0; step < 10; step++) {
+    const probe = await page.evaluate((sel) => {
       const target = document.querySelector<HTMLElement>(sel);
-      if (!target) return true;
+      const canvas = document.getElementById('splat-canvas');
+      if (!target || !canvas) return { unobstructed: false, sx: 300, sy: 180, dy: 0 };
+      const cr = canvas.getBoundingClientRect();
+      let sx = Math.round(cr.right - 28);
+      let sy = Math.round(cr.top + 56);
+      for (const candY of [cr.top + 56, cr.top + 110, cr.top + 165]) {
+        for (const candX of [cr.right - 28, cr.right - 72, cr.left + cr.width * 0.55]) {
+          const hitCanvas = document.elementFromPoint(candX, candY);
+          if (hitCanvas === canvas) {
+            sx = Math.round(candX);
+            sy = Math.round(candY);
+            break;
+          }
+        }
+      }
+      if (target.hidden) {
+        return { unobstructed: false, sx, sy, dy: 0 };
+      }
       const r = target.getBoundingClientRect();
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
-      if (cx < 4 || cy < 4 || cx > window.innerWidth - 4 || cy > window.innerHeight - 4) {
-        return true;
+      const inBounds =
+        r.width > 4 &&
+        r.height > 4 &&
+        cx >= 8 &&
+        cy >= 8 &&
+        cx <= window.innerWidth - 8 &&
+        cy <= window.innerHeight - 8;
+      if (inBounds) {
+        const hit = document.elementFromPoint(cx, cy);
+        if (hit && (hit === target || target.contains(hit))) {
+          return { unobstructed: true, sx, sy, dy: 0 };
+        }
       }
-      const hit = document.elementFromPoint(cx, cy);
-      return !hit || (hit !== target && !target.contains(hit));
+      const dy =
+        cy > cr.top + cr.height * 0.52 ? 45 : cy < cr.top + cr.height * 0.24 ? -45 : 0;
+      return { unobstructed: false, sx, sy, dy };
     }, pinSelector);
-    if (!obstructed) break;
-    await page.keyboard.down(key);
-    await page.waitForTimeout(240);
-    await page.keyboard.up(key);
-    await page.waitForTimeout(60);
+    if (probe.unobstructed) break;
+    await page.mouse.move(probe.sx, probe.sy);
+    await page.mouse.down();
+    await page.mouse.move(probe.sx - 140, probe.sy + probe.dy, { steps: 4 });
+    await page.mouse.up();
+    await page.evaluate(
+      () =>
+        new Promise<void>((r) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => r()));
+        }),
+    );
   }
   await pin.click();
 }
@@ -3253,26 +3290,31 @@ async function run(): Promise<void> {
     await mobileRpgPage.locator('#exit-bar button', { hasText: /Chapel Nave/i }).first().click();
     await mobileRpgPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 RPG stage');
-    await panAndClickMobile3dPin(mobileRpgPage, '.occupant-pin:not([hidden])');
+    await panAndClickMobile3dPin(mobileRpgPage, '.occupant-pin');
     await mobileRpgPage.locator('#rpg-dialogue-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Dialogue drawer');
     await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await mobileRpgPage.locator('#rpg-bag-btn').click();
     await mobileRpgPage.locator('#rpg-bag-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Bag drawer');
     await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await mobileRpgPage.locator('#rpg-quests-btn').click();
     await mobileRpgPage.locator('#rpg-quests-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Quests drawer');
     await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-quests-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await panAndClickMobile3dPin(mobileRpgPage, '.hotspot-pin[data-hotspot-id="altar-reliquary"]');
     await mobileRpgPage.locator('#rpg-prop-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Prop Choice drawer');
     await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-prop-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await mobileRpgPage.locator('#rpg-saves-btn').click();
     await mobileRpgPage.locator('#rpg-saves-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Saves drawer');
     await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await mobileRpgPage.close();
 
     const mobileCombatPage = await mobileContext.newPage();
