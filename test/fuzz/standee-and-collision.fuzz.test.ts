@@ -20,8 +20,9 @@ import {
   resolveWalkGridSlide,
   type DecodedWalkGrid,
 } from '../../src/shared/walk-grid-runtime.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 200));
+const FUZZ_OPTIONS = fuzzAssertOptions(200);
 
 describe('Fuzz: PR 10B Standee Slicing, Dynamic NPC Slide & relativePath Hardening', () => {
   it('strictly conserves visibleCount with zero empty slices across arbitrary bucket distributions and standee sets', () => {
@@ -62,7 +63,7 @@ describe('Fuzz: PR 10B Standee Slicing, Dynamic NPC Slide & relativePath Hardeni
         expect(sumCount).toBe(visibleCount);
         expect(standeeSeen).toBe(Math.min(MAX_ACTIVE_STANDEES, standees.length));
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -96,7 +97,7 @@ describe('Fuzz: PR 10B Standee Slicing, Dynamic NPC Slide & relativePath Hardeni
           expect(Math.hypot(slid.x, slid.z)).toBeGreaterThanOrEqual(0.515);
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -117,7 +118,7 @@ describe('Fuzz: PR 10B Standee Slicing, Dynamic NPC Slide & relativePath Hardeni
           }
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
 
     fc.assert(
@@ -133,7 +134,7 @@ describe('Fuzz: PR 10B Standee Slicing, Dynamic NPC Slide & relativePath Hardeni
           expect(layer).toBeLessThan(frames);
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
 
     fc.assert(
@@ -146,7 +147,7 @@ describe('Fuzz: PR 10B Standee Slicing, Dynamic NPC Slide & relativePath Hardeni
           expect(/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)).toBe(false);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

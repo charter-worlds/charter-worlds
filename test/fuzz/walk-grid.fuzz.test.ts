@@ -14,6 +14,7 @@ import {
   resolveWalkGridSlide,
   sampleWalkGridFloorY,
 } from '../../src/shared/walk-grid-runtime.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
 describe('Fuzz: WalkGrid RLE Codec, Sliding Capsule & GLB Collision Invariants', () => {
   it('round-trips arbitrary Uint16 grids through encodeWalkGridRle / decodeWalkGrid', () => {
@@ -51,7 +52,7 @@ describe('Fuzz: WalkGrid RLE Codec, Sliding Capsule & GLB Collision Invariants',
           }
         },
       ),
-      { numRuns: 250 },
+      fuzzAssertOptions(250),
     );
   });
 
@@ -97,7 +98,7 @@ describe('Fuzz: WalkGrid RLE Codec, Sliding Capsule & GLB Collision Invariants',
           }
         },
       ),
-      { numRuns: 250 },
+      fuzzAssertOptions(250),
     );
   });
 
@@ -141,7 +142,7 @@ describe('Fuzz: WalkGrid RLE Codec, Sliding Capsule & GLB Collision Invariants',
           expect(dv.getUint32(8, true)).toBe(glb.byteLength);
         },
       ),
-      { numRuns: 100 },
+      fuzzAssertOptions(100),
     );
   });
 });

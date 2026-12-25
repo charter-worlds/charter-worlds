@@ -24,8 +24,9 @@ import {
   type SplatTransform,
 } from '../../src/shared/splat-math.js';
 import { auditTownReachability } from '../../src/shared/town-audit.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 200));
+const FUZZ_OPTIONS = fuzzAssertOptions(200);
 
 describe('Fuzz: PR 10A Living Worlds Core Invariants', () => {
   it('matches Node crypto SHA-256 identically on arbitrary UTF-8 strings', () => {
@@ -34,7 +35,7 @@ describe('Fuzz: PR 10A Living Worlds Core Invariants', () => {
         const expected = createHash('sha256').update(s, 'utf8').digest('hex');
         expect(sha256Utf8(s)).toBe(expected);
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -88,7 +89,7 @@ describe('Fuzz: PR 10A Living Worlds Core Invariants', () => {
           expect(Math.abs(rev.occupantAnchors!.npc1!.position[i]! - pt[i]!)).toBeLessThan(0.05);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -129,7 +130,7 @@ describe('Fuzz: PR 10A Living Worlds Core Invariants', () => {
           expect(parsed.snapshot.engineState).toEqual(snapshot.engineState);
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
 
     // Hostile arbitrary string fuzzing never throws uncaught non-SnapshotValidationError
@@ -141,7 +142,7 @@ describe('Fuzz: PR 10A Living Worlds Core Invariants', () => {
           expect(err).toBeInstanceOf(SnapshotValidationError);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -313,7 +314,7 @@ describe('Fuzz: PR 10A Living Worlds Core Invariants', () => {
         expect(resA.obtainableItems).toEqual(resB.obtainableItems);
         expect(resA.findings.map((f) => f.code).sort()).toEqual(resB.findings.map((f) => f.code).sort());
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

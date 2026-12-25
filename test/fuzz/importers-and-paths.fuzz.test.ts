@@ -13,8 +13,9 @@ import { PathContainmentError, resolveContainedPath } from '../../src/server/pat
 import { compileRoomSeed, lintWorldSeed } from '../../src/shared/prompt-compiler.js';
 import { WalkWorldProjectSchema } from '../../src/shared/schema.js';
 import { importFromWorldForge } from '../../src/shared/wf-importer.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 250));
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 const fuzzRoot = mkdtempSync(join(tmpdir(), 'charter-path-fuzz-'));
 const fuzzRootReal = realpathSync(fuzzRoot);
 
@@ -55,7 +56,7 @@ describe('Fuzz: Path Containment, World-Forge Importer, Prompt Compiler & CLI Pa
           expect(err).toBeInstanceOf(PathContainmentError);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -109,7 +110,7 @@ describe('Fuzz: Path Containment, World-Forge Importer, Prompt Compiler & CLI Pa
         expect(typeof lint.ok).toBe('boolean');
         expect(seed.compiledPrompt.length).toBeGreaterThan(20);
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -150,7 +151,7 @@ describe('Fuzz: Path Containment, World-Forge Importer, Prompt Compiler & CLI Pa
           expect(err).toBeInstanceOf(CliExitError);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

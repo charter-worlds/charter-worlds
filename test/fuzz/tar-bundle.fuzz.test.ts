@@ -19,8 +19,9 @@ import {
   gzipDeterministic,
   importProjectBundle,
 } from '../../src/server/tar-bundle.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 250));
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 const fuzzBase = mkdtempSync(join(tmpdir(), 'charter-tar-fuzz-'));
 const fuzzStore = new ProjectStore({ worldsDir: join(fuzzBase, 'worlds') });
 
@@ -83,7 +84,7 @@ describe('Fuzz: POSIX ustar .cwbundle.tgz Codec, Security Rejections & CLI Parse
           expect(Buffer.compare(got!, e.data)).toBe(0);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -100,7 +101,7 @@ describe('Fuzz: POSIX ustar .cwbundle.tgz Codec, Security Rejections & CLI Parse
           expect((err as TarBundleError).code).toBe('FORBIDDEN_TAR_TYPEFLAG');
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -126,7 +127,7 @@ describe('Fuzz: POSIX ustar .cwbundle.tgz Codec, Security Rejections & CLI Parse
           expect((err as TarBundleError).code).toBe('FORBIDDEN_TAR_PATH');
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -145,7 +146,7 @@ describe('Fuzz: POSIX ustar .cwbundle.tgz Codec, Security Rejections & CLI Parse
           expect(err).toBeInstanceOf(TarBundleError);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -185,7 +186,7 @@ describe('Fuzz: POSIX ustar .cwbundle.tgz Codec, Security Rejections & CLI Parse
           expect(err).toBeInstanceOf(CliExitError);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });
