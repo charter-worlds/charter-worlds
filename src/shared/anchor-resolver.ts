@@ -72,7 +72,9 @@ export function resolveRoomAnchor(
   // Tier 1: Directional + state variant
   if (fromRoomId && roomVisualKey) {
     const directionalVariantKey = `${fromRoomId}@${roomVisualKey}`;
-    const hit = variants[directionalVariantKey];
+    const hit = Object.hasOwn(variants, directionalVariantKey)
+      ? variants[directionalVariantKey]
+      : undefined;
     if (hit) {
       return { anchor: hit, tier: 'variant-directional', slotKey: directionalVariantKey };
     }
@@ -80,18 +82,19 @@ export function resolveRoomAnchor(
 
   // Tier 2: Local room state variant
   if (roomVisualKey) {
-    const hit = variants[roomVisualKey];
+    const hit = Object.hasOwn(variants, roomVisualKey) ? variants[roomVisualKey] : undefined;
     if (hit) {
       return { anchor: hit, tier: 'variant-state', slotKey: roomVisualKey };
     }
   }
 
   // Tier 3: Directional entry anchor (only if occupancy still matches authored default, or no live state)
-  if (fromRoomId && entries[fromRoomId]) {
+  const entryHit = fromRoomId && Object.hasOwn(entries, fromRoomId) ? entries[fromRoomId] : undefined;
+  if (fromRoomId && entryHit) {
     const defaultKey = getAuthoredDefaultVisualKey(room);
     const occupancyMatchesDefault = !roomVisualKey || roomVisualKey === defaultKey;
     if (occupancyMatchesDefault) {
-      return { anchor: entries[fromRoomId], tier: 'entry-directional', slotKey: fromRoomId };
+      return { anchor: entryHit, tier: 'entry-directional', slotKey: fromRoomId };
     }
   }
 

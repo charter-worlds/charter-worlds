@@ -42,38 +42,67 @@ export const PROJECT_UNKNOWN_KEYS_MAX_DEPTH = 12;
 
 const FORBIDDEN_EXTENSION_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** Maximum depth allowed during prototype-pollution key scanning (fails closed if exceeded). */
+export const MAX_FORBIDDEN_KEY_SCAN_DEPTH = 64;
+
 /**
- * Recursively walks plain objects and arrays (using `Object.getOwnPropertyNames` so own
+ * Iteratively walks plain objects and arrays (using `Object.getOwnPropertyNames` so own
  * `"__proto__"` data properties created by `JSON.parse` are detected) and returns the first
- * forbidden prototype-pollution key path, or `null` when clean.
+ * forbidden prototype-pollution key path, a fail-closed sentinel path if nesting exceeds
+ * `MAX_FORBIDDEN_KEY_SCAN_DEPTH`, or `null` when clean.
  */
 export function findForbiddenObjectKeyPath(
   value: unknown,
   path: readonly string[] = [],
   depth = 0,
-  visited = new Set<object>(),
+  visited: WeakSet<object> | Set<object> = new WeakSet<object>(),
 ): string[] | null {
   if (value === null || typeof value !== 'object') return null;
-  if (depth > 32 || visited.has(value)) return null;
-  visited.add(value);
-  if (Array.isArray(value)) {
-    for (let i = 0; i < value.length; i++) {
-      const found = findForbiddenObjectKeyPath(value[i], [...path, String(i)], depth + 1, visited);
-      if (found) return found;
+
+  const stack: Array<{ val: object; path: readonly string[]; depth: number }> = [
+    { val: value, path, depth },
+  ];
+
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (current.depth > MAX_FORBIDDEN_KEY_SCAN_DEPTH) {
+      return [...current.path, '<max-depth-exceeded>'];
     }
-    return null;
-  }
-  for (const key of Object.getOwnPropertyNames(value)) {
-    if (FORBIDDEN_EXTENSION_KEYS.has(key)) {
-      return [...path, key];
+    if (visited.has(current.val)) continue;
+    visited.add(current.val);
+
+    if (Array.isArray(current.val)) {
+      for (let i = current.val.length - 1; i >= 0; i--) {
+        const elem = current.val[i];
+        if (elem !== null && typeof elem === 'object') {
+          stack.push({
+            val: elem,
+            path: [...current.path, String(i)],
+            depth: current.depth + 1,
+          });
+        }
+      }
+      continue;
     }
-    const found = findForbiddenObjectKeyPath(
-      (value as Record<string, unknown>)[key],
-      [...path, key],
-      depth + 1,
-      visited,
-    );
-    if (found) return found;
+
+    const keys = Object.getOwnPropertyNames(current.val);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      if (FORBIDDEN_EXTENSION_KEYS.has(key)) {
+        return [...current.path, key];
+      }
+    }
+    for (let i = keys.length - 1; i >= 0; i--) {
+      const key = keys[i]!;
+      const child = (current.val as Record<string, unknown>)[key];
+      if (child !== null && typeof child === 'object') {
+        stack.push({
+          val: child,
+          path: [...current.path, key],
+          depth: current.depth + 1,
+        });
+      }
+    }
   }
   return null;
 }
@@ -221,7 +250,7 @@ export function isSafeRelativeAssetPath(value: string): boolean {
     if (code <= 0x1f || code === 0x7f) return false;
   }
   if (value.startsWith('/') || value.startsWith('\\') || value.includes('\\')) return false;
-  if (URL_SCHEME_OR_DRIVE_RE.test(value)) return false;
+  if (value.includes(':') || URL_SCHEME_OR_DRIVE_RE.test(value)) return false;
   const segments = value.split('/');
   for (const seg of segments) {
     if (seg.length === 0 || seg === '.' || seg === '..') return false;
@@ -238,13 +267,21 @@ export const SafeRelativeAssetPathSchema = z
       'relativePath must be a clean relative POSIX path without leading slashes, backslashes, "..", drive letters, URL schemes, or control bytes',
   });
 
-export const StandeeProvenanceSchema = z.object({
-  license: LivingSpdxLicenseSchema.default('UNSPECIFIED'),
-  commercialUseAllowed: z.boolean().default(true),
-  attribution: z.string().min(1).max(320).optional(),
-  generatorId: z.string().min(1).max(120).optional(),
-  createdAt: z.string().min(1).max(64).optional(),
-});
+export const StandeeProvenanceSchema = z
+  .object({
+    license: LivingSpdxLicenseSchema.default('UNSPECIFIED'),
+    commercialUseAllowed: z.boolean().optional(),
+    attribution: z.string().min(1).max(320).optional(),
+    generatorId: z.string().min(1).max(120).optional(),
+    createdAt: z.string().min(1).max(64).optional(),
+  })
+  .transform((p) => {
+    const permissive = p.license !== 'CC-BY-NC-SA-4.0' && p.license !== 'NOASSERTION';
+    return {
+      ...p,
+      commercialUseAllowed: permissive ? (p.commercialUseAllowed ?? true) : false,
+    };
+  });
 export type StandeeProvenance = z.infer<typeof StandeeProvenanceSchema>;
 
 export const StandeeVisualSchema = z

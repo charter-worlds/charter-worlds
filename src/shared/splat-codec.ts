@@ -661,6 +661,9 @@ export function parseSpzHeaderFromUncompressed(bytes: Uint8Array): SplatHeaderIn
   }
   const shDegree = view.getUint8(12);
   const fractionalBits = view.getUint8(13);
+  if (fractionalBits < 0 || fractionalBits > 24) {
+    throw new Error(`Invalid SPZ fractionalBits ${fractionalBits} (expected 0..24)`);
+  }
   const flags = view.getUint8(14);
 
   return {
@@ -1020,6 +1023,12 @@ export async function decodeSplatBytes(
   formatHint?: SplatFormat,
   options?: DecodeSplatOptions,
 ): Promise<DecodedSplatCloud> {
+  if (bytes.byteLength < 16) {
+    throw new Error('Splat file is too small to be a valid .ply or .spz asset');
+  }
+  if (bytes.byteLength > SPLAT_MAX_BYTES) {
+    throw new Error(`Splat file exceeds ${Math.round(SPLAT_MAX_BYTES / (1024 * 1024))} MB safety limit`);
+  }
   if (isPlyBytes(bytes)) {
     return decodePlySplat(bytes, options);
   }

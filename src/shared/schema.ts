@@ -11,6 +11,7 @@ import {
   PROJECT_UNKNOWN_KEYS_MAX_BYTES,
   ProjectRpgConfigSchema,
   PropStateMachineSchema,
+  SafeRelativeAssetPathSchema,
   StandeeVisualSchema,
   assertNoForbiddenObjectKeys,
   validatePassthroughExtensionKeys,
@@ -119,7 +120,9 @@ export function isLicenseCommerciallyPermissive(license: SpdxAssetLicense): bool
 
 /**
  * Infers conservative SPDX license provenance from a generator or provider ID.
- * - flashworld / lingbot-world-2 -> CC-BY-NC-SA-4.0 (commercialUseAllowed: false)
+ * - lingbot-world-1 / lingbot-v1 -> Apache-2.0 (commercialUseAllowed: true)
+ * - flashworld / lingbot-world-2 / lingbot-world-infinity -> CC-BY-NC-SA-4.0 (commercialUseAllowed: false)
+ * - hy-world / hunyuanworld -> NOASSERTION (commercialUseAllowed: false)
  * - zing-0.5 / iris-5b / abot-world-0.5 / synthetic -> Apache-2.0 (commercialUseAllowed: true)
  * - genie-4* -> PROPRIETARY (commercialUseAllowed: true under Paid Services terms)
  * - manual / unknown -> UNSPECIFIED (commercialUseAllowed: true)
@@ -129,8 +132,18 @@ export function inferAssetLicenseProvenance(generatorOrProviderId?: string): {
   commercialUseAllowed: boolean;
 } {
   const key = (generatorOrProviderId ?? '').trim().toLowerCase();
+  if (/(?:^|[^a-z0-9])lingbot(?:[-_\s]?world)?[-_\s]?v?1(?![0-9])/.test(key)) {
+    return { license: 'Apache-2.0', commercialUseAllowed: true };
+  }
   if (key.includes('flashworld') || key.includes('lingbot')) {
     return { license: 'CC-BY-NC-SA-4.0', commercialUseAllowed: false };
+  }
+  if (
+    key.includes('hy-world') ||
+    key.includes('hunyuanworld') ||
+    key.includes('hunyuan-world')
+  ) {
+    return { license: 'NOASSERTION', commercialUseAllowed: false };
   }
   if (
     key.includes('zing') ||
@@ -159,9 +172,11 @@ export const AnchorProvenanceSchema = z
   .transform((p) => {
     const inferred = inferAssetLicenseProvenance(p.providerId);
     const license = p.license ?? inferred.license;
-    const commercialUseAllowed =
+    const permissive = isLicenseCommerciallyPermissive(license);
+    const requested =
       p.commercialUseAllowed ??
-      (p.license !== undefined ? isLicenseCommerciallyPermissive(p.license) : inferred.commercialUseAllowed);
+      (p.license !== undefined ? permissive : inferred.commercialUseAllowed);
+    const commercialUseAllowed = permissive ? requested : false;
     return {
       ...p,
       license,
@@ -170,7 +185,7 @@ export const AnchorProvenanceSchema = z
   });
 
 export const AnchorImageRefSchema = z.object({
-  relativePath: z.string().min(1),
+  relativePath: SafeRelativeAssetPathSchema,
   mimeType: z.literal('image/jpeg'),
   width: z.literal(ANCHOR_WIDTH),
   height: z.literal(ANCHOR_HEIGHT),
@@ -343,9 +358,11 @@ export const SplatProvenanceSchema = z
   .transform((p) => {
     const inferred = inferAssetLicenseProvenance(p.generatorId);
     const license = p.license ?? inferred.license;
-    const commercialUseAllowed =
+    const permissive = isLicenseCommerciallyPermissive(license);
+    const requested =
       p.commercialUseAllowed ??
-      (p.license !== undefined ? isLicenseCommerciallyPermissive(p.license) : inferred.commercialUseAllowed);
+      (p.license !== undefined ? permissive : inferred.commercialUseAllowed);
+    const commercialUseAllowed = permissive ? requested : false;
     return {
       ...p,
       license,
@@ -354,7 +371,7 @@ export const SplatProvenanceSchema = z
   });
 
 export const BakedSplatRefSchema = z.object({
-  relativePath: z.string().min(1), // e.g. 'splats/chapel-nave.spz'
+  relativePath: SafeRelativeAssetPathSchema, // e.g. 'splats/chapel-nave.spz'
   format: z.enum(['spz', 'ply']), // Prefer '.spz' (~4-8 MB compressed vs 50-90 MB raw .ply)
   byteLength: z.number().int().positive(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
@@ -386,7 +403,7 @@ export type BakedSplatRef = z.infer<typeof BakedSplatRefSchema>;
 
 export const BundleManifestFileEntrySchema = z
   .object({
-    path: z.string().min(1),
+    path: SafeRelativeAssetPathSchema,
     sha256: z.string().regex(/^[a-f0-9]{64}$/),
     byteLength: z.number().int().nonnegative(),
     license: SpdxAssetLicenseSchema,
@@ -397,7 +414,7 @@ export type BundleManifestFileEntry = z.infer<typeof BundleManifestFileEntrySche
 
 export const BundleOmittedAssetSchema = z
   .object({
-    path: z.string().min(1),
+    path: SafeRelativeAssetPathSchema,
     reason: z.string().min(1),
     license: SpdxAssetLicenseSchema,
   })
@@ -1338,7 +1355,7 @@ export function buildPhase2SplitExport(project: WalkWorldProject): {
         const fid = d.controllingFaction.trim();
         if (fid.length > 0) {
           base.controllingFaction = fid;
-          if (!factions[fid]) {
+          if (!Object.hasOwn(factions, fid)) {
             const label = fid
               .split(/[-_]+/)
               .filter(Boolean)
