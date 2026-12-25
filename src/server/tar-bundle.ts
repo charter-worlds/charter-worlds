@@ -885,7 +885,6 @@ export function importProjectBundle(
   const stageDir = resolveContainedPath(worldsDirReal, stageName);
   const targetDir = resolveContainedPath(worldsDirReal, targetProjectId);
   let backupDir: string | null = null;
-  let swappedIntoPlace = false;
 
   try {
     mkdirSync(stageDir, { recursive: true });
@@ -909,7 +908,6 @@ export function importProjectBundle(
       renameSync(targetDir, backupDir);
     }
     renameSync(stageDir, targetDir);
-    swappedIntoPlace = true;
   } catch (err) {
     if (backupDir && existsSync(backupDir) && !existsSync(targetDir)) {
       try {
@@ -923,7 +921,7 @@ export function importProjectBundle(
     throw err;
   }
 
-  if (swappedIntoPlace && backupDir && existsSync(backupDir)) {
+  if (backupDir && existsSync(backupDir)) {
     rmSync(backupDir, { recursive: true, force: true });
   }
 
