@@ -108,6 +108,11 @@ export function useStageWsSession({
   const impulseGateRef = useRef<ImpulseCooldownGate | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
   const warmupIntervalRef = useRef<number | null>(null);
+  const activeViewTargetRef = useRef<{ projectId: string; roomId: string }>({ projectId, roomId });
+  activeViewTargetRef.current = { projectId, roomId };
+  const streamTargetRef = useRef<{ projectId: string; roomId: string; pending: boolean } | null>(
+    null,
+  );
 
   // Keep volatile parent callbacks in a ref so the WS session never churns on re-renders
   const latestCallbacksRef = useRef({
@@ -170,6 +175,7 @@ export function useStageWsSession({
         if (disposed) return;
         setWsConnected(connected);
         if (!connected) {
+          streamTargetRef.current = null;
           clearWarmupTimer();
           setStageMode('STILL_FREEZE');
           setLiveInfo(null);
@@ -177,6 +183,12 @@ export function useStageWsSession({
       },
       onVideoBitmap(bmp) {
         if (disposed) {
+          bmp.close();
+          return;
+        }
+        const st = streamTargetRef.current;
+        const cur = activeViewTargetRef.current;
+        if (!st || st.projectId !== cur.projectId || st.roomId !== cur.roomId) {
           bmp.close();
           return;
         }
@@ -191,6 +203,14 @@ export function useStageWsSession({
           setWorkerUrl(msg.defaultWorkerUrl);
           latestCallbacksRef.current.onSpendSummaryUpdate(msg.spendSummary);
         } else if (msg.type === 'stage.warming_up') {
+          const st = streamTargetRef.current;
+          const cur = activeViewTargetRef.current;
+          if (!st || st.projectId !== cur.projectId || st.roomId !== cur.roomId) {
+            streamTargetRef.current = null;
+            client.send({ type: 'stage.freeze', reason: 'room_exit' });
+            return;
+          }
+          st.pending = false;
           setTransitionNarration(msg.narration);
           setWarmupProgress(6);
           setStageMode('WARMING_UP');
@@ -203,6 +223,15 @@ export function useStageWsSession({
             setWarmupProgress(pct);
           }, 40);
         } else if (msg.type === 'stage.live') {
+          const st = streamTargetRef.current;
+          const cur = activeViewTargetRef.current;
+          if (!st || st.projectId !== cur.projectId || st.roomId !== cur.roomId) {
+            streamTargetRef.current = null;
+            client.resetNativeAudio();
+            client.send({ type: 'stage.freeze', reason: 'room_exit' });
+            return;
+          }
+          st.pending = false;
           clearWarmupTimer();
           setWarmupProgress(100);
           setLiveInfo({
@@ -242,6 +271,7 @@ export function useStageWsSession({
             if (!disposed) setImpulseBurstActive(null);
           }, 1600);
         } else if (msg.type === 'stage.frozen') {
+          streamTargetRef.current = null;
           clearWarmupTimer();
           keysHeldRef.current.clear();
           setStageMode('STILL_FREEZE');
@@ -260,6 +290,7 @@ export function useStageWsSession({
             `Pinned lossless ${msg.slot} anchor (${ref.byteLength.toLocaleString()} B · Q${msg.qualityUsed} · 1280×720 JPEG).`,
           );
         } else if (msg.type === 'stage.error') {
+          streamTargetRef.current = null;
           clearWarmupTimer();
           setPinning(false);
           setStageMode('STILL_FREEZE');
@@ -306,6 +337,7 @@ export function useStageWsSession({
 
   const freezeStage = useCallback(
     (reason: 'user_freeze' | 'room_exit' | 'idle_timeout' = 'user_freeze') => {
+      streamTargetRef.current = null;
       clearWarmupTimer();
       keysHeldRef.current.clear();
       impulseGateRef.current?.clear();
@@ -317,11 +349,13 @@ export function useStageWsSession({
     [clearWarmupTimer, keysHeldRef, setStageMode],
   );
 
-  // Stop any active/warming stream and reset live bitmap & transient HUD state on room/project switch
+  // Stop any active/warming/pending stream and reset live bitmap & transient HUD state on room/project switch
   useEffect(() => {
-    if (modeRef.current !== 'STILL_FREEZE') {
+    const st = streamTargetRef.current;
+    const targetMismatch = st !== null && (st.projectId !== projectId || st.roomId !== roomId);
+    if (targetMismatch || (modeRef.current !== 'STILL_FREEZE' && st === null)) {
       freezeStage('room_exit');
-    } else {
+    } else if (st === null) {
       clearWarmupTimer();
       keysHeldRef.current.clear();
       impulseGateRef.current?.clear();
@@ -400,6 +434,11 @@ export function useStageWsSession({
       const targetPresentIds = roomOverride ? roomOverride.presentEntityIds : effectivePresentIds;
       const targetHasAnchor =
         roomOverride?.hasAnchor !== undefined ? roomOverride.hasAnchor : hasResolvedAnchor;
+      streamTargetRef.current = {
+        projectId,
+        roomId: targetRoomId,
+        pending: true,
+      };
       stageClientRef.current?.send({
         type: 'stage.start',
         projectId,

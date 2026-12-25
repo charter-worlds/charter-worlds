@@ -138,6 +138,34 @@ export class SpendGuard {
   private ledger: SpendLedgerData;
 
   constructor(config: SpendGuardConfig) {
+    if (!Number.isFinite(config.maxBurstSeconds) || config.maxBurstSeconds <= 0) {
+      throw new RangeError(
+        `Invalid maxBurstSeconds (${String(config.maxBurstSeconds)}): expected a finite positive number`,
+      );
+    }
+    if (!Number.isFinite(config.maxSessionCostUsd) || config.maxSessionCostUsd < 0) {
+      throw new RangeError(
+        `Invalid maxSessionCostUsd (${String(config.maxSessionCostUsd)}): expected a finite non-negative number`,
+      );
+    }
+    if (!Number.isFinite(config.maxCumulativeSpendUsd) || config.maxCumulativeSpendUsd < 0) {
+      throw new RangeError(
+        `Invalid maxCumulativeSpendUsd (${String(config.maxCumulativeSpendUsd)}): expected a finite non-negative number`,
+      );
+    }
+    if (!Number.isFinite(config.dailyRpdLimit) || config.dailyRpdLimit < 0) {
+      throw new RangeError(
+        `Invalid dailyRpdLimit (${String(config.dailyRpdLimit)}): expected a finite non-negative number`,
+      );
+    }
+    if (
+      config.dailyRpdWarnThreshold !== undefined &&
+      (!Number.isFinite(config.dailyRpdWarnThreshold) || config.dailyRpdWarnThreshold < 0)
+    ) {
+      throw new RangeError(
+        `Invalid dailyRpdWarnThreshold (${String(config.dailyRpdWarnThreshold)}): expected a finite non-negative number`,
+      );
+    }
     this.config = {
       ...config,
       maxBurstSeconds: Math.min(90, Math.max(1, config.maxBurstSeconds)),
