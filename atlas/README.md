@@ -1,6 +1,6 @@
 # charter-worlds: how it works
 
-Mapped at 2026-12-25 from commit ca1c7b9 by Atlas 1.29.0.
+Mapped at 2026-12-25 from commit 24ee6a2 by Atlas 1.29.0.
 
 ## What this is
 
@@ -8,9 +8,9 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 13 parts, mostly TypeScript (181 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since the last map
+## What changed since 2026-12-25 (ca1c7b9)
 
-This is the first map.
+Nothing structural changed since 2026-12-25; 10 files changed content.
 
 ## What comes in
 
@@ -101,7 +101,7 @@ CI writes nothing this map can see.
 - **src/client/App.tsx** and **src/client/api.ts** changed together in 14 of 23 commits, inside the client part.
 - **src/client/api.ts** and **src/server/studio-server.ts** changed together in 13 of 22 commits, though neither part imports the other.
 
-Confidence is low: fewer than 20 source files reach 10 revisions in the window.
+Confidence is low: fewer than 25 source files reach 10 revisions in the window.
 
 Window: 180 days; a pair counts from 3 shared commits, since 16 source files reach 10 revisions; the floor rises to 10 when 25 do.
 
@@ -140,6 +140,6 @@ Read those in order to follow one pull request end to end.
 - 15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.
 - 5 reads go to the directory the command is run in, not to this repository.
 - 52 commands are built at run time and not followed, 40 of them in tests.
-- Statistics confidence is low: fewer than 20 source files reach 10 revisions in the window.
+- Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window.
 
 Regenerate with `npx --yes @dogfood-lab/atlas map`.

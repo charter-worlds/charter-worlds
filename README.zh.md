@@ -25,7 +25,7 @@
 
 | [Cloister Courtyard — 113k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/) | [Chapel Nave — 128k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 |---|---|
-| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
+| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 
 *体验实时双 360° Apache-2.0/MIT 许可的 **[教堂门槛沉浸式展示](https://charter-worlds.github.io/charter-worlds/demo/)**，可在 WebGL2 中运行（`huggingface.co/datasets/charter-worlds/demo-showcase` @ 不可变 SHA `f2b1fdbc`）；使用 `npx charter-worlds init ./my-world --demo --living` 构建离线沉浸式 RPG 展示；使用 `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town` 构建精选的多类型起始城镇；或使用 `npx charter-worlds init ./my-world --demo` 构建纯粹的零 RPG 流程演示。*
 

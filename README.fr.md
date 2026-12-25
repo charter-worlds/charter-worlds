@@ -25,7 +25,7 @@ Créez localement des scènes 3D Gaussian Splatting compatibles avec les environ
 
 | [Cloister Courtyard — 113k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/) | [Chapel Nave — 128k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 |---|---|
-| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
+| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 
 *Découvrez la démonstration interactive en direct en 360° Apache-2.0/MIT **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** dans WebGL2 (`huggingface.co/datasets/charter-worlds/demo-showcase` @ SHA immuable `f2b1fdbc`), créez une démonstration RPG interactive hors ligne avec `npx charter-worlds init ./my-world --demo --living`, créez une ville de départ multigenre personnalisée avec `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town`, ou créez une simple démonstration sans éléments RPG avec `npx charter-worlds init ./my-world --demo`.*
 

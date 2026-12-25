@@ -25,7 +25,7 @@
 
 | [Cloister Courtyard — 113k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/) | [Chapel Nave — 128k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 |---|---|
-| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
+| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 
 *ライブのデュアル 360° Apache-2.0/MIT 形式の **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** を WebGL2（`huggingface.co/datasets/charter-worlds/demo-showcase` @ 不変の SHA `f2b1fdbc`）で再生したり、オフラインの Living RPG Showcase を `npx charter-worlds init ./my-world --demo --living` で作成したり、厳選されたマルチジャンルのスタータータウンを `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town` で作成したり、純粋なゼロ RPG ウォークスルーを `npx charter-worlds init ./my-world --demo` で作成したりできます。*
 

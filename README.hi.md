@@ -25,7 +25,7 @@
 
 | [Cloister Courtyard — 113k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/) | [Chapel Nave — 128k cropped 3DGS @ 60 FPS](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 |---|---|
-| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
+| [![Cloister Courtyard live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/cloister-courtyard.webp)](https://charter-worlds.github.io/charter-worlds/demo/) | [![Chapel Nave live 360° 3DGS WebGL2 showcase](https://raw.githubusercontent.com/charter-worlds/charter-worlds/main/site/public/showcase/chapel-nave.webp)](https://charter-worlds.github.io/charter-worlds/demo/#room=chapel-nave) |
 
 *लाइव डुअल-360° Apache-2.0/MIT **[द चैपल थ्रेसहोल्ड लिविंग शोकेस](https://charter-worlds.github.io/charter-worlds/demo/)** को WebGL2 में (`huggingface.co/datasets/charter-worlds/demo-showcase` @ अपरिवर्तनीय SHA `f2b1fdbc`) चलाएं, ऑफ़लाइन लिविंग RPG शोकेस को `npx charter-worlds init ./my-world --demo --living` के साथ बनाएं, `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town` के साथ एक क्यूरेटेड मल्टी-शैली स्टार्टर टाउन बनाएं, या `npx charter-worlds init ./my-world --demo` के साथ एक शुद्ध शून्य-RPG वॉकथ्रू बनाएं।*
 

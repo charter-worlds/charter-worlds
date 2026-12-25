@@ -124,7 +124,27 @@
     }
   ],
   "changes": {
-    "first": true
+    "fileCounts": {
+      "added": 0,
+      "assigned": 0,
+      "changed": 10,
+      "moved": 0,
+      "parts": 2,
+      "removed": 0,
+      "unassigned": 0
+    },
+    "items": [
+      {
+        "kind": "counts",
+        "sentence": "Nothing structural changed since 2026-12-25; 10 files changed content.",
+        "subjects": []
+      }
+    ],
+    "since": {
+      "commit": "ca1c7b92a7aedddbb33e6a3bc3bcc20d3f84d8bb",
+      "generatedAt": "2026-12-25T20:59:19.163Z"
+    },
+    "unchanged": true
   },
   "changesTogether": [
     {
@@ -204,11 +224,11 @@
     }
   ],
   "changesTogetherNote": [
-    "Confidence is low: fewer than 20 source files reach 10 revisions in the window.",
+    "Confidence is low: fewer than 25 source files reach 10 revisions in the window.",
     "Window: 180 days; a pair counts from 3 shared commits, since 16 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "ca1c7b92a7aedddbb33e6a3bc3bcc20d3f84d8bb",
+  "commit": "24ee6a219b6bc36368869d1344173e108d7281c8",
   "defaultBranch": "main",
   "derived": "13 parts, mostly TypeScript (181 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
@@ -954,7 +974,7 @@
       ]
     }
   ],
-  "generatedAt": "2026-12-25T20:59:19.163Z",
+  "generatedAt": "2026-12-25T21:02:03.606Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
     "21 writes and 41 reads use paths built at run time and are not named here.",
@@ -963,7 +983,7 @@
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
     "5 reads go to the directory the command is run in, not to this repository.",
     "52 commands are built at run time and not followed, 40 of them in tests.",
-    "Statistics confidence is low: fewer than 20 source files reach 10 revisions in the window."
+    "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
   "partLabels": {
