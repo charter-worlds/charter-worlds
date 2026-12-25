@@ -223,6 +223,88 @@ async function startPreloadedStaticServer(
   };
 }
 
+async function assertWebglCanvasNonBlank(
+  page: Page,
+  label: string,
+  canvasSelector = 'canvas.splat-canvas',
+): Promise<{ meanLuma: number; stdDevLuma: number; nonBgFraction: number }> {
+  const canvas = page.locator(canvasSelector).first();
+  const box = await canvas.boundingBox();
+  assert.ok(
+    box && box.width > 100 && box.height > 100,
+    `Expected visible WebGL2 canvas for ${label}, got ${JSON.stringify(box)}`,
+  );
+
+  // Allow two compositor frames after LIVE 3DGS badge appears (portable across SwiftShader, llvmpipe, and WebKit).
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolveRaf) => {
+        requestAnimationFrame(() => requestAnimationFrame(() => resolveRaf()));
+      }),
+  );
+
+  const shotBuf = await canvas.screenshot({ animations: 'allow' });
+  const { data, info } = await sharp(shotBuf)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const pixelCount = info.width * info.height;
+  assert.ok(pixelCount > 0, `Expected non-empty screenshot pixels for ${label}`);
+
+  const corner = (x: number, y: number): [number, number, number] => {
+    const idx = (y * info.width + x) * 4;
+    return [data[idx] ?? 0, data[idx + 1] ?? 0, data[idx + 2] ?? 0];
+  };
+  const corners = [
+    corner(0, 0),
+    corner(info.width - 1, 0),
+    corner(0, info.height - 1),
+    corner(info.width - 1, info.height - 1),
+  ];
+  const bgR = (corners[0]![0] + corners[1]![0] + corners[2]![0] + corners[3]![0]) / 4;
+  const bgG = (corners[0]![1] + corners[1]![1] + corners[2]![1] + corners[3]![1]) / 4;
+  const bgB = (corners[0]![2] + corners[1]![2] + corners[2]![2] + corners[3]![2]) / 4;
+
+  let sumLuma = 0;
+  let sumSqLuma = 0;
+  let nonBgPixels = 0;
+  const lumaBuckets = new Set<number>();
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i]!;
+    const g = data[i + 1]!;
+    const b = data[i + 2]!;
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    sumLuma += luma;
+    sumSqLuma += luma * luma;
+    lumaBuckets.add(Math.round(luma / 4));
+    if (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB) > 12) {
+      nonBgPixels += 1;
+    }
+  }
+
+  const meanLuma = sumLuma / pixelCount;
+  const variance = Math.max(0, sumSqLuma / pixelCount - meanLuma * meanLuma);
+  const stdDevLuma = Math.sqrt(variance);
+  const nonBgFraction = nonBgPixels / pixelCount;
+
+  assert.ok(
+    stdDevLuma >= 1.5,
+    `Expected non-uniform rendered WebGL2 canvas variance for ${label}, got stdDevLuma=${stdDevLuma.toFixed(2)} (meanLuma=${meanLuma.toFixed(2)})`,
+  );
+  assert.ok(
+    lumaBuckets.size >= 4,
+    `Expected >= 4 distinct luminance buckets on WebGL2 canvas for ${label}, got ${lumaBuckets.size}`,
+  );
+  assert.ok(
+    nonBgFraction >= 0.01,
+    `Expected >= 1% non-background painted splat pixels for ${label}, got ${(nonBgFraction * 100).toFixed(2)}%`,
+  );
+
+  return { meanLuma, stdDevLuma, nonBgFraction };
+}
+
 async function startBuiltStudioCli(dataDir: string): Promise<StartedServer> {
   assert.ok(
     existsSync(CLI_PATH) && existsSync(CLIENT_INDEX_PATH) && existsSync(PLAYER_INDEX_PATH),
@@ -673,12 +755,13 @@ async function run(): Promise<void> {
       );
     }
 
-    // Verify WebGL2 canvas dimensions and zero axe violations while 3DGS stage is active
+    // Verify WebGL2 canvas dimensions, non-blank rendered pixels, and zero axe violations while 3DGS stage is active
     const splatCanvasBox = await page.locator('canvas.splat-canvas').boundingBox();
     assert.ok(
       splatCanvasBox && splatCanvasBox.width > 300 && splatCanvasBox.height > 150,
       `Expected visible WebGL2 splat canvas, got ${JSON.stringify(splatCanvasBox)}`,
     );
+    await assertWebglCanvasNonBlank(page, `Studio 3DGS WebGL2 canvas (${browserEngine})`);
     await runAxe(page, 'active 3DGS WebGL2 view');
 
     // 5A. Phase 5A: Exercise non-destructive SplatTransform preset selector + [Auto-Center & Floor]
@@ -761,29 +844,38 @@ async function run(): Promise<void> {
     await page.locator('#occ-x-brother-aldric').fill('1.1');
     await runAxe(page, 'after placing 3D character ahead');
 
-    const standeeRgba = Buffer.alloc(64 * 96 * 4, 0);
-    for (let y = 12; y < 84; y++) {
-      for (let x = 16; x < 48; x++) {
-        const i = (y * 64 + x) * 4;
-        standeeRgba[i] = 195;
-        standeeRgba[i + 1] = 148;
-        standeeRgba[i + 2] = 74;
-        standeeRgba[i + 3] = 255;
+    // Upload a non-multiple-of-8 width 8-direction turnaround strip (515x96) for Brother Aldric
+    await page.locator('#occ-sprite-kind-brother-aldric').selectOption('turnaround-8dir');
+    const standeeWidth = 515;
+    const standeeHeight = 96;
+    const standeeRgba = Buffer.alloc(standeeWidth * standeeHeight * 4, 0);
+    const approxCellW = standeeWidth / 8;
+    for (let dir = 0; dir < 8; dir++) {
+      const xStart = Math.floor(dir * approxCellW + approxCellW * 0.25);
+      const xEnd = Math.floor(dir * approxCellW + approxCellW * 0.75);
+      for (let y = 12; y < 84; y++) {
+        for (let x = xStart; x < xEnd; x++) {
+          const i = (y * standeeWidth + x) * 4;
+          standeeRgba[i] = 175 + dir * 8;
+          standeeRgba[i + 1] = 148;
+          standeeRgba[i + 2] = 74 + (dir % 3) * 20;
+          standeeRgba[i + 3] = 255;
+        }
       }
     }
     const standeePngBuf = await sharp(standeeRgba, {
-      raw: { width: 64, height: 96, channels: 4 },
+      raw: { width: standeeWidth, height: standeeHeight, channels: 4 },
     })
       .png()
       .toBuffer();
     const spriteFileInput = page.locator('input[aria-label*="Upload standee sprite image"]').first();
     await spriteFileInput.setInputFiles({
-      name: 'brother-aldric.png',
+      name: 'brother-aldric-8dir.png',
       mimeType: 'image/png',
       buffer: standeePngBuf,
     });
     await page.locator('img[alt*="standee sprite"]').first().waitFor({ state: 'visible', timeout: 10_000 });
-    await runAxe(page, 'after uploading WebP standee sprite');
+    await runAxe(page, 'after uploading 8-dir WebP standee sprite');
 
     // Open Cast & Rules tab -> create & bind a dialogue in DialogueAuthoringPanel -> PR 11D Items/Quests/Barter/Voice authoring
     await page.getByRole('tab', { name: /Cast & Rules/i }).click();
@@ -991,6 +1083,40 @@ async function run(): Promise<void> {
     assert.ok(
       manifest.files.some((f) => f.path.startsWith('sprites/') && f.path.endsWith('.webp')),
       'Expected exported bundle manifest to include the uploaded .webp standee sprite',
+    );
+    const bundledProject = JSON.parse(
+      entryMap.get('project.charter.json')!.toString('utf8'),
+    ) as {
+      rooms: Array<{
+        neural: {
+          bakedSplat?: {
+            occupantAnchors?: Record<
+              string,
+              {
+                standeeVisual?: {
+                  kind: string;
+                  frameCount: number;
+                  widthPx: number;
+                  premultipliedAlpha: boolean;
+                  relativePath: string;
+                };
+              }
+            >;
+          };
+        };
+      }>;
+    };
+    const bundledAldricVis = bundledProject.rooms
+      .map((r) => r.neural.bakedSplat?.occupantAnchors?.['brother-aldric']?.standeeVisual)
+      .find(Boolean);
+    assert.ok(bundledAldricVis, 'Expected Brother Aldric standeeVisual in bundled project.charter.json');
+    assert.equal(bundledAldricVis.kind, 'turnaround-8dir');
+    assert.equal(bundledAldricVis.frameCount, 8);
+    assert.equal(bundledAldricVis.widthPx % 8, 0);
+    assert.equal(bundledAldricVis.premultipliedAlpha, false);
+    assert.ok(
+      manifest.files.some((f) => f.path === bundledAldricVis.relativePath),
+      'Expected bundle manifest to declare the 8-dir standee sprite path',
     );
     assert.ok(
       manifest.files.some((f) => f.path.startsWith('voices/') && f.path.endsWith('.wav')),
@@ -2494,6 +2620,10 @@ async function run(): Promise<void> {
     await routeAPage.getByRole('button', { name: /Enter The Chapel Threshold/i }).click();
     await routeAPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 10_000 });
     await routeAPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 20_000 });
+    await assertWebglCanvasNonBlank(
+      routeAPage,
+      `Cloister Courtyard demo WebGL2 canvas (${browserEngine})`,
+    );
     await runAxe(routeAPage, 'PR 12D Living Showcase Cloister Courtyard 3DGS + standees + 2-frame props');
 
     // Open Lantern Pedestal (2-frame prop-strip) -> sets nave_key + grants Lantern, 2x Tonic, Votive Seal
