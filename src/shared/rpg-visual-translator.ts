@@ -5,6 +5,7 @@
 // into crisp HUD narration lines and concrete dark-fantasy DiT stage.impulse cues
 // (never leaks raw stat strings like "6 damage (HP 14/20)" into video world models).
 
+import { VISUAL_SAFETY_REPLACEMENTS } from './prompt-compiler.js';
 import type { RpgNarrationEntry } from './rpg-types.js';
 
 export interface SidecarWireEventLike {
@@ -36,13 +37,11 @@ const STAT_NOISE_RE = /\b\d+\s*(?:dmg|damage|hp|stamina|xp|gold|mp)\b|\(\s*hp\s*
 
 /** Strips mechanical RPG stat jargon and unsafe/gore phrasing into painterly physical beats. */
 export function sanitizeImpulseForDiT(text: string): string {
-  const cleaned = text
-    .replace(STAT_NOISE_RE, '')
-    .replace(/\bblood(?:y|ied|shed)?\b/gi, 'crimson sparks')
-    .replace(/\b(?:corpses?|gore|viscera)\b/gi, 'fallen armor')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned.slice(0, 220);
+  let out = text.replace(STAT_NOISE_RE, '');
+  for (const rule of VISUAL_SAFETY_REPLACEMENTS) {
+    out = out.replace(rule.pattern, rule.impulseReplacement ?? rule.replacement);
+  }
+  return out.replace(/\s+/g, ' ').trim().slice(0, 220);
 }
 
 function extractEventText(ev: SidecarWireEventLike): string | null {
