@@ -287,6 +287,10 @@ interface WfRawProject {
   presentation?: unknown;
 }
 
+function finiteOr(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
 // 1. Zone Layout Mapping (world-forge v5.2.0 spatial.ts)
 // Reads gridX, gridY, gridWidth, gridHeight (NEVER x, y, width, height).
 export function mapWfZoneRect(z: {
@@ -296,10 +300,10 @@ export function mapWfZoneRect(z: {
   gridHeight?: number;
 }) {
   return {
-    gridX: z.gridX ?? 0,
-    gridY: z.gridY ?? 0,
-    gridWidth: Math.max(1, z.gridWidth ?? 4),
-    gridHeight: Math.max(1, z.gridHeight ?? 4),
+    gridX: finiteOr(z.gridX, 0),
+    gridY: finiteOr(z.gridY, 0),
+    gridWidth: Math.max(1, finiteOr(z.gridWidth, 4)),
+    gridHeight: Math.max(1, finiteOr(z.gridHeight, 4)),
   };
 }
 
@@ -361,14 +365,14 @@ function inferTimeOfDay(zone: WfZone): AmbientSpec['timeOfDay'] {
   if (raw === 'dawn' || raw === 'day' || raw === 'dusk' || raw === 'night' || raw === 'underground') {
     return raw;
   }
-  const light = zone.light ?? 5;
+  const light = finiteOr(zone.light, 5);
   if (light <= 2) return 'night';
   if (light <= 6) return 'dusk';
   return 'dusk';
 }
 
 function inferLightingPrompt(zone: WfZone, timeOfDay: AmbientSpec['timeOfDay']): string {
-  const light = zone.light ?? 5;
+  const light = finiteOr(zone.light, 5);
   if (timeOfDay === 'underground' || light <= 2) {
     return 'dim cool slate-blue shadows pierced only by faint flickering embers and lantern light';
   }
@@ -400,7 +404,7 @@ function inferFoleyCues(zone: WfZone, ambientLayers: WfAmbientLayer[]): string[]
     else if (t === 'dust') cues.push('dry grit shifting softly in still air');
   }
 
-  if ((zone.noise ?? 0) >= 2 && tags.has('outdoor')) {
+  if (finiteOr(zone.noise, 0) >= 2 && tags.has('outdoor')) {
     cues.push('soft iron lantern flame crackle');
   } else if (!tags.has('underground')) {
     cues.push('faint tallow candle crackle');
@@ -978,7 +982,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
 
     let weatherPrompt: string | undefined;
     if (fogLayer) {
-      const pct = Math.round((fogLayer.intensity ?? 0.5) * 100);
+      const pct = Math.round(finiteOr(fogLayer.intensity, 0.5) * 100);
       weatherPrompt = `dense knee-high silver-gray ${humanizeSlug(fogLayer.name ?? 'fog').toLowerCase()} curling slowly at ${pct} percent cover across the floor slabs`;
     } else if (rainLayer) {
       weatherPrompt = 'light steady drizzle dampening weathered stone surfaces';

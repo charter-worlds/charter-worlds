@@ -286,6 +286,7 @@ export function lintWorldSeed(seed: WorldSeedPayload): PromptLintResult {
   }
 
   for (const [pattern] of HORROR_GORE_REPLACEMENTS) {
+    pattern.lastIndex = 0;
     if (pattern.test(full)) {
       issues.push({
         severity: 'warning',
