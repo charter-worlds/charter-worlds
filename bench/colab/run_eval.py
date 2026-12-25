@@ -16,6 +16,7 @@ Modes:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -51,6 +52,13 @@ _RUNNER_MODULES: tuple[str, ...] = (
     "zing_optim.py",
     "ws_worker.py",
 )
+
+# Maps --phases CLI names to canonical model IDs in eval-matrix.json.
+PHASE_TO_MODEL_ID: dict[str, str] = {
+    "zing": "zing-0.5",
+    "iris": "abot-world-0.5-iris-5b",
+    "flashworld": "flashworld",
+}
 
 # Verified 40-char commit SHAs for reproducible, supply-chain-pinned eval checkouts.
 PINNED_REPO_COMMITS: dict[str, str] = {
@@ -162,9 +170,13 @@ def evaluate_5_gates(
     }
 
 
+_RUNNER_STDIO_STDERR = False
+
+
 def run_cmd(cmd: list[str], *, env: dict[str, str] | None = None, timeout: int | None = None, cwd: str | None = None) -> None:
     print(f"[cmd] {' '.join(cmd)}", flush=True)
-    subprocess.run(cmd, env=env, timeout=timeout, cwd=cwd, check=True)
+    child_stdout = sys.stderr if _RUNNER_STDIO_STDERR else None
+    subprocess.run(cmd, env=env, timeout=timeout, cwd=cwd, stdout=child_stdout, check=True)
 
 
 def ensure_flash_attn_shim_dir(work_root: Path) -> Path:
@@ -469,8 +481,10 @@ def run_gpu_phases(
     progress_dir: Path,
     *,
     args: argparse.Namespace,
+    out_dir: Path | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """Execute Phases 1 (Zing-0.5), 2 (Iris-5B), and 3 (FlashWorld) in isolated venvs."""
+    resolved_out_dir = out_dir.resolve() if out_dir is not None else Path(".").resolve()
     if args.work_root:
         work_root = Path(args.work_root).resolve()
     elif Path("/content").exists():
@@ -500,9 +514,10 @@ def run_gpu_phases(
     all_records: list[dict[str, Any]] = []
     phase_errors: dict[str, str] = {}
 
-    bundle_out = Path("bundle_out").resolve()
+    bundle_out = resolved_out_dir / "bundle_out"
     bundle_keyframes = bundle_out / "keyframes"
     bundle_keyframes.mkdir(parents=True, exist_ok=True)
+    setup_log_path = resolved_out_dir / "setup.log"
     soft_abort_file_resolved = str(Path(args.soft_abort_file).resolve()) if args.soft_abort_file else ""
 
     def soft_aborted() -> bool:
@@ -514,8 +529,8 @@ def run_gpu_phases(
             for rec in all_records:
                 jfh.write(json.dumps(rec) + "\n")
         (bundle_out / "phase_errors.json").write_text(json.dumps(phase_errors, indent=2) + "\n", encoding="utf-8")
-        if Path("setup.log").exists():
-            shutil.copyfile(Path("setup.log"), bundle_out / "setup.log")
+        if setup_log_path.exists():
+            shutil.copyfile(setup_log_path, bundle_out / "setup.log")
         src_kf = artifacts_dir / "keyframes"
         if src_kf.exists():
             shutil.copytree(src_kf, bundle_keyframes, dirs_exist_ok=True)
@@ -895,6 +910,34 @@ def validate_colab_window_inputs(
     return verified_src
 
 
+def list_matrix_cells(matrix: dict[str, Any], phases: str, max_cells: int = 0) -> list[dict[str, Any]]:
+    """Filter matrix cells deterministically by --phases and --max-cells with zero side effects."""
+    models_by_id = {m["id"]: m for m in matrix["models"]}
+    raw_tokens = [p.strip().lower() for p in phases.split(",") if p.strip()]
+    allowed_models = {PHASE_TO_MODEL_ID.get(tok, tok) for tok in raw_tokens}
+    selected = [cell for cell in matrix["cells"] if cell["modelId"] in allowed_models]
+    if max_cells > 0:
+        selected = selected[:max_cells]
+    rows: list[dict[str, Any]] = []
+    for cell in selected:
+        model = models_by_id.get(cell["modelId"], {})
+        repo_url = str(model.get("githubRepo") or "")
+        commit = str(model.get("githubCommit") or PINNED_REPO_COMMITS.get(repo_url, ""))
+        rows.append(
+            {
+                "cellId": cell["cellId"],
+                "modelId": cell["modelId"],
+                "paradigm": model.get("paradigm", ""),
+                "license": model.get("license", ""),
+                "roomId": cell["roomId"],
+                "artPresetId": cell["artPresetId"],
+                "prompt_chars": len(str(cell.get("compiledPrompt", ""))),
+                "githubCommit": commit,
+            }
+        )
+    return rows
+
+
 def _compute_run_exit_code(mode: str, results_count: int, phase_errors: dict[str, str], allow_partial: bool) -> int:
     if mode == "gpu":
         if results_count == 0:
@@ -1039,13 +1082,29 @@ def build_parser() -> argparse.ArgumentParser:
     core_group.add_argument(
         "--mode",
         choices=["validate-setup", "local-cpu", "gpu"],
-        required=True,
-        help="Execution mode (see Modes section below).",
+        required=False,
+        default=None,
+        help="Execution mode (see Modes section below; optional when --list-cells is set).",
     )
     core_group.add_argument(
         "--matrix",
         default="eval-matrix.json",
         help="Path to the eval matrix JSON manifest (resolved relative to cwd, then bench/colab/).",
+    )
+    core_group.add_argument(
+        "--out-dir",
+        default=".",
+        help="Output directory for setup.log, progress/, artifacts/, reports, and bundle_out/.",
+    )
+    core_group.add_argument(
+        "--list-cells",
+        action="store_true",
+        help="Print filtered matrix cells as deterministic JSON to stdout and exit 0 with zero writes.",
+    )
+    core_group.add_argument(
+        "--json-summary",
+        action="store_true",
+        help="Route human log lines to stderr and emit exactly one JSON summary object to stdout.",
     )
     core_group.add_argument(
         "--max-cells",
@@ -1145,6 +1204,9 @@ def main() -> int:
     parser = build_parser()
     args = parser.parse_args()
 
+    if not args.list_cells and args.mode is None:
+        parser.error("the following arguments are required: --mode")
+
     setup_start = time.perf_counter()
     matrix_path = Path(args.matrix)
     if not matrix_path.is_absolute():
@@ -1153,173 +1215,216 @@ def main() -> int:
             matrix_path = ROOT / args.matrix
 
     matrix = load_matrix(matrix_path)
-    hw = detect_hardware(args.mode)
 
-    if args.mode == "validate-setup":
-        # Verify helper modules (and CPU test suite) parse cleanly on Python 3.11+ before any GPU spend
-        for mod_file in (*_RUNNER_MODULES, "test_bench_cpu.py"):
-            p = ROOT / mod_file
-            if not p.exists():
-                raise FileNotFoundError(f"Missing required runner module: {p}")
-            compile(p.read_text(encoding="utf-8"), str(p), "exec")
-
-        toml_path = ROOT / "colab-window.toml"
-        colab_inputs: list[str] = []
-        if toml_path.exists():
-            colab_inputs = validate_colab_window_inputs(
-                toml_path,
-                ROOT,
-                (*_RUNNER_MODULES, "run_eval.py", "eval-matrix.json"),
-            )
-
-        for repo_url, repo_sha in PINNED_REPO_COMMITS.items():
-            _validate_commit_sha(repo_sha)
-        for m in matrix["models"]:
-            if m.get("githubCommit"):
-                _validate_commit_sha(str(m["githubCommit"]))
-
-        setup_info = {
-            "validated_at": datetime.now(timezone.utc).isoformat(),
-            "python": platform.python_version(),
-            "device": hw.device,
-            "gpu_name": hw.gpu_name,
-            "compute_capability": hw.compute_capability,
-            "vram_gib": hw.vram_gib,
-            "precision_mode": hw.precision_mode,
-            "skip_cutlass_source_compile": hw.skip_cutlass_source_compile,
-            "zing_attn_flags": hw.zing_attn_flags,
-            "pinned_repo_commits": dict(PINNED_REPO_COMMITS),
-            "colab_window_inputs": colab_inputs,
-            "matrix_cells": len(matrix["cells"]),
-            "models": [
-                {"id": m["id"], "hfRepo": m["hfRepo"], "license": m["license"]}
-                for m in matrix["models"]
-            ],
-        }
-        Path("setup.log").write_text(json.dumps(setup_info, indent=2) + "\n", encoding="utf-8")
-        Path("bundle_out").mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(Path("setup.log"), Path("bundle_out") / "setup.log")
-        print(f"[validate-setup] OK: {hw.gpu_name} ({hw.precision_mode}), {len(matrix['cells'])} cells ready", flush=True)
+    if args.list_cells:
+        listing = list_matrix_cells(matrix, args.phases, args.max_cells)
+        sys.stdout.write(json.dumps(listing, indent=2) + "\n")
+        sys.stdout.flush()
         return 0
 
-    progress_dir = Path("progress")
-    artifacts_dir = Path("artifacts")
-    keyframes_dir = artifacts_dir / "keyframes"
-    for d in (progress_dir, artifacts_dir, keyframes_dir):
-        d.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(args.out_dir).resolve()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    global _RUNNER_STDIO_STDERR
+    prev_stdio_stderr = _RUNNER_STDIO_STDERR
+    _RUNNER_STDIO_STDERR = bool(args.json_summary)
+    real_stdout = sys.stdout
+    log_ctx = contextlib.redirect_stdout(sys.stderr) if args.json_summary else contextlib.nullcontext()
+    summary: dict[str, Any] = {}
+    exit_code = 0
 
-    models_by_id = {m["id"]: m for m in matrix["models"]}
-    thresholds = matrix["rubricThresholds"]
-    setup_seconds = time.perf_counter() - setup_start
-    phase_errors: dict[str, str] = {}
+    try:
+        with log_ctx:
+            hw = detect_hardware(args.mode)
 
-    if args.mode == "local-cpu":
-        cells = matrix["cells"][: args.max_cells] if args.max_cells > 0 else matrix["cells"]
-        results: list[dict[str, Any]] = []
-        for idx, cell in enumerate(cells, start=1):
-            rec = run_local_cpu_cell(cell, models_by_id[cell["modelId"]], thresholds, hw, setup_seconds)
-            results.append(rec)
-            (progress_dir / f"cell_{idx:03d}_{cell['cellId']}.json").write_text(
-                json.dumps({"index": idx, "total": len(cells), "cellId": cell["cellId"], "passed": rec["gates"]["all_gates_passed"]}) + "\n",
-                encoding="utf-8",
+            if args.mode == "validate-setup":
+                # Verify helper modules (and CPU test suite) parse cleanly on Python 3.11+ before any GPU spend
+                for mod_file in (*_RUNNER_MODULES, "test_bench_cpu.py"):
+                    p = ROOT / mod_file
+                    if not p.exists():
+                        raise FileNotFoundError(f"Missing required runner module: {p}")
+                    compile(p.read_text(encoding="utf-8"), str(p), "exec")
+
+                toml_path = ROOT / "colab-window.toml"
+                colab_inputs: list[str] = []
+                if toml_path.exists():
+                    colab_inputs = validate_colab_window_inputs(
+                        toml_path,
+                        ROOT,
+                        (*_RUNNER_MODULES, "run_eval.py", "eval-matrix.json"),
+                    )
+
+                for repo_url, repo_sha in PINNED_REPO_COMMITS.items():
+                    _validate_commit_sha(repo_sha)
+                for m in matrix["models"]:
+                    if m.get("githubCommit"):
+                        _validate_commit_sha(str(m["githubCommit"]))
+
+                setup_info = {
+                    "validated_at": datetime.now(timezone.utc).isoformat(),
+                    "python": platform.python_version(),
+                    "device": hw.device,
+                    "gpu_name": hw.gpu_name,
+                    "compute_capability": hw.compute_capability,
+                    "vram_gib": hw.vram_gib,
+                    "precision_mode": hw.precision_mode,
+                    "skip_cutlass_source_compile": hw.skip_cutlass_source_compile,
+                    "zing_attn_flags": hw.zing_attn_flags,
+                    "pinned_repo_commits": dict(PINNED_REPO_COMMITS),
+                    "colab_window_inputs": colab_inputs,
+                    "matrix_cells": len(matrix["cells"]),
+                    "models": [
+                        {"id": m["id"], "hfRepo": m["hfRepo"], "license": m["license"]}
+                        for m in matrix["models"]
+                    ],
+                }
+                setup_log_path = out_dir / "setup.log"
+                setup_log_path.write_text(json.dumps(setup_info, indent=2) + "\n", encoding="utf-8")
+                bundle_out = out_dir / "bundle_out"
+                bundle_out.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(setup_log_path, bundle_out / "setup.log")
+                print(
+                    f"[validate-setup] OK: {hw.gpu_name} ({hw.precision_mode}), {len(matrix['cells'])} cells ready",
+                    flush=True,
+                )
+                if args.json_summary:
+                    json_payload = dict(setup_info)
+                    json_payload["output_dir"] = str(out_dir)
+                    json_payload["exit_code"] = 0
+                    real_stdout.write(json.dumps(json_payload, indent=2) + "\n")
+                    real_stdout.flush()
+                return 0
+
+            progress_dir = out_dir / "progress"
+            artifacts_dir = out_dir / "artifacts"
+            keyframes_dir = artifacts_dir / "keyframes"
+            for d in (progress_dir, artifacts_dir, keyframes_dir):
+                d.mkdir(parents=True, exist_ok=True)
+
+            models_by_id = {m["id"]: m for m in matrix["models"]}
+            thresholds = matrix["rubricThresholds"]
+            setup_seconds = time.perf_counter() - setup_start
+            phase_errors: dict[str, str] = {}
+
+            if args.mode == "local-cpu":
+                cells = matrix["cells"][: args.max_cells] if args.max_cells > 0 else matrix["cells"]
+                results: list[dict[str, Any]] = []
+                for idx, cell in enumerate(cells, start=1):
+                    rec = run_local_cpu_cell(cell, models_by_id[cell["modelId"]], thresholds, hw, setup_seconds)
+                    results.append(rec)
+                    (progress_dir / f"cell_{idx:03d}_{cell['cellId']}.json").write_text(
+                        json.dumps({"index": idx, "total": len(cells), "cellId": cell["cellId"], "passed": rec["gates"]["all_gates_passed"]}) + "\n",
+                        encoding="utf-8",
+                    )
+                (keyframes_dir / ".gitkeep").write_text("", encoding="utf-8")
+            else:
+                results, phase_errors = run_gpu_phases(
+                    matrix, matrix_path, hw, setup_seconds, artifacts_dir, progress_dir, args=args, out_dir=out_dir
+                )
+
+            jsonl_path = out_dir / "cell_results.jsonl"
+            with jsonl_path.open("w", encoding="utf-8") as jfh:
+                for rec in results:
+                    jfh.write(json.dumps(rec) + "\n")
+
+            phase_errors_path = out_dir / "phase_errors.json"
+            phase_errors_path.write_text(json.dumps(phase_errors, indent=2) + "\n", encoding="utf-8")
+
+            by_model: dict[str, Any] = {}
+            for m in matrix["models"]:
+                mid = m["id"]
+                sub = [r for r in results if r["modelId"] == mid]
+                if not sub:
+                    continue
+                fps_vals = [float(r["metrics"]["effective_fps"]) for r in sub if r["metrics"].get("effective_fps") is not None]
+                ttff_vals = [float(r["metrics"]["ttff_ms"]) for r in sub if r["metrics"].get("ttff_ms") is not None]
+                setup_vals = [float(r["metrics"]["setup_seconds"]) for r in sub if r["metrics"].get("setup_seconds") is not None]
+                cos_vals = [float(r["metrics"]["return_gaze_cosine"]) for r in sub if r["metrics"].get("return_gaze_cosine") is not None]
+                dir_vals = [float(r["metrics"]["action_directions_verified"]) for r in sub if r["metrics"].get("action_directions_verified") is not None]
+                sharp_vals = [float(r["metrics"]["sharpness_retention_ratio"]) for r in sub if r["metrics"].get("sharpness_retention_ratio") is not None]
+                vram_vals = [float(r["metrics"]["peak_vram_gib"]) for r in sub if r["metrics"].get("peak_vram_gib") is not None]
+                passed_count = sum(1 for r in sub if r["gates"]["all_gates_passed"])
+                gate_counts = {
+                    gate_key: sum(1 for r in sub if r.get("gates", {}).get(gate_key))
+                    for _label, gate_key in _GATE_KEYS
+                }
+                by_model[mid] = {
+                    "total": len(sub),
+                    "passed": passed_count,
+                    "status": "PASS" if len(sub) > 0 and passed_count == len(sub) else "FAIL",
+                    "mean_fps": round(sum(fps_vals) / len(fps_vals), 2) if fps_vals else 0.0,
+                    "mean_ttff_ms": round(sum(ttff_vals) / len(ttff_vals), 1) if ttff_vals else None,
+                    "mean_setup_seconds": round(sum(setup_vals) / len(setup_vals), 2) if setup_vals else None,
+                    "mean_return_cosine": round(sum(cos_vals) / len(cos_vals), 4) if cos_vals else 0.0,
+                    "mean_action_dirs": round(sum(dir_vals) / len(dir_vals), 2) if dir_vals else 0.0,
+                    "mean_sharpness_retention": round(sum(sharp_vals) / len(sharp_vals), 4) if sharp_vals else 0.0,
+                    "max_peak_vram_gib": round(max(vram_vals), 2) if vram_vals else None,
+                    "gate_counts": gate_counts,
+                }
+
+            by_preset: dict[str, Any] = {}
+            for pid in sorted({r["artPresetId"] for r in results}):
+                sub = [r for r in results if r["artPresetId"] == pid]
+                sharp_vals = [float(r["metrics"]["sharpness_retention_ratio"]) for r in sub if r["metrics"].get("sharpness_retention_ratio") is not None]
+                cos_vals = [float(r["metrics"]["return_gaze_cosine"]) for r in sub if r["metrics"].get("return_gaze_cosine") is not None]
+                by_preset[pid] = {
+                    "total": len(sub),
+                    "mean_sharpness_retention": round(sum(sharp_vals) / len(sharp_vals), 4) if sharp_vals else 0.0,
+                    "mean_return_cosine": round(sum(cos_vals) / len(cos_vals), 4) if cos_vals else 0.0,
+                }
+
+            summary = {
+                "schema_version": "1.0.0",
+                "mode": args.mode,
+                "executed_at": datetime.now(timezone.utc).isoformat(),
+                "hardware": {
+                    "device": hw.device,
+                    "gpu_name": hw.gpu_name,
+                    "compute_capability": hw.compute_capability,
+                    "vram_gib": hw.vram_gib,
+                    "precision_mode": hw.precision_mode,
+                },
+                "total_cells": len(results),
+                "passed_cells": sum(1 for r in results if r["gates"]["all_gates_passed"]),
+                "rubric_thresholds": dict(thresholds),
+                "by_model": by_model,
+                "by_preset": by_preset,
+                "phase_errors": phase_errors,
+            }
+
+            summary_path = out_dir / "eval_summary.json"
+            summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+            report_path = out_dir / "report.md"
+            write_markdown_report(report_path, args.mode, hw, summary, results, phase_errors, thresholds=thresholds)
+
+            # Pack all outputs + keyframe strips into a single collected directory (`bundle_out`) so
+            # colab-runner downloads them in one pass with minimal cleanup_reserve overhead.
+            bundle_out = out_dir / "bundle_out"
+            if bundle_out.exists():
+                shutil.rmtree(bundle_out)
+            bundle_out.mkdir(parents=True, exist_ok=True)
+            for fname in ("eval_summary.json", "cell_results.jsonl", "report.md", "setup.log", "phase_errors.json"):
+                src = out_dir / fname
+                if src.exists():
+                    shutil.copyfile(src, bundle_out / fname)
+            if keyframes_dir.exists():
+                shutil.copytree(keyframes_dir, bundle_out / "keyframes", dirs_exist_ok=True)
+
+            print(
+                f"[run_eval] Complete ({args.mode}): {summary['passed_cells']}/{summary['total_cells']} cells passed "
+                f"(phase_errors={len(phase_errors)}) -> {summary_path.name}, bundle_out/",
+                flush=True,
             )
-        (keyframes_dir / ".gitkeep").write_text("", encoding="utf-8")
-    else:
-        results, phase_errors = run_gpu_phases(
-            matrix, matrix_path, hw, setup_seconds, artifacts_dir, progress_dir, args=args
-        )
+            exit_code = _compute_run_exit_code(args.mode, len(results), phase_errors, args.allow_partial)
+    finally:
+        _RUNNER_STDIO_STDERR = prev_stdio_stderr
 
-    jsonl_path = Path("cell_results.jsonl")
-    with jsonl_path.open("w", encoding="utf-8") as jfh:
-        for rec in results:
-            jfh.write(json.dumps(rec) + "\n")
-
-    Path("phase_errors.json").write_text(json.dumps(phase_errors, indent=2) + "\n", encoding="utf-8")
-
-    by_model: dict[str, Any] = {}
-    for m in matrix["models"]:
-        mid = m["id"]
-        sub = [r for r in results if r["modelId"] == mid]
-        if not sub:
-            continue
-        fps_vals = [float(r["metrics"]["effective_fps"]) for r in sub if r["metrics"].get("effective_fps") is not None]
-        ttff_vals = [float(r["metrics"]["ttff_ms"]) for r in sub if r["metrics"].get("ttff_ms") is not None]
-        setup_vals = [float(r["metrics"]["setup_seconds"]) for r in sub if r["metrics"].get("setup_seconds") is not None]
-        cos_vals = [float(r["metrics"]["return_gaze_cosine"]) for r in sub if r["metrics"].get("return_gaze_cosine") is not None]
-        dir_vals = [float(r["metrics"]["action_directions_verified"]) for r in sub if r["metrics"].get("action_directions_verified") is not None]
-        sharp_vals = [float(r["metrics"]["sharpness_retention_ratio"]) for r in sub if r["metrics"].get("sharpness_retention_ratio") is not None]
-        vram_vals = [float(r["metrics"]["peak_vram_gib"]) for r in sub if r["metrics"].get("peak_vram_gib") is not None]
-        passed_count = sum(1 for r in sub if r["gates"]["all_gates_passed"])
-        gate_counts = {
-            gate_key: sum(1 for r in sub if r.get("gates", {}).get(gate_key))
-            for _label, gate_key in _GATE_KEYS
-        }
-        by_model[mid] = {
-            "total": len(sub),
-            "passed": passed_count,
-            "status": "PASS" if len(sub) > 0 and passed_count == len(sub) else "FAIL",
-            "mean_fps": round(sum(fps_vals) / len(fps_vals), 2) if fps_vals else 0.0,
-            "mean_ttff_ms": round(sum(ttff_vals) / len(ttff_vals), 1) if ttff_vals else None,
-            "mean_setup_seconds": round(sum(setup_vals) / len(setup_vals), 2) if setup_vals else None,
-            "mean_return_cosine": round(sum(cos_vals) / len(cos_vals), 4) if cos_vals else 0.0,
-            "mean_action_dirs": round(sum(dir_vals) / len(dir_vals), 2) if dir_vals else 0.0,
-            "mean_sharpness_retention": round(sum(sharp_vals) / len(sharp_vals), 4) if sharp_vals else 0.0,
-            "max_peak_vram_gib": round(max(vram_vals), 2) if vram_vals else None,
-            "gate_counts": gate_counts,
-        }
-
-    by_preset: dict[str, Any] = {}
-    for pid in sorted({r["artPresetId"] for r in results}):
-        sub = [r for r in results if r["artPresetId"] == pid]
-        sharp_vals = [float(r["metrics"]["sharpness_retention_ratio"]) for r in sub if r["metrics"].get("sharpness_retention_ratio") is not None]
-        cos_vals = [float(r["metrics"]["return_gaze_cosine"]) for r in sub if r["metrics"].get("return_gaze_cosine") is not None]
-        by_preset[pid] = {
-            "total": len(sub),
-            "mean_sharpness_retention": round(sum(sharp_vals) / len(sharp_vals), 4) if sharp_vals else 0.0,
-            "mean_return_cosine": round(sum(cos_vals) / len(cos_vals), 4) if cos_vals else 0.0,
-        }
-
-    summary = {
-        "schema_version": "1.0.0",
-        "mode": args.mode,
-        "executed_at": datetime.now(timezone.utc).isoformat(),
-        "hardware": {
-            "device": hw.device,
-            "gpu_name": hw.gpu_name,
-            "compute_capability": hw.compute_capability,
-            "vram_gib": hw.vram_gib,
-            "precision_mode": hw.precision_mode,
-        },
-        "total_cells": len(results),
-        "passed_cells": sum(1 for r in results if r["gates"]["all_gates_passed"]),
-        "rubric_thresholds": dict(thresholds),
-        "by_model": by_model,
-        "by_preset": by_preset,
-        "phase_errors": phase_errors,
-    }
-
-    Path("eval_summary.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    write_markdown_report(Path("report.md"), args.mode, hw, summary, results, phase_errors, thresholds=thresholds)
-
-    # Pack all outputs + keyframe strips into a single collected directory (`bundle_out`) so
-    # colab-runner downloads them in one pass with minimal cleanup_reserve overhead.
-    bundle_out = Path("bundle_out")
-    if bundle_out.exists():
-        shutil.rmtree(bundle_out)
-    bundle_out.mkdir(parents=True, exist_ok=True)
-    for fname in ("eval_summary.json", "cell_results.jsonl", "report.md", "setup.log", "phase_errors.json"):
-        src = Path(fname)
-        if src.exists():
-            shutil.copyfile(src, bundle_out / fname)
-    if keyframes_dir.exists():
-        shutil.copytree(keyframes_dir, bundle_out / "keyframes", dirs_exist_ok=True)
-
-    print(
-        f"[run_eval] Complete ({args.mode}): {summary['passed_cells']}/{summary['total_cells']} cells passed "
-        f"(phase_errors={len(phase_errors)}) -> eval_summary.json, bundle_out/",
-        flush=True,
-    )
-    return _compute_run_exit_code(args.mode, len(results), phase_errors, args.allow_partial)
+    if args.json_summary:
+        json_payload = dict(summary)
+        json_payload["output_dir"] = str(out_dir)
+        json_payload["exit_code"] = exit_code
+        real_stdout.write(json.dumps(json_payload, indent=2) + "\n")
+        real_stdout.flush()
+    return exit_code
 
 
 if __name__ == "__main__":
