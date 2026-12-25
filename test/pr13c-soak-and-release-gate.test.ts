@@ -175,10 +175,10 @@ describe('PR 13C — Soak Harness, Pre-Release release.yml, Daily soak.yml & Zer
       }
     }
 
-    // release.yml SemVer pre-release routing + verify:docs
+    // release.yml SemVer pre-release routing + isolated tarball OIDC publish + verify:docs
     expect(releaseYml).toContain('npm run verify:docs');
-    expect(releaseYml).toContain('npm publish --provenance --access public --tag next');
-    expect(releaseYml).toContain('npm publish --provenance --access public\n');
+    expect(releaseYml).toContain('npm publish "./${TARBALL}" --provenance --access public --tag next');
+    expect(releaseYml).toContain('npm publish "./${TARBALL}" --provenance --access public\n');
     expect(releaseYml).toContain('--prerelease');
     expect(releaseYml).toContain('gh release edit "${RELEASE_TAG}" --draft=false --prerelease=true');
     expect(releaseYml).toContain('gh release edit "${RELEASE_TAG}" --draft=false --latest');
