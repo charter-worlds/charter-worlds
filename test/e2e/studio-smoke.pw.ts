@@ -235,15 +235,31 @@ async function assertWebglCanvasNonBlank(
     `Expected visible WebGL2 canvas for ${label}, got ${JSON.stringify(box)}`,
   );
 
-  // Allow two compositor frames after LIVE 3DGS badge appears (portable across SwiftShader, llvmpipe, and WebKit).
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolveRaf) => {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolveRaf()));
+  // Capture the rendered WebGL2 drawing buffer directly inside the post-render rAF turn.
+  // Avoids Playwright WebKit WKPage.shouldToggleStyleSheetToSyncAnimations injecting an inline
+  // <style>body {}</style> tag that trips our strict zero-unsafe-inline style-src 'self' CSP.
+  const pngBase64 = await canvas.evaluate(
+    (el) =>
+      new Promise<string>((resolveRaf, rejectRaf) => {
+        if (!(el instanceof HTMLCanvasElement)) {
+          rejectRaf(new Error('Expected HTMLCanvasElement'));
+          return;
+        }
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            try {
+              const url = el.toDataURL('image/png');
+              const comma = url.indexOf(',');
+              resolveRaf(comma >= 0 ? url.slice(comma + 1) : '');
+            } catch (err) {
+              rejectRaf(err);
+            }
+          });
+        });
       }),
   );
-
-  const shotBuf = await canvas.screenshot({ animations: 'allow' });
+  assert.ok(pngBase64.length > 64, `Expected non-empty WebGL2 PNG data URL for ${label}`);
+  const shotBuf = Buffer.from(pngBase64, 'base64');
   const { data, info } = await sharp(shotBuf)
     .ensureAlpha()
     .raw()
@@ -503,6 +519,31 @@ async function assertReducedMotionCollapsed(page: Page, contextLabel: string): P
     [],
     `Expected transition/animation durations <= 0.01s under prefers-reduced-motion: reduce (${contextLabel}), found: ${JSON.stringify(offenders)}`,
   );
+}
+
+async function panAndClickMobile3dPin(page: Page, pinSelector: string): Promise<void> {
+  const pin = page.locator(pinSelector).first();
+  await pin.waitFor({ state: 'visible', timeout: 10_000 });
+  for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp'] as const) {
+    const obstructed = await page.evaluate((sel) => {
+      const target = document.querySelector<HTMLElement>(sel);
+      if (!target) return true;
+      const r = target.getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      if (cx < 4 || cy < 4 || cx > window.innerWidth - 4 || cy > window.innerHeight - 4) {
+        return true;
+      }
+      const hit = document.elementFromPoint(cx, cy);
+      return !hit || (hit !== target && !target.contains(hit));
+    }, pinSelector);
+    if (!obstructed) break;
+    await page.keyboard.down(key);
+    await page.waitForTimeout(240);
+    await page.keyboard.up(key);
+    await page.waitForTimeout(60);
+  }
+  await pin.click();
 }
 
 async function assertDialogFocusTrap(
@@ -3212,7 +3253,7 @@ async function run(): Promise<void> {
     await mobileRpgPage.locator('#exit-bar button', { hasText: /Chapel Nave/i }).first().click();
     await mobileRpgPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 RPG stage');
-    await mobileRpgPage.locator('.occupant-pin:not([hidden])').first().click();
+    await panAndClickMobile3dPin(mobileRpgPage, '.occupant-pin:not([hidden])');
     await mobileRpgPage.locator('#rpg-dialogue-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Dialogue drawer');
     await mobileRpgPage.keyboard.press('Escape');
@@ -3224,7 +3265,7 @@ async function run(): Promise<void> {
     await mobileRpgPage.locator('#rpg-quests-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Quests drawer');
     await mobileRpgPage.keyboard.press('Escape');
-    await mobileRpgPage.locator('.hotspot-pin[data-hotspot-id="altar-reliquary"]').click();
+    await panAndClickMobile3dPin(mobileRpgPage, '.hotspot-pin[data-hotspot-id="altar-reliquary"]');
     await mobileRpgPage.locator('#rpg-prop-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 Prop Choice drawer');
     await mobileRpgPage.keyboard.press('Escape');
@@ -3245,7 +3286,7 @@ async function run(): Promise<void> {
     await mobileCombatPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
     await mobileCombatPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
     await mobileCombatPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
-    await mobileCombatPage.locator('.occupant-pin[data-occupant-id="oathbound-sentinel"]').click();
+    await panAndClickMobile3dPin(mobileCombatPage, '.occupant-pin[data-occupant-id="oathbound-sentinel"]');
     await mobileCombatPage.locator('#rpg-dialogue-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     await mobileCombatPage.getByRole('button', { name: /Confront Oathbound Sentinel/i }).click();
     await mobileCombatPage.locator('#rpg-encounter-hud:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
