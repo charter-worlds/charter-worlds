@@ -996,6 +996,10 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
               let workerWs: WebSocket;
               const earlyWorkerMessages: Array<{ data: unknown; isBin: boolean }> = [];
               let workerMsgHandler: ((data: unknown, isBin: boolean) => void) | null = null;
+              let workerErrorHandler: ((err: unknown) => void) | null = null;
+              let earlyWorkerError: unknown = null;
+              let hasEarlyWorkerError = false;
+              let connectSettled = false;
               try {
                 workerWs = await new Promise<WebSocket>((resolveWs, rejectWs) => {
                   const ws = new WebSocket(targetUrl);
@@ -1008,16 +1012,32 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                     }
                   });
                   const connectTimer = setTimeout(() => {
+                    if (connectSettled) return;
+                    connectSettled = true;
                     ws.terminate();
                     rejectWs(new Error(`Timed out connecting to open-source worker at ${targetUrl}`));
                   }, 4000);
                   ws.once('open', () => {
+                    if (connectSettled) return;
+                    connectSettled = true;
                     clearTimeout(connectTimer);
                     resolveWs(ws);
                   });
-                  ws.once('error', (err) => {
-                    clearTimeout(connectTimer);
-                    rejectWs(err);
+                  // Keep a persistent 'error' listener for the entire socket lifetime so post-open
+                  // errors never throw an uncaught EventEmitter 'error' and crash Node.js.
+                  ws.on('error', (err) => {
+                    if (!connectSettled) {
+                      connectSettled = true;
+                      clearTimeout(connectTimer);
+                      rejectWs(err);
+                      return;
+                    }
+                    if (workerErrorHandler) {
+                      workerErrorHandler(err);
+                    } else if (!hasEarlyWorkerError) {
+                      hasEarlyWorkerError = true;
+                      earlyWorkerError = err;
+                    }
                   });
                 });
               } catch (err) {
@@ -1203,17 +1223,42 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                 }
               };
 
-              // Replay any messages (such as worker.hello) that arrived right as the socket opened
-              while (earlyWorkerMessages.length > 0) {
-                const item = earlyWorkerMessages.shift()!;
-                workerMsgHandler(item.data, item.isBin);
-              }
-
               workerWs.on('close', () => {
                 if (!ended) {
                   void teardownOwned('provider_eof');
                 }
               });
+
+              let workerErrorHandled = false;
+              workerErrorHandler = (err) => {
+                if (ended || workerErrorHandled) return;
+                workerErrorHandled = true;
+                const detail = err instanceof Error ? err.message : String(err);
+                const sanitized = Array.from(detail, (ch) =>
+                  ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? ' ' : ch,
+                )
+                  .join('')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 240);
+                sendJson(clientWs, {
+                  type: 'stage.error',
+                  code: 'WORKER_ERROR',
+                  message: `Open-source worker socket error: ${sanitized || 'connection failed'}`,
+                });
+                void teardownOwned('error');
+              };
+
+              if (hasEarlyWorkerError) {
+                workerErrorHandler(earlyWorkerError);
+                return;
+              }
+
+              // Replay any messages (such as worker.hello) that arrived right as the socket opened
+              while (earlyWorkerMessages.length > 0) {
+                const item = earlyWorkerMessages.shift()!;
+                workerMsgHandler(item.data, item.isBin);
+              }
 
               // Send world_setup seed immediately to worker
               try {
