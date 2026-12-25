@@ -300,4 +300,22 @@ describe('SpendGuard ($18 hard cap, Tier 1 RPD, persistence) & Exp 1 assertions'
       }),
     ).toThrow(/maxSessionCostUsd/);
   });
+
+  it('rejects NaN, non-finite, or negative cap configuration in SpendGuard constructor (F-7b240d57)', () => {
+    const base = {
+      ledgerPath: createTempLedgerPath(),
+      maxCumulativeSpendUsd: 18,
+      maxSessionCostUsd: 3.5,
+      maxBurstSeconds: 30,
+      dailyRpdLimit: 50,
+    };
+    expect(() => new SpendGuard({ ...base, maxBurstSeconds: Number.NaN })).toThrow(RangeError);
+    expect(() => new SpendGuard({ ...base, maxBurstSeconds: 0 })).toThrow(RangeError);
+    expect(() => new SpendGuard({ ...base, maxSessionCostUsd: Number.NaN })).toThrow(RangeError);
+    expect(() => new SpendGuard({ ...base, maxCumulativeSpendUsd: -1 })).toThrow(RangeError);
+    expect(() => new SpendGuard({ ...base, dailyRpdLimit: Number.POSITIVE_INFINITY })).toThrow(
+      RangeError,
+    );
+    expect(() => new SpendGuard({ ...base, dailyRpdWarnThreshold: -5 })).toThrow(RangeError);
+  });
 });

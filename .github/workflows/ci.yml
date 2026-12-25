@@ -53,10 +53,28 @@ jobs:
         if: matrix.node-version == 24
         run: node scripts/verify-reproducible-build.mjs
 
+      - name: Verify Atlas architectural boundary map
+        if: matrix.node-version == 24
+        run: npx --yes @dogfood-lab/atlas@1.29.0 check
+
       - name: Client & player bundle secret & server-import check
         run: |
-          if grep -rnE --exclude='*.map' "GEMINI_API_KEY|GOOGLE_API_KEY|node:child_process" dist/client dist/player; then
+          if ! (test -d dist/client && test -d dist/player); then
+            echo "ERROR: Expected built directories dist/client and dist/player to exist"
+            exit 1
+          fi
+          set +e
+          grep -rnE --exclude='*.map' --exclude='*.css' "GEMINI_API_KEY|GOOGLE_API_KEY|[\"']node:[a-z0-9_/-]+[\"']" dist/client dist/player
+          rc=$?
+          grep -rnE --include='*.css' "GEMINI_API_KEY|GOOGLE_API_KEY" dist/client dist/player
+          rc_css=$?
+          set -e
+          if [ "$rc" -eq 0 ] || [ "$rc_css" -eq 0 ]; then
             echo "ERROR: Server secret or Node built-in leaked into dist/client or dist/player"
+            exit 1
+          fi
+          if [ "$rc" -ne 1 ] || [ "$rc_css" -ne 1 ]; then
+            echo "ERROR: Bundle leak check failed (grep exit codes: bundle=$rc, css=$rc_css)"
             exit 1
           fi
 
@@ -76,7 +94,9 @@ jobs:
         if: matrix.node-version == 24
         run: |
           python3 -m py_compile bench/colab/*.py
+          python3 -m unittest bench/colab/test_bench_cpu.py
           mkdir -p /tmp/cw-ci-eval
+          (cd /tmp/cw-ci-eval && python3 "$GITHUB_WORKSPACE/bench/colab/run_eval.py" --mode validate-setup --matrix "$GITHUB_WORKSPACE/bench/colab/eval-matrix.json")
           (cd /tmp/cw-ci-eval && python3 "$GITHUB_WORKSPACE/bench/colab/run_eval.py" --mode local-cpu --matrix "$GITHUB_WORKSPACE/bench/colab/eval-matrix.json" --max-cells 4 --work-root /tmp/cw-ci-eval)
           rm -rf /tmp/cw-ci-eval
 

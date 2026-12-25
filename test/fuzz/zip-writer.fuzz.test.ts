@@ -13,8 +13,9 @@ import {
   encodeDeterministicZip,
   validateZipEntryPath,
 } from '../../src/server/zip-writer.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 250));
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 
 describe('Fuzz: Write-Only Deterministic PKZIP Writer & Player CLI Parsers', () => {
   it('encodes arbitrary file sets deterministically regardless of input order with valid PKZIP structure & CRC-32', () => {
@@ -68,7 +69,7 @@ describe('Fuzz: Write-Only Deterministic PKZIP Writer & Player CLI Parsers', () 
           expect(pos).toBe(eocdOffset);
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -95,7 +96,7 @@ describe('Fuzz: Write-Only Deterministic PKZIP Writer & Player CLI Parsers', () 
           expect((err as ZipWriterError).code).toBe('FORBIDDEN_ZIP_PATH');
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -134,7 +135,7 @@ describe('Fuzz: Write-Only Deterministic PKZIP Writer & Player CLI Parsers', () 
           expect(err).toBeInstanceOf(CliExitError);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

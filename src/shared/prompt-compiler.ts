@@ -14,9 +14,15 @@ import {
   ANCHOR_WIDTH,
   DEFAULT_NEGATIVE_PROMPT_HINTS,
   WEBRTC_SCTP_MAX_BYTES,
+  type ExitEdge,
+  type RoomNode,
   type RoomOccupant,
   type WalkWorldProject,
 } from './schema.js';
+
+export const DEFAULT_MAX_PORTAL_CLAUSES = 3;
+export const MIN_PORTAL_CLAUSES = 1;
+export const MAX_PORTAL_CLAUSES = 6;
 
 export interface CompileRoomOptions {
   /** Omit occupants so the compiled prompt produces a clean base architectural room anchor. */
@@ -29,6 +35,8 @@ export interface CompileRoomOptions {
   weatherOverride?: string;
   /** Optional <= 46 KB 1280x720 JPEG reference_image sibling payload. */
   seedImage?: SeedImagePayload;
+  /** Maximum number of visible portal clauses included in the compiled seed (default 3, clamped 1..6). */
+  maxPortalClauses?: number;
 }
 
 export interface PromptLintIssue {
@@ -40,6 +48,8 @@ export interface PromptLintIssue {
     | 'UNSAFE_GORE_TERM'
     | 'RULE_MISSING_FAR_DISTANCE'
     | 'NPC_DOORWAY_BLOCKER'
+    | 'HUB_EXITS_TRUNCATED'
+    | 'MANUAL_OVERRIDE_MISSING_AUDIO'
     | 'SEED_IMAGE_TOO_LARGE'
     | 'SEED_IMAGE_BAD_DIMENSIONS'
     | 'PROMPT_OVER_WEBRTC_BUDGET'
@@ -78,23 +88,90 @@ const BANNED_CAMERA_CUT_VERBS = [
   'cinematic cut',
 ] as const;
 
-const HORROR_GORE_REPLACEMENTS: Array<[RegExp, string]> = [
-  [/\bash\s+ghoul\b/gi, 'cinder-clad spectral sentinel'],
-  [/\bghoul\b/gi, 'spectral sentinel'],
-  [/\bcorpses?\b/gi, 'ancient shrouded stone effigies'],
-  [/\brotting\b/gi, 'weathered'],
-  [/\bblood(?:y|stained)?\b/gi, 'rust-stained'],
-  [/\bgore\b/gi, 'scattered ash'],
-  [/\bdecapitated\b/gi, 'shattered'],
-  [/\bmutilated\b/gi, 'fractured'],
-  [/\bundead\b/gi, 'spectral'],
-];
+export interface VisualSafetyReplacement {
+  readonly pattern: RegExp;
+  readonly replacement: string;
+  readonly impulseReplacement?: string;
+}
+
+/**
+ * Single source of truth for filter-safe dark-fantasy visual descriptors shared by room seed
+ * compilation/linting and live DiT impulse sanitization (`sanitizeImpulseForDiT`).
+ */
+export const VISUAL_SAFETY_REPLACEMENTS: readonly VisualSafetyReplacement[] = [
+  { pattern: /\bash\s+ghoul\b/gi, replacement: 'cinder-clad spectral sentinel' },
+  { pattern: /\bghoul\b/gi, replacement: 'spectral sentinel' },
+  {
+    pattern: /\bcorpses?\b/gi,
+    replacement: 'ancient shrouded stone effigies',
+    impulseReplacement: 'fallen armor',
+  },
+  { pattern: /\bviscera\b/gi, replacement: 'fallen armor' },
+  { pattern: /\brotting\b/gi, replacement: 'weathered' },
+  {
+    pattern: /\bblood(?:y|ied|shed|stained)?\b/gi,
+    replacement: 'rust-stained',
+    impulseReplacement: 'crimson sparks',
+  },
+  {
+    pattern: /\bgore\b/gi,
+    replacement: 'scattered ash',
+    impulseReplacement: 'fallen armor',
+  },
+  { pattern: /\bdecapitated\b/gi, replacement: 'shattered' },
+  { pattern: /\bmutilated\b/gi, replacement: 'fractured' },
+  { pattern: /\bundead\b/gi, replacement: 'spectral' },
+] as const;
+
+export function clampMaxPortalClauses(maxPortalClauses?: number): number {
+  if (typeof maxPortalClauses !== 'number' || !Number.isFinite(maxPortalClauses)) {
+    return DEFAULT_MAX_PORTAL_CLAUSES;
+  }
+  return Math.max(MIN_PORTAL_CLAUSES, Math.min(MAX_PORTAL_CLAUSES, Math.floor(maxPortalClauses)));
+}
+
+/**
+ * Deterministically orders a room's connected exits before portal clause slicing:
+ * 1) Building entry exits
+ * 2) Exits with 3D `bakedSplat.portalAnchors`
+ * 3) Unlocked exits
+ * 4) Remaining (locked) exits
+ * Ties preserve original declaration order in `project.exits`.
+ */
+export function prioritizeRoomExits(
+  project: Pick<WalkWorldProject, 'exits' | 'buildings'>,
+  room: Pick<RoomNode, 'id' | 'neural'>,
+): ExitEdge[] {
+  const roomExits = project.exits.filter(
+    (e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id),
+  );
+  if (roomExits.length <= 1) return roomExits;
+
+  const buildingEntryIds = new Set(
+    project.buildings
+      .filter((b) => b.exteriorRoomId === room.id || b.interiorRoomId === room.id)
+      .map((b) => b.entryExitId),
+  );
+  const portalAnchors = room.neural.bakedSplat?.portalAnchors;
+
+  const tierOf = (exit: ExitEdge): number => {
+    if (buildingEntryIds.has(exit.id)) return 0;
+    if (portalAnchors && Object.hasOwn(portalAnchors, exit.id)) return 1;
+    if (!exit.requiresFlag?.trim()) return 2;
+    return 3;
+  };
+
+  return roomExits
+    .map((exit, idx) => ({ exit, tier: tierOf(exit), idx }))
+    .sort((a, b) => a.tier - b.tier || a.idx - b.idx)
+    .map((entry) => entry.exit);
+}
 
 /** Replace high-false-positive gore/horror tokens with filter-safe dark-fantasy descriptors. */
 export function sanitizeVisualText(text: string): string {
   let out = text;
-  for (const [pattern, replacement] of HORROR_GORE_REPLACEMENTS) {
-    out = out.replace(pattern, replacement);
+  for (const rule of VISUAL_SAFETY_REPLACEMENTS) {
+    out = out.replace(rule.pattern, rule.replacement);
   }
   return out.replace(/\s+/g, ' ').trim();
 }
@@ -171,9 +248,8 @@ export function compileRoomSeed(
   }
 
   // 3. Connected portals & building facades so exits are visually grounded in the scene
-  const roomExits = project.exits.filter(
-    (e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id),
-  );
+  const prioritizedExits = prioritizeRoomExits(project, room);
+  const maxPortals = clampMaxPortalClauses(options.maxPortalClauses);
   const roomBuildings = project.buildings.filter((b) => b.exteriorRoomId === room.id);
   for (const b of roomBuildings) {
     parts.push(
@@ -182,9 +258,9 @@ export function compileRoomSeed(
       ),
     );
   }
-  if (roomExits.length > 0) {
-    const portalClauses = roomExits
-      .slice(0, 3)
+  if (prioritizedExits.length > 0) {
+    const portalClauses = prioritizedExits
+      .slice(0, maxPortals)
       .map((e) => sanitizeVisualText(e.visualPortalPrompt));
     parts.push(
       ensureTrailingPeriod(
@@ -285,12 +361,14 @@ export function lintWorldSeed(seed: WorldSeedPayload): PromptLintResult {
     }
   }
 
-  for (const [pattern] of HORROR_GORE_REPLACEMENTS) {
-    if (pattern.test(full)) {
+  for (const rule of VISUAL_SAFETY_REPLACEMENTS) {
+    rule.pattern.lastIndex = 0;
+    const match = rule.pattern.exec(full);
+    if (match) {
       issues.push({
         severity: 'warning',
         code: 'UNSAFE_GORE_TERM',
-        message: `Prompt still contains potentially filter-triggering term matching ${pattern.source}`,
+        message: `Prompt still contains potentially filter-triggering phrase "${match[0]}"; consider replacing with "${rule.replacement}"`,
       });
     }
   }
@@ -336,6 +414,56 @@ export function lintWorldSeed(seed: WorldSeedPayload): PromptLintResult {
       code: 'PROMPT_OVER_WEBRTC_BUDGET',
       message: `Serialized world_setup JSON (${wireBytes} B) exceeds ${WEBRTC_SCTP_MAX_BYTES} B WebRTC SCTP ceiling`,
     });
+  }
+
+  return {
+    ok: issues.every((i) => i.severity !== 'error'),
+    issues,
+  };
+}
+
+/**
+ * Room-aware linter built on `lintWorldSeed` that also checks hub-room portal truncation
+ * (`HUB_EXITS_TRUNCATED`) and manual prompt overrides missing an `Audio:` clause
+ * (`MANUAL_OVERRIDE_MISSING_AUDIO`).
+ */
+export function lintRoomSeed(
+  project: WalkWorldProject,
+  roomId: string,
+  seed?: WorldSeedPayload,
+  options: CompileRoomOptions = {},
+): PromptLintResult {
+  const room = project.rooms.find((r) => r.id === roomId);
+  if (!room) {
+    throw new Error(`Room "${roomId}" not found in project "${project.id}"`);
+  }
+  const targetSeed = seed ?? compileRoomSeed(project, roomId, options);
+  const base = lintWorldSeed(targetSeed);
+  const issues: PromptLintIssue[] = [...base.issues];
+
+  const manualActive =
+    Boolean(room.neural.manualPromptOverride?.trim()) && room.neural.lockOverride !== false;
+
+  if (manualActive) {
+    if (!/\baudio:/i.test(targetSeed.compiledPrompt)) {
+      issues.push({
+        severity: 'warning',
+        code: 'MANUAL_OVERRIDE_MISSING_AUDIO',
+        message: `Room "${room.id}" uses manualPromptOverride without an "Audio:" Foley clause; Genie 4 spatial audio may drift`,
+      });
+    }
+  } else {
+    const maxPortals = clampMaxPortalClauses(options.maxPortalClauses);
+    const prioritized = prioritizeRoomExits(project, room);
+    if (prioritized.length > maxPortals) {
+      const omitted = prioritized.slice(maxPortals);
+      const omittedList = omitted.map((e) => `${e.id} (${e.transitionLabel})`).join(', ');
+      issues.push({
+        severity: 'warning',
+        code: 'HUB_EXITS_TRUNCATED',
+        message: `Room "${room.id}" has ${prioritized.length} exits but maxPortalClauses=${maxPortals}; omitted exits: ${omittedList}`,
+      });
+    }
   }
 
   return {

@@ -12,7 +12,9 @@ import type {
   QuestJournalEntryView,
   SkillCheckOutcome,
 } from '../../../shared/rpg-types.js';
+import { SNAPSHOT_MAX_JSON_BYTES } from '../../../shared/snapshot-codec.js';
 import type { StudioRpgLoadMismatch } from '../../api.js';
+import { captureStudioModalOpener } from '../../modal-focus.js';
 
 export type StudioRpgDrawerKind = 'none' | 'bag' | 'quests' | 'saves';
 
@@ -106,6 +108,32 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
   } | null>(null);
 
   const visibleKind: StudioRpgDrawerKind | 'prop' = activeHotspotPrompt ? 'prop' : activeDrawer;
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const prevVisibleKindRef = useRef<StudioRpgDrawerKind | 'prop'>('none');
+
+  useEffect(() => {
+    const prev = prevVisibleKindRef.current;
+    prevVisibleKindRef.current = visibleKind;
+    if (visibleKind !== 'none' && prev === 'none') {
+      returnFocusRef.current = captureStudioModalOpener(cardRef.current);
+      if (cardRef.current) {
+        const firstFocusable = cardRef.current.querySelector<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)',
+        );
+        firstFocusable?.focus();
+      }
+    } else if (visibleKind === 'none' && prev !== 'none') {
+      const target = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (target && target.isConnected && !target.hidden && !target.closest('[hidden]')) {
+        try {
+          target.focus();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [visibleKind]);
 
   useEffect(() => {
     if (visibleKind === 'none') return;
@@ -546,6 +574,25 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
     }
   };
 
+  const handleImportSaveFile = async (file: File) => {
+    if (file.size > SNAPSHOT_MAX_JSON_BYTES) {
+      setSaveFeedback({
+        text: `Save file "${file.name}" (${(file.size / 1024).toFixed(1)} KiB) exceeds the 512 KiB (${SNAPSHOT_MAX_JSON_BYTES.toLocaleString()} bytes) limit.`,
+        tone: 'error',
+      });
+      return;
+    }
+    try {
+      const rawJson = await file.text();
+      await runLoad({ rawJson }, file.name);
+    } catch (err) {
+      setSaveFeedback({
+        text: `Failed to read "${file.name}": ${err instanceof Error ? err.message : String(err)}`,
+        tone: 'error',
+      });
+    }
+  };
+
   return (
     <div
       id="studio-saves-drawer"
@@ -655,7 +702,7 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
                   const file = ev.target.files?.[0];
                   ev.target.value = '';
                   if (!file) return;
-                  void file.text().then((rawJson) => void runLoad({ rawJson }, file.name));
+                  void handleImportSaveFile(file);
                 }}
               />
             </div>

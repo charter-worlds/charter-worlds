@@ -13,18 +13,51 @@ export interface SplatQualityPreset {
   readonly id: SplatQualityPresetId;
   readonly maxSplats: number;
   readonly label: string;
+  readonly description?: string;
+  readonly deviceGuidance?: string;
+  readonly recommendedMaxCanvasPixels?: number;
 }
 
+export const MAX_CANVAS_DPR = 2;
+export const DESKTOP_MAX_CANVAS_PIXELS = 3_686_400; // 2560 x 1440 HiDPI framebuffer ceiling
+export const MOBILE_MAX_CANVAS_PIXELS = 1_500_000; // iOS Safari Jetsam-safe mobile ceiling
+
 export const SPLAT_QUALITY_PRESETS: Readonly<Record<SplatQualityPresetId, SplatQualityPreset>> =
-  Object.freeze({
+  /*#__PURE__*/ Object.freeze({
     low: { id: 'low', maxSplats: 64_000, label: 'Low (64k)' },
     standard: { id: 'standard', maxSplats: 262_144, label: 'Standard (262k)' },
     high: { id: 'high', maxSplats: 524_288, label: 'High (524k)' },
   });
 
-export const MAX_CANVAS_DPR = 2;
-export const DESKTOP_MAX_CANVAS_PIXELS = 3_686_400; // 2560 x 1440 HiDPI framebuffer ceiling
-export const MOBILE_MAX_CANVAS_PIXELS = 1_500_000; // iOS Safari Jetsam-safe mobile ceiling
+export interface SplatQualityGuidance {
+  readonly description: string;
+  readonly deviceGuidance: string;
+  readonly recommendedMaxCanvasPixels: number;
+}
+
+export const SPLAT_QUALITY_PRESET_GUIDANCE: Readonly<
+  Record<SplatQualityPresetId, SplatQualityGuidance>
+> = /*#__PURE__*/ Object.freeze({
+  low: {
+    description: 'Fast load and reduced VRAM footprint',
+    deviceGuidance: 'Mobile phones, tablets, and integrated GPUs',
+    recommendedMaxCanvasPixels: MOBILE_MAX_CANVAS_PIXELS,
+  },
+  standard: {
+    description: 'Balanced 60 FPS sharpness and memory use',
+    deviceGuidance: 'Laptops and standard desktop browsers',
+    recommendedMaxCanvasPixels: DESKTOP_MAX_CANVAS_PIXELS,
+  },
+  high: {
+    description: 'Maximum Gaussian density for dense baked rooms',
+    deviceGuidance: 'Discrete desktop GPUs with strong fill rate',
+    recommendedMaxCanvasPixels: DESKTOP_MAX_CANVAS_PIXELS,
+  },
+});
+
+export function getSplatQualityGuidance(id: SplatQualityPresetId): SplatQualityGuidance {
+  return SPLAT_QUALITY_PRESET_GUIDANCE[id] ?? SPLAT_QUALITY_PRESET_GUIDANCE.standard;
+}
 
 export interface SplatCanvasBackingSize {
   readonly width: number;
@@ -48,7 +81,7 @@ export function computeSplatCanvasBackingSize(
   if (!Number.isFinite(cssW) || !Number.isFinite(cssH) || cssW < 2 || cssH < 2) {
     return null;
   }
-  const safeDpr = Number.isFinite(dpr) ? Math.min(MAX_CANVAS_DPR, Math.max(1, dpr)) : 1;
+  const safeDpr = clampUnit(dpr, 1, MAX_CANVAS_DPR, 1);
   const cap = Number.isFinite(maxPixels) && maxPixels >= 4 ? maxPixels : DESKTOP_MAX_CANVAS_PIXELS;
 
   let width = Math.max(2, Math.round(cssW * safeDpr));
@@ -60,20 +93,13 @@ export function computeSplatCanvasBackingSize(
     height = Math.max(2, Math.floor(height * scale));
   }
 
-  return {
-    width,
-    height,
-    cssWidth: cssW,
-    cssHeight: cssH,
-    effectiveDpr: width / cssW,
-  };
+  return { width, height, cssWidth: cssW, cssHeight: cssH, effectiveDpr: width / cssW };
 }
 
 export function resolveQualityPreset(raw: string | undefined): SplatQualityPreset {
-  if (raw === 'low' || raw === 'standard' || raw === 'high') {
-    return SPLAT_QUALITY_PRESETS[raw];
-  }
-  return SPLAT_QUALITY_PRESETS.standard;
+  return raw === 'low' || raw === 'standard' || raw === 'high'
+    ? SPLAT_QUALITY_PRESETS[raw]
+    : SPLAT_QUALITY_PRESETS.standard;
 }
 
 /**
@@ -82,48 +108,94 @@ export function resolveQualityPreset(raw: string | undefined): SplatQualityPrese
  */
 export function parseSafeRoomHash(rawHash: string, validRoomIds: readonly string[]): string | null {
   if (typeof rawHash !== 'string' || !rawHash) return null;
-  const trimmed = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
-  const parts = trimmed.split('&');
-  for (const part of parts) {
+  for (const part of (rawHash.startsWith('#') ? rawHash.slice(1) : rawHash).split('&')) {
     if (!part.startsWith('room=')) continue;
-    const rawVal = part.slice('room='.length);
+    const rawVal = part.slice(5);
     if (!rawVal) return null;
-    let decoded: string;
     try {
-      decoded = decodeURIComponent(rawVal).trim();
+      const decoded = decodeURIComponent(rawVal).trim();
+      return validRoomIds.includes(decoded) ? decoded : null;
     } catch {
       return null;
     }
-    if (validRoomIds.includes(decoded)) {
-      return decoded;
-    }
-    return null;
   }
   return null;
 }
 
-/** Normalizes a project-relative asset path into a subpath-safe `./...` URL (GitHub Pages / itch.io). */
+function failProject(msg: string): never {
+  throw new Error(`Invalid project.charter.json: ${msg}`);
+}
+
+function assertNoForbiddenProjectKeys(root: unknown): void {
+  const visited = new WeakSet<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+    visited.add(cur);
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) stack.push(cur[i]);
+      continue;
+    }
+    const rec = cur as Record<string, unknown>;
+    for (const key of Object.getOwnPropertyNames(rec)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        failProject('forbidden prototype key');
+      }
+      stack.push(rec[key]);
+    }
+  }
+}
+
+/**
+ * Normalizes a project-relative asset path into a subpath-safe `./...` URL (GitHub Pages / itch.io).
+ * Rejects `..` traversal, backslashes, ASCII control chars, protocol-relative (`//host`) URLs,
+ * and URI schemes (`javascript:`, `data:`, `http:`, `https:`, `file:`, drive letters).
+ */
 export function toRelativeAssetUrl(relPath: string): string {
-  const clean = relPath.replace(/^\/+/, '').replace(/^\.\//, '');
+  const bad = (): never => {
+    throw new Error('Invalid relative asset path');
+  };
+  if (typeof relPath !== 'string' || !relPath || relPath.length > 512) bad();
+  for (let i = 0; i < relPath.length; i++) {
+    const code = relPath.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) bad();
+  }
+  const trimmed = relPath.trim();
+  if (!trimmed || trimmed.includes('\\') || /^\/\/[^/]/.test(trimmed) || trimmed.includes(':')) {
+    bad();
+  }
+  const clean = trimmed.replace(/^\/+/, '').replace(/^\.\//, '');
+  if (!clean) bad();
+  for (const seg of clean.split('/')) {
+    if (!seg || seg === '.' || seg === '..') bad();
+  }
   return `./${clean}`;
 }
 
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
 /** Lightweight zero-Zod runtime validator for standalone Player `project.charter.json` payloads. */
 export function validatePlayerProject(raw: unknown): WalkWorldProject {
-  if (!raw || typeof raw !== 'object') {
-    throw new Error('Invalid project.charter.json: expected JSON object');
+  if (!isPlainRecord(raw)) failProject('expected JSON object');
+  assertNoForbiddenProjectKeys(raw);
+  if (typeof raw.id !== 'string' || typeof raw.name !== 'string') failProject('missing id or name');
+  if (!Array.isArray(raw.rooms) || !raw.rooms.length) failProject('expected at least one room');
+  if (!Array.isArray(raw.exits)) failProject('missing exits array');
+  const roomIds = new Set<string>();
+  for (let i = 0; i < raw.rooms.length; i++) {
+    const r = raw.rooms[i];
+    if (!isPlainRecord(r)) failProject(`rooms[${i}] must be an object`);
+    if (typeof r.id !== 'string' || !r.id.trim() || typeof r.name !== 'string') {
+      failProject(`rooms[${i}] missing valid id or name`);
+    }
+    roomIds.add(r.id);
   }
-  const obj = raw as Record<string, unknown>;
-  if (typeof obj.id !== 'string' || typeof obj.name !== 'string') {
-    throw new Error('Invalid project.charter.json: missing id or name');
+  if (typeof raw.startingRoomId !== 'string' || !roomIds.has(raw.startingRoomId)) {
+    failProject('startingRoomId must reference an existing room in rooms');
   }
-  if (!Array.isArray(obj.rooms) || obj.rooms.length === 0) {
-    throw new Error('Invalid project.charter.json: expected at least one room');
-  }
-  if (!Array.isArray(obj.exits)) {
-    throw new Error('Invalid project.charter.json: missing exits array');
-  }
-  return obj as unknown as WalkWorldProject;
+  return raw as unknown as WalkWorldProject;
 }
 
 export interface ConnectedRoomExit {
@@ -141,8 +213,11 @@ export function getConnectedExits(
     .filter((e) => e.fromRoomId === roomId || (e.bidirectional && e.toRoomId === roomId))
     .map((e) => {
       const targetId = e.fromRoomId === roomId ? e.toRoomId : e.fromRoomId;
-      const targetRoom = project.rooms.find((r) => r.id === targetId);
-      return { exit: e, targetId, targetName: targetRoom?.name ?? targetId };
+      return {
+        exit: e,
+        targetId,
+        targetName: project.rooms.find((r) => r.id === targetId)?.name ?? targetId,
+      };
     });
 }
 
@@ -164,6 +239,12 @@ function clampUnit(value: number, min: number, max: number, fallback: number): n
   return Math.max(min, Math.min(max, value));
 }
 
+export interface OverlayPinOpacityOptions {
+  readonly peripheralFloor?: number;
+  readonly reducedTransparency?: boolean;
+  readonly highContrast?: boolean;
+}
+
 /** Computes smooth distance×gaze opacity for projected 3D doorway/hotspot pins (rounded to 3 decimals). */
 export function computeOverlayPinOpacity(
   distanceMeters: number,
@@ -171,24 +252,27 @@ export function computeOverlayPinOpacity(
   ndcY: number,
   fadeStart = 6.0,
   maxDist = 12.0,
+  options?: OverlayPinOpacityOptions,
 ): number {
   const distFade =
     distanceMeters <= fadeStart
       ? 1.0
       : clampUnit((maxDist - distanceMeters) / Math.max(0.01, maxDist - fadeStart), 0, 1, 0);
-  const gazeFade = clampUnit(1.15 - 0.55 * Math.hypot(ndcX, ndcY), 0.42, 1.0, 0.42);
-  return Math.round(distFade * gazeFade * 1000) / 1000;
+  if (distFade <= 0) return 0;
+  if (options?.highContrast) return 1;
+  const floor = clampUnit(options?.peripheralFloor ?? 0.42, 0.1, 1.0, 0.42);
+  const opacity = options?.reducedTransparency
+    ? Math.max(0.85, distFade)
+    : distFade * clampUnit(1.15 - 0.55 * Math.hypot(ndcX, ndcY), floor, 1.0, floor);
+  return Math.round(opacity * 1000) / 1000;
 }
 
 /** Priority tier for screen-center reticle targeting: uninspected hotspot / occupant < open doorway < inspected/locked hotspot < locked doorway. */
 export function scoreReticlePriorityTier(
   c: Pick<ReticleCandidate, 'kind' | 'inspected' | 'locked'>,
 ): number {
-  if (c.kind === 'occupant' && !c.locked) return 0;
-  if (c.kind === 'hotspot' && !c.inspected && !c.locked) return 0;
-  if (c.kind === 'portal' && !c.locked) return 1;
-  if (c.kind === 'hotspot') return 2;
-  return 3;
+  if (!c.locked && (c.kind === 'occupant' || (c.kind === 'hotspot' && !c.inspected))) return 0;
+  return c.kind === 'hotspot' ? 2 : c.kind === 'portal' && !c.locked ? 1 : 3;
 }
 
 /**
@@ -213,13 +297,15 @@ export function pickReticleTarget<T extends ReticleCandidate>(
     const tier = scoreReticlePriorityTier(c);
     const dist = Number.isFinite(c.distanceMeters) ? c.distanceMeters : Infinity;
 
-    if (
-      tier < bestTier ||
-      (tier === bestTier &&
-        (ang < bestAng - 1e-6 ||
-          (Math.abs(ang - bestAng) <= 1e-6 &&
-            (dist < bestDist - 1e-6 || (Math.abs(dist - bestDist) <= 1e-6 && best !== null && c.id < best.id)))))
-    ) {
+    const better =
+      tier !== bestTier
+        ? tier < bestTier
+        : Math.abs(ang - bestAng) > 1e-6
+          ? ang < bestAng
+          : Math.abs(dist - bestDist) > 1e-6
+            ? dist < bestDist
+            : best !== null && c.id < best.id;
+    if (better) {
       best = c;
       bestTier = tier;
       bestAng = ang;
@@ -251,7 +337,11 @@ export const ACOUSTIC_PROFILE_SPECS: Readonly<Record<RoomAcousticProfile, Acoust
 export function inferRoomAcousticProfile(
   room: Pick<RoomNode, 'scaleKind' | 'name' | 'ambient'>,
 ): RoomAcousticProfile {
-  const cuesText = `${room.name} ${(room.ambient?.foleyAudioCues ?? []).join(' ')}`.toLowerCase();
+  const cues = room.ambient?.foleyAudioCues ?? [];
+  const cuesText = `${room.name} ${cues.join(' ')}`.toLowerCase();
+  if (/\b(silent|silence|vacuum|airlock|void)\b/.test(cuesText)) {
+    return 'silent';
+  }
   if (/\b(crypt|vault|tomb|catacomb|cellar|sewer|cavern|drip)\b/.test(cuesText)) {
     return 'crypt';
   }
@@ -266,5 +356,5 @@ export function inferRoomAcousticProfile(
   ) {
     return 'open-air';
   }
-  return 'stone-hall';
+  return cues.length ? 'stone-hall' : 'silent';
 }

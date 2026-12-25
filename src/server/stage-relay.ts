@@ -8,7 +8,7 @@
 //   3) Genie 4 Premium Cloud (~$0.10/s opt-in, SpendGuard + maxBurstFrames-8 cutoff + WS Rescue-Attach)
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
@@ -40,7 +40,7 @@ import {
   type StageBackendId,
   type WorkerHelloMessage,
 } from '../shared/stage-protocol.js';
-import { verifyCsrfToken } from './path-guard.js';
+import { logServerEvent, verifyCsrfToken, type LogLevel } from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   GENIE4_ESTIMATED_USD_PER_SEC,
@@ -54,6 +54,17 @@ import {
 
 const BACKPRESSURE_DROP_BYTES = 512_000;
 const MAX_PACER_QUEUE = 8;
+const STAGE_WS_MAX_PAYLOAD_BYTES = 256 * 1024; // 256 KiB cap on inbound client control frames
+
+function isValidPinSlot(
+  slot: unknown,
+): slot is 'canonical' | 'architectural' | `entry:${string}` | `variant:${string}` {
+  if (typeof slot !== 'string') return false;
+  if (slot === 'canonical' || slot === 'architectural') return true;
+  if (slot.startsWith('entry:')) return slot.length > 'entry:'.length && slot.length <= 128;
+  if (slot.startsWith('variant:')) return slot.length > 'variant:'.length && slot.length <= 128;
+  return false;
+}
 
 const CONTROL_TO_GENIE_KEY: Record<LocomotionControl, string> = {
   move_forward: 'key_w',
@@ -180,6 +191,7 @@ export interface StageRelayOptions {
   dailyRpdLimit?: number;
   maxBurstSeconds?: number;
   maxSessionCostUsd?: number;
+  logLevel?: LogLevel;
   /** Optional injectable Genie 4 client factory (e.g., real 127.0.0.1 loopback WS test harness). */
   genie4ClientFactory?: Genie4ClientFactory;
   /** Optional injectable Genie 4 SDK dynamic loader (for missing-SDK error testing). */
@@ -190,6 +202,16 @@ export interface StageRelayOptions {
   genie4CompleteWaitMs?: number;
   /** Optional override for Genie 4 early-cutoff frame count (default burstSec*24 - 8). */
   genie4MaxCutoffFrames?: number;
+}
+
+interface FinishedStageFrame {
+  sessionId: string;
+  projectId: string;
+  roomId: string;
+  backendId: StageBackendId;
+  modelId: string;
+  jpeg: Buffer;
+  synthIdWatermarked: boolean;
 }
 
 interface ActiveStageSession {
@@ -273,14 +295,33 @@ class FramePacer {
   }
 }
 
+export interface StageHealthSnapshot {
+  readonly active: boolean;
+  readonly backendId: StageBackendId | null;
+  readonly sessionId: string | null;
+  readonly orphanedRescuePending: boolean;
+  readonly lastCancelLatencyMs: number | null;
+  readonly startupRescuedCount: number;
+}
+
+export interface StageCancelResult {
+  readonly cancelled: boolean;
+  readonly sessionId: string | null;
+  readonly backendId: StageBackendId | null;
+  readonly cancelLatencyMs: number;
+  readonly receipt?: SessionUsageReceipt;
+}
+
 export interface StageRelayHandle {
   close(): Promise<void>;
   rescueOrphanedGenie4Sessions(): Promise<number>;
   probeOpenSourceWorker(customUrl?: string): Promise<WorkerProbeResult>;
+  cancelActiveSession(reason?: TerminationReason): Promise<StageCancelResult>;
+  getHealthSnapshot(): StageHealthSnapshot;
 }
 
 export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: STAGE_WS_MAX_PAYLOAD_BYTES });
   const genie4SdkLoader = options.genie4SdkLoader ?? loadGenie4Sdk;
   const usesCustomGenieFactory = Boolean(options.genie4ClientFactory);
   const genie4Client =
@@ -326,14 +367,33 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
       }
       return;
     }
-    writeFileSync(options.activeRescuePath, JSON.stringify(record, null, 2) + '\n', 'utf8');
+    const tmpPath = `${options.activeRescuePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tmpPath, JSON.stringify(record, null, 2) + '\n', 'utf8');
+      renameSync(tmpPath, options.activeRescuePath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
   };
+
+  let lastCancelLatencyMs: number | null = null;
+  let startupRescuedCount = 0;
 
   /** Proven Phase 0 526 ms WS Rescue-Attach: cleanly completes any orphaned Genie 4 interaction left on disk. */
   const rescueOrphanedGenie4Sessions = async (): Promise<number> => {
-    if (!existsSync(options.activeRescuePath)) return 0;
+    if (!existsSync(options.activeRescuePath)) {
+      logServerEvent(options.logLevel, 'debug', 'stage-relay', 'startup_rescue_clean', { rescued: 0 });
+      return 0;
+    }
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) return 0;
+    if (!apiKey) {
+      logServerEvent(options.logLevel, 'normal', 'stage-relay', 'startup_rescue_pending_no_api_key', {
+        orphanedRescuePending: true,
+      });
+      return 0;
+    }
+    const t0 = Date.now();
     try {
       const rec = JSON.parse(readFileSync(options.activeRescuePath, 'utf8')) as {
         sessionId?: string;
@@ -380,15 +440,28 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         }
       }
       persistActiveInteraction(null);
+      startupRescuedCount += 1;
+      const rescueLatencyMs = Date.now() - t0;
+      logServerEvent(options.logLevel, 'normal', 'stage-relay', 'startup_rescue_completed', {
+        sessionId: rec.sessionId ?? null,
+        interactionId: rec.interactionId,
+        rescueLatencyMs,
+        outputTokens: usage.outputTokens ?? null,
+      });
       return 1;
-    } catch {
+    } catch (err) {
+      logServerEvent(options.logLevel, 'normal', 'stage-relay', 'startup_rescue_failed', {
+        error: err instanceof Error ? err.message : String(err),
+        elapsedMs: Date.now() - t0,
+      });
       return 0;
     }
   };
 
   let globalActiveSession: ActiveStageSession | null = null;
+  let globalActiveTeardown: ((reason: TerminationReason) => Promise<SessionUsageReceipt | undefined>) | null = null;
+  let startingSessionLock: string | null = null;
   let cachedWorkerHello: WorkerHelloMessage | null = null;
-  let lastFinishedJpeg: { projectId: string; roomId: string; buffer: Buffer } | null = null;
 
   const launchCommand =
     'python bench/colab/ws_worker.py --backend zing-0.5 --precision auto --host 127.0.0.1 --port 8090';
@@ -539,9 +612,18 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     ws: WebSocket,
     session: ActiveStageSession,
     jpeg: Buffer,
+    onFrameStored?: (frame: FinishedStageFrame) => void,
   ) => {
     session.latestJpegBuffer = jpeg;
-    lastFinishedJpeg = { projectId: session.projectId, roomId: session.roomId, buffer: jpeg };
+    onFrameStored?.({
+      sessionId: session.sessionId,
+      projectId: session.projectId,
+      roomId: session.roomId,
+      backendId: session.backendId,
+      modelId: session.modelId,
+      jpeg,
+      synthIdWatermarked: session.backendId === 'genie-4-cloud',
+    });
     session.framesEmitted += 1;
 
     if (ws.readyState !== WebSocket.OPEN) return;
@@ -578,6 +660,12 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
   wss.on('connection', (clientWs) => {
     let ownedSession: ActiveStageSession | null = null;
+    let lastFinishedFrame: FinishedStageFrame | null = null;
+    let activeScope: { projectId: string; roomId: string } | null = null;
+
+    const recordFinishedFrame = (frame: FinishedStageFrame) => {
+      lastFinishedFrame = frame;
+    };
 
     const emitHello = () => {
       sendJson(clientWs, {
@@ -590,27 +678,47 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     };
     emitHello();
 
-    const teardownOwned = async (reason: TerminationReason) => {
+    const teardownOwned = async (reason: TerminationReason): Promise<SessionUsageReceipt | undefined> => {
       const s = ownedSession;
-      if (!s) return;
+      if (!s) return undefined;
       ownedSession = null;
       if (globalActiveSession?.sessionId === s.sessionId) {
         globalActiveSession = null;
+        globalActiveTeardown = null;
       }
+      const t0 = Date.now();
       try {
         const receipt = await s.terminate(reason);
+        const cancelLatencyMs = Date.now() - t0;
+        lastCancelLatencyMs = cancelLatencyMs;
+        logServerEvent(options.logLevel, 'verbose', 'stage-relay', 'session_settled', {
+          sessionId: s.sessionId,
+          backendId: s.backendId,
+          reason,
+          framesEmitted: receipt.framesEmitted,
+          estimatedCostUsd: receipt.estimatedCostUsd,
+          cancelLatencyMs,
+        });
         sendJson(clientWs, {
           type: 'stage.frozen',
           sessionId: s.sessionId,
           receipt,
           spendSummary: readSpendSummary(),
         });
+        return receipt;
       } catch (err) {
+        logServerEvent(options.logLevel, 'normal', 'stage-relay', 'session_teardown_error', {
+          sessionId: s.sessionId,
+          backendId: s.backendId,
+          reason,
+          error: err instanceof Error ? err.message : String(err),
+        });
         sendJson(clientWs, {
           type: 'stage.error',
           code: 'TEARDOWN_ERROR',
           message: err instanceof Error ? err.message : String(err),
         });
+        return undefined;
       }
     };
 
@@ -630,6 +738,19 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
       try {
         if (msg.type === 'stage.control') {
+          if (
+            typeof msg.control !== 'string' ||
+            !Object.prototype.hasOwnProperty.call(CONTROL_TO_GENIE_KEY, msg.control) ||
+            (msg.state !== 'down' && msg.state !== 'up')
+          ) {
+            sendJson(clientWs, {
+              type: 'stage.error',
+              code: 'INVALID_CONTROL',
+              message:
+                'Invalid stage.control payload: expected an allowed locomotion control and state ("down" or "up").',
+            });
+            return;
+          }
           if (ownedSession) {
             await ownedSession.sendControl(msg.control, msg.state);
           }
@@ -668,32 +789,83 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         }
 
         if (msg.type === 'stage.pin_frame') {
-          const buf =
-            ownedSession?.latestJpegBuffer ?? lastFinishedJpeg?.buffer ?? null;
-          const projectId = ownedSession?.projectId ?? lastFinishedJpeg?.projectId;
-          const roomId = ownedSession?.roomId ?? lastFinishedJpeg?.roomId;
-          if (!buf || !projectId || !roomId) {
+          const reqPin = msg as {
+            type: 'stage.pin_frame';
+            slot?: unknown;
+            projectId?: string;
+            roomId?: string;
+          };
+          if (!isValidPinSlot(reqPin.slot)) {
             sendJson(clientWs, {
               type: 'stage.error',
-              code: 'NO_FRAME_AVAILABLE',
-              message: 'No streamed frame in server RAM yet to pin.',
+              code: 'INVALID_SLOT',
+              message:
+                'Invalid stage.pin_frame slot: expected "canonical", "architectural", "entry:<id>", or "variant:<key>".',
             });
             return;
           }
+          const validatedSlot = reqPin.slot;
+          const activeFrame: FinishedStageFrame | null =
+            ownedSession && ownedSession.latestJpegBuffer
+              ? {
+                  sessionId: ownedSession.sessionId,
+                  projectId: ownedSession.projectId,
+                  roomId: ownedSession.roomId,
+                  backendId: ownedSession.backendId,
+                  modelId: ownedSession.modelId,
+                  jpeg: ownedSession.latestJpegBuffer,
+                  synthIdWatermarked: ownedSession.backendId === 'genie-4-cloud',
+                }
+              : lastFinishedFrame;
+
+          const expectedProjectId =
+            reqPin.projectId ?? ownedSession?.projectId ?? activeScope?.projectId;
+          const expectedRoomId =
+            reqPin.roomId ?? ownedSession?.roomId ?? activeScope?.roomId;
+
+          if (
+            !activeFrame ||
+            !expectedProjectId ||
+            !expectedRoomId ||
+            activeFrame.projectId !== expectedProjectId ||
+            activeFrame.roomId !== expectedRoomId
+          ) {
+            sendJson(clientWs, {
+              type: 'stage.error',
+              code: 'NO_FRAME_AVAILABLE',
+              message: 'No streamed frame in server RAM matches the current project and room to pin.',
+            });
+            return;
+          }
+
+          const targetProject = options.store.getProject(activeFrame.projectId);
+          const targetRoom = targetProject?.rooms.find((r) => r.id === activeFrame.roomId);
+          if (!targetProject || !targetRoom) {
+            if (lastFinishedFrame?.projectId === activeFrame.projectId) {
+              lastFinishedFrame = null;
+            }
+            sendJson(clientWs, {
+              type: 'stage.error',
+              code: 'NO_FRAME_AVAILABLE',
+              message: 'Target project or room no longer exists for the cached frame.',
+            });
+            return;
+          }
+
           const saved = await options.store.saveRoomAnchor({
-            projectId,
-            roomId,
-            slot: msg.slot,
-            imageBuffer: buf,
-            architecturalOnly: msg.slot === 'architectural',
+            projectId: activeFrame.projectId,
+            roomId: activeFrame.roomId,
+            slot: validatedSlot,
+            imageBuffer: activeFrame.jpeg,
+            architecturalOnly: validatedSlot === 'architectural',
             provenanceKind: 'pinned-walk-frame',
-            providerId: ownedSession?.backendId ?? 'stub',
-            synthIdWatermarked: ownedSession?.backendId === 'genie-4-cloud',
+            providerId: activeFrame.backendId,
+            synthIdWatermarked: activeFrame.synthIdWatermarked,
           });
           sendJson(clientWs, {
             type: 'stage.pinned',
-            roomId,
-            slot: msg.slot,
+            roomId: activeFrame.roomId,
+            slot: validatedSlot,
             anchorRef: saved.anchorRef,
             qualityUsed: saved.qualityUsed,
             project: saved.project,
@@ -702,345 +874,183 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         }
 
         if (msg.type === 'stage.start') {
-          if (ownedSession) {
-            await teardownOwned('room_exit');
-          }
-          if (globalActiveSession) {
+          // Synchronous in-flight reservation BEFORE any await prevents concurrent stage.start races
+          if (
+            startingSessionLock ||
+            (globalActiveSession && globalActiveSession !== ownedSession)
+          ) {
             sendJson(clientWs, {
               type: 'stage.error',
               code: 'SESSION_BUSY',
-              message: `Another stage session (${globalActiveSession.sessionId}) is already active.`,
+              message: `Another stage session (${globalActiveSession?.sessionId ?? startingSessionLock}) is already active.`,
             });
             return;
           }
 
-          const project = options.store.getProject(msg.projectId);
-          if (!project) {
-            sendJson(clientWs, { type: 'stage.error', code: 'PROJECT_NOT_FOUND', message: 'Project not found' });
-            return;
-          }
-          const room = project.rooms.find((r) => r.id === msg.roomId);
-          if (!room) {
-            sendJson(clientWs, { type: 'stage.error', code: 'ROOM_NOT_FOUND', message: 'Room not found' });
-            return;
-          }
+          const sessionId = `${msg.backendId}-${randomUUID().slice(0, 8)}`;
+          startingSessionLock = sessionId;
+          try {
+            if (ownedSession) {
+              await teardownOwned('room_exit');
+            }
+            if (clientWs.readyState !== WebSocket.OPEN) {
+              return;
+            }
+            if (globalActiveSession) {
+              sendJson(clientWs, {
+                type: 'stage.error',
+                code: 'SESSION_BUSY',
+                message: `Another stage session (${globalActiveSession.sessionId}) is already active.`,
+              });
+              return;
+            }
 
-          // Resolve anchor via 4-tier Hybrid Anchor Precedence Ladder
-          let seedImage: SeedImagePayload | undefined;
-          let rawAnchorBuf: Buffer | null = null;
-          if (msg.useAnchor) {
-            const resolved = resolveRoomAnchor(room, {
-              fromRoomId: msg.fromRoomId,
-              roomVisualKey: msg.roomVisualKey,
-              presentEntityIds: msg.presentEntityIds,
-            });
-            if (resolved.anchor) {
-              const filename = resolved.anchor.relativePath.replace(/^anchors\//, '');
-              const buf = options.store.readAnchorBuffer(project.id, filename);
-              if (buf && buf.byteLength <= ANCHOR_MAX_BYTES) {
-                rawAnchorBuf = buf;
-                seedImage = {
-                  mimeType: 'image/jpeg',
-                  base64Data: buf.toString('base64'),
-                  byteLength: buf.byteLength,
-                  width: 1280,
-                  height: 720,
-                };
+            const project = options.store.getProject(msg.projectId);
+            if (!project) {
+              sendJson(clientWs, { type: 'stage.error', code: 'PROJECT_NOT_FOUND', message: 'Project not found' });
+              return;
+            }
+            const room = project.rooms.find((r) => r.id === msg.roomId);
+            if (!room) {
+              sendJson(clientWs, { type: 'stage.error', code: 'ROOM_NOT_FOUND', message: 'Room not found' });
+              return;
+            }
+
+            activeScope = { projectId: project.id, roomId: room.id };
+            if (
+              lastFinishedFrame &&
+              (lastFinishedFrame.projectId !== project.id || lastFinishedFrame.roomId !== room.id)
+            ) {
+              lastFinishedFrame = null;
+            }
+
+            // Resolve anchor via 4-tier Hybrid Anchor Precedence Ladder
+            let seedImage: SeedImagePayload | undefined;
+            let rawAnchorBuf: Buffer | null = null;
+            if (msg.useAnchor) {
+              const resolved = resolveRoomAnchor(room, {
+                fromRoomId: msg.fromRoomId,
+                roomVisualKey: msg.roomVisualKey,
+                presentEntityIds: msg.presentEntityIds,
+              });
+              if (resolved.anchor) {
+                const filename = resolved.anchor.relativePath.replace(/^anchors\//, '');
+                const buf = options.store.readAnchorBuffer(project.id, filename);
+                if (buf && buf.byteLength <= ANCHOR_MAX_BYTES) {
+                  rawAnchorBuf = buf;
+                  seedImage = {
+                    mimeType: 'image/jpeg',
+                    base64Data: buf.toString('base64'),
+                    byteLength: buf.byteLength,
+                    width: 1280,
+                    height: 720,
+                  };
+                }
               }
             }
-          }
 
-          const compiledSeed = compileRoomSeed(project, room.id, { seedImage });
-          const sessionId = `${msg.backendId}-${randomUUID().slice(0, 8)}`;
-          const narration =
-            msg.narration || `Stepping into ${room.name}. ${room.ambient.lightingPrompt}.`;
+            const compiledSeed = compileRoomSeed(project, room.id, { seedImage });
+            const narration =
+              msg.narration || `Stepping into ${room.name}. ${room.ambient.lightingPrompt}.`;
 
-          // ── BACKEND 1: OFFLINE STUB ($0.00/s) ───────────────────────────────
-          if (msg.backendId === 'stub') {
-            const ttffMs = msg.ttffMode === 'rehearsal' ? 5500 : 220;
-            sendJson(clientWs, {
-              type: 'stage.warming_up',
-              sessionId,
-              roomId: room.id,
-              backendId: 'stub',
-              modelId: 'stub-canvas-24fps',
-              estimatedTtffMs: ttffMs,
-              narration,
-            });
-
-            const roomHash = Array.from(room.id).reduce((acc, ch) => acc + ch.charCodeAt(0), 1);
-            const frameJpeg =
-              rawAnchorBuf ?? (await encodeAnchorJpeg(await generateSyntheticRoomImage(roomHash), ANCHOR_MAX_BYTES)).buffer;
-
-            let timer: ReturnType<typeof setInterval> | null = null;
-            let ended = false;
-            const startedAtMs = Date.now();
-
-            const session: ActiveStageSession = {
-              sessionId,
-              projectId: project.id,
-              roomId: room.id,
-              backendId: 'stub',
-              modelId: 'stub-canvas-24fps',
-              startedAtMs,
-              framesEmitted: 0,
-              droppedBackpressureFrames: 0,
-              lastImpulseAtMs: -Infinity,
-              latestJpegBuffer: frameJpeg,
-              async sendControl() {
-                // Client renders immediate local WASD parallax on Stub frames
-              },
-              async sendImpulse(_kind, _text) {
-                const now = Date.now();
-                if (now - session.lastImpulseAtMs < 2000) {
-                  return { accepted: false, burstTotal: 0, reason: 'cooldown_active' };
-                }
-                session.lastImpulseAtMs = now;
-                return { accepted: true, burstTotal: 10 };
-              },
-              async terminate(reason) {
-                if (ended) {
-                  return {
-                    sessionId,
-                    durationMs: Date.now() - startedAtMs,
-                    framesEmitted: session.framesEmitted,
-                    estimatedCostUsd: 0,
-                    terminationReason: reason,
-                  };
-                }
-                ended = true;
-                if (timer) {
-                  clearInterval(timer);
-                  timer = null;
-                }
-                return {
-                  sessionId,
-                  durationMs: Math.max(42, Date.now() - startedAtMs),
-                  framesEmitted: session.framesEmitted,
-                  totalOutputTokens: 0,
-                  estimatedCostUsd: 0,
-                  terminationReason: reason,
-                };
-              },
-            };
-
-            ownedSession = session;
-            globalActiveSession = session;
-
-            await new Promise((r) => setTimeout(r, ttffMs));
-            if (ended || clientWs.readyState !== WebSocket.OPEN) return;
-
-            const stubCaps: WorldModelCapabilities = {
-              providerId: 'stub',
-              paradigm: 'stub',
-              renderSurfaceKind: 'canvas-frames',
-              requiresSeedImage: false,
-              maxSeedImageBytes: ANCHOR_MAX_BYTES,
-              supportsMidSessionTextSteering: true,
-              supportsCausalPromptRules: true,
-              supportsContinuousMouseYawPitch: true,
-              nativeAudioOutput: false,
-              supportsNativePause: true,
-              maxSessionDurationSec: null,
-              recommendedBurstSec: null,
-              estimatedCostPerSecUsd: 0,
-            };
-
-            sendJson(clientWs, {
-              type: 'stage.live',
-              sessionId,
-              roomId: room.id,
-              backendId: 'stub',
-              modelId: 'stub-canvas-24fps',
-              nativeWidth: 1280,
-              nativeHeight: 720,
-              targetFps: 24,
-              gpuName: 'Local CPU Stub',
-              capabilities: stubCaps,
-              maxBurstSec: msg.burstDurationSec,
-              estimatedCostPerSecUsd: 0,
-            });
-
-            // Stream initial JPEG frame immediately, then heartbeat frame ticks at 24 fps
-            sendBinaryJpeg(clientWs, session, frameJpeg);
-            timer = setInterval(() => {
-              if (ended || clientWs.readyState !== WebSocket.OPEN) return;
-              sendBinaryJpeg(clientWs, session, frameJpeg);
-            }, 42);
-            return;
-          }
-
-          // ── BACKEND 2: OPEN-SOURCE WS WORKER (Colab SSH Tunnel / WSL2 5090, $0.00/s) ──
-          if (msg.backendId === 'open-source-ws') {
-            const targetUrl = msg.workerUrl?.trim() || defaultWorkerUrl;
-            if (!isLoopbackUrl(targetUrl)) {
+            // ── BACKEND 1: OFFLINE STUB ($0.00/s) ───────────────────────────────
+            if (msg.backendId === 'stub') {
+              const ttffMs = msg.ttffMode === 'rehearsal' ? 5500 : 220;
               sendJson(clientWs, {
-                type: 'stage.error',
-                code: 'NON_LOOPBACK_WORKER',
-                message: `Refusing non-loopback worker URL "${targetUrl}". Tunnel remote Colab GPUs to ws://127.0.0.1:8090.`,
+                type: 'stage.warming_up',
+                sessionId,
+                roomId: room.id,
+                backendId: 'stub',
+                modelId: 'stub-canvas-24fps',
+                estimatedTtffMs: ttffMs,
+                narration,
               });
-              return;
-            }
 
-            sendJson(clientWs, {
-              type: 'stage.warming_up',
-              sessionId,
-              roomId: room.id,
-              backendId: 'open-source-ws',
-              modelId: 'connecting-worker',
-              estimatedTtffMs: 1500,
-              narration,
-            });
+              const roomHash = Array.from(room.id).reduce((acc, ch) => acc + ch.charCodeAt(0), 1);
+              const frameJpeg =
+                rawAnchorBuf ?? (await encodeAnchorJpeg(await generateSyntheticRoomImage(roomHash), ANCHOR_MAX_BYTES)).buffer;
+              if (clientWs.readyState !== WebSocket.OPEN) {
+                return;
+              }
 
-            let workerWs: WebSocket;
-            const earlyWorkerMessages: Array<{ data: unknown; isBin: boolean }> = [];
-            let workerMsgHandler: ((data: unknown, isBin: boolean) => void) | null = null;
-            try {
-              workerWs = await new Promise<WebSocket>((resolveWs, rejectWs) => {
-                const ws = new WebSocket(targetUrl);
-                // Buffer messages arriving immediately upon connect (e.g., worker.hello) BEFORE open resolves!
-                ws.on('message', (data, isBin) => {
-                  if (workerMsgHandler) {
-                    workerMsgHandler(data, isBin);
-                  } else {
-                    earlyWorkerMessages.push({ data, isBin });
-                  }
-                });
-                const connectTimer = setTimeout(() => {
-                  ws.terminate();
-                  rejectWs(new Error(`Timed out connecting to open-source worker at ${targetUrl}`));
-                }, 4000);
-                ws.once('open', () => {
-                  clearTimeout(connectTimer);
-                  resolveWs(ws);
-                });
-                ws.once('error', (err) => {
-                  clearTimeout(connectTimer);
-                  rejectWs(err);
-                });
-              });
-            } catch (err) {
-              sendJson(clientWs, {
-                type: 'stage.error',
-                code: 'WORKER_UNREACHABLE',
-                message: `Cannot reach open-source GPU worker at ${targetUrl}. Start a Colab SSH tunnel or WSL2 Zing-0.5 / Iris-5B worker first (${err instanceof Error ? err.message : String(err)}).`,
-              });
-              return;
-            }
+              let timer: ReturnType<typeof setInterval> | null = null;
+              let ended = false;
+              const startedAtMs = Date.now();
 
-            let ended = false;
-            let liveEmitted = false;
-            let hello: WorkerHelloMessage = {
-              type: 'worker.hello',
-              modelId: 'open-source-world-model',
-              nativeWidth: 832,
-              nativeHeight: 480,
-              targetFps: 24,
-              gpuName: 'Remote GPU Worker',
-              capabilities: {},
-            };
-            const startedAtMs = Date.now();
-            let pacer: FramePacer | null = null;
-
-            const session: ActiveStageSession = {
-              sessionId,
-              projectId: project.id,
-              roomId: room.id,
-              backendId: 'open-source-ws',
-              modelId: hello.modelId,
-              startedAtMs,
-              framesEmitted: 0,
-              droppedBackpressureFrames: 0,
-              lastImpulseAtMs: -Infinity,
-              latestJpegBuffer: rawAnchorBuf,
-              async sendControl(control, state) {
-                if (workerWs.readyState === WebSocket.OPEN) {
-                  workerWs.send(
-                    JSON.stringify({
-                      event_type: 'user_action',
-                      action: state === 'down' ? 'key_down' : 'key_up',
-                      input: CONTROL_TO_GENIE_KEY[control],
-                    }),
-                  );
-                }
-              },
-              async sendImpulse(kind, text) {
-                if (hello.capabilities.supportsMidSessionTextSteering === false) {
-                  return { accepted: false, burstTotal: 0, reason: 'model_no_mid_session_text' };
-                }
-                const now = Date.now();
-                if (now - session.lastImpulseAtMs < 2000) {
-                  return { accepted: false, burstTotal: 0, reason: 'cooldown_active' };
-                }
-                session.lastImpulseAtMs = now;
-                if (workerWs.readyState === WebSocket.OPEN) {
-                  workerWs.send(JSON.stringify(formatGenie4InputEvent({ kind, text })));
-                }
-                return { accepted: true, burstTotal: 1 };
-              },
-              async terminate(reason) {
-                if (ended) {
-                  return {
-                    sessionId,
-                    durationMs: Date.now() - startedAtMs,
-                    framesEmitted: session.framesEmitted,
-                    estimatedCostUsd: 0,
-                    terminationReason: reason,
-                  };
-                }
-                ended = true;
-                pacer?.stop();
-                try {
-                  if (workerWs.readyState === WebSocket.OPEN) {
-                    workerWs.send(JSON.stringify({ type: 'worker.stop', reason }));
-                  }
-                  workerWs.close();
-                } catch {
-                  // ignore
-                }
-                return {
-                  sessionId,
-                  durationMs: Math.max(42, Date.now() - startedAtMs),
-                  framesEmitted: session.framesEmitted,
-                  estimatedCostUsd: 0,
-                  terminationReason: reason,
-                };
-              },
-            };
-
-            ownedSession = session;
-            globalActiveSession = session;
-
-            const emitLiveOnce = () => {
-              if (liveEmitted || ended) return;
-              liveEmitted = true;
-              cachedWorkerHello = hello;
-              session.modelId = hello.modelId;
-              const intervalMs = Math.max(25, Math.round(1000 / Math.max(1, hello.targetFps)));
-              pacer = new FramePacer(
-                intervalMs,
-                (jpeg) => sendBinaryJpeg(clientWs, session, jpeg),
-                () => {
-                  session.droppedBackpressureFrames += 1;
+              const session: ActiveStageSession = {
+                sessionId,
+                projectId: project.id,
+                roomId: room.id,
+                backendId: 'stub',
+                modelId: 'stub-canvas-24fps',
+                startedAtMs,
+                framesEmitted: 0,
+                droppedBackpressureFrames: 0,
+                lastImpulseAtMs: -Infinity,
+                latestJpegBuffer: frameJpeg,
+                async sendControl() {
+                  // Client renders immediate local WASD parallax on Stub frames
                 },
-              );
-              pacer.start();
+                async sendImpulse(_kind, _text) {
+                  const now = Date.now();
+                  if (now - session.lastImpulseAtMs < 2000) {
+                    return { accepted: false, burstTotal: 0, reason: 'cooldown_active' };
+                  }
+                  session.lastImpulseAtMs = now;
+                  return { accepted: true, burstTotal: 10 };
+                },
+                async terminate(reason) {
+                  if (ended) {
+                    return {
+                      sessionId,
+                      durationMs: Date.now() - startedAtMs,
+                      framesEmitted: session.framesEmitted,
+                      estimatedCostUsd: 0,
+                      terminationReason: reason,
+                    };
+                  }
+                  ended = true;
+                  if (timer) {
+                    clearInterval(timer);
+                    timer = null;
+                  }
+                  return {
+                    sessionId,
+                    durationMs: Math.max(42, Date.now() - startedAtMs),
+                    framesEmitted: session.framesEmitted,
+                    totalOutputTokens: 0,
+                    estimatedCostUsd: 0,
+                    terminationReason: reason,
+                  };
+                },
+              };
 
-              const caps: WorldModelCapabilities = {
-                providerId: hello.modelId,
-                paradigm: 'pixel-stream',
+              ownedSession = session;
+              globalActiveSession = session;
+              globalActiveTeardown = teardownOwned;
+              if (startingSessionLock === sessionId) {
+                startingSessionLock = null;
+              }
+
+              await new Promise((r) => setTimeout(r, ttffMs));
+              if (ended || clientWs.readyState !== WebSocket.OPEN) {
+                if (!ended) await teardownOwned('watchdog_cancel');
+                return;
+              }
+
+              const stubCaps: WorldModelCapabilities = {
+                providerId: 'stub',
+                paradigm: 'stub',
                 renderSurfaceKind: 'canvas-frames',
-                requiresSeedImage: hello.capabilities.requiresSeedImage ?? false,
+                requiresSeedImage: false,
                 maxSeedImageBytes: ANCHOR_MAX_BYTES,
-                supportsMidSessionTextSteering:
-                  hello.capabilities.supportsMidSessionTextSteering ?? true,
-                supportsCausalPromptRules: hello.capabilities.supportsCausalPromptRules ?? false,
-                supportsContinuousMouseYawPitch:
-                  hello.capabilities.supportsContinuousMouseYawPitch ?? false,
-                nativeAudioOutput: hello.capabilities.nativeAudioOutput ?? false,
+                supportsMidSessionTextSteering: true,
+                supportsCausalPromptRules: true,
+                supportsContinuousMouseYawPitch: true,
+                nativeAudioOutput: false,
                 supportsNativePause: true,
                 maxSessionDurationSec: null,
-                recommendedBurstSec: 60,
+                recommendedBurstSec: null,
                 estimatedCostPerSecUsd: 0,
               };
 
@@ -1048,327 +1058,677 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                 type: 'stage.live',
                 sessionId,
                 roomId: room.id,
-                backendId: 'open-source-ws',
-                modelId: hello.modelId,
-                nativeWidth: hello.nativeWidth,
-                nativeHeight: hello.nativeHeight,
-                targetFps: hello.targetFps,
-                gpuName: hello.gpuName,
-                capabilities: caps,
+                backendId: 'stub',
+                modelId: 'stub-canvas-24fps',
+                nativeWidth: 1280,
+                nativeHeight: 720,
+                targetFps: 24,
+                gpuName: 'Local CPU Stub',
+                capabilities: stubCaps,
                 maxBurstSec: msg.burstDurationSec,
                 estimatedCostPerSecUsd: 0,
               });
-            };
 
-            workerMsgHandler = (data, isBin) => {
-              if (ended) return;
-              if (isBin) {
-                const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
-                if (buf.byteLength < 2) return;
-                const prefix = buf[0];
-                const payload = buf.subarray(1);
-                if (prefix === STAGE_BIN_JPEG) {
-                  emitLiveOnce();
-                  pacer?.push(payload);
-                } else if (prefix === STAGE_BIN_PCM16) {
-                  sendBinaryPcm(clientWs, payload);
+              // Stream initial JPEG frame immediately, then heartbeat frame ticks at 24 fps
+              sendBinaryJpeg(clientWs, session, frameJpeg, recordFinishedFrame);
+              timer = setInterval(() => {
+                if (ended || clientWs.readyState !== WebSocket.OPEN) return;
+                sendBinaryJpeg(clientWs, session, frameJpeg, recordFinishedFrame);
+              }, 42);
+              return;
+            }
+
+            // ── BACKEND 2: OPEN-SOURCE WS WORKER (Colab SSH Tunnel / WSL2 5090, $0.00/s) ──
+            if (msg.backendId === 'open-source-ws') {
+              const targetUrl = msg.workerUrl?.trim() || defaultWorkerUrl;
+              if (!isLoopbackUrl(targetUrl)) {
+                sendJson(clientWs, {
+                  type: 'stage.error',
+                  code: 'NON_LOOPBACK_WORKER',
+                  message: `Refusing non-loopback worker URL "${targetUrl}". Tunnel remote Colab GPUs to ws://127.0.0.1:8090.`,
+                });
+                return;
+              }
+
+              sendJson(clientWs, {
+                type: 'stage.warming_up',
+                sessionId,
+                roomId: room.id,
+                backendId: 'open-source-ws',
+                modelId: 'connecting-worker',
+                estimatedTtffMs: 1500,
+                narration,
+              });
+
+              let workerWs: WebSocket;
+              const earlyWorkerMessages: Array<{ data: unknown; isBin: boolean }> = [];
+              let workerMsgHandler: ((data: unknown, isBin: boolean) => void) | null = null;
+              let workerErrorHandler: ((err: unknown) => void) | null = null;
+              let earlyWorkerError: unknown = null;
+              let hasEarlyWorkerError = false;
+              let connectSettled = false;
+              try {
+                workerWs = await new Promise<WebSocket>((resolveWs, rejectWs) => {
+                  const ws = new WebSocket(targetUrl);
+                  // Buffer messages arriving immediately upon connect (e.g., worker.hello) BEFORE open resolves!
+                  ws.on('message', (data, isBin) => {
+                    if (workerMsgHandler) {
+                      workerMsgHandler(data, isBin);
+                    } else {
+                      earlyWorkerMessages.push({ data, isBin });
+                    }
+                  });
+                  const connectTimer = setTimeout(() => {
+                    if (connectSettled) return;
+                    connectSettled = true;
+                    ws.terminate();
+                    rejectWs(new Error(`Timed out connecting to open-source worker at ${targetUrl}`));
+                  }, 4000);
+                  ws.once('open', () => {
+                    if (connectSettled) return;
+                    connectSettled = true;
+                    clearTimeout(connectTimer);
+                    resolveWs(ws);
+                  });
+                  // Keep a persistent 'error' listener for the entire socket lifetime so post-open
+                  // errors never throw an uncaught EventEmitter 'error' and crash Node.js.
+                  ws.on('error', (err) => {
+                    if (!connectSettled) {
+                      connectSettled = true;
+                      clearTimeout(connectTimer);
+                      rejectWs(err);
+                      return;
+                    }
+                    if (workerErrorHandler) {
+                      workerErrorHandler(err);
+                    } else if (!hasEarlyWorkerError) {
+                      hasEarlyWorkerError = true;
+                      earlyWorkerError = err;
+                    }
+                  });
+                });
+              } catch (err) {
+                sendJson(clientWs, {
+                  type: 'stage.error',
+                  code: 'WORKER_UNREACHABLE',
+                  message: `Cannot reach open-source GPU worker at ${targetUrl}. Start a Colab SSH tunnel or WSL2 Zing-0.5 / Iris-5B worker first (${err instanceof Error ? err.message : String(err)}).`,
+                });
+                return;
+              }
+
+              if (clientWs.readyState !== WebSocket.OPEN) {
+                try {
+                  workerWs.close();
+                } catch {
+                  // ignore
                 }
                 return;
               }
-              try {
-                const text = typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : Buffer.from(data as ArrayBuffer).toString('utf8');
-                const parsed = JSON.parse(text) as WorkerHelloMessage | { type?: string; message?: string };
-                if (parsed.type === 'worker.hello') {
-                  hello = parsed as WorkerHelloMessage;
-                  emitLiveOnce();
-                } else if (parsed.type === 'worker.error') {
-                  sendJson(clientWs, {
-                    type: 'stage.error',
-                    code: 'WORKER_ERROR',
-                    message: (parsed as { message?: string }).message ?? 'Open-source worker error',
-                  });
-                }
-              } catch {
-                // ignore malformed text
-              }
-            };
 
-            // Replay any messages (such as worker.hello) that arrived right as the socket opened
-            while (earlyWorkerMessages.length > 0) {
-              const item = earlyWorkerMessages.shift()!;
-              workerMsgHandler(item.data, item.isBin);
-            }
+              let ended = false;
+              let liveEmitted = false;
+              let hello: WorkerHelloMessage = {
+                type: 'worker.hello',
+                modelId: 'open-source-world-model',
+                nativeWidth: 832,
+                nativeHeight: 480,
+                targetFps: 24,
+                gpuName: 'Remote GPU Worker',
+                capabilities: {},
+              };
+              const startedAtMs = Date.now();
+              let pacer: FramePacer | null = null;
 
-            workerWs.on('close', () => {
-              if (!ended) {
-                void teardownOwned('provider_eof');
-              }
-            });
-
-            // Send world_setup seed immediately to worker
-            workerWs.send(JSON.stringify(formatGenie4WorldSetupPayload(compiledSeed)));
-            return;
-          }
-
-          // ── BACKEND 3: GENIE 4 PREMIUM CLOUD (~$0.10/s, strict opt-in + SpendGuard) ──
-          if (msg.backendId === 'genie-4-cloud') {
-            const apiKey = process.env.GEMINI_API_KEY?.trim();
-            if (!apiKey) {
-              sendJson(clientWs, {
-                type: 'stage.error',
-                code: 'GENIE4_NO_KEY',
-                message: 'GEMINI_API_KEY is not configured in server environment.',
-              });
-              return;
-            }
-            if (!msg.confirmPaidSpend) {
-              sendJson(clientWs, {
-                type: 'stage.error',
-                code: 'PAID_SPEND_UNCONFIRMED',
-                message: 'Explicit confirmPaidSpend opt-in is required before launching Genie 4 Premium Cloud (~$0.10/s).',
-              });
-              return;
-            }
-
-            // Verify optional @google/genai peer BEFORE guard.reserveSession() so missing SDK never leaks a reservation
-            if (!usesCustomGenieFactory) {
-              try {
-                await genie4SdkLoader();
-              } catch (err) {
-                if (err instanceof Genie4SdkNotInstalledError) {
-                  sendJson(clientWs, {
-                    type: 'stage.error',
-                    code: err.code,
-                    message: err.message,
-                  });
-                  return;
-                }
-                throw err;
-              }
-            }
-
-            const guard = getSpendGuard();
-            const burstSec = Math.min(maxBurstSeconds, Math.max(5, msg.burstDurationSec));
-            // Reserve budget INCLUDING empirical +8 frame ($0.0336) flush tail before calling interactions.create
-            guard.reserveSession({
-              sessionId,
-              providerId: 'genie-4',
-              roomId: room.id,
-              plannedBurstSec: burstSec,
-              costPerSecUsd: GENIE4_ESTIMATED_USD_PER_SEC,
-            });
-
-            sendJson(clientWs, {
-              type: 'stage.warming_up',
-              sessionId,
-              roomId: room.id,
-              backendId: 'genie-4-cloud',
-              modelId: 'genie-4',
-              estimatedTtffMs: 4500,
-              narration,
-            });
-
-            const interaction = await genie4Client.createInteraction(apiKey);
-            const interactionId = interaction.id;
-            guard.attachInteractionId(sessionId, interactionId);
-            persistActiveInteraction({ sessionId, interactionId });
-
-            const upstream = await genie4Client.connectInteraction(apiKey, interactionId);
-
-            let ended = false;
-            let completeSent = false;
-            let liveEmitted = false;
-            const startedAtMs = Date.now();
-            const wsEvents: SanitizedWsEvent[] = [];
-            // Empirical Phase 0 compensation: send complete() 8 frames early to absorb 2-step flush tail
-            const maxCutoffFrames =
-              options.genie4MaxCutoffFrames ??
-              Math.max(24, burstSec * GENIE4_FPS - GENIE4_FLUSH_TAIL_FRAMES);
-
-            const triggerComplete = async () => {
-              if (completeSent) return;
-              completeSent = true;
-              try {
-                await upstream.complete();
-              } catch {
-                // fallback to WS Rescue-Attach handled by rescue routine
-              }
-            };
-
-            const session: ActiveStageSession = {
-              sessionId,
-              projectId: project.id,
-              roomId: room.id,
-              backendId: 'genie-4-cloud',
-              modelId: 'genie-4',
-              startedAtMs,
-              framesEmitted: 0,
-              droppedBackpressureFrames: 0,
-              lastImpulseAtMs: -Infinity,
-              latestJpegBuffer: rawAnchorBuf,
-              async sendControl(control, state) {
-                if (ended || completeSent) return;
-                await upstream.send({
-                  event_type: 'user_action',
-                  action: state === 'down' ? 'key_down' : 'key_up',
-                  input: CONTROL_TO_GENIE_KEY[control],
-                } as { event_type: string });
-              },
-              async sendImpulse(kind, text) {
-                if (ended || completeSent) {
-                  return { accepted: false, burstTotal: 0, reason: 'session_ended' };
-                }
-                const now = Date.now();
-                if (now - session.lastImpulseAtMs < 2000) {
-                  return { accepted: false, burstTotal: 0, reason: 'cooldown_active' };
-                }
-                session.lastImpulseAtMs = now;
-                // Empirically proven Phase 0 10x @ 150ms burst (+$0.00047, 2.0s onset, zero camera cut)
-                const wireEvt = formatGenie4InputEvent({ kind, text });
-                void (async () => {
-                  for (let i = 0; i < 10; i++) {
-                    if (ended || completeSent) break;
-                    await upstream.send(wireEvt as { event_type: string }).catch(() => {});
-                    if (i < 9) await new Promise((r) => setTimeout(r, genie4ImpulseIntervalMs));
+              const session: ActiveStageSession = {
+                sessionId,
+                projectId: project.id,
+                roomId: room.id,
+                backendId: 'open-source-ws',
+                modelId: hello.modelId,
+                startedAtMs,
+                framesEmitted: 0,
+                droppedBackpressureFrames: 0,
+                lastImpulseAtMs: -Infinity,
+                latestJpegBuffer: rawAnchorBuf,
+                async sendControl(control, state) {
+                  if (workerWs.readyState === WebSocket.OPEN) {
+                    workerWs.send(
+                      JSON.stringify({
+                        event_type: 'user_action',
+                        action: state === 'down' ? 'key_down' : 'key_up',
+                        input: CONTROL_TO_GENIE_KEY[control],
+                      }),
+                    );
                   }
-                })();
-                return { accepted: true, burstTotal: 10 };
-              },
-              async terminate(reason) {
-                if (ended) {
+                },
+                async sendImpulse(kind, text) {
+                  if (hello.capabilities.supportsMidSessionTextSteering === false) {
+                    return { accepted: false, burstTotal: 0, reason: 'model_no_mid_session_text' };
+                  }
+                  const now = Date.now();
+                  if (now - session.lastImpulseAtMs < 2000) {
+                    return { accepted: false, burstTotal: 0, reason: 'cooldown_active' };
+                  }
+                  session.lastImpulseAtMs = now;
+                  if (workerWs.readyState === WebSocket.OPEN) {
+                    workerWs.send(JSON.stringify(formatGenie4InputEvent({ kind, text })));
+                  }
+                  return { accepted: true, burstTotal: 1 };
+                },
+                async terminate(reason) {
+                  if (ended) {
+                    return {
+                      sessionId,
+                      durationMs: Date.now() - startedAtMs,
+                      framesEmitted: session.framesEmitted,
+                      estimatedCostUsd: 0,
+                      terminationReason: reason,
+                    };
+                  }
+                  ended = true;
+                  pacer?.stop();
+                  try {
+                    if (workerWs.readyState === WebSocket.OPEN) {
+                      workerWs.send(JSON.stringify({ type: 'worker.stop', reason }));
+                    }
+                    workerWs.close();
+                  } catch {
+                    // ignore
+                  }
                   return {
                     sessionId,
-                    providerInteractionId: interactionId,
-                    durationMs: Date.now() - startedAtMs,
+                    durationMs: Math.max(42, Date.now() - startedAtMs),
                     framesEmitted: session.framesEmitted,
                     estimatedCostUsd: 0,
                     terminationReason: reason,
                   };
-                }
-                ended = true;
-                await triggerComplete();
-                // Wait briefly for interaction.completed usage ledger
-                await new Promise((r) => setTimeout(r, genie4CompleteWaitMs));
-                try {
-                  upstream.detach();
-                } catch {
-                  // ignore
-                }
-                const extracted = extractUsageFromTerminalEvent(wsEvents);
-                const outputTokens =
-                  extracted.outputTokens ?? session.framesEmitted * GENIE4_TOKENS_PER_FRAME;
-                const inputTokens = extracted.inputTokens ?? 0;
-                const actualUsd = computeActualGenie4CostUsd(outputTokens, inputTokens);
-                getSpendGuard().settleSession({
-                  sessionId,
-                  interactionId,
-                  framesEmitted: session.framesEmitted,
-                  totalOutputTokens: outputTokens,
-                  totalInputTokens: inputTokens,
-                  actualCostUsd: actualUsd,
-                  terminationReason: reason,
-                  status: 'completed',
-                });
-                persistActiveInteraction(null);
-                return {
-                  sessionId,
-                  providerInteractionId: interactionId,
-                  durationMs: Math.max(42, Date.now() - startedAtMs),
-                  framesEmitted: session.framesEmitted,
-                  totalInputTokens: inputTokens,
-                  totalOutputTokens: outputTokens,
-                  estimatedCostUsd: actualUsd,
-                  terminationReason: reason,
+                },
+              };
+
+              ownedSession = session;
+              globalActiveSession = session;
+              globalActiveTeardown = teardownOwned;
+
+              const emitLiveOnce = () => {
+                if (liveEmitted || ended) return;
+                liveEmitted = true;
+                cachedWorkerHello = hello;
+                session.modelId = hello.modelId;
+                const intervalMs = Math.max(25, Math.round(1000 / Math.max(1, hello.targetFps)));
+                pacer = new FramePacer(
+                  intervalMs,
+                  (jpeg) => sendBinaryJpeg(clientWs, session, jpeg, recordFinishedFrame),
+                  () => {
+                    session.droppedBackpressureFrames += 1;
+                  },
+                );
+                pacer.start();
+
+                const caps: WorldModelCapabilities = {
+                  providerId: hello.modelId,
+                  paradigm: 'pixel-stream',
+                  renderSurfaceKind: 'canvas-frames',
+                  requiresSeedImage: hello.capabilities.requiresSeedImage ?? false,
+                  maxSeedImageBytes: ANCHOR_MAX_BYTES,
+                  supportsMidSessionTextSteering:
+                    hello.capabilities.supportsMidSessionTextSteering ?? true,
+                  supportsCausalPromptRules: hello.capabilities.supportsCausalPromptRules ?? false,
+                  supportsContinuousMouseYawPitch:
+                    hello.capabilities.supportsContinuousMouseYawPitch ?? false,
+                  nativeAudioOutput: hello.capabilities.nativeAudioOutput ?? false,
+                  supportsNativePause: true,
+                  maxSessionDurationSec: null,
+                  recommendedBurstSec: 60,
+                  estimatedCostPerSecUsd: 0,
                 };
-              },
-            };
 
-            ownedSession = session;
-            globalActiveSession = session;
+                sendJson(clientWs, {
+                  type: 'stage.live',
+                  sessionId,
+                  roomId: room.id,
+                  backendId: 'open-source-ws',
+                  modelId: hello.modelId,
+                  nativeWidth: hello.nativeWidth,
+                  nativeHeight: hello.nativeHeight,
+                  targetFps: hello.targetFps,
+                  gpuName: hello.gpuName,
+                  capabilities: caps,
+                  maxBurstSec: msg.burstDurationSec,
+                  estimatedCostPerSecUsd: 0,
+                });
+              };
 
-            // Pump upstream Genie 4 WebSocket -> binary 0x01 JPEG + 0x02 PCM down to browser
-            await upstream.send(formatGenie4WorldSetupPayload(compiledSeed));
-
-            void (async () => {
-              try {
-                for await (const rawEv of upstream.receive()) {
-                  const ev = rawEv as {
-                    event_type?: string;
-                    delta?: { type?: string; data?: string };
-                    error?: { message?: string };
-                    message?: string;
-                  };
-                  if (ev.event_type !== 'step.delta') {
-                    wsEvents.push(sanitizeWsEvent(ev, Date.now() - startedAtMs));
+              workerMsgHandler = (data, isBin) => {
+                if (ended) return;
+                if (isBin) {
+                  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
+                  if (buf.byteLength < 2) return;
+                  const prefix = buf[0];
+                  const payload = buf.subarray(1);
+                  if (prefix === STAGE_BIN_JPEG) {
+                    emitLiveOnce();
+                    pacer?.push(payload);
+                  } else if (prefix === STAGE_BIN_PCM16) {
+                    sendBinaryPcm(clientWs, payload);
                   }
-                  if (ev.event_type === 'error' || ev.event_type === 'interaction.error') {
+                  return;
+                }
+                try {
+                  const text = typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : Buffer.from(data as ArrayBuffer).toString('utf8');
+                  const parsed = JSON.parse(text) as WorkerHelloMessage | { type?: string; message?: string };
+                  if (parsed.type === 'worker.hello') {
+                    hello = parsed as WorkerHelloMessage;
+                    emitLiveOnce();
+                  } else if (parsed.type === 'worker.error') {
                     sendJson(clientWs, {
                       type: 'stage.error',
-                      code: 'GENIE4_ERROR',
-                      message: ev.error?.message ?? ev.message ?? 'Genie 4 stream error',
+                      code: 'WORKER_ERROR',
+                      message: (parsed as { message?: string }).message ?? 'Open-source worker error',
                     });
-                    await teardownOwned('error');
-                    break;
                   }
-                  if (ev.event_type === 'step.delta' && ev.delta?.type === 'video' && ev.delta.data) {
-                    if (!liveEmitted) {
-                      liveEmitted = true;
-                      sendJson(clientWs, {
-                        type: 'stage.live',
-                        sessionId,
-                        roomId: room.id,
-                        backendId: 'genie-4-cloud',
-                        modelId: 'genie-4',
-                        nativeWidth: 1280,
-                        nativeHeight: 720,
-                        targetFps: 24,
-                        gpuName: 'Google Cloud Genie 4',
-                        capabilities: {
-                          providerId: 'genie-4',
-                          paradigm: 'pixel-stream',
-                          renderSurfaceKind: 'canvas-frames',
-                          requiresSeedImage: false,
-                          maxSeedImageBytes: ANCHOR_MAX_BYTES,
-                          supportsMidSessionTextSteering: true,
-                          supportsCausalPromptRules: true,
-                          supportsContinuousMouseYawPitch: false,
-                          nativeAudioOutput: true,
-                          supportsNativePause: false,
-                          maxSessionDurationSec: 120,
-                          recommendedBurstSec: burstSec,
-                          estimatedCostPerSecUsd: GENIE4_ESTIMATED_USD_PER_SEC,
-                        },
-                        maxBurstSec: burstSec,
-                        estimatedCostPerSecUsd: GENIE4_ESTIMATED_USD_PER_SEC,
-                      });
-                    }
-                    const jpeg = Buffer.from(ev.delta.data, 'base64');
-                    sendBinaryJpeg(clientWs, session, jpeg);
-                    if (!completeSent && session.framesEmitted >= maxCutoffFrames) {
-                      await triggerComplete();
-                    }
-                  } else if (
-                    ev.event_type === 'step.delta' &&
-                    ev.delta?.type === 'audio' &&
-                    ev.delta.data
-                  ) {
-                    sendBinaryPcm(clientWs, Buffer.from(ev.delta.data, 'base64'));
-                  } else if (ev.event_type === 'interaction.completed') {
-                    if (!ended) await teardownOwned('budget_cap');
-                    break;
-                  }
+                } catch {
+                  // ignore malformed text
                 }
-              } catch (err) {
+              };
+
+              workerWs.on('close', () => {
                 if (!ended) {
-                  sendJson(clientWs, {
-                    type: 'stage.error',
-                    code: 'GENIE4_STREAM_CLOSED',
-                    message: err instanceof Error ? err.message : String(err),
-                  });
-                  await teardownOwned('error');
+                  void teardownOwned('provider_eof');
+                }
+              });
+
+              let workerErrorHandled = false;
+              workerErrorHandler = (err) => {
+                if (ended || workerErrorHandled) return;
+                workerErrorHandled = true;
+                const detail = err instanceof Error ? err.message : String(err);
+                const sanitized = Array.from(detail, (ch) =>
+                  ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 ? ' ' : ch,
+                )
+                  .join('')
+                  .replace(/\s+/g, ' ')
+                  .trim()
+                  .slice(0, 240);
+                sendJson(clientWs, {
+                  type: 'stage.error',
+                  code: 'WORKER_ERROR',
+                  message: `Open-source worker socket error: ${sanitized || 'connection failed'}`,
+                });
+                void teardownOwned('error');
+              };
+
+              if (hasEarlyWorkerError) {
+                workerErrorHandler(earlyWorkerError);
+                return;
+              }
+
+              // Replay any messages (such as worker.hello) that arrived right as the socket opened
+              while (earlyWorkerMessages.length > 0) {
+                const item = earlyWorkerMessages.shift()!;
+                workerMsgHandler(item.data, item.isBin);
+              }
+
+              // Send world_setup seed immediately to worker
+              try {
+                workerWs.send(JSON.stringify(formatGenie4WorldSetupPayload(compiledSeed)));
+              } catch (sendErr) {
+                await teardownOwned('error');
+                throw sendErr;
+              }
+              return;
+            }
+
+            // ── BACKEND 3: GENIE 4 PREMIUM CLOUD (~$0.10/s, strict opt-in + SpendGuard) ──
+            if (msg.backendId === 'genie-4-cloud') {
+              const apiKey = process.env.GEMINI_API_KEY?.trim();
+              if (!apiKey) {
+                sendJson(clientWs, {
+                  type: 'stage.error',
+                  code: 'GENIE4_NO_KEY',
+                  message: 'GEMINI_API_KEY is not configured in server environment.',
+                });
+                return;
+              }
+              if (!msg.confirmPaidSpend) {
+                sendJson(clientWs, {
+                  type: 'stage.error',
+                  code: 'PAID_SPEND_UNCONFIRMED',
+                  message: 'Explicit confirmPaidSpend opt-in is required before launching Genie 4 Premium Cloud (~$0.10/s).',
+                });
+                return;
+              }
+
+              // Verify optional @google/genai peer BEFORE guard.reserveSession() so missing SDK never leaks a reservation
+              if (!usesCustomGenieFactory) {
+                try {
+                  await genie4SdkLoader();
+                } catch (err) {
+                  if (err instanceof Genie4SdkNotInstalledError) {
+                    sendJson(clientWs, {
+                      type: 'stage.error',
+                      code: err.code,
+                      message: err.message,
+                    });
+                    return;
+                  }
+                  throw err;
                 }
               }
-            })();
+
+              if (clientWs.readyState !== WebSocket.OPEN) {
+                return;
+              }
+
+              const guard = getSpendGuard();
+              const burstSec = Math.min(maxBurstSeconds, Math.max(5, msg.burstDurationSec));
+              // Reserve budget INCLUDING empirical +8 frame ($0.0336) flush tail before calling interactions.create
+              guard.reserveSession({
+                sessionId,
+                providerId: 'genie-4',
+                roomId: room.id,
+                plannedBurstSec: burstSec,
+                costPerSecUsd: GENIE4_ESTIMATED_USD_PER_SEC,
+              });
+
+              let interactionId: string | null = null;
+              let upstream: Genie4UpstreamSession | null = null;
+              let sessionAssigned = false;
+
+              const cleanupFailedSetup = async (
+                reason: TerminationReason,
+                status: 'failed' | 'cancelled',
+                attemptRescueConnect: boolean,
+              ) => {
+                if (sessionAssigned) {
+                  await teardownOwned(reason);
+                  return;
+                }
+                if (upstream) {
+                  try {
+                    await upstream.complete();
+                  } catch {
+                    // ignore
+                  }
+                  try {
+                    upstream.detach();
+                  } catch {
+                    // ignore
+                  }
+                  upstream = null;
+                } else if (attemptRescueConnect && interactionId) {
+                  try {
+                    const rescueWs = await genie4Client.connectInteraction(apiKey, interactionId);
+                    await rescueWs.complete().catch(() => {});
+                    try {
+                      rescueWs.detach();
+                    } catch {
+                      // ignore
+                    }
+                  } catch {
+                    // ignore
+                  }
+                }
+                persistActiveInteraction(null);
+                try {
+                  getSpendGuard().settleSession({
+                    sessionId,
+                    ...(interactionId ? { interactionId } : {}),
+                    framesEmitted: 0,
+                    totalOutputTokens: 0,
+                    totalInputTokens: 0,
+                    actualCostUsd: 0,
+                    terminationReason: reason,
+                    status,
+                  });
+                } catch {
+                  // Session may already be settled
+                }
+              };
+
+              try {
+                sendJson(clientWs, {
+                  type: 'stage.warming_up',
+                  sessionId,
+                  roomId: room.id,
+                  backendId: 'genie-4-cloud',
+                  modelId: 'genie-4',
+                  estimatedTtffMs: 4500,
+                  narration,
+                });
+
+                const interaction = await genie4Client.createInteraction(apiKey);
+                interactionId = interaction.id;
+                guard.attachInteractionId(sessionId, interactionId);
+                persistActiveInteraction({ sessionId, interactionId });
+
+                if (clientWs.readyState !== WebSocket.OPEN) {
+                  await cleanupFailedSetup('watchdog_cancel', 'cancelled', true);
+                  return;
+                }
+
+                upstream = await genie4Client.connectInteraction(apiKey, interactionId);
+
+                if (clientWs.readyState !== WebSocket.OPEN) {
+                  await cleanupFailedSetup('watchdog_cancel', 'cancelled', false);
+                  return;
+                }
+
+                const boundInteractionId = interactionId;
+                const boundUpstream = upstream;
+                let ended = false;
+                let completeSent = false;
+                let cutoffTriggered = false;
+                let liveEmitted = false;
+                const startedAtMs = Date.now();
+                const wsEvents: SanitizedWsEvent[] = [];
+                // Empirical Phase 0 compensation: send complete() 8 frames early to absorb 2-step flush tail
+                const maxCutoffFrames =
+                  options.genie4MaxCutoffFrames ??
+                  Math.max(24, burstSec * GENIE4_FPS - GENIE4_FLUSH_TAIL_FRAMES);
+
+                const triggerComplete = async () => {
+                  if (completeSent) return;
+                  completeSent = true;
+                  try {
+                    await boundUpstream.complete();
+                  } catch {
+                    // fallback to WS Rescue-Attach handled by rescue routine
+                  }
+                };
+
+                const session: ActiveStageSession = {
+                  sessionId,
+                  projectId: project.id,
+                  roomId: room.id,
+                  backendId: 'genie-4-cloud',
+                  modelId: 'genie-4',
+                  startedAtMs,
+                  framesEmitted: 0,
+                  droppedBackpressureFrames: 0,
+                  lastImpulseAtMs: -Infinity,
+                  latestJpegBuffer: rawAnchorBuf,
+                  async sendControl(control, state) {
+                    if (ended || completeSent) return;
+                    await boundUpstream.send({
+                      event_type: 'user_action',
+                      action: state === 'down' ? 'key_down' : 'key_up',
+                      input: CONTROL_TO_GENIE_KEY[control],
+                    } as { event_type: string });
+                  },
+                  async sendImpulse(kind, text) {
+                    if (ended || completeSent) {
+                      return { accepted: false, burstTotal: 0, reason: 'session_ended' };
+                    }
+                    const now = Date.now();
+                    if (now - session.lastImpulseAtMs < 2000) {
+                      return { accepted: false, burstTotal: 0, reason: 'cooldown_active' };
+                    }
+                    session.lastImpulseAtMs = now;
+                    // Empirically proven Phase 0 10x @ 150ms burst (+$0.00047, 2.0s onset, zero camera cut)
+                    const wireEvt = formatGenie4InputEvent({ kind, text });
+                    void (async () => {
+                      for (let i = 0; i < 10; i++) {
+                        if (ended || completeSent) break;
+                        await boundUpstream.send(wireEvt as { event_type: string }).catch(() => {});
+                        if (i < 9) await new Promise((r) => setTimeout(r, genie4ImpulseIntervalMs));
+                      }
+                    })();
+                    return { accepted: true, burstTotal: 10 };
+                  },
+                  async terminate(reason) {
+                    if (ended) {
+                      return {
+                        sessionId,
+                        providerInteractionId: boundInteractionId,
+                        durationMs: Date.now() - startedAtMs,
+                        framesEmitted: session.framesEmitted,
+                        estimatedCostUsd: 0,
+                        terminationReason: reason,
+                      };
+                    }
+                    ended = true;
+                    await triggerComplete();
+                    // Wait briefly for interaction.completed usage ledger
+                    await new Promise((r) => setTimeout(r, genie4CompleteWaitMs));
+                    try {
+                      boundUpstream.detach();
+                    } catch {
+                      // ignore
+                    }
+                    const extracted = extractUsageFromTerminalEvent(wsEvents);
+                    const outputTokens =
+                      extracted.outputTokens ?? session.framesEmitted * GENIE4_TOKENS_PER_FRAME;
+                    const inputTokens = extracted.inputTokens ?? 0;
+                    const actualUsd = computeActualGenie4CostUsd(outputTokens, inputTokens);
+                    getSpendGuard().settleSession({
+                      sessionId,
+                      interactionId: boundInteractionId,
+                      framesEmitted: session.framesEmitted,
+                      totalOutputTokens: outputTokens,
+                      totalInputTokens: inputTokens,
+                      actualCostUsd: actualUsd,
+                      terminationReason: reason,
+                      status: reason === 'error' ? 'failed' : 'completed',
+                    });
+                    persistActiveInteraction(null);
+                    return {
+                      sessionId,
+                      providerInteractionId: boundInteractionId,
+                      durationMs: Math.max(42, Date.now() - startedAtMs),
+                      framesEmitted: session.framesEmitted,
+                      totalInputTokens: inputTokens,
+                      totalOutputTokens: outputTokens,
+                      estimatedCostUsd: actualUsd,
+                      terminationReason: reason,
+                    };
+                  },
+                };
+
+                ownedSession = session;
+                globalActiveSession = session;
+                globalActiveTeardown = teardownOwned;
+                sessionAssigned = true;
+
+                // Pump upstream Genie 4 WebSocket -> binary 0x01 JPEG + 0x02 PCM down to browser
+                await boundUpstream.send(formatGenie4WorldSetupPayload(compiledSeed));
+
+                if (clientWs.readyState !== WebSocket.OPEN) {
+                  await teardownOwned('watchdog_cancel');
+                  return;
+                }
+
+                void (async () => {
+                  try {
+                    for await (const rawEv of boundUpstream.receive()) {
+                      const ev = rawEv as {
+                        event_type?: string;
+                        delta?: { type?: string; data?: string };
+                        error?: { message?: string };
+                        message?: string;
+                      };
+                      if (ev.event_type !== 'step.delta') {
+                        wsEvents.push(sanitizeWsEvent(ev, Date.now() - startedAtMs));
+                      }
+                      if (ev.event_type === 'error' || ev.event_type === 'interaction.error') {
+                        sendJson(clientWs, {
+                          type: 'stage.error',
+                          code: 'GENIE4_ERROR',
+                          message: ev.error?.message ?? ev.message ?? 'Genie 4 stream error',
+                        });
+                        await teardownOwned('error');
+                        break;
+                      }
+                      if (ev.event_type === 'step.delta' && ev.delta?.type === 'video' && ev.delta.data) {
+                        if (!liveEmitted) {
+                          liveEmitted = true;
+                          sendJson(clientWs, {
+                            type: 'stage.live',
+                            sessionId,
+                            roomId: room.id,
+                            backendId: 'genie-4-cloud',
+                            modelId: 'genie-4',
+                            nativeWidth: 1280,
+                            nativeHeight: 720,
+                            targetFps: 24,
+                            gpuName: 'Google Cloud Genie 4',
+                            capabilities: {
+                              providerId: 'genie-4',
+                              paradigm: 'pixel-stream',
+                              renderSurfaceKind: 'canvas-frames',
+                              requiresSeedImage: false,
+                              maxSeedImageBytes: ANCHOR_MAX_BYTES,
+                              supportsMidSessionTextSteering: true,
+                              supportsCausalPromptRules: true,
+                              supportsContinuousMouseYawPitch: false,
+                              nativeAudioOutput: true,
+                              supportsNativePause: false,
+                              maxSessionDurationSec: 120,
+                              recommendedBurstSec: burstSec,
+                              estimatedCostPerSecUsd: GENIE4_ESTIMATED_USD_PER_SEC,
+                            },
+                            maxBurstSec: burstSec,
+                            estimatedCostPerSecUsd: GENIE4_ESTIMATED_USD_PER_SEC,
+                          });
+                        }
+                        const jpeg = Buffer.from(ev.delta.data, 'base64');
+                        sendBinaryJpeg(clientWs, session, jpeg, recordFinishedFrame);
+                        if (!completeSent && session.framesEmitted >= maxCutoffFrames) {
+                          cutoffTriggered = true;
+                          await triggerComplete();
+                        }
+                      } else if (
+                        ev.event_type === 'step.delta' &&
+                        ev.delta?.type === 'audio' &&
+                        ev.delta.data
+                      ) {
+                        sendBinaryPcm(clientWs, Buffer.from(ev.delta.data, 'base64'));
+                      } else if (ev.event_type === 'interaction.completed') {
+                        if (!ended) {
+                          await teardownOwned(cutoffTriggered ? 'budget_cap' : 'provider_eof');
+                        }
+                        break;
+                      }
+                    }
+                  } catch (err) {
+                    if (!ended) {
+                      sendJson(clientWs, {
+                        type: 'stage.error',
+                        code: 'GENIE4_STREAM_CLOSED',
+                        message: err instanceof Error ? err.message : String(err),
+                      });
+                      await teardownOwned('error');
+                    }
+                  }
+                })();
+              } catch (setupErr) {
+                await cleanupFailedSetup('error', 'failed', false);
+                throw setupErr;
+              }
+            }
+          } finally {
+            if (startingSessionLock === sessionId) {
+              startingSessionLock = null;
+            }
           }
         }
       } catch (err) {
@@ -1381,14 +1741,69 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     });
   });
 
+  const cancelActiveSession = async (
+    reason: TerminationReason = 'watchdog_cancel',
+  ): Promise<StageCancelResult> => {
+    const active = globalActiveSession;
+    if (!active) {
+      return {
+        cancelled: false,
+        sessionId: null,
+        backendId: null,
+        cancelLatencyMs: 0,
+      };
+    }
+    const t0 = Date.now();
+    const { sessionId, backendId } = active;
+    const teardown = globalActiveTeardown;
+    let receipt: SessionUsageReceipt | undefined;
+    if (teardown) {
+      receipt = await teardown(reason);
+    } else {
+      globalActiveSession = null;
+      globalActiveTeardown = null;
+      receipt = await active.terminate(reason);
+    }
+    const cancelLatencyMs = Date.now() - t0;
+    lastCancelLatencyMs = cancelLatencyMs;
+    logServerEvent(options.logLevel, 'normal', 'stage-relay', 'rapid_cancel_settled', {
+      sessionId,
+      backendId,
+      reason,
+      cancelLatencyMs,
+      estimatedCostUsd: receipt?.estimatedCostUsd ?? 0,
+    });
+    return {
+      cancelled: true,
+      sessionId,
+      backendId,
+      cancelLatencyMs,
+      ...(receipt ? { receipt } : {}),
+    };
+  };
+
+  const getHealthSnapshot = (): StageHealthSnapshot => ({
+    active: globalActiveSession !== null,
+    backendId: globalActiveSession?.backendId ?? null,
+    sessionId: globalActiveSession?.sessionId ?? null,
+    orphanedRescuePending:
+      globalActiveSession?.backendId !== 'genie-4-cloud' && existsSync(options.activeRescuePath),
+    lastCancelLatencyMs,
+    startupRescuedCount,
+  });
+
   return {
     rescueOrphanedGenie4Sessions,
     probeOpenSourceWorker,
+    cancelActiveSession,
+    getHealthSnapshot,
     async close() {
       options.server.off('upgrade', onUpgrade);
+      startingSessionLock = null;
       if (globalActiveSession) {
         await globalActiveSession.terminate('watchdog_cancel').catch(() => {});
         globalActiveSession = null;
+        globalActiveTeardown = null;
       }
       for (const client of wss.clients) {
         try {

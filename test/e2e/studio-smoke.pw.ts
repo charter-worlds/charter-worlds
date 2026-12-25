@@ -24,7 +24,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, relative, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import AxeBuilder from '@axe-core/playwright';
-import { chromium, firefox, webkit, type Browser, type Page } from 'playwright';
+import { chromium, firefox, webkit, type Browser, type Locator, type Page } from 'playwright';
 import sharp from 'sharp';
 import { ProjectStore } from '../../src/server/project-store.js';
 import { decodeSafeUstar } from '../../src/server/tar-bundle.js';
@@ -223,6 +223,104 @@ async function startPreloadedStaticServer(
   };
 }
 
+async function assertWebglCanvasNonBlank(
+  page: Page,
+  label: string,
+  canvasSelector = 'canvas.splat-canvas, canvas#splat-canvas',
+): Promise<{ meanLuma: number; stdDevLuma: number; nonBgFraction: number }> {
+  const canvas = page.locator(canvasSelector).first();
+  const box = await canvas.boundingBox();
+  assert.ok(
+    box && box.width > 100 && box.height > 100,
+    `Expected visible WebGL2 canvas for ${label}, got ${JSON.stringify(box)}`,
+  );
+
+  // Capture the rendered WebGL2 drawing buffer directly inside the post-render rAF turn.
+  // Avoids Playwright WebKit WKPage.shouldToggleStyleSheetToSyncAnimations injecting an inline
+  // <style>body {}</style> tag that trips our strict zero-unsafe-inline style-src 'self' CSP.
+  const pngBase64 = await canvas.evaluate(
+    (el) =>
+      new Promise<string>((resolveRaf, rejectRaf) => {
+        if (!(el instanceof HTMLCanvasElement)) {
+          rejectRaf(new Error('Expected HTMLCanvasElement'));
+          return;
+        }
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            try {
+              const url = el.toDataURL('image/png');
+              const comma = url.indexOf(',');
+              resolveRaf(comma >= 0 ? url.slice(comma + 1) : '');
+            } catch (err) {
+              rejectRaf(err);
+            }
+          });
+        });
+      }),
+  );
+  assert.ok(pngBase64.length > 64, `Expected non-empty WebGL2 PNG data URL for ${label}`);
+  const shotBuf = Buffer.from(pngBase64, 'base64');
+  const { data, info } = await sharp(shotBuf)
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const pixelCount = info.width * info.height;
+  assert.ok(pixelCount > 0, `Expected non-empty screenshot pixels for ${label}`);
+
+  const corner = (x: number, y: number): [number, number, number] => {
+    const idx = (y * info.width + x) * 4;
+    return [data[idx] ?? 0, data[idx + 1] ?? 0, data[idx + 2] ?? 0];
+  };
+  const corners = [
+    corner(0, 0),
+    corner(info.width - 1, 0),
+    corner(0, info.height - 1),
+    corner(info.width - 1, info.height - 1),
+  ];
+  const bgR = (corners[0]![0] + corners[1]![0] + corners[2]![0] + corners[3]![0]) / 4;
+  const bgG = (corners[0]![1] + corners[1]![1] + corners[2]![1] + corners[3]![1]) / 4;
+  const bgB = (corners[0]![2] + corners[1]![2] + corners[2]![2] + corners[3]![2]) / 4;
+
+  let sumLuma = 0;
+  let sumSqLuma = 0;
+  let nonBgPixels = 0;
+  const lumaBuckets = new Set<number>();
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i]!;
+    const g = data[i + 1]!;
+    const b = data[i + 2]!;
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    sumLuma += luma;
+    sumSqLuma += luma * luma;
+    lumaBuckets.add(Math.round(luma / 4));
+    if (Math.abs(r - bgR) + Math.abs(g - bgG) + Math.abs(b - bgB) > 12) {
+      nonBgPixels += 1;
+    }
+  }
+
+  const meanLuma = sumLuma / pixelCount;
+  const variance = Math.max(0, sumSqLuma / pixelCount - meanLuma * meanLuma);
+  const stdDevLuma = Math.sqrt(variance);
+  const nonBgFraction = nonBgPixels / pixelCount;
+
+  assert.ok(
+    stdDevLuma >= 1.5,
+    `Expected non-uniform rendered WebGL2 canvas variance for ${label}, got stdDevLuma=${stdDevLuma.toFixed(2)} (meanLuma=${meanLuma.toFixed(2)})`,
+  );
+  assert.ok(
+    lumaBuckets.size >= 4,
+    `Expected >= 4 distinct luminance buckets on WebGL2 canvas for ${label}, got ${lumaBuckets.size}`,
+  );
+  assert.ok(
+    nonBgFraction >= 0.01,
+    `Expected >= 1% non-background painted splat pixels for ${label}, got ${(nonBgFraction * 100).toFixed(2)}%`,
+  );
+
+  return { meanLuma, stdDevLuma, nonBgFraction };
+}
+
 async function startBuiltStudioCli(dataDir: string): Promise<StartedServer> {
   assert.ok(
     existsSync(CLI_PATH) && existsSync(CLIENT_INDEX_PATH) && existsSync(PLAYER_INDEX_PATH),
@@ -246,31 +344,73 @@ async function startBuiltStudioCli(dataDir: string): Promise<StartedServer> {
   const url = await new Promise<string>((resolveUrl, rejectUrl) => {
     let stdout = '';
     let stderr = '';
-    const timeout = setTimeout(() => {
-      rejectUrl(new Error(`Timed out waiting for Studio CLI to bind.\nstdout:\n${stdout}\nstderr:\n${stderr}`));
-    }, 15_000);
+    let settled = false;
+
+    const cleanup = () => {
+      clearTimeout(timeout);
+      child.stdout?.off('data', onData);
+      child.stderr?.off('data', onStderr);
+      child.off('error', onError);
+      child.off('exit', onExit);
+    };
 
     const onData = (chunk: Buffer) => {
       stdout += chunk.toString('utf8');
       const match = stdout.match(/listening at (http:\/\/127\.0\.0\.1:\d+)/i);
-      if (match?.[1]) {
-        clearTimeout(timeout);
+      if (match?.[1] && !settled) {
+        settled = true;
+        cleanup();
+        child.stdout?.resume();
+        child.stderr?.resume();
         resolveUrl(match[1]);
       }
     };
 
-    child.stdout?.on('data', onData);
-    child.stderr?.on('data', (chunk: Buffer) => {
+    const onStderr = (chunk: Buffer) => {
       stderr += chunk.toString('utf8');
-    });
-    child.once('error', (err) => {
-      clearTimeout(timeout);
+    };
+
+    const onError = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       rejectUrl(err);
-    });
-    child.once('exit', (code) => {
-      clearTimeout(timeout);
+    };
+
+    const onExit = (code: number | null) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       rejectUrl(new Error(`Studio CLI exited prematurely with code ${String(code)}.\nstderr:\n${stderr}`));
-    });
+    };
+
+    const timeout = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (child.exitCode === null && !child.killed) {
+        const killFallback = setTimeout(() => {
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            // ignore
+          }
+        }, 2_000);
+        killFallback.unref?.();
+        child.once('exit', () => clearTimeout(killFallback));
+        try {
+          child.kill('SIGTERM');
+        } catch {
+          clearTimeout(killFallback);
+        }
+      }
+      rejectUrl(new Error(`Timed out waiting for Studio CLI to bind.\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+    }, 15_000);
+
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onStderr);
+    child.once('error', onError);
+    child.once('exit', onExit);
   });
 
   const stop = async () => {
@@ -301,7 +441,10 @@ async function startBuiltStudioCli(dataDir: string): Promise<StartedServer> {
 }
 
 async function assertZeroAxeViolations(page: Page, contextLabel: string): Promise<void> {
+  // setLegacyMode(true) runs axe.run() directly inside `page` (all audited pages are single-frame)
+  // instead of opening/closing a transient about:blank tab on every audit that steals modal focus.
   const results = await new AxeBuilder({ page })
+    .setLegacyMode(true)
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .analyze();
 
@@ -316,6 +459,202 @@ async function assertZeroAxeViolations(page: Page, contextLabel: string): Promis
       })
       .join('\n');
     assert.fail(`WCAG 2.1 AA axe violations (${contextLabel}):\n${formatted}`);
+  }
+}
+
+async function assertNoHorizontalOverflow(page: Page, contextLabel: string): Promise<void> {
+  const metrics = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    innerWidth: window.innerWidth,
+  }));
+  assert.ok(
+    metrics.scrollWidth <= metrics.innerWidth + 1,
+    `Horizontal overflow detected (${contextLabel}): scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+  );
+}
+
+async function assertReducedMotionCollapsed(page: Page, contextLabel: string): Promise<void> {
+  const offenders = await page.evaluate(() => {
+    const results: Array<{
+      tag: string;
+      cls: string;
+      transitionDuration: string;
+      animationDuration: string;
+    }> = [];
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('*'))) {
+      const style = getComputedStyle(el);
+      let td = 0;
+      for (const part of style.transitionDuration.split(',')) {
+        const trimmed = part.trim();
+        if (trimmed.endsWith('ms')) {
+          const n = Number.parseFloat(trimmed.slice(0, -2));
+          if (Number.isFinite(n)) td = Math.max(td, n / 1000);
+        } else if (trimmed.endsWith('s')) {
+          const n = Number.parseFloat(trimmed.slice(0, -1));
+          if (Number.isFinite(n)) td = Math.max(td, n);
+        }
+      }
+      let ad = 0;
+      for (const part of style.animationDuration.split(',')) {
+        const trimmed = part.trim();
+        if (trimmed.endsWith('ms')) {
+          const n = Number.parseFloat(trimmed.slice(0, -2));
+          if (Number.isFinite(n)) ad = Math.max(ad, n / 1000);
+        } else if (trimmed.endsWith('s')) {
+          const n = Number.parseFloat(trimmed.slice(0, -1));
+          if (Number.isFinite(n)) ad = Math.max(ad, n);
+        }
+      }
+      if (td > 0.011 || ad > 0.011) {
+        results.push({
+          tag: el.tagName.toLowerCase(),
+          cls: typeof el.className === 'string' ? el.className.slice(0, 80) : '',
+          transitionDuration: style.transitionDuration,
+          animationDuration: style.animationDuration,
+        });
+        if (results.length >= 10) break;
+      }
+    }
+    return results;
+  });
+  assert.deepEqual(
+    offenders,
+    [],
+    `Expected transition/animation durations <= 0.01s under prefers-reduced-motion: reduce (${contextLabel}), found: ${JSON.stringify(offenders)}`,
+  );
+}
+
+async function panAndClickMobile3dPin(page: Page, pinSelector: string): Promise<void> {
+  const pin = page.locator(pinSelector).first();
+  await pin.waitFor({ state: 'attached', timeout: 10_000 });
+  for (let step = 0; step < 6; step++) {
+    const probe = await page.evaluate((sel) => {
+      const target = document.querySelector<HTMLElement>(sel);
+      const canvas = document.getElementById('splat-canvas');
+      if (!target || !canvas) return { unobstructed: false, dy: -45 };
+      if (!target.hidden) {
+        const r = target.getBoundingClientRect();
+        const cx = r.left + r.width / 2;
+        const cy = r.top + r.height / 2;
+        const inBounds =
+          r.width > 4 &&
+          r.height > 4 &&
+          cx >= 8 &&
+          cy >= 8 &&
+          cx <= window.innerWidth - 8 &&
+          cy <= window.innerHeight - 8;
+        if (inBounds) {
+          const hit = document.elementFromPoint(cx, cy);
+          if (hit && (hit === target || target.contains(hit))) {
+            return { unobstructed: true, dy: 0 };
+          }
+        }
+      }
+      // Dispatch real PointerEvent drag directly on #splat-canvas (works on Chromium, Firefox, and WebKit isMobile)
+      // Negative dy pitches camera slightly down so floor/altar pins rise above bottom-left #touch-pad;
+      // 6 steps * (-85 * 0.0045 = 22 deg) = 132 deg total sweep without wrapping 360 deg.
+      const cr = canvas.getBoundingClientRect();
+      const x0 = Math.round(cr.left + cr.width * 0.72);
+      const y0 = Math.round(cr.top + cr.height * 0.36);
+      canvas.dispatchEvent(
+        new PointerEvent('pointerdown', {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: 'touch',
+          clientX: x0,
+          clientY: y0,
+        }),
+      );
+      canvas.dispatchEvent(
+        new PointerEvent('pointermove', {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: 'touch',
+          clientX: x0 - 85,
+          clientY: y0 - 40,
+        }),
+      );
+      canvas.dispatchEvent(
+        new PointerEvent('pointerup', {
+          bubbles: true,
+          pointerId: 7,
+          pointerType: 'touch',
+          clientX: x0 - 85,
+          clientY: y0 - 40,
+        }),
+      );
+      return { unobstructed: false, dy: -40 };
+    }, pinSelector);
+    if (probe.unobstructed) break;
+    await page.evaluate(
+      () =>
+        new Promise<void>((r) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => r()));
+        }),
+    );
+  }
+  await pin.click();
+}
+
+async function assertDialogFocusTrap(
+  page: Page,
+  dialogLocator: Locator,
+  label: string,
+): Promise<void> {
+  await dialogLocator.waitFor({ state: 'visible', timeout: 5_000 });
+  const focusableSelector =
+    'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+  const initiallyInside = await dialogLocator.evaluate((el) =>
+    el.contains(document.activeElement),
+  );
+  if (!initiallyInside) {
+    const firstFocusable = dialogLocator.locator(focusableSelector).first();
+    if ((await firstFocusable.count()) > 0) {
+      await firstFocusable.focus();
+    }
+  }
+  const focusableCount = await dialogLocator.evaluate(
+    (el, sel) =>
+      Array.from(el.querySelectorAll<HTMLElement>(sel)).filter(
+        (node) => !node.hidden && !node.closest('[hidden]'),
+      ).length,
+    focusableSelector,
+  );
+  const steps = Math.max(2, Math.min(focusableCount + 1, 10));
+  for (let i = 0; i < steps; i++) {
+    await page.keyboard.press('Tab');
+    const inside = await dialogLocator.evaluate((el) => el.contains(document.activeElement));
+    assert.equal(inside, true, `Focus escaped dialog (${label}) on Tab step ${i + 1}`);
+  }
+  for (let i = 0; i < steps; i++) {
+    await page.keyboard.press('Shift+Tab');
+    const inside = await dialogLocator.evaluate((el) => el.contains(document.activeElement));
+    assert.equal(inside, true, `Focus escaped dialog (${label}) on Shift+Tab step ${i + 1}`);
+  }
+}
+
+async function assertDialogFocusTrapAndRestore(
+  page: Page,
+  dialogLocator: Locator,
+  openerLocator: Locator | null,
+  label: string,
+  options?: { restoreCheck?: boolean },
+): Promise<void> {
+  await assertDialogFocusTrap(page, dialogLocator, label);
+  await page.keyboard.press('Escape');
+  await dialogLocator.waitFor({ state: 'hidden', timeout: 5_000 });
+  if (options?.restoreCheck !== false && openerLocator) {
+    const openerHandle = await openerLocator.elementHandle();
+    const restored = await page.evaluate(
+      (target) => target === document.activeElement,
+      openerHandle,
+    );
+    await openerHandle?.dispose();
+    assert.equal(
+      restored,
+      true,
+      `Focus did not restore to opener trigger after Escape dismissal (${label})`,
+    );
   }
 }
 
@@ -357,10 +696,16 @@ async function run(): Promise<void> {
   const demoPageErrors: string[] = [];
   const demoWorkerUrls: string[] = [];
   let axeAuditsPassed = 0;
+  let stageDOverflowChecksPassed = 0;
+  let stageDFocusTrapsVerified = 0;
 
   const runAxe = async (targetPage: Page, label: string) => {
     await assertZeroAxeViolations(targetPage, label);
     axeAuditsPassed += 1;
+  };
+  const checkOverflow = async (targetPage: Page, label: string) => {
+    await assertNoHorizontalOverflow(targetPage, label);
+    stageDOverflowChecksPassed += 1;
   };
 
   try {
@@ -427,8 +772,20 @@ async function run(): Promise<void> {
     // Wait for Stage WS handshake to settle cleanly
     await page.getByText(/WS Ready/i).waitFor({ timeout: 10_000 });
 
-    // 2. WCAG 2.1 AA audit on initial Studio view
+    // 2. WCAG 2.1 AA audit on initial Studio view + Stage D overflow checks (1440x900 and 1024x768)
     await runAxe(page, 'initial studio view');
+    await checkOverflow(page, 'Studio initial view 1440x900');
+
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await checkOverflow(page, 'Studio Anchors tab 1024x768');
+    await page.getByRole('tab', { name: /Cast & Rules/i }).click();
+    await checkOverflow(page, 'Studio Cast & Rules tab 1024x768');
+    await page.getByRole('tab', { name: /Prompt/i }).click();
+    await checkOverflow(page, 'Studio Prompt tab 1024x768');
+    await page.getByRole('tab', { name: /World/i }).click();
+    await checkOverflow(page, 'Studio World tab 1024x768');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.getByRole('tab', { name: 'Anchors' }).click();
 
     // 3. Keyboard room node activation in TownGraphPane (Focus + Enter & Space without WalkableStage hijacking Space)
     const naveGraphNode = page.locator('svg .graph-node[role="button"]').filter({ hasText: 'Chapel Nave' });
@@ -453,13 +810,14 @@ async function run(): Promise<void> {
     await page.getByRole('tab', { name: /World/i }).click();
     await runAxe(page, 'world tab');
 
-    // 4. Open Export .cwbundle modal, verify WCAG 2.1 AA + Escape key dismissal
-    await page.getByRole('button', { name: 'Export .cwbundle' }).click();
+    // 4. Open Export .cwbundle modal, verify WCAG 2.1 AA + Tab/Shift+Tab trap + Escape focus restore
+    const exportBtn = page.getByRole('button', { name: 'Export .cwbundle' });
+    await exportBtn.click();
     const exportDialog = page.getByRole('dialog', { name: /Export Portable World Bundle/i });
     await exportDialog.waitFor({ timeout: 5_000 });
     await runAxe(page, 'export bundle modal open');
-    await page.keyboard.press('Escape');
-    await exportDialog.waitFor({ state: 'detached', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(page, exportDialog, exportBtn, 'Studio Export .cwbundle modal');
+    stageDFocusTrapsVerified += 1;
 
     // 5. Load real 3DGS .ply sample and prove real Web Worker + #version 300 es WebGL2 rendering
     await page.getByRole('tab', { name: 'Anchors' }).click();
@@ -494,12 +852,13 @@ async function run(): Promise<void> {
       );
     }
 
-    // Verify WebGL2 canvas dimensions and zero axe violations while 3DGS stage is active
+    // Verify WebGL2 canvas dimensions, non-blank rendered pixels, and zero axe violations while 3DGS stage is active
     const splatCanvasBox = await page.locator('canvas.splat-canvas').boundingBox();
     assert.ok(
       splatCanvasBox && splatCanvasBox.width > 300 && splatCanvasBox.height > 150,
       `Expected visible WebGL2 splat canvas, got ${JSON.stringify(splatCanvasBox)}`,
     );
+    await assertWebglCanvasNonBlank(page, `Studio 3DGS WebGL2 canvas (${browserEngine})`);
     await runAxe(page, 'active 3DGS WebGL2 view');
 
     // 5A. Phase 5A: Exercise non-destructive SplatTransform preset selector + [Auto-Center & Floor]
@@ -582,29 +941,38 @@ async function run(): Promise<void> {
     await page.locator('#occ-x-brother-aldric').fill('1.1');
     await runAxe(page, 'after placing 3D character ahead');
 
-    const standeeRgba = Buffer.alloc(64 * 96 * 4, 0);
-    for (let y = 12; y < 84; y++) {
-      for (let x = 16; x < 48; x++) {
-        const i = (y * 64 + x) * 4;
-        standeeRgba[i] = 195;
-        standeeRgba[i + 1] = 148;
-        standeeRgba[i + 2] = 74;
-        standeeRgba[i + 3] = 255;
+    // Upload a non-multiple-of-8 width 8-direction turnaround strip (515x96) for Brother Aldric
+    await page.locator('#occ-sprite-kind-brother-aldric').selectOption('turnaround-8dir');
+    const standeeWidth = 515;
+    const standeeHeight = 96;
+    const standeeRgba = Buffer.alloc(standeeWidth * standeeHeight * 4, 0);
+    const approxCellW = standeeWidth / 8;
+    for (let dir = 0; dir < 8; dir++) {
+      const xStart = Math.floor(dir * approxCellW + approxCellW * 0.25);
+      const xEnd = Math.floor(dir * approxCellW + approxCellW * 0.75);
+      for (let y = 12; y < 84; y++) {
+        for (let x = xStart; x < xEnd; x++) {
+          const i = (y * standeeWidth + x) * 4;
+          standeeRgba[i] = 175 + dir * 8;
+          standeeRgba[i + 1] = 148;
+          standeeRgba[i + 2] = 74 + (dir % 3) * 20;
+          standeeRgba[i + 3] = 255;
+        }
       }
     }
     const standeePngBuf = await sharp(standeeRgba, {
-      raw: { width: 64, height: 96, channels: 4 },
+      raw: { width: standeeWidth, height: standeeHeight, channels: 4 },
     })
       .png()
       .toBuffer();
     const spriteFileInput = page.locator('input[aria-label*="Upload standee sprite image"]').first();
     await spriteFileInput.setInputFiles({
-      name: 'brother-aldric.png',
+      name: 'brother-aldric-8dir.png',
       mimeType: 'image/png',
       buffer: standeePngBuf,
     });
     await page.locator('img[alt*="standee sprite"]').first().waitFor({ state: 'visible', timeout: 10_000 });
-    await runAxe(page, 'after uploading WebP standee sprite');
+    await runAxe(page, 'after uploading 8-dir WebP standee sprite');
 
     // Open Cast & Rules tab -> create & bind a dialogue in DialogueAuthoringPanel -> PR 11D Items/Quests/Barter/Voice authoring
     await page.getByRole('tab', { name: /Cast & Rules/i }).click();
@@ -763,16 +1131,17 @@ async function run(): Promise<void> {
       `Expected Studio room title to transition from Chapel Nave after portal click, got "${studioPortalDestHeading}"`,
     );
 
-    // 5C-i. Phase 5C: Open Studio Town Audit modal, verify WCAG 2.1 AA + Escape dismissal
-    await page.getByRole('button', { name: 'Town Audit' }).click();
+    // 5C-i. Phase 5C: Open Studio Town Audit modal, verify WCAG 2.1 AA + Tab/Shift+Tab trap + Escape focus restore
+    const auditBtn = page.getByRole('button', { name: 'Town Audit' });
+    await auditBtn.click();
     const auditDialog = page.getByRole('dialog', { name: /Town Readiness & License Audit/i });
     await auditDialog.waitFor({ timeout: 5_000 });
     await auditDialog.getByText(/1\/5 Rooms Baked \(3DGS\)/i).waitFor({ timeout: 5_000 });
     await auditDialog.getByText(/1 3D Doorway Portals/i).waitFor({ timeout: 5_000 });
     await auditDialog.getByText(/1 3D Characters/i).waitFor({ timeout: 5_000 });
     await runAxe(page, 'town audit modal open');
-    await page.keyboard.press('Escape');
-    await auditDialog.waitFor({ state: 'detached', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(page, auditDialog, auditBtn, 'Studio Town Audit modal');
+    stageDFocusTrapsVerified += 1;
 
     // 6. Export real .cwbundle.tgz AND Export Web Player (.zip) from Studio UI
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
@@ -811,6 +1180,40 @@ async function run(): Promise<void> {
     assert.ok(
       manifest.files.some((f) => f.path.startsWith('sprites/') && f.path.endsWith('.webp')),
       'Expected exported bundle manifest to include the uploaded .webp standee sprite',
+    );
+    const bundledProject = JSON.parse(
+      entryMap.get('project.charter.json')!.toString('utf8'),
+    ) as {
+      rooms: Array<{
+        neural: {
+          bakedSplat?: {
+            occupantAnchors?: Record<
+              string,
+              {
+                standeeVisual?: {
+                  kind: string;
+                  frameCount: number;
+                  widthPx: number;
+                  premultipliedAlpha: boolean;
+                  relativePath: string;
+                };
+              }
+            >;
+          };
+        };
+      }>;
+    };
+    const bundledAldricVis = bundledProject.rooms
+      .map((r) => r.neural.bakedSplat?.occupantAnchors?.['brother-aldric']?.standeeVisual)
+      .find(Boolean);
+    assert.ok(bundledAldricVis, 'Expected Brother Aldric standeeVisual in bundled project.charter.json');
+    assert.equal(bundledAldricVis.kind, 'turnaround-8dir');
+    assert.equal(bundledAldricVis.frameCount, 8);
+    assert.equal(bundledAldricVis.widthPx % 8, 0);
+    assert.equal(bundledAldricVis.premultipliedAlpha, false);
+    assert.ok(
+      manifest.files.some((f) => f.path === bundledAldricVis.relativePath),
+      'Expected bundle manifest to declare the 8-dir standee sprite path',
     );
     assert.ok(
       manifest.files.some((f) => f.path.startsWith('voices/') && f.path.endsWith('.wav')),
@@ -933,8 +1336,10 @@ async function run(): Promise<void> {
     // PR 10C: Studio In-Process Play Mode (zero sibling ../../ai-rpg-engine required) + WCAG Dialogue Drawer
     await page.getByRole('button', { name: /Play RPG/i }).click();
     await page.getByText(/PLAY MODE · IN-PROCESS/i).waitFor({ timeout: 10_000 });
-    await page.getByRole('button', { name: /Speak: Suspicious Pilgrim/i }).click();
-    await page.locator('#studio-dialogue-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    const studioSpeakBtn = page.getByRole('button', { name: /Speak: Suspicious Pilgrim/i });
+    await studioSpeakBtn.click();
+    const studioDlgDrawer = page.locator('#studio-dialogue-drawer[role="dialog"]');
+    await studioDlgDrawer.waitFor({ state: 'visible', timeout: 5_000 });
     await runAxe(page, 'studio in-process Play Mode WCAG 2.1 AA Dialogue Drawer open');
     await page.keyboard.press('Digit1');
     await page.getByRole('button', { name: /I accept your gift/i }).waitFor({
@@ -943,26 +1348,52 @@ async function run(): Promise<void> {
     });
     await page.keyboard.press('Digit1');
     await page.getByText(/Flags: 1/i).waitFor({ timeout: 5_000 });
-    await page.keyboard.press('Escape');
-    await page.locator('#studio-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
-    // PR 11B / 11D: Verify Studio Play Mode parity Bag (showing Studio-authored Silver Coin), Quests (Relight the Nave), and Saves drawers + axe-core
-    await page.getByRole('button', { name: /^Bag \(/i }).click();
-    await page.locator('#studio-bag-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
-    await page.locator('#studio-bag-drawer').getByText(/Silver Coin/i).waitFor({ timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      page,
+      studioDlgDrawer,
+      studioSpeakBtn,
+      'Studio Play Mode Dialogue Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
+    // PR 11B / 11D: Verify Studio Play Mode parity Bag (showing Studio-authored Silver Coin), Quests (Relight the Nave), and Saves drawers + axe-core + Tab trap / focus restore
+    const studioBagBtn = page.getByRole('button', { name: /^Bag \(/i });
+    await studioBagBtn.click();
+    const studioBagDrawer = page.locator('#studio-bag-drawer[role="dialog"]');
+    await studioBagDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    await studioBagDrawer.getByText(/Silver Coin/i).waitFor({ timeout: 5_000 });
     await runAxe(page, 'studio Play Mode Bag Drawer open');
-    await page.keyboard.press('Escape');
-    await page.locator('#studio-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
-    await page.getByRole('button', { name: /^Quests \(/i }).click();
-    await page.locator('#studio-quests-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
-    await page.locator('#studio-quests-drawer').getByText(/Relight the Nave/i).waitFor({ timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      page,
+      studioBagDrawer,
+      studioBagBtn,
+      'Studio Play Mode Bag Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
+    const studioQuestsBtn = page.getByRole('button', { name: /^Quests \(/i });
+    await studioQuestsBtn.click();
+    const studioQuestsDrawer = page.locator('#studio-quests-drawer[role="dialog"]');
+    await studioQuestsDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    await studioQuestsDrawer.getByText(/Relight the Nave/i).waitFor({ timeout: 5_000 });
     await runAxe(page, 'studio Play Mode Quests Drawer open');
-    await page.keyboard.press('Escape');
-    await page.locator('#studio-quests-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
-    await page.getByRole('button', { name: /^Saves$/i }).click();
-    await page.locator('#studio-saves-drawer[role="dialog"]').waitFor({ state: 'visible', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      page,
+      studioQuestsDrawer,
+      studioQuestsBtn,
+      'Studio Play Mode Quests Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
+    const studioSavesBtn = page.getByRole('button', { name: /^Saves$/i });
+    await studioSavesBtn.click();
+    const studioSavesDrawer = page.locator('#studio-saves-drawer[role="dialog"]');
+    await studioSavesDrawer.waitFor({ state: 'visible', timeout: 5_000 });
     await runAxe(page, 'studio Play Mode Saves Drawer open');
-    await page.keyboard.press('Escape');
-    await page.locator('#studio-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      page,
+      studioSavesDrawer,
+      studioSavesBtn,
+      'Studio Play Mode Saves Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
     await page.getByRole('button', { name: /Stop RPG/i }).click();
     await page.getByRole('button', { name: /Play RPG/i }).waitFor({ timeout: 5_000 });
 
@@ -1183,7 +1614,7 @@ async function run(): Promise<void> {
       naveForStandee.neural.bakedSplat.hotspotAnchors = {
         ...(naveForStandee.neural.bakedSplat.hotspotAnchors ?? {}),
         'altar-reliquary': {
-          position: [-0.45, 1.15, 0.7],
+          position: [0.32, 1.58, 0.55],
           propMachine: {
             initialState: 'sealed',
             states: [
@@ -1695,8 +2126,13 @@ async function run(): Promise<void> {
       noticeText.includes('aldric_blessing'),
       `Expected dialogue notice to record aldric_blessing, got "${noticeText}"`,
     );
-    await playerPage.keyboard.press('Escape');
-    await playerPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      playerPage,
+      dlgDrawer,
+      playerOccupantPin,
+      'Web Player Dialogue Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
     // Toggle global Mute (Audio: On -> Audio: Off -> Audio: On) verifying outputMuteGain control works with 0 errors
     await playerPage.locator('#audio-toggle-btn').click();
     assert.equal(await playerPage.locator('#audio-toggle-btn').getAttribute('aria-pressed'), 'false');
@@ -1709,8 +2145,9 @@ async function run(): Promise<void> {
     );
 
     // PR 11B: Audit all 4 new lazy WCAG 2.1 AA drawers (Bag, Quests, Prop Choice, Saves) on 3 browsers!
-    // 1. Bag Drawer (`KeyI`) -> axe-core audit -> Use Votive Salve -> Vespers Bell disabled with room hint -> Esc
-    await playerPage.keyboard.press('KeyI');
+    // 1. Bag Drawer (`#rpg-bag-btn`) -> axe-core audit -> Use Votive Salve -> Vespers Bell disabled -> Tab trap + Esc focus restore
+    const playerBagBtn = playerPage.locator('#rpg-bag-btn');
+    await playerBagBtn.click();
     const bagDrawer = playerPage.locator('#rpg-bag-drawer[role="dialog"]:not([hidden])');
     await bagDrawer.waitFor({ state: 'visible', timeout: 5_000 });
     await runAxe(playerPage, 'PR 11B Web Player Bag Drawer open');
@@ -1718,20 +2155,31 @@ async function run(): Promise<void> {
     assert.equal(await useBellBtn.isDisabled(), true, 'Expected Vespers Bell disabled outside Vestry Door');
     await bagDrawer.getByRole('button', { name: 'Use Votive Salve' }).click();
     await bagDrawer.getByText(/warm myrrh steadies your nerves/i).waitFor({ timeout: 5_000 });
-    await playerPage.keyboard.press('Escape');
-    await playerPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      playerPage,
+      bagDrawer,
+      playerBagBtn,
+      'Web Player Bag Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
 
-    // 2. Quest Journal Drawer (`KeyJ`) -> verify progress counter `0 / 2` -> axe-core audit -> Esc
-    await playerPage.keyboard.press('KeyJ');
+    // 2. Quest Journal Drawer (`#rpg-quests-btn`) -> verify progress counter `0 / 2` -> axe-core -> Tab trap + Esc focus restore
+    const playerQuestsBtn = playerPage.locator('#rpg-quests-btn');
+    await playerQuestsBtn.click();
     const questsDrawer = playerPage.locator('#rpg-quests-drawer[role="dialog"]:not([hidden])');
     await questsDrawer.waitFor({ state: 'visible', timeout: 5_000 });
     await questsDrawer.getByText(/Vigil of the Nave/i).waitFor({ timeout: 5_000 });
     await questsDrawer.getByText(/0 \/ 2/).waitFor({ timeout: 5_000 });
     await runAxe(playerPage, 'PR 11B Web Player Quest Journal Drawer open');
-    await playerPage.keyboard.press('Escape');
-    await playerPage.locator('#rpg-quests-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      playerPage,
+      questsDrawer,
+      playerQuestsBtn,
+      'Web Player Quest Journal Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
 
-    // 3. Prop Action Choice Drawer -> click 3D altar-reliquary pin -> verify disabled locked option + dice option -> axe-core -> Digit2
+    // 3. Prop Action Choice Drawer -> click 3D altar-reliquary pin -> verify disabled locked option + Tab trap -> axe-core -> Digit2
     const reliquaryPin = playerPage.locator('.hotspot-pin[data-hotspot-id="altar-reliquary"]');
     await reliquaryPin.waitFor({ state: 'visible', timeout: 10_000 });
     await reliquaryPin.click();
@@ -1741,6 +2189,8 @@ async function run(): Promise<void> {
     assert.equal(await lockedPropBtn.isDisabled(), true, 'Expected locked Abbey Sigil transition disabled');
     assert.match((await lockedPropBtn.textContent()) ?? '', /Requires: Abbey Sigil/i);
     await runAxe(playerPage, 'PR 11B Web Player Prop Action Choice Drawer open');
+    await assertDialogFocusTrap(playerPage, propDrawer, 'Web Player Prop Action Choice Drawer');
+    stageDFocusTrapsVerified += 1;
     await playerPage.keyboard.press('Digit2');
     await playerPage.locator('#rpg-prop-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
     await playerPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
@@ -1757,12 +2207,22 @@ async function run(): Promise<void> {
     );
     await runAxe(playerPage, 'PR 11C Web Player closed-drawer WCAG 2.1 AA Voice Caption Pill');
 
-    // 4. Saves Drawer -> axe-core audit -> Save Slot 1 -> Copy CW1. Code -> Load Slot 1 cleanly!
-    await playerPage.locator('#rpg-saves-btn').click();
+    // 4. Saves Drawer -> axe-core audit -> Tab trap + Esc focus restore -> Save Slot 1 -> Copy CW1. Code -> Load Slot 1 cleanly!
+    const playerSavesBtn = playerPage.locator('#rpg-saves-btn');
+    await playerSavesBtn.click();
     const savesDrawer = playerPage.locator('#rpg-saves-drawer[role="dialog"]:not([hidden])');
     await savesDrawer.waitFor({ state: 'visible', timeout: 15_000 });
     await savesDrawer.getByText(/Browser Saves Active/i).waitFor({ timeout: 15_000 });
     await runAxe(playerPage, 'PR 11B Web Player Saves Drawer open');
+    await assertDialogFocusTrapAndRestore(
+      playerPage,
+      savesDrawer,
+      playerSavesBtn,
+      'Web Player Saves Drawer',
+    );
+    stageDFocusTrapsVerified += 1;
+    await playerSavesBtn.click();
+    await savesDrawer.waitFor({ state: 'visible', timeout: 15_000 });
     await savesDrawer.getByRole('button', { name: /Save to Slot 1/i }).click();
     await savesDrawer.getByRole('button', { name: /Load Slot 1/i }).waitFor({ timeout: 15_000 });
     await savesDrawer.getByRole('button', { name: /Copy CW1\. Code/i }).click();
@@ -1923,9 +2383,13 @@ async function run(): Promise<void> {
     await demoPage.keyboard.press('KeyE');
     await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // SVG Town Map (`M` key) shows all 3 visited rooms + 0 axe violations
-    await demoPage.keyboard.press('KeyM');
-    await demoPage.locator('#map-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    // SVG Town Map (`#map-toggle-btn` / `M` key) shows all 3 visited rooms + dialog keyboard contract (role=dialog, Tab trap, Escape focus restore)
+    const mapToggleBtn = demoPage.locator('#map-toggle-btn');
+    await mapToggleBtn.click();
+    const mapDrawer = demoPage.locator('#map-drawer:not([hidden])');
+    await mapDrawer.waitFor({ state: 'visible', timeout: 5_000 });
+    assert.equal(await mapDrawer.getAttribute('role'), 'dialog', 'Expected #map-drawer role="dialog"');
+    assert.equal(await mapDrawer.getAttribute('aria-modal'), 'true', 'Expected #map-drawer aria-modal="true"');
     const mapSvgText = (await demoPage.locator('#map-svg-host svg').textContent()) ?? '';
     assert.ok(
       mapSvgText.includes('Cloister Cour') &&
@@ -1934,8 +2398,13 @@ async function run(): Promise<void> {
       `Expected all 3 visited rooms on SVG Town Map, got: "${mapSvgText}"`,
     );
     await runAxe(demoPage, 'phase6 demo SVG town map drawer');
-    await demoPage.keyboard.press('KeyM');
-    await demoPage.locator('#map-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await assertDialogFocusTrapAndRestore(
+      demoPage,
+      mapDrawer,
+      mapToggleBtn,
+      'Web Player #map-drawer',
+    );
+    stageDFocusTrapsVerified += 1;
 
     // Quality preset switch (64k / 262k) cleanly accepted without error
     await demoPage.locator('#quality-select').selectOption('low');
@@ -1993,10 +2462,19 @@ async function run(): Promise<void> {
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
     await demoPage.close();
+    const deepCspViolations = await deepLinkPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    await deepLinkPage.close();
 
     // Confirm zero storage getter touches on an `ephemeral` RPG world even after opening Bag, Quests, and Saves!
     const ephemeralPage = await walkthroughSpyContext.newPage();
+    const ephemeralConsoleErrors: string[] = [];
     const ephemeralErrors: string[] = [];
+    ephemeralPage.on('console', (msg) => {
+      if (msg.type() === 'error') ephemeralConsoleErrors.push(msg.text());
+    });
     ephemeralPage.on('pageerror', (err) => ephemeralErrors.push(err.message));
     const ephResp = await ephemeralPage.goto(`${staticServer.url}/demo-ephemeral/index.html`, {
       waitUntil: 'networkidle',
@@ -2015,6 +2493,20 @@ async function run(): Promise<void> {
       ephemeralStorageTouches,
       0,
       `Ephemeral RPG world must touch 0 localStorage/sessionStorage/indexedDB getters; got ${ephemeralStorageTouches}`,
+    );
+    const ephemeralCspViolations = await ephemeralPage.evaluate(() => {
+      const win = window as unknown as Record<string, unknown>;
+      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
+    });
+    assert.deepEqual(
+      ephemeralCspViolations,
+      [],
+      `Expected 0 CSP violations on ephemeral world: ${JSON.stringify(ephemeralCspViolations)}`,
+    );
+    assert.deepEqual(
+      ephemeralConsoleErrors,
+      [],
+      `Unexpected console.error on ephemeral world: ${JSON.stringify(ephemeralConsoleErrors)}`,
     );
     assert.deepEqual(ephemeralErrors, [], `Unexpected pageerror on ephemeral world: ${JSON.stringify(ephemeralErrors)}`);
     await ephemeralPage.close();
@@ -2065,6 +2557,11 @@ async function run(): Promise<void> {
     assert.ok(sandboxCode.startsWith('CW1.'), `Expected valid CW1. code in sandbox iframe, got "${sandboxCode}"`);
     await sSavesDrawer.getByRole('button', { name: /Load CW1\. Code/i }).click();
     await sFrame.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 15_000 });
+    assert.deepEqual(
+      sandboxConsoleErrors,
+      [],
+      `Expected 0 console.error messages inside sandbox="allow-scripts" iframe, got: ${JSON.stringify(sandboxConsoleErrors)}`,
+    );
     assert.deepEqual(
       sandboxPageErrors,
       [],
@@ -2136,6 +2633,13 @@ async function run(): Promise<void> {
     );
     assert.equal(activeVerb0, 'guard', 'Expected 0-stamina focus auto-advanced to Guard (never body)');
     await runAxe(combatPage, 'PR 12B Encounter HUD multi-target + 0-stamina state');
+    await assertDialogFocusTrap(combatPage, encHud, 'Web Player Encounter HUD');
+    stageDFocusTrapsVerified += 1;
+
+    // Stage D reduced-motion check on Web Player while Encounter HUD + .cw-enc-vignette are mounted
+    await combatPage.emulateMedia({ reducedMotion: 'reduce' });
+    await assertReducedMotionCollapsed(combatPage, 'Web Player Encounter HUD + vignette reduced-motion');
+    await combatPage.emulateMedia({ reducedMotion: 'no-preference' });
 
     // 4. Multi-target radiogroup ArrowRight cycling (separate from Tab)
     await encHud.locator('[role="radio"]').first().focus();
@@ -2152,6 +2656,10 @@ async function run(): Promise<void> {
     await runAxe(combatPage, 'PR 12B Encounter HUD consumable picker open');
     await combatPage.keyboard.press('Escape');
     await encHud.locator('.cw-enc-item-picker').waitFor({ state: 'hidden', timeout: 5_000 });
+    const restoredVerb = await combatPage.evaluate(
+      () => (document.activeElement as HTMLElement | null)?.dataset?.encVerb ?? null,
+    );
+    assert.equal(restoredVerb, 'use', 'Expected Escape from item picker to restore focus to [4] Use Item');
 
     // 6. Drive to Defeat Recovery bar via [2] Guard (two high-might enemies defeat 8 HP player) -> axe-core -> [1] Rewind
     for (let step = 0; step < 6; step++) {
@@ -2209,6 +2717,11 @@ async function run(): Promise<void> {
     await routeAPage.getByRole('button', { name: /Enter The Chapel Threshold/i }).click();
     await routeAPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 10_000 });
     await routeAPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 20_000 });
+    await assertWebglCanvasNonBlank(
+      routeAPage,
+      `Cloister Courtyard demo WebGL2 canvas (${browserEngine})`,
+      'canvas#splat-canvas',
+    );
     await runAxe(routeAPage, 'PR 12D Living Showcase Cloister Courtyard 3DGS + standees + 2-frame props');
 
     // Open Lantern Pedestal (2-frame prop-strip) -> sets nave_key + grants Lantern, 2x Tonic, Votive Seal
@@ -2653,6 +3166,14 @@ async function run(): Promise<void> {
       `4-runtime parity mismatch (Node -> ${browserEngine} -> Node post-epilogue live stateHash)`,
     );
     nodePostEpilogue.dispose();
+    const livingSandboxCspViolations = await livingSandboxPage.evaluate(
+      () => ((window as unknown as Record<string, unknown>).__charterCspViolations as CspViolationRecord[] | undefined) ?? [],
+    );
+    assert.deepEqual(
+      livingSandboxCspViolations,
+      [],
+      `Expected 0 CSP violations on PR 12D living sandbox host: ${JSON.stringify(livingSandboxCspViolations)}`,
+    );
     await livingSandboxPage.close();
 
     assert.deepEqual(livingHttpErrors, [], `Expected 0 HTTP 404/error responses on PR 12D Living Showcase: ${JSON.stringify(livingHttpErrors)}`);
@@ -2756,11 +3277,77 @@ async function run(): Promise<void> {
     await fwdBtn.dispatchEvent('pointerup', { pointerId: 1, pointerType: 'touch' });
     assert.match((await mobilePage.locator('#stage-status').textContent()) ?? '', /LIVE 3DGS · WebGL2/i);
     await runAxe(mobilePage, 'mobile 390x844 standalone player with #touch-pad');
+    await checkOverflow(mobilePage, 'mobile 390x844 standalone player stage');
+    await mobilePage.locator('#map-toggle-btn').click();
+    await mobilePage.locator('#map-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await checkOverflow(mobilePage, 'mobile 390x844 Town Map drawer open');
+    await mobilePage.keyboard.press('Escape');
+    await mobilePage.locator('#map-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
 
     const mobileCspViolations = await mobilePage.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
+
+    // Stage D mobile 390x844 overflow checks across RPG drawers (Dialogue, Bag, Quests, Prop Choice, Saves) + Encounter HUD
+    const mobileRpgPage = await mobileContext.newPage();
+    mobileRpgPage.on('console', (msg) => {
+      if (msg.type() === 'error') mobileConsoleErrors.push(`mobileRpg: ${msg.text()}`);
+    });
+    mobileRpgPage.on('pageerror', (err) => {
+      mobilePageErrors.push(`mobileRpg: ${err.message}`);
+    });
+    await mobileRpgPage.goto(subpathUrl, { waitUntil: 'networkidle' });
+    await mobileRpgPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await mobileRpgPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileRpgPage.locator('#exit-bar button', { hasText: /Chapel Nave/i }).first().click();
+    await mobileRpgPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+    await checkOverflow(mobileRpgPage, 'mobile 390x844 RPG stage');
+    await panAndClickMobile3dPin(mobileRpgPage, '.occupant-pin');
+    await mobileRpgPage.locator('#rpg-dialogue-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await checkOverflow(mobileRpgPage, 'mobile 390x844 Dialogue drawer');
+    await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-dialogue-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileRpgPage.locator('#rpg-bag-btn').click();
+    await mobileRpgPage.locator('#rpg-bag-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await checkOverflow(mobileRpgPage, 'mobile 390x844 Bag drawer');
+    await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-bag-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileRpgPage.locator('#rpg-quests-btn').click();
+    await mobileRpgPage.locator('#rpg-quests-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await checkOverflow(mobileRpgPage, 'mobile 390x844 Quests drawer');
+    await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-quests-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await panAndClickMobile3dPin(mobileRpgPage, '.hotspot-pin[data-hotspot-id="altar-reliquary"]');
+    await mobileRpgPage.locator('#rpg-prop-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await checkOverflow(mobileRpgPage, 'mobile 390x844 Prop Choice drawer');
+    await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-prop-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileRpgPage.locator('#rpg-saves-btn').click();
+    await mobileRpgPage.locator('#rpg-saves-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
+    await checkOverflow(mobileRpgPage, 'mobile 390x844 Saves drawer');
+    await mobileRpgPage.keyboard.press('Escape');
+    await mobileRpgPage.locator('#rpg-saves-drawer').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileRpgPage.close();
+
+    const mobileCombatPage = await mobileContext.newPage();
+    mobileCombatPage.on('console', (msg) => {
+      if (msg.type() === 'error') mobileConsoleErrors.push(`mobileCombat: ${msg.text()}`);
+    });
+    mobileCombatPage.on('pageerror', (err) => {
+      mobilePageErrors.push(`mobileCombat: ${err.message}`);
+    });
+    await mobileCombatPage.goto(combatUrl, { waitUntil: 'networkidle' });
+    await mobileCombatPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await mobileCombatPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileCombatPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+    await panAndClickMobile3dPin(mobileCombatPage, '.occupant-pin[data-occupant-id="oathbound-sentinel"]');
+    await mobileCombatPage.locator('#rpg-dialogue-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await mobileCombatPage.getByRole('button', { name: /Confront Oathbound Sentinel/i }).click();
+    await mobileCombatPage.locator('#rpg-encounter-hud:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await checkOverflow(mobileCombatPage, 'mobile 390x844 Encounter HUD');
+    await mobileCombatPage.close();
+
     await mobileContext.close();
 
     assert.deepEqual(
@@ -2780,6 +3367,8 @@ async function run(): Promise<void> {
     );
 
     // 7F. PR 13B: Dual-Theme (dark + light) Landing Page & 14-Page Starlight Handbook WCAG 2.1 AA Audit
+    const siteConsoleErrors: string[] = [];
+    const sitePageErrors: string[] = [];
     if (browserEngine === 'chromium') {
       const hasBuiltSite = existsSync(join(SITE_DIST_DIR, 'index.html'));
       if (process.env.CI) {
@@ -2818,8 +3407,6 @@ async function run(): Promise<void> {
 
         const siteContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
         const sitePage = await siteContext.newPage();
-        const siteConsoleErrors: string[] = [];
-        const sitePageErrors: string[] = [];
         const siteHttpErrors: string[] = [];
         sitePage.on('console', (msg) => {
           if (msg.type() === 'error') siteConsoleErrors.push(msg.text());
@@ -2832,6 +3419,7 @@ async function run(): Promise<void> {
         for (const route of siteRoutes) {
           const resp = await sitePage.goto(`${siteServer.url}${route}`, { waitUntil: 'networkidle' });
           assert.ok(resp && resp.ok(), `Expected HTTP 200 on built site route ${route}`);
+          await checkOverflow(sitePage, `PR 13B site ${route} 1440x900`);
           for (const theme of ['dark', 'light'] as const) {
             await sitePage.evaluate(async (t) => {
               document.documentElement.dataset.theme = t;
@@ -2841,6 +3429,16 @@ async function run(): Promise<void> {
             handbookDualThemeAuditsPassed++;
           }
         }
+
+        // Stage D narrow-viewport (390x844) overflow check across all 15 Starlight site routes + reduced-motion collapse check
+        await sitePage.setViewportSize({ width: 390, height: 844 });
+        for (const route of siteRoutes) {
+          const resp = await sitePage.goto(`${siteServer.url}${route}`, { waitUntil: 'networkidle' });
+          assert.ok(resp && resp.ok(), `Expected HTTP 200 on mobile site route ${route}`);
+          await checkOverflow(sitePage, `PR 13B site ${route} 390x844`);
+        }
+        await sitePage.emulateMedia({ reducedMotion: 'reduce' });
+        await assertReducedMotionCollapsed(sitePage, 'Starlight site prefers-reduced-motion: reduce');
 
         await siteContext.close();
         assert.deepEqual(
@@ -2861,16 +3459,87 @@ async function run(): Promise<void> {
       }
     }
 
+    // 7G. Stage D: colorScheme: 'light' single-theme dark-shell contract + Studio reduced-motion check
+    const lightSchemeContext = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      colorScheme: 'light',
+    });
+    const lightSchemeConsoleErrors: string[] = [];
+    const lightSchemePageErrors: string[] = [];
+    const lightStudioPage = await lightSchemeContext.newPage();
+    lightStudioPage.on('console', (msg) => {
+      if (msg.type() === 'error') lightSchemeConsoleErrors.push(`studio: ${msg.text()}`);
+    });
+    lightStudioPage.on('pageerror', (err) => lightSchemePageErrors.push(`studio: ${err.message}`));
+    await lightStudioPage.goto(server.url, { waitUntil: 'networkidle' });
+    await lightStudioPage.getByRole('heading', { level: 1, name: /Charter Worlds/i }).waitFor({ timeout: 10_000 });
+    await lightStudioPage.getByText(/WS Ready/i).waitFor({ timeout: 10_000 });
+    const studioColorScheme = await lightStudioPage.evaluate(
+      () => getComputedStyle(document.documentElement).colorScheme,
+    );
+    assert.ok(
+      studioColorScheme.includes('dark'),
+      `Expected Studio to enforce color-scheme: dark under colorScheme:'light', got "${studioColorScheme}"`,
+    );
+    await runAxe(lightStudioPage, 'Studio under colorScheme:light (dark cinema shell)');
+    await lightStudioPage.getByRole('tab', { name: /Cast & Rules/i }).click();
+    await runAxe(lightStudioPage, 'Studio Cast & Rules tab under colorScheme:light');
+    await lightStudioPage.getByRole('button', { name: 'Export .cwbundle' }).click();
+    await lightStudioPage.getByRole('dialog', { name: /Export Portable World Bundle/i }).waitFor({ timeout: 5_000 });
+    await runAxe(lightStudioPage, 'Studio Export modal under colorScheme:light');
+    await lightStudioPage.keyboard.press('Escape');
+    await lightStudioPage.getByRole('button', { name: 'Town Audit' }).click();
+    await lightStudioPage.getByRole('dialog', { name: /Town Readiness & License Audit/i }).waitFor({ timeout: 5_000 });
+    await runAxe(lightStudioPage, 'Studio Town Audit modal under colorScheme:light');
+    await lightStudioPage.keyboard.press('Escape');
+    await lightStudioPage.emulateMedia({ reducedMotion: 'reduce' });
+    await assertReducedMotionCollapsed(lightStudioPage, 'Studio prefers-reduced-motion: reduce');
+    await lightStudioPage.close();
+
+    const lightPlayerPage = await lightSchemeContext.newPage();
+    lightPlayerPage.on('console', (msg) => {
+      if (msg.type() === 'error') lightSchemeConsoleErrors.push(`player: ${msg.text()}`);
+    });
+    lightPlayerPage.on('pageerror', (err) => lightSchemePageErrors.push(`player: ${err.message}`));
+    await lightPlayerPage.goto(subpathUrl, { waitUntil: 'networkidle' });
+    await lightPlayerPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
+    await lightPlayerPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    const playerColorScheme = await lightPlayerPage.evaluate(
+      () => getComputedStyle(document.documentElement).colorScheme,
+    );
+    assert.ok(
+      playerColorScheme.includes('dark'),
+      `Expected Web Player to enforce color-scheme: dark under colorScheme:'light', got "${playerColorScheme}"`,
+    );
+    await lightPlayerPage.locator('#exit-bar button', { hasText: /Chapel Nave/i }).first().click();
+    await lightPlayerPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
+    await runAxe(lightPlayerPage, 'Web Player under colorScheme:light (dark cinema shell)');
+    await lightPlayerPage.locator('#rpg-bag-btn').click();
+    await lightPlayerPage.locator('#rpg-bag-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
+    await runAxe(lightPlayerPage, 'Web Player Bag Drawer under colorScheme:light');
+    await lightPlayerPage.keyboard.press('Escape');
+    await lightPlayerPage.emulateMedia({ reducedMotion: 'reduce' });
+    await assertReducedMotionCollapsed(lightPlayerPage, 'Web Player prefers-reduced-motion: reduce');
+    await lightPlayerPage.close();
+
+    await lightSchemeContext.close();
+    assert.deepEqual(
+      lightSchemeConsoleErrors,
+      [],
+      `Expected 0 console errors in colorScheme:light context: ${JSON.stringify(lightSchemeConsoleErrors)}`,
+    );
+    assert.deepEqual(
+      lightSchemePageErrors,
+      [],
+      `Expected 0 page errors in colorScheme:light context: ${JSON.stringify(lightSchemePageErrors)}`,
+    );
+
     // 8. Verify zero CSP violations, zero console.error, zero uncaught pageerror across Studio, Static Player & Phase 6 Demo
     const cspViolations = await page.evaluate(() => {
       const win = window as unknown as Record<string, unknown>;
       return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
     });
     await walkthroughSpyContext.close();
-    const deepCspViolations = await deepLinkPage.evaluate(() => {
-      const win = window as unknown as Record<string, unknown>;
-      return (win.__charterCspViolations as CspViolationRecord[] | undefined) ?? [];
-    });
 
     assert.deepEqual(
       cspViolations,
@@ -2947,10 +3616,33 @@ async function run(): Promise<void> {
             cspViolations.length +
             playerCspViolations.length +
             demoCspViolations.length +
-            deepCspViolations.length,
+            deepCspViolations.length +
+            ephemeralCspViolations.length +
+            combatCspViolations.length +
+            routeACspViolations.length +
+            routeBCspViolations.length +
+            livingSandboxCspViolations.length +
+            mobileCspViolations.length,
           consoleErrors:
-            consoleErrors.length + playerConsoleErrors.length + demoConsoleErrors.length,
-          pageErrors: pageErrors.length + playerPageErrors.length + demoPageErrors.length,
+            consoleErrors.length +
+            playerConsoleErrors.length +
+            demoConsoleErrors.length +
+            ephemeralConsoleErrors.length +
+            sandboxConsoleErrors.length +
+            combatConsoleErrors.length +
+            livingConsoleErrors.length +
+            mobileConsoleErrors.length +
+            siteConsoleErrors.length,
+          pageErrors:
+            pageErrors.length +
+            playerPageErrors.length +
+            demoPageErrors.length +
+            ephemeralErrors.length +
+            sandboxPageErrors.length +
+            combatPageErrors.length +
+            livingPageErrors.length +
+            mobilePageErrors.length +
+            sitePageErrors.length,
           axeAuditsPassed,
           playerBundleGzipBytes,
           splatWorkerUrl,
@@ -2984,6 +3676,10 @@ async function run(): Promise<void> {
           phase13aFourRuntimeStateHashParityVerified: true,
           phase13bHandbookDualThemeAxeVerified: handbookDualThemeAuditsPassed > 0,
           handbookDualThemeAuditsPassed,
+          stageDCssLightSchemeVerified: true,
+          stageDReducedMotionVerified: true,
+          stageDOverflowChecksPassed,
+          stageDFocusTrapsVerified,
           routeBStateHash: browserRouteBDecoded.snapshot.stateHash,
           postEpilogueStateHash: postEpilogueDecoded.snapshot.stateHash,
           phase7EngineTargetsVerified: [...phase7EngineTargets],

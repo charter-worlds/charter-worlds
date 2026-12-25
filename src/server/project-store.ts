@@ -3,7 +3,7 @@
 // src/server/project-store.ts
 // Persistent local workspace storage for Charter Worlds (.charter.json + <=44 KB 16:9 JPEG anchors).
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -63,7 +63,9 @@ import type { SplatTransform } from '../shared/splat-math.js';
 import {
   importFromWorldForge,
   mergeWorldForgeReimport,
+  type DroppedRoomAssetCaveat,
   type FidelityReport,
+  type WfReimportOptions,
 } from '../shared/wf-importer.js';
 
 const SAFE_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -104,9 +106,14 @@ function assertSafeId(value: string, label: string): string {
 }
 
 function atomicWriteJson(filePath: string, data: unknown): void {
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmpPath, JSON.stringify(data, null, 2) + '\n', 'utf8');
+    renameSync(tmpPath, filePath);
+  } catch (err) {
+    rmSync(tmpPath, { force: true });
+    throw err;
+  }
 }
 
 export class ProjectStore {
@@ -300,22 +307,32 @@ export class ProjectStore {
   importWorldForge(params: {
     wfJson: unknown;
     targetProjectId?: string;
+    allowSourceMismatch?: boolean;
+    confirmDropRemovedRooms?: boolean;
   }): {
     project: WalkWorldProject;
     report: FidelityReport;
     preservedAnchors: number;
     preservedOverrides: number;
+    preservedStudioRooms: number;
+    droppedRoomsWithAssets: DroppedRoomAssetCaveat[];
   } {
     if (params.targetProjectId) {
       const existing = this.getProject(params.targetProjectId);
       if (existing) {
-        const merged = mergeWorldForgeReimport(existing, params.wfJson);
+        const opts: WfReimportOptions = {
+          allowSourceMismatch: params.allowSourceMismatch,
+          confirmDropRemovedRooms: params.confirmDropRemovedRooms,
+        };
+        const merged = mergeWorldForgeReimport(existing, params.wfJson, opts);
         const saved = this.saveProject(merged.project);
         return {
           project: saved,
           report: merged.report,
           preservedAnchors: merged.preservedAnchors,
           preservedOverrides: merged.preservedOverrides,
+          preservedStudioRooms: merged.preservedStudioRooms,
+          droppedRoomsWithAssets: merged.droppedRoomsWithAssets,
         };
       }
     }
@@ -328,6 +345,8 @@ export class ProjectStore {
       report: imported.report,
       preservedAnchors: 0,
       preservedOverrides: 0,
+      preservedStudioRooms: 0,
+      droppedRoomsWithAssets: [],
     };
   }
 
@@ -375,7 +394,17 @@ export class ProjectStore {
       this.worldsDirReal,
       `${assertSafeId(project.id, 'projectId')}/anchors/${filename}`,
     );
-    writeFileSync(destPath, encoded.buffer);
+    const tmpPath = resolveContainedPath(
+      this.worldsDirReal,
+      `${assertSafeId(project.id, 'projectId')}/anchors/${filename}.${process.pid}.${randomUUID()}.tmp`,
+    );
+    try {
+      writeFileSync(tmpPath, encoded.buffer);
+      renameSync(tmpPath, destPath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
 
     const inferredLicense = inferAssetLicenseProvenance(params.providerId);
     const resolvedLicense = params.license ?? inferredLicense.license;
@@ -502,6 +531,15 @@ export class ProjectStore {
       moveRadiusMeters: number;
     };
     transform?: SplatTransform;
+    portalAnchors?: BakedSplatRef['portalAnchors'];
+    hotspotAnchors?: BakedSplatRef['hotspotAnchors'];
+    occupantAnchors?: BakedSplatRef['occupantAnchors'];
+    walkGrid?: BakedSplatRef['walkGrid'];
+    walkOverrides?: BakedSplatRef['walkOverrides'];
+    cropBox?: BakedSplatRef['cropBox'];
+    atmosphere?: BakedSplatRef['atmosphere'];
+    captureEnvelope?: BakedSplatRef['captureEnvelope'];
+    resetMetadata?: boolean;
   }): Promise<{
     project: WalkWorldProject;
     splatRef: BakedSplatRef;
@@ -531,7 +569,7 @@ export class ProjectStore {
     );
     const tmpSplatPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/splats/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/splats/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpSplatPath, params.buffer);
@@ -542,7 +580,8 @@ export class ProjectStore {
     }
     const sha256 = createHash('sha256').update(params.buffer).digest('hex');
 
-    const existingPose = room.neural.bakedSplat?.spawnPose;
+    const prevSplat = params.resetMetadata ? undefined : room.neural.bakedSplat;
+    const existingPose = prevSplat?.spawnPose;
     const isOriginCam = inspected.format === 'spz' && !(params.generatorId ?? '').startsWith('synthetic');
     const resolvedPose = params.spawnPose ?? existingPose ?? (
       isOriginCam
@@ -572,7 +611,15 @@ export class ProjectStore {
         ? isLicenseCommerciallyPermissive(params.license)
         : inferredSplatLicense.commercialUseAllowed);
 
-    const resolvedTransform = params.transform ?? room.neural.bakedSplat?.transform;
+    const resolvedTransform = params.transform ?? prevSplat?.transform;
+    const resolvedPortalAnchors = params.portalAnchors ?? prevSplat?.portalAnchors;
+    const resolvedHotspotAnchors = params.hotspotAnchors ?? prevSplat?.hotspotAnchors;
+    const resolvedOccupantAnchors = params.occupantAnchors ?? prevSplat?.occupantAnchors;
+    const resolvedWalkGrid = params.walkGrid ?? prevSplat?.walkGrid;
+    const resolvedWalkOverrides = params.walkOverrides ?? prevSplat?.walkOverrides;
+    const resolvedCropBox = params.cropBox ?? prevSplat?.cropBox;
+    const resolvedAtmosphere = params.atmosphere ?? prevSplat?.atmosphere;
+    const resolvedCaptureEnvelope = params.captureEnvelope ?? prevSplat?.captureEnvelope;
 
     const splatRef: BakedSplatRef = {
       relativePath: `splats/${filename}`,
@@ -585,10 +632,16 @@ export class ProjectStore {
         yawDeg: resolvedPose.yawDeg,
         moveRadiusMeters: Math.max(0.25, Math.min(25, resolvedPose.moveRadiusMeters)),
       },
-      ...(room.neural.bakedSplat?.entryPoses
-        ? { entryPoses: room.neural.bakedSplat.entryPoses }
-        : {}),
+      ...(prevSplat?.entryPoses ? { entryPoses: prevSplat.entryPoses } : {}),
       ...(resolvedTransform ? { transform: resolvedTransform } : {}),
+      ...(resolvedPortalAnchors ? { portalAnchors: resolvedPortalAnchors } : {}),
+      ...(resolvedHotspotAnchors ? { hotspotAnchors: resolvedHotspotAnchors } : {}),
+      ...(resolvedOccupantAnchors ? { occupantAnchors: resolvedOccupantAnchors } : {}),
+      ...(resolvedWalkGrid ? { walkGrid: resolvedWalkGrid } : {}),
+      ...(resolvedWalkOverrides ? { walkOverrides: resolvedWalkOverrides } : {}),
+      ...(resolvedCropBox ? { cropBox: resolvedCropBox } : {}),
+      ...(resolvedAtmosphere ? { atmosphere: resolvedAtmosphere } : {}),
+      ...(resolvedCaptureEnvelope ? { captureEnvelope: resolvedCaptureEnvelope } : {}),
       provenance: {
         generatorId: resolvedGeneratorId,
         sourceAnchorSha256,
@@ -709,7 +762,7 @@ export class ProjectStore {
     );
     const tmpPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/sprites/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/sprites/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpPath, encoded.buffer);
@@ -754,6 +807,8 @@ export class ProjectStore {
       },
     };
 
+    const prevRelPath = existingAnchor?.standeeVisual?.relativePath;
+
     splat.occupantAnchors = {
       ...(splat.occupantAnchors ?? {}),
       [occ.id]: {
@@ -771,6 +826,7 @@ export class ProjectStore {
     };
 
     const saved = this.saveProject(project);
+    this.unlinkOrphanSpriteIfUnreferenced(saved, safeProjectId, prevRelPath, standeeVisual.relativePath);
     return { project: saved, standeeVisual, qualityUsed: encoded.qualityUsed };
   }
 
@@ -849,7 +905,7 @@ export class ProjectStore {
     );
     const tmpPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/sprites/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/sprites/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpPath, encoded.buffer);
@@ -915,13 +971,47 @@ export class ProjectStore {
           standeeVisual,
         };
 
+    const prevRelPath = existingVisual?.relativePath;
     splat.hotspotAnchors = {
       ...(splat.hotspotAnchors ?? {}),
       [ia.id]: nextPin,
     };
 
     const saved = this.saveProject(project);
+    this.unlinkOrphanSpriteIfUnreferenced(saved, safeProjectId, prevRelPath, standeeVisual.relativePath);
     return { project: saved, standeeVisual, qualityUsed: encoded.qualityUsed };
+  }
+
+  private unlinkOrphanSpriteIfUnreferenced(
+    project: WalkWorldProject,
+    safeProjectId: string,
+    prevRelPath: string | undefined,
+    nextRelPath: string,
+  ): void {
+    if (!prevRelPath || prevRelPath === nextRelPath || !prevRelPath.startsWith('sprites/')) return;
+    const stillReferenced = project.rooms.some((r) => {
+      const sp = r.neural.bakedSplat;
+      if (!sp) return false;
+      for (const a of Object.values(sp.occupantAnchors ?? {})) {
+        if (a.standeeVisual?.relativePath === prevRelPath) return true;
+      }
+      for (const p of Object.values(sp.hotspotAnchors ?? {})) {
+        if (p.standeeVisual?.relativePath === prevRelPath) return true;
+        for (const st of p.propMachine?.states ?? []) {
+          if (st.standeeVisual?.relativePath === prevRelPath) return true;
+        }
+      }
+      return false;
+    });
+    if (stillReferenced) return;
+    const prevName = prevRelPath.slice('sprites/'.length);
+    if (!SAFE_SPRITE_FILENAME_RE.test(prevName)) return;
+    const prevDisk = resolveContainedPath(
+      this.worldsDirReal,
+      `${safeProjectId}/sprites/${prevName}`,
+      { mustExist: true },
+    );
+    if (prevDisk) rmSync(prevDisk, { force: true });
   }
 
   readSpriteBuffer(projectId: string, filename: string): Buffer | null {
@@ -994,7 +1084,7 @@ export class ProjectStore {
     );
     const tmpPath = resolveContainedPath(
       this.worldsDirReal,
-      `${safeProjectId}/voices/${filename}.${process.pid}.${Date.now()}.tmp`,
+      `${safeProjectId}/voices/${filename}.${process.pid}.${randomUUID()}.tmp`,
     );
     try {
       writeFileSync(tmpPath, finalBuffer);

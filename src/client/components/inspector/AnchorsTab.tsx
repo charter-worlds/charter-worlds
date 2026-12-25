@@ -15,10 +15,7 @@ import {
   type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../../../shared/schema.js';
-import {
-  generateSyntheticChapelSplatPly,
-  type SplatFormat,
-} from '../../../shared/splat-codec.js';
+import type { SplatFormat } from '../../../shared/splat-codec.js';
 import {
   coTransformPoseAndPortals,
   computeAutoCenterAndFloor,
@@ -63,6 +60,8 @@ export interface AnchorsTabProps {
   activeRoomVisualKey?: string;
   presentEntityIds?: string[];
   focusedOccupantId?: string;
+  focusedInteractableId?: string;
+  focusedExitId?: string;
   focusNonce?: number;
   onUpdateRoom(updater: (r: RoomNode) => RoomNode): void;
   onUpdateExit(exitId: string, updater: (exit: ExitEdge) => ExitEdge): void;
@@ -109,6 +108,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   activeRoomVisualKey,
   presentEntityIds,
   focusedOccupantId,
+  focusedInteractableId,
+  focusedExitId,
   focusNonce,
   onUpdateRoom,
   onUpdateExit,
@@ -126,6 +127,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   const [uploadingSlot, setUploadingSlot] = useState<ClientAnchorSlot | null>(null);
   const [uploadingSplat, setUploadingSplat] = useState(false);
   const [importingPoses, setImportingPoses] = useState(false);
+  const [anchorError, setAnchorError] = useState<string | null>(null);
   const [aligningSplat, setAligningSplat] = useState(false);
   const [alignNotice, setAlignNotice] = useState<string | null>(null);
   const [computingWalkGrid, setComputingWalkGrid] = useState(false);
@@ -140,19 +142,63 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   const entryInputRef = useRef<HTMLInputElement | null>(null);
   const variantInputRef = useRef<HTMLInputElement | null>(null);
   const splatInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadingSlotRef = useRef<ClientAnchorSlot | null>(null);
+  const mountedRef = useRef(true);
+  const alignReqRef = useRef(0);
+  const walkGridReqRef = useRef(0);
+  const liveSplatRef = useRef({
+    projectId: project.id,
+    roomId: room.id,
+    splatSha256: room.neural.bakedSplat?.sha256,
+    splat: room.neural.bakedSplat,
+    onUpdateRoom,
+    lockPosesToGeometry,
+  });
+  liveSplatRef.current = {
+    projectId: project.id,
+    roomId: room.id,
+    splatSha256: room.neural.bakedSplat?.sha256,
+    splat: room.neural.bakedSplat,
+    onUpdateRoom,
+    lockPosesToGeometry,
+  };
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    alignReqRef.current += 1;
+    walkGridReqRef.current += 1;
+    setAligningSplat(false);
+    setComputingWalkGrid(false);
+    setAnchorError(null);
     setAlignNotice(null);
     setWalkGridNotice(null);
     setSnappedSpawnPos(null);
   }, [room.id]);
 
+  const isSplatTargetCurrent = (
+    targetProjectId: string,
+    targetRoomId: string,
+    targetSha256: string,
+  ): boolean =>
+    mountedRef.current &&
+    liveSplatRef.current.projectId === targetProjectId &&
+    liveSplatRef.current.roomId === targetRoomId &&
+    liveSplatRef.current.splatSha256 === targetSha256;
+
   const handleFileSelected = async (
     slot: ClientAnchorSlot,
     file: File | undefined,
   ) => {
-    if (!file) return;
+    if (!file || uploadingSlotRef.current !== null) return;
+    uploadingSlotRef.current = slot;
     setUploadingSlot(slot);
+    setAnchorError(null);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -161,14 +207,42 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         reader.readAsDataURL(file);
       });
       await onUploadAnchor(room.id, slot, dataUrl, slot === 'architectural');
+    } catch (err) {
+      setAnchorError(
+        `Anchor upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
+      uploadingSlotRef.current = null;
       setUploadingSlot(null);
+    }
+  };
+
+  const handleDeleteAnchorClick = async (slot: ClientAnchorSlot) => {
+    setAnchorError(null);
+    try {
+      await onDeleteAnchor(room.id, slot);
+    } catch (err) {
+      setAnchorError(
+        `Anchor delete failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const handleDeleteSplatClick = async () => {
+    setAnchorError(null);
+    try {
+      await onDeleteSplat(room.id);
+    } catch (err) {
+      setAnchorError(
+        `Splat delete failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 
   const handleSplatFileSelected = async (file: File | undefined) => {
     if (!file) return;
     setUploadingSplat(true);
+    setAnchorError(null);
     try {
       const lower = file.name.toLowerCase();
       const fmt: SplatFormat | undefined = lower.endsWith('.spz')
@@ -177,6 +251,10 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           ? 'ply'
           : undefined;
       await onUploadSplat(room.id, file, fmt, 'manual-upload');
+    } catch (err) {
+      setAnchorError(
+        `Splat upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setUploadingSplat(false);
     }
@@ -184,9 +262,15 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
 
   const handleLoadSampleSplat = async () => {
     setUploadingSplat(true);
+    setAnchorError(null);
     try {
+      const { generateSyntheticChapelSplatPly } = await import('../../../shared/splat-codec.js');
       const bytes = generateSyntheticChapelSplatPly(42);
       await onUploadSplat(room.id, bytes, 'ply', 'synthetic-chapel-sample');
+    } catch (err) {
+      setAnchorError(
+        `Sample splat load failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setUploadingSplat(false);
     }
@@ -245,30 +329,39 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   const handleAutoCenterAndFloor = async () => {
     const splat = room.neural.bakedSplat;
     if (!splat || aligningSplat) return;
+    const targetProjectId = project.id;
+    const targetRoomId = room.id;
+    const targetSha256 = splat.sha256;
+    const reqId = ++alignReqRef.current;
     setAligningSplat(true);
     setAlignNotice(null);
     try {
-      const cacheKey = `${project.id}:${room.id}:${splat.sha256}`;
+      const cacheKey = `${targetProjectId}:${targetRoomId}:${targetSha256}`;
       let cloud = sharedSplatLruCache.get(cacheKey);
       if (!cloud) {
-        const bytes = await fetchRoomSplatBytes(project.id, room.id, splat);
+        const bytes = await fetchRoomSplatBytes(targetProjectId, targetRoomId, splat);
         cloud = await decodeSplatOffThread(bytes, splat.format, {
           maxSplats: 262_144,
           minAlpha: 10,
         });
         sharedSplatLruCache.set(cacheKey, cloud);
       }
-      const curTransform = normalizeSplatTransform(splat.transform);
+      if (!isSplatTargetCurrent(targetProjectId, targetRoomId, targetSha256)) return;
+      const liveSplat = liveSplatRef.current.splat;
+      if (!liveSplat || liveSplat.sha256 !== targetSha256) return;
+      const curTransform = normalizeSplatTransform(liveSplat.transform);
       const res = computeAutoCenterAndFloor(
         cloud.positions,
         cloud.colors,
         curTransform.preset,
         curTransform.scale,
       );
-      onUpdateRoom((r) => {
+      const lockPoses = liveSplatRef.current.lockPosesToGeometry;
+      liveSplatRef.current.onUpdateRoom((r) => {
         const cur = r.neural.bakedSplat;
-        if (!cur) return r;
-        const coAuto = lockPosesToGeometry
+        if (!cur || cur.sha256 !== targetSha256) return r;
+        const latestTransform = normalizeSplatTransform(cur.transform);
+        const coAuto = lockPoses
           ? coTransformPoseAndPortals(
               {
                 entryPoses: cur.entryPoses,
@@ -277,7 +370,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                 occupantAnchors: cur.occupantAnchors,
                 captureEnvelope: cur.captureEnvelope,
               },
-              curTransform,
+              latestTransform,
               res.transform,
             )
           : {
@@ -312,9 +405,13 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         `Centered ${res.usedSplatCount.toLocaleString()} splats · floor snapped to y=0 · radius ${res.spawnPose.moveRadiusMeters.toFixed(1)} m.`,
       );
     } catch (err) {
-      setAlignNotice(`Auto-center failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (isSplatTargetCurrent(targetProjectId, targetRoomId, targetSha256)) {
+        setAlignNotice(`Auto-center failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
-      setAligningSplat(false);
+      if (mountedRef.current && alignReqRef.current === reqId) {
+        setAligningSplat(false);
+      }
     }
   };
 
@@ -324,6 +421,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
     setAlignNotice(null);
     try {
       await onImportPoses(room.id, file);
+    } catch (err) {
+      setAlignNotice(`Pose import failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setImportingPoses(false);
     }
@@ -358,20 +457,27 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   const handleSpawnAtCentroid = async () => {
     const splat = room.neural.bakedSplat;
     if (!splat || aligningSplat) return;
+    const targetProjectId = project.id;
+    const targetRoomId = room.id;
+    const targetSha256 = splat.sha256;
+    const reqId = ++alignReqRef.current;
     setAligningSplat(true);
     setAlignNotice(null);
     try {
-      const cacheKey = `${project.id}:${room.id}:${splat.sha256}`;
+      const cacheKey = `${targetProjectId}:${targetRoomId}:${targetSha256}`;
       let cloud = sharedSplatLruCache.get(cacheKey);
       if (!cloud) {
-        const bytes = await fetchRoomSplatBytes(project.id, room.id, splat);
+        const bytes = await fetchRoomSplatBytes(targetProjectId, targetRoomId, splat);
         cloud = await decodeSplatOffThread(bytes, splat.format, {
           maxSplats: 262_144,
           minAlpha: 10,
         });
         sharedSplatLruCache.set(cacheKey, cloud);
       }
-      const curTransform = normalizeSplatTransform(splat.transform);
+      if (!isSplatTargetCurrent(targetProjectId, targetRoomId, targetSha256)) return;
+      const liveSplat = liveSplatRef.current.splat;
+      if (!liveSplat || liveSplat.sha256 !== targetSha256) return;
+      const curTransform = normalizeSplatTransform(liveSplat.transform);
       const res = computeAutoCenterAndFloor(
         cloud.positions,
         cloud.colors,
@@ -384,9 +490,9 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         res.transform,
         curTransform,
       ).spawnPose!;
-      onUpdateRoom((r) => {
+      liveSplatRef.current.onUpdateRoom((r) => {
         const cur = r.neural.bakedSplat;
-        if (!cur) return r;
+        if (!cur || cur.sha256 !== targetSha256) return r;
         return {
           ...r,
           neural: {
@@ -402,41 +508,52 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         `Spawn set to Room Centroid (${centroidPose.position[0].toFixed(2)}, ${centroidPose.position[1].toFixed(2)}, ${centroidPose.position[2].toFixed(2)}).`,
       );
     } catch (err) {
-      setAlignNotice(`Room centroid spawn failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (isSplatTargetCurrent(targetProjectId, targetRoomId, targetSha256)) {
+        setAlignNotice(`Room centroid spawn failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
-      setAligningSplat(false);
+      if (mountedRef.current && alignReqRef.current === reqId) {
+        setAligningSplat(false);
+      }
     }
   };
 
   const handleComputeWalkGrid = async () => {
     const splat = room.neural.bakedSplat;
     if (!splat || computingWalkGrid) return;
+    const targetProjectId = project.id;
+    const targetRoomId = room.id;
+    const targetSha256 = splat.sha256;
+    const reqId = ++walkGridReqRef.current;
     setComputingWalkGrid(true);
     setWalkGridNotice(null);
     setSnappedSpawnPos(null);
     try {
-      const cacheKey = `${project.id}:${room.id}:${splat.sha256}`;
+      const cacheKey = `${targetProjectId}:${targetRoomId}:${targetSha256}`;
       let cloud = sharedSplatLruCache.get(cacheKey);
       if (!cloud) {
-        const bytes = await fetchRoomSplatBytes(project.id, room.id, splat);
+        const bytes = await fetchRoomSplatBytes(targetProjectId, targetRoomId, splat);
         cloud = await decodeSplatOffThread(bytes, splat.format, {
           maxSplats: 262_144,
           minAlpha: 10,
         });
         sharedSplatLruCache.set(cacheKey, cloud);
       }
+      if (!isSplatTargetCurrent(targetProjectId, targetRoomId, targetSha256)) return;
+      const liveSplat = liveSplatRef.current.splat;
+      if (!liveSplat || liveSplat.sha256 !== targetSha256) return;
       const extracted = extractWalkGrid(cloud, {
-        transform: splat.transform,
-        cropBox: splat.cropBox,
-        spawnPose: splat.spawnPose,
-        entryPoses: splat.entryPoses,
-        portalAnchors: splat.portalAnchors,
-        walkOverrides: splat.walkOverrides,
-        captureEnvelope: splat.captureEnvelope,
+        transform: liveSplat.transform,
+        cropBox: liveSplat.cropBox,
+        spawnPose: liveSplat.spawnPose,
+        entryPoses: liveSplat.entryPoses,
+        portalAnchors: liveSplat.portalAnchors,
+        walkOverrides: liveSplat.walkOverrides,
+        captureEnvelope: liveSplat.captureEnvelope,
       });
-      onUpdateRoom((r) => {
+      liveSplatRef.current.onUpdateRoom((r) => {
         const cur = r.neural.bakedSplat;
-        if (!cur) return r;
+        if (!cur || cur.sha256 !== targetSha256) return r;
         return {
           ...r,
           neural: {
@@ -458,9 +575,13 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         `Extracted ${areaM2} m² walkable floor (${extracted.walkGrid.width}×${extracted.walkGrid.height}) from ${extracted.survivingSplatCount.toLocaleString()} surfels.`,
       );
     } catch (err) {
-      setWalkGridNotice(`WalkGrid failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (isSplatTargetCurrent(targetProjectId, targetRoomId, targetSha256)) {
+        setWalkGridNotice(`WalkGrid failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
-      setComputingWalkGrid(false);
+      if (mountedRef.current && walkGridReqRef.current === reqId) {
+        setComputingWalkGrid(false);
+      }
     }
   };
 
@@ -489,6 +610,11 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
 
   return (
     <>
+      {anchorError && (
+        <div className="lint-item error" role="alert" style={{ marginBottom: 8 }}>
+          {anchorError}
+        </div>
+      )}
       <div className="subcard">
         <div className="subcard-header">
           <span>Active Resolution Precedence</span>
@@ -515,7 +641,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           {room.neural.canonicalAnchor && (
             <button
               className="danger sm"
-              onClick={() => void onDeleteAnchor(room.id, 'canonical')}
+              onClick={() => void handleDeleteAnchorClick('canonical')}
             >
               Remove
             </button>
@@ -565,10 +691,13 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <button
           type="button"
           className="dropzone"
+          disabled={uploadingSlot !== null}
+          aria-busy={uploadingSlot === 'canonical'}
           onClick={() => canonicalInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
+            if (uploadingSlotRef.current !== null) return;
             void handleFileSelected('canonical', e.dataTransfer.files[0]);
           }}
         >
@@ -585,7 +714,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             <button
               type="button"
               className="danger sm"
-              onClick={() => void onDeleteAnchor(room.id, 'architectural')}
+              onClick={() => void handleDeleteAnchorClick('architectural')}
             >
               Remove
             </button>
@@ -629,10 +758,13 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <button
           type="button"
           className="dropzone"
+          disabled={uploadingSlot !== null}
+          aria-busy={uploadingSlot === 'architectural'}
           onClick={() => archInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
+            if (uploadingSlotRef.current !== null) return;
             void handleFileSelected('architectural', e.dataTransfer.files[0]);
           }}
         >
@@ -669,7 +801,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                 type="button"
                 className="danger sm"
                 aria-label={`Remove directional entry anchor from ${srcName}`}
-                onClick={() => void onDeleteAnchor(room.id, `entry:${srcRoomId}`)}
+                onClick={() => void handleDeleteAnchorClick(`entry:${srcRoomId}`)}
               >
                 ✕
               </button>
@@ -709,7 +841,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               type="button"
               className="sm"
               style={{ whiteSpace: 'nowrap' }}
-              disabled={uploadingSlot === `entry:${effectiveEntryFromId}`}
+              disabled={uploadingSlot !== null}
+              aria-busy={uploadingSlot === `entry:${effectiveEntryFromId}`}
               onClick={() => entryInputRef.current?.click()}
             >
               {uploadingSlot === `entry:${effectiveEntryFromId}` ? 'Uploading…' : '+ Upload Entry'}
@@ -760,7 +893,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               type="button"
               className="danger sm"
               aria-label={`Remove state variant anchor ${vKey}`}
-              onClick={() => void onDeleteAnchor(room.id, `variant:${vKey}`)}
+              onClick={() => void handleDeleteAnchorClick(`variant:${vKey}`)}
             >
               ✕
             </button>
@@ -790,7 +923,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             type="button"
             className="sm"
             style={{ whiteSpace: 'nowrap' }}
-            disabled={uploadingSlot === `variant:${targetVariantKey}`}
+            disabled={uploadingSlot !== null}
+            aria-busy={uploadingSlot === `variant:${targetVariantKey}`}
             onClick={() => variantInputRef.current?.click()}
           >
             {uploadingSlot === `variant:${targetVariantKey}` ? 'Uploading…' : '+ Upload Variant'}
@@ -809,7 +943,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                   type="button"
                   className="danger sm"
                   disabled={uploadingSplat}
-                  onClick={() => void onDeleteSplat(room.id)}
+                  onClick={() => void handleDeleteSplatClick()}
                 >
                   Remove
                 </button>
@@ -955,6 +1089,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               room={room}
               rooms={project.rooms}
               roomExits={roomExits}
+              focusedExitId={focusedExitId}
+              focusNonce={focusNonce}
               getCurrentSplatPose={getCurrentSplatPose}
               onPatchRoom={onUpdateRoom}
               onPatchExit={onUpdateExit}
@@ -1012,6 +1148,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <HotspotAuthoringPanel
           project={project}
           room={room}
+          focusedInteractableId={focusedInteractableId}
+          focusNonce={focusNonce}
           getCurrentSplatPose={getCurrentSplatPose}
           onPatchRoom={onUpdateRoom}
           onAddInteractable={onAddInteractable}

@@ -944,9 +944,9 @@ describe('PR 10C Studio In-Process Play Mode (Zero External Sidecar Clone Requir
     const bell2 = s.inspectHotspot(town.rooms[0]!.id, town.rooms[0]!.interactables[3]!);
     expect(bell2.blocked).toBe(true);
 
-    // Start edge-dlg (non-entity speaker path) -> all 4 conditional text blocks visible -> invalid choice -> choice 0 applies effects & ends
+    // Start edge-dlg (non-entity speaker path) -> 3 known conditional text blocks visible (custom-unknown fails closed) -> invalid choice -> choice 0 applies effects & ends
     const edgeView = s.startDialogueById('edge-dlg');
-    expect(edgeView?.lines).toHaveLength(4);
+    expect(edgeView?.lines).toEqual(['Equals match.', 'Set match.', 'Not flag match.']);
     expect(s.chooseDialogueOption('bad-id').rejectedReason).toContain('unavailable');
     const done = s.chooseDialogueOption(0);
     expect(done.ended).toBe(true);

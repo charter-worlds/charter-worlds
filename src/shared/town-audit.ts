@@ -60,10 +60,175 @@ export type TownAuditFindingCode =
 
 export type TownAuditSeverity = 'error' | 'warning' | 'info';
 
+export interface TownAuditFindingMeta {
+  readonly title: string;
+  readonly remediation: string;
+}
+
+export const TOWN_AUDIT_FINDING_META: Readonly<Record<TownAuditFindingCode, TownAuditFindingMeta>> =
+  /*#__PURE__*/ Object.freeze({
+    DISCONNECTED_ROOM: {
+      title: 'Unreachable Room',
+      remediation:
+        'Add an unlocked or unlockable exit connecting this room to the reachable room graph from the starting room.',
+    },
+    MISSING_FLAG_PRODUCER: {
+      title: 'Missing Flag Producer',
+      remediation:
+        'Add an interactable, dialogue effect, prop transition, or quest reward that sets this required flag, or remove the flag requirement.',
+    },
+    CIRCULAR_FLAG_SOFTLOCK: {
+      title: 'Circular Flag Softlock',
+      remediation:
+        'Break the dependency cycle by placing at least one flag producer in an already-reachable room or unlocking one of the gating exits/interactables.',
+    },
+    DISCOVERY_FLAG: {
+      title: 'Discovery Lore Flag',
+      remediation:
+        'Informational only: this flag tracks player discovery/lore without gating progression. No action required unless you intended it to unlock a gate.',
+    },
+    ORPHAN_HOTSPOT_ANCHOR: {
+      title: 'Orphan Hotspot Anchor',
+      remediation:
+        'Remove the stale 3D hotspot anchor from the baked splat or recreate the matching room interactable.',
+    },
+    ORPHAN_OCCUPANT_ANCHOR: {
+      title: 'Orphan Occupant Anchor',
+      remediation:
+        'Remove the stale 3D occupant anchor from the baked splat or restore the matching room occupant.',
+    },
+    MISSING_DIALOGUE_REF: {
+      title: 'Missing Dialogue Reference',
+      remediation:
+        'Create the referenced dialogue definition in project.rpg.dialogues or update the occupant/interactable/anchor dialogueId.',
+    },
+    DEAD_DIALOGUE_NODE: {
+      title: 'Unreachable Dialogue Node',
+      remediation:
+        'Link this dialogue node from a reachable choice, nextNodeId, or skillCheck failNextNodeId, or delete the unused node.',
+    },
+    MISSING_ITEM_PRODUCER: {
+      title: 'Missing Item Producer',
+      remediation:
+        'Grant this item via startingInventory, a reachable interactable, dialogue effect, barter swap, prop transition, or quest reward.',
+    },
+    INSUFFICIENT_ITEM_SUPPLY: {
+      title: 'Insufficient Item Supply',
+      remediation:
+        'Increase the obtainable item count or add a repeatable/infinite source so all consuming progression gates can be satisfied.',
+    },
+    SHARED_CONSUMABLE_CONTENTION: {
+      title: 'Shared Consumable Contention',
+      remediation:
+        'Supply enough copies of this consumable for every mandatory gate that consumes it, or make non-critical consumers non-consuming.',
+    },
+    UNREACHABLE_QUEST_STAGE: {
+      title: 'Unreachable Quest Stage',
+      remediation:
+        'Ensure the flags, items, or triggers required to advance into this quest stage are obtainable along reachable paths.',
+    },
+    QUEST_INVALID_REF: {
+      title: 'Invalid Quest Reference',
+      remediation:
+        'Fix the quest stage, item, flag, or room ID referenced by this quest so it points to an existing project entity.',
+    },
+    QUEST_UNOFFERABLE: {
+      title: 'Unofferable Quest',
+      remediation:
+        'Mark the quest activeFromStart or attach an offer trigger to a reachable dialogue or interactable.',
+    },
+    QUEST_UNCOMPLETABLE: {
+      title: 'Uncompletable Quest',
+      remediation:
+        'Verify every quest objective and completion trigger can be satisfied using reachable rooms, flags, items, and dialogue nodes.',
+    },
+    PROP_INVALID_REF: {
+      title: 'Invalid Prop State Reference',
+      remediation:
+        'Ensure initialState and all transition from/to state IDs exist in the prop state machine definition.',
+    },
+    PROP_STATE_UNREACHABLE: {
+      title: 'Unreachable Prop State',
+      remediation:
+        'Add a reachable transition leading into this prop state (with satisfiable flag/item requirements) or remove the unused state.',
+    },
+    PROP_IRREVERSIBLE_CRITICAL_SINK: {
+      title: 'Irreversible Prop Sink Softlock',
+      remediation:
+        'Add a reversible transition out of the sink state or provide an alternate path to obtain the blocked progression reward.',
+    },
+    HARD_RNG_GATED_PROGRESSION: {
+      title: 'Hard RNG-Gated Progression',
+      remediation:
+        'Make the skill check retryable, add a deterministic bypass path/item/dialogue option, or ensure failure still permits progression.',
+    },
+    CONJUNCTIVE_MUTEX_SOFTLOCK: {
+      title: 'Mutually Exclusive Choice Softlock',
+      remediation:
+        'Avoid gating mandatory progression behind two mutually exclusive dialogue branches, or grant both required rewards on a shared path.',
+    },
+    DEAD_END_CHOICE_BRANCH: {
+      title: 'Dead-End Choice Branch',
+      remediation:
+        'Provide a follow-up path or alternate reward source if a player picks this branch so they cannot permanently lock out progression.',
+    },
+    IRREVERSIBLE_PROP_SINK_WARNING: {
+      title: 'Irreversible Prop Sink Warning',
+      remediation:
+        'Review whether players should be able to reset or bypass this one-way prop state after triggering it.',
+    },
+    OCCUPANT_BLOCKS_WALKGRID_PATH: {
+      title: 'Occupant Blocks WalkGrid Path',
+      remediation:
+        'Reposition the occupant anchor, reduce collisionRadiusMeters, or widen the walkable corridor so players can pass cleanly.',
+    },
+    UNRESOLVABLE_HOSTILE_CHOKEPOINT: {
+      title: 'Unresolvable Hostile Chokepoint',
+      remediation:
+        'Add a peaceful parley/pacify bypass, widen the corridor around the hostile, or ensure the hostile encounter is winnable.',
+    },
+    MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER: {
+      title: 'Impossible Combat Encounter',
+      remediation:
+        'Lower hostile HP/armor/mitigation or increase reachable party combat stats/equipment so the player can deal positive damage.',
+    },
+    OVERTUNED_MANDATORY_ENCOUNTER: {
+      title: 'Overtuned Mandatory Encounter',
+      remediation:
+        'Reduce enemy damage/HP, add reachable healing/equipment/companions, or provide a peaceful bypass for this mandatory fight.',
+    },
+    UNREACHABLE_EQUIPMENT_REQUIREMENT: {
+      title: 'Unreachable Equipment Requirement',
+      remediation:
+        'Grant the required player tags or adjust the equipment item requiredTags so players can equip it.',
+    },
+    EQUIPPED_ITEM_CONSUMPTION_HAZARD: {
+      title: 'Equipped Item Consumption Hazard',
+      remediation:
+        'Provide a second copy of this unique equippable item or remind players to unequip it in Bag [I] before turning it in.',
+    },
+    UNREACHABLE_ATTITUDE_GATE: {
+      title: 'Unreachable Attitude Gate',
+      remediation:
+        'Add reachable adjust-attitude effects targeting this NPC or relax the min/max attitude threshold on the dialogue condition.',
+    },
+    SCHEMA_NEWER_MINOR_VERSION: {
+      title: 'Newer Minor Schema Version',
+      remediation:
+        'Upgrade Charter Worlds to match the project minor schema version if you need newer features; unknown extension fields are preserved on save.',
+    },
+  });
+
+export function getTownAuditFindingMeta(code: TownAuditFindingCode): TownAuditFindingMeta {
+  return TOWN_AUDIT_FINDING_META[code];
+}
+
 export interface TownAuditFinding {
   code: TownAuditFindingCode;
   severity: TownAuditSeverity;
   message: string;
+  readonly title?: string;
+  readonly remediation?: string;
   roomId?: string;
   exitId?: string;
   interactableId?: string;
@@ -2145,6 +2310,13 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
 
   for (const dlg of project.rpg?.dialogues ?? []) {
     for (const node of Object.values(dlg.nodes)) {
+      if (Array.isArray(node.text)) {
+        for (const block of node.text) {
+          const tr = extractConditionRequirements(block.condition);
+          for (const f of tr.flags) allConsumedFlags.add(f);
+          for (const itemId of tr.items.keys()) allConsumedItems.add(itemId);
+        }
+      }
       const nd = extractEffectsDelta(node.effects);
       for (const f of nd.setsFlags) allProducedFlags.add(f);
       for (const g of nd.grantsItems) {
@@ -2348,6 +2520,19 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
         globalItemSupply.set(g.itemId, addSupplyValue(globalItemSupply.get(g.itemId), g.amount));
       }
     }
+    for (const fc of quest.failConditions ?? []) {
+      const fcr = extractConditionRequirements(fc);
+      for (const f of fcr.flags) allConsumedFlags.add(f);
+      for (const itemId of fcr.items.keys()) allConsumedItems.add(itemId);
+      if (!KNOWN_QUEST_COND_TYPES.has(fc.type.trim().toLowerCase())) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId: quest.id,
+          message: `Quest "${quest.name}" (${quest.id}) failCondition uses unsupported condition type "${fc.type}".`,
+        });
+      }
+    }
   }
 
   // Phase 12 Check 3: Equipment requiredTags reachability against player tag pool
@@ -2390,7 +2575,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     will: number;
     healPool: number;
     companionEhp: number;
-    companionDpr: number;
+    companions: Array<{ might: number; agility: number }>;
     companionMaxSingleHit: number;
   } => {
     const base = project.rpg?.playerCombatStats;
@@ -2451,7 +2636,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     const optWill = baseWill + addWill;
 
     let companionEhp = 0;
-    let companionDpr = 0;
+    const companions: Array<{ might: number; agility: number }> = [];
     let companionMaxSingleHit = 0;
     for (const rId of state.reachableRooms) {
       const r = roomById.get(rId);
@@ -2464,8 +2649,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           const cAgil = occ.combatStats?.agility ?? 3;
           companionEhp += Math.max(0, cHp);
           companionMaxSingleHit += Math.max(0, cMight);
-          const hitPct = Math.min(95, Math.max(5, 50 + cAgil * 5 - 3 * 3)) / 100;
-          companionDpr += hitPct * Math.max(0, cMight);
+          companions.push({ might: Math.max(0, cMight), agility: cAgil });
         }
       }
     }
@@ -2478,7 +2662,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       will: optWill,
       healPool: Math.min(healPool, Math.max(0, optMaxHp) * 2),
       companionEhp,
-      companionDpr,
+      companions,
       companionMaxSingleHit,
     };
   };
@@ -2848,6 +3032,45 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
+  // Per-room reachability when missing-producer flag locks are relaxed: prevents an unrelated
+  // MISSING_FLAG_PRODUCER from suppressing a genuine CIRCULAR_FLAG_SOFTLOCK on another room, and
+  // prevents an unrelated circular lock from misclassifying a room blocked solely by a missing flag.
+  const reachableRelaxingMissingFlags = new Set<string>(pass1.reachableRooms);
+  {
+    const queue: string[] = [...pass1.reachableRooms];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const ex of project.exits) {
+        const reqFlag = ex.requiresFlag?.trim();
+        const flagOk =
+          !reqFlag || pass1.obtainableFlags.has(reqFlag) || !allProducedFlags.has(reqFlag);
+        if (!flagOk) continue;
+        if (
+          ex.fromRoomId === cur &&
+          roomById.has(ex.toRoomId) &&
+          !reachableRelaxingMissingFlags.has(ex.toRoomId)
+        ) {
+          const forwardClauses = hostileChokepoints.exitClauses.get(`${ex.fromRoomId}:${ex.id}`);
+          if (areFlagClausesSatisfied(forwardClauses, pass1.obtainableFlags)) {
+            reachableRelaxingMissingFlags.add(ex.toRoomId);
+            queue.push(ex.toRoomId);
+          }
+        } else if (
+          ex.bidirectional &&
+          ex.toRoomId === cur &&
+          roomById.has(ex.fromRoomId) &&
+          !reachableRelaxingMissingFlags.has(ex.fromRoomId)
+        ) {
+          const reverseClauses = hostileChokepoints.exitClauses.get(`${ex.toRoomId}:${ex.id}`);
+          if (areFlagClausesSatisfied(reverseClauses, pass1.obtainableFlags)) {
+            reachableRelaxingMissingFlags.add(ex.fromRoomId);
+            queue.push(ex.fromRoomId);
+          }
+        }
+      }
+    }
+  }
+
   // Classify unreachable rooms (disconnected vs. soft-locked behind a circular lock)
   for (const room of project.rooms) {
     if (pass1.reachableRooms.has(room.id)) continue;
@@ -2859,9 +3082,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
         message: `Room "${room.name}" (${room.id}) is not reachable by any exit from starting room "${project.startingRoomId}".`,
       });
     } else {
-      const blockedByMissingOnly =
-        findings.some((f) => f.code === 'MISSING_FLAG_PRODUCER') &&
-        !findings.some((f) => f.code === 'CIRCULAR_FLAG_SOFTLOCK');
+      const blockedByMissingOnly = reachableRelaxingMissingFlags.has(room.id);
       if (!blockedByMissingOnly && !chokepointBlockedRoomIds.has(room.id)) {
         findings.push({
           code: 'CIRCULAR_FLAG_SOFTLOCK',
@@ -3078,7 +3299,12 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
             const hMight = h.combatStats?.might ?? 4;
             const hAgil = h.combatStats?.agility ?? 3;
             const playerHitPct = Math.min(95, Math.max(5, 50 + optParty.agility * 5 - hAgil * 3)) / 100;
-            const partyDpr = Math.max(0.1, playerHitPct * Math.max(1, optParty.might) + optParty.companionDpr);
+            let companionDpr = 0;
+            for (const comp of optParty.companions) {
+              const compHitPct = Math.min(95, Math.max(5, 50 + comp.agility * 5 - hAgil * 3)) / 100;
+              companionDpr += compHitPct * comp.might;
+            }
+            const partyDpr = Math.max(0.1, playerHitPct * Math.max(1, optParty.might) + companionDpr);
             const enemyHitPct = Math.min(95, Math.max(5, 50 + hAgil * 5 - optParty.agility * 3)) / 100;
             const enemyDpr = enemyHitPct * Math.max(1, hMight);
             const roundsToKill = Math.max(1, Math.ceil(hHp / partyDpr));
@@ -3232,7 +3458,16 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
-  const solvable = !findings.some((f) => f.severity === 'error');
+  const enrichedFindings: TownAuditFinding[] = findings.map((f) => {
+    const meta = getTownAuditFindingMeta(f.code);
+    return {
+      ...f,
+      title: f.title ?? meta.title,
+      remediation: f.remediation ?? meta.remediation,
+    };
+  });
+
+  const solvable = !enrichedFindings.some((f) => f.severity === 'error');
 
   const obtainableItems: Record<string, number | 'inf'> = {};
   for (const k of [...pass1.itemSupply.keys()].sort()) {
@@ -3254,7 +3489,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     reachableRoomIds: [...pass1.reachableRooms].sort(),
     obtainableFlags: [...pass1.obtainableFlags].sort(),
     discoverableCount: countDiscoverableInteractables(project),
-    findings,
+    findings: enrichedFindings,
     obtainableItems,
     reachablePropStates: reachablePropStatesOut,
     reachableDialogueNodes: reachableDialogueNodesOut,

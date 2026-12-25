@@ -3,7 +3,7 @@
 // src/client/components/HotspotAuthoringPanel.tsx
 // Strictly prop-driven 3D Hotspot & Standalone Player Exploration Flag authoring sub-panel.
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import type {
   HotspotAnchor3D,
   HotspotIconKind,
@@ -23,6 +23,8 @@ import { PropMachineAuthoringPanel } from './PropMachineAuthoringPanel.js';
 export interface HotspotAuthoringPanelProps {
   project: WalkWorldProject;
   room: RoomNode;
+  focusedInteractableId?: string;
+  focusNonce?: number;
   getCurrentSplatPose?: () => SplatSpawnPose | null;
   onPatchRoom: (updater: (room: RoomNode) => RoomNode) => void;
   onAddInteractable: () => void;
@@ -39,6 +41,8 @@ export interface HotspotAuthoringPanelProps {
 export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
   project,
   room,
+  focusedInteractableId,
+  focusNonce,
   getCurrentSplatPose,
   onPatchRoom,
   onAddInteractable,
@@ -47,10 +51,27 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
   const bakedSplat = room.neural.bakedSplat;
   const hotspotAnchors = bakedSplat?.hotspotAnchors ?? {};
   const pinnedCount = room.interactables.filter((ia) => Boolean(hotspotAnchors[ia.id])).length;
-  const decodedWalkGrid = useMemo(
-    () => (bakedSplat?.walkGrid ? decodeWalkGrid(bakedSplat.walkGrid) : null),
-    [bakedSplat?.walkGrid],
-  );
+
+  useEffect(() => {
+    if (!focusedInteractableId || !focusNonce) return;
+    const el = document.getElementById(`hotspot-card-${focusedInteractableId}`);
+    if (el) {
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+      el.focus();
+    }
+  }, [focusedInteractableId, focusNonce]);
+  const decodedWalkGrid = useMemo(() => {
+    if (!bakedSplat?.walkGrid) return null;
+    try {
+      return decodeWalkGrid(bakedSplat.walkGrid);
+    } catch {
+      return null;
+    }
+  }, [bakedSplat?.walkGrid]);
   const sampleFloorY = (x: number, z: number): number => {
     const sampled = decodedWalkGrid ? sampleWalkGridFloorY(decodedWalkGrid, x, z) : null;
     return sampled !== null ? Math.round(sampled * 100) / 100 : 0;
@@ -169,9 +190,13 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
       ) : (
         room.interactables.map((ia) => {
           const pin = hotspotAnchors[ia.id];
+          const isFocused = focusedInteractableId === ia.id;
           return (
             <div
               key={ia.id}
+              id={`hotspot-card-${ia.id}`}
+              tabIndex={-1}
+              className={isFocused ? 'audit-focus-highlight' : undefined}
               style={{
                 padding: 6,
                 marginBottom: 6,

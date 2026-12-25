@@ -5,6 +5,7 @@
 // into crisp HUD narration lines and concrete dark-fantasy DiT stage.impulse cues
 // (never leaks raw stat strings like "6 damage (HP 14/20)" into video world models).
 
+import { VISUAL_SAFETY_REPLACEMENTS } from './prompt-compiler.js';
 import type { RpgNarrationEntry } from './rpg-types.js';
 
 export interface SidecarWireEventLike {
@@ -36,27 +37,25 @@ const STAT_NOISE_RE = /\b\d+\s*(?:dmg|damage|hp|stamina|xp|gold|mp)\b|\(\s*hp\s*
 
 /** Strips mechanical RPG stat jargon and unsafe/gore phrasing into painterly physical beats. */
 export function sanitizeImpulseForDiT(text: string): string {
-  const cleaned = text
-    .replace(STAT_NOISE_RE, '')
-    .replace(/\bblood(?:y|ied|shed)?\b/gi, 'crimson sparks')
-    .replace(/\bcorpse|gore|viscera\b/gi, 'fallen armor')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return cleaned.slice(0, 220);
+  let out = text.replace(STAT_NOISE_RE, '');
+  for (const rule of VISUAL_SAFETY_REPLACEMENTS) {
+    out = out.replace(rule.pattern, rule.impulseReplacement ?? rule.replacement);
+  }
+  return out.replace(/\s+/g, ' ').trim().slice(0, 220);
 }
 
 function extractEventText(ev: SidecarWireEventLike): string | null {
   const pres = ev.presentation;
   if (pres) {
     for (const key of ['text', 'narrative', 'description', 'message', 'line']) {
-      if (typeof pres[key] === 'string' && pres[key].trim().length > 0) {
+      if (Object.hasOwn(pres, key) && typeof pres[key] === 'string' && pres[key].trim().length > 0) {
         return pres[key].trim();
       }
     }
   }
   const p = ev.payload ?? {};
   for (const key of ['text', 'message', 'description', 'dialogue', 'line', 'reason']) {
-    if (typeof p[key] === 'string' && p[key].trim().length > 0) {
+    if (Object.hasOwn(p, key) && typeof p[key] === 'string' && p[key].trim().length > 0) {
       return p[key].trim();
     }
   }
@@ -87,7 +86,9 @@ export function translateRpgEventsToVisualBeat(params: {
   let hadSucceededOutcome = false;
 
   if (felt?.speaker?.text && felt.speaker.text.trim().length > 0) {
-    const speakerName = entityNamesById[felt.speaker.entityId] ?? felt.speaker.entityId;
+    const speakerName = Object.hasOwn(entityNamesById, felt.speaker.entityId)
+      ? entityNamesById[felt.speaker.entityId]!
+      : felt.speaker.entityId;
     const spoken = felt.speaker.text.trim();
     seenDialogueKeys.add(normalizeDialogueKey(spoken));
     subtitle = { speaker: speakerName, text: spoken };
@@ -125,12 +126,16 @@ export function translateRpgEventsToVisualBeat(params: {
 
     const firstTarget = ev.targetIds?.[0];
     if (firstTarget && !targetDisplay) {
-      targetDisplay = entityNamesById[firstTarget] ?? firstTarget;
+      targetDisplay = Object.hasOwn(entityNamesById, firstTarget)
+        ? entityNamesById[firstTarget]!
+        : firstTarget;
     }
 
     if (evType.includes('dialogue') || evType.includes('speak')) {
       const speakerId = String(ev.payload?.speakerId ?? ev.actorId ?? firstTarget ?? 'Speaker');
-      const speakerName = entityNamesById[speakerId] ?? speakerId;
+      const speakerName = Object.hasOwn(entityNamesById, speakerId)
+        ? entityNamesById[speakerId]!
+        : speakerId;
       const line = (explicitText ?? String(ev.payload?.text ?? '')).trim();
       if (line) {
         hadSucceededOutcome = true;

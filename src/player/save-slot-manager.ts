@@ -260,11 +260,21 @@ export class SaveSlotManager {
           }
           if (this.idb === db) {
             this.idb = null;
+            if (!this.disposed && this.tier === 'indexeddb') {
+              const fallbackLs = this.ls ?? this.probeLocalStorage();
+              if (fallbackLs) {
+                this.ls = fallbackLs;
+                this.tier = 'localstorage';
+              } else {
+                this.tier = 'portable-only';
+              }
+              this.onTierChanged?.(this.tier);
+            }
           }
         };
 
-        // Late-open leak guard: close immediately if the 1,200 ms probe already timed out or disposed
-        if (timedOut || this.disposed) {
+        // Late-open leak guard: close immediately if the probe already settled, timed out, or disposed
+        if (settled || timedOut || this.disposed) {
           try {
             db.close();
           } catch {
@@ -281,7 +291,7 @@ export class SaveSlotManager {
           store.delete(sentinelKey);
 
           tx.oncomplete = () => {
-            if (timedOut || this.disposed) {
+            if (settled || timedOut || this.disposed) {
               try {
                 db.close();
               } catch {
@@ -408,6 +418,17 @@ export class SaveSlotManager {
     return null;
   }
 
+  private closeIdb(): void {
+    if (this.idb) {
+      try {
+        this.idb.close();
+      } catch {
+        // ignore
+      }
+      this.idb = null;
+    }
+  }
+
   async writeSlotRaw(slotId: SaveSlotId, rawJson: string): Promise<SaveWriteResult> {
     if (this.savePersistence !== 'opt-in-browser') {
       return {
@@ -426,27 +447,35 @@ export class SaveSlotManager {
       if (fallbackLs) {
         try {
           fallbackLs.setItem(this.lsKey(slotId), rawJson);
+          this.closeIdb();
           this.ls = fallbackLs;
           this.tier = 'localstorage';
           this.onTierChanged?.(this.tier);
           return { ok: true, tier: 'localstorage' };
         } catch (err) {
-          this.tier = 'portable-only';
-          this.onTierChanged?.(this.tier);
+          const quota = isQuotaError(err) || Boolean(res.quota);
+          if (!quota) {
+            this.closeIdb();
+            this.tier = 'portable-only';
+            this.onTierChanged?.(this.tier);
+          }
           return {
             ok: false,
-            tier: 'portable-only',
-            error: isQuotaError(err) || res.quota
+            tier: this.tier,
+            error: quota
               ? 'Browser storage quota exceeded — download a .cwsave.json file instead.'
               : 'Browser storage unavailable — use .cwsave.json or CW1. code.',
           };
         }
       }
-      this.tier = 'portable-only';
-      this.onTierChanged?.(this.tier);
+      if (!res.quota) {
+        this.closeIdb();
+        this.tier = 'portable-only';
+        this.onTierChanged?.(this.tier);
+      }
       return {
         ok: false,
-        tier: 'portable-only',
+        tier: this.tier,
         error: res.quota
           ? 'Browser storage quota exceeded — download a .cwsave.json file instead.'
           : 'Browser storage unavailable — use .cwsave.json or CW1. code.',
@@ -577,13 +606,6 @@ export class SaveSlotManager {
   dispose(): void {
     this.disposed = true;
     this.cancelPendingAutosave();
-    if (this.idb) {
-      try {
-        this.idb.close();
-      } catch {
-        // ignore
-      }
-      this.idb = null;
-    }
+    this.closeIdb();
   }
 }

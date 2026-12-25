@@ -39,7 +39,7 @@ interface RoomInspectorProps {
   presentEntityIds?: string[];
   auditFocusTarget?: StudioAuditFocusTarget | null;
   onFocusAuditFinding?: (finding: TownAuditFinding) => void;
-  onChangeProject(next: WalkWorldProject): void;
+  onChangeProject(next: WalkWorldProject | ((prev: WalkWorldProject) => WalkWorldProject)): void;
   onUploadAnchor(
     roomId: string,
     slot: ClientAnchorSlot,
@@ -110,17 +110,18 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   }, [auditFocusTarget?.nonce, auditFocusTarget?.tab]);
 
   const updateRoom = (updater: (r: RoomNode) => RoomNode) => {
-    onChangeProject({
-      ...project,
-      rooms: project.rooms.map((r) => (r.id === room.id ? updater(r) : r)),
-    });
+    const targetRoomId = room.id;
+    onChangeProject((prev) => ({
+      ...prev,
+      rooms: prev.rooms.map((r) => (r.id === targetRoomId ? updater(r) : r)),
+    }));
   };
 
   const updateExit = (exitId: string, updater: (exit: ExitEdge) => ExitEdge) => {
-    onChangeProject({
-      ...project,
-      exits: project.exits.map((ex) => (ex.id === exitId ? updater(ex) : ex)),
-    });
+    onChangeProject((prev) => ({
+      ...prev,
+      exits: prev.exits.map((ex) => (ex.id === exitId ? updater(ex) : ex)),
+    }));
   };
 
   const addOccupant = () => {
@@ -275,6 +276,8 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
             activeRoomVisualKey={activeRoomVisualKey}
             presentEntityIds={presentEntityIds}
             focusedOccupantId={auditFocusTarget?.occupantId}
+            focusedInteractableId={auditFocusTarget?.interactableId}
+            focusedExitId={auditFocusTarget?.exitId}
             focusNonce={auditFocusTarget?.nonce}
             onUpdateRoom={updateRoom}
             onUpdateExit={updateExit}

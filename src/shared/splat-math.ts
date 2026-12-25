@@ -157,17 +157,19 @@ export function resolveDirectionalSplatPose(
   } | null | undefined,
   fromRoomId?: string,
 ): ResolvedSplatPose {
-  if (fromRoomId && splat?.entryPoses?.[fromRoomId]) {
-    const ep = splat.entryPoses[fromRoomId]!;
-    return {
-      pose: {
-        position: [ep.position[0], ep.position[1], ep.position[2]],
-        yawDeg: ep.yawDeg,
-        moveRadiusMeters: ep.moveRadiusMeters,
-      },
-      source: 'entryPose',
-      fromRoomId,
-    };
+  if (fromRoomId && splat?.entryPoses && Object.hasOwn(splat.entryPoses, fromRoomId)) {
+    const ep = splat.entryPoses[fromRoomId];
+    if (ep) {
+      return {
+        pose: {
+          position: [ep.position[0], ep.position[1], ep.position[2]],
+          yawDeg: ep.yawDeg,
+          moveRadiusMeters: ep.moveRadiusMeters,
+        },
+        source: 'entryPose',
+        fromRoomId,
+      };
+    }
   }
   const sp = splat?.spawnPose ?? splat?.captureEnvelope?.camera0Pose;
   if (sp) {

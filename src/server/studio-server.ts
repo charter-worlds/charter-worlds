@@ -7,8 +7,10 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { extname, resolve } from 'node:path';
+import { extname, dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { StubWorldModelAdapter } from '../adapters/stub-adapter.js';
+import type { TerminationReason } from '../adapters/world-model-adapter.js';
 import {
   compileRoomSeed,
   lintWorldSeed,
@@ -22,8 +24,13 @@ import {
   type WalkWorldProject,
 } from '../shared/schema.js';
 import {
+  WfImportError,
+  type WfImportErrorCode,
+} from '../shared/wf-importer.js';
+import {
   SPRITE_UPLOAD_MAX_BYTES,
   SpriteCodecError,
+  stitchTurnaroundFramesToPng,
   type StandeeSpriteKind,
 } from './sprite-codec.js';
 import { VoiceAudioError } from './voice-audio.js';
@@ -49,8 +56,10 @@ import {
 import {
   PathContainmentError,
   SECURITY_HEADERS,
+  logServerEvent,
   resolveContainedPath,
   verifyCsrfToken,
+  type LogLevel,
 } from './path-guard.js';
 import { exportEnginePack, isEngineExportTarget } from './engine-exporter.js';
 import { InProcessRpgManager } from './in-process-rpg.js';
@@ -104,6 +113,29 @@ const COLMAP_PARSE_PUBLIC_MESSAGES: Record<ColmapParseErrorCode, string> = {
   PAYLOAD_TOO_LARGE: 'Pose upload exceeds the 16 MiB size limit.',
 };
 
+const THIS_DIR = dirname(fileURLToPath(import.meta.url));
+const STUDIO_PACKAGE_ROOT = resolve(THIS_DIR, '../..');
+
+function readStudioPackageVersion(): string {
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(STUDIO_PACKAGE_ROOT, 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    return typeof pkg.version === 'string' && pkg.version ? pkg.version : '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
+
+const ALLOWED_CANCEL_REASONS = new Set<TerminationReason>([
+  'user_freeze',
+  'room_exit',
+  'budget_cap',
+  'watchdog_cancel',
+  'provider_eof',
+  'error',
+]);
+
 const MAX_JSON_BODY_BYTES = 14 * 1024 * 1024; // Supports up to ~10 MB image uploads before sharp <=44 KB compression
 
 const STATIC_MIME_TYPES: Record<string, string> = {
@@ -133,6 +165,7 @@ export type {
 export interface StudioServerOptions {
   host?: string;
   port?: number;
+  allowNonLoopback?: boolean;
   worldsDir: string;
   ledgerPath: string;
   activeRescuePath?: string;
@@ -150,6 +183,8 @@ export interface StudioServerOptions {
   splatIngestTimeoutMs?: number;
   poseImportMaxBytes?: number;
   bundleMaxBytes?: number;
+  logLevel?: LogLevel;
+  version?: string;
   /** @internal Injectable Genie 4 client factory for tests. */
   genie4ClientFactory?: Genie4ClientFactory;
   /** @internal Injectable Genie 4 SDK loader for tests. */
@@ -284,11 +319,12 @@ export async function createStudioServer(
   options: StudioServerOptions,
 ): Promise<StudioServerInstance> {
   const host = options.host ?? '127.0.0.1';
-  if (!isLoopbackHost(host)) {
+  if (!isLoopbackHost(host) && !options.allowNonLoopback) {
     throw new Error(
-      `Refusing non-loopback bind host "${host}". Charter Worlds studio binds strictly to 127.0.0.1.`,
+      `Refusing non-loopback bind host "${host}". Charter Worlds studio binds strictly to 127.0.0.1 unless allowNonLoopback is explicitly enabled.`,
     );
   }
+  const urlHost = host.includes(':') ? `[${host}]` : host;
 
   const csrfToken = randomBytes(32).toString('hex');
   const stubAdapter = new StubWorldModelAdapter();
@@ -342,6 +378,8 @@ export async function createStudioServer(
   };
 
   const staticDir = options.staticClientDir ? resolve(options.staticClientDir) : undefined;
+  const startedAtMs = Date.now();
+  const serviceVersion = options.version ?? readStudioPackageVersion();
 
   const server = createServer(async (req, res) => {
     try {
@@ -367,7 +405,7 @@ export async function createStudioServer(
         return;
       }
 
-      const urlObj = new URL(rawReqUrl, `http://${host}`);
+      const urlObj = new URL(rawReqUrl, `http://${urlHost}`);
       const pathname = decodeURIComponent(urlObj.pathname);
 
       // Origin guard on every /api/* request
@@ -376,10 +414,13 @@ export async function createStudioServer(
           sendJson(res, 403, { error: 'FORBIDDEN_ORIGIN', message: 'Non-loopback Origin rejected' });
           return;
         }
-        // CSRF token mandatory on all mutating /api/* routes (constant-time comparison)
+        // CSRF token mandatory on all mutating /api/* routes (constant-time comparison).
+        // Exception: POST /api/stage/cancel also accepts a verified CSRF token inside its JSON body
+        // so browser `pagehide`/`sendBeacon` keepalive requests can cancel paid sessions cleanly.
         if (method !== 'GET' && method !== 'HEAD') {
           const headerToken = req.headers['x-charter-token'];
-          if (!verifyCsrfToken(headerToken, csrfToken)) {
+          const isStageCancel = method === 'POST' && pathname === '/api/stage/cancel';
+          if (!verifyCsrfToken(headerToken, csrfToken) && !isStageCancel) {
             sendJson(res, 403, {
               error: 'INVALID_CSRF_TOKEN',
               message: 'Missing or invalid X-Charter-Token header',
@@ -387,6 +428,77 @@ export async function createStudioServer(
             return;
           }
         }
+      }
+
+      // 0. Token-free, zero-side-effect readiness endpoint: GET/HEAD /api/health
+      if ((method === 'GET' || method === 'HEAD') && pathname === '/api/health') {
+        const stageSnap = relayRef?.getHealthSnapshot() ?? {
+          active: false,
+          backendId: null,
+          sessionId: null,
+          orphanedRescuePending: false,
+          lastCancelLatencyMs: null,
+          startupRescuedCount: 0,
+        };
+        const payload = JSON.stringify({
+          ok: true,
+          service: 'charter-worlds-studio',
+          version: serviceVersion,
+          uptimeSec: Math.floor((Date.now() - startedAtMs) / 1000),
+          genie4Configured: Boolean(process.env.GEMINI_API_KEY?.trim()),
+          stage: {
+            active: stageSnap.active,
+            backendId: stageSnap.backendId,
+            orphanedRescuePending: stageSnap.orphanedRescuePending,
+            lastCancelLatencyMs: stageSnap.lastCancelLatencyMs,
+            startupRescuedCount: stageSnap.startupRescuedCount,
+          },
+        });
+        res.writeHead(200, {
+          ...SECURITY_HEADERS,
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Length': Buffer.byteLength(payload, 'utf8'),
+          'Cache-Control': 'no-store',
+        });
+        if (method === 'HEAD') {
+          res.end();
+          return;
+        }
+        res.end(payload);
+        return;
+      }
+
+      // 0b. Pagehide / keepalive-safe rapid stage cancel endpoint: POST /api/stage/cancel
+      if (method === 'POST' && pathname === '/api/stage/cancel') {
+        const headerToken = req.headers['x-charter-token'];
+        const body = (await readJsonBody(req, 8 * 1024)) as {
+          token?: string;
+          reason?: string;
+        };
+        const tokenValid =
+          verifyCsrfToken(headerToken, csrfToken) || verifyCsrfToken(body.token, csrfToken);
+        if (!tokenValid) {
+          sendJson(res, 403, {
+            error: 'INVALID_CSRF_TOKEN',
+            message: 'Missing or invalid CSRF token for stage cancel.',
+          });
+          return;
+        }
+        if (!relayRef) {
+          sendJson(res, 503, { error: 'RELAY_NOT_READY', message: 'Stage relay not attached' });
+          return;
+        }
+        const requestedReason =
+          typeof body.reason === 'string' && ALLOWED_CANCEL_REASONS.has(body.reason as TerminationReason)
+            ? (body.reason as TerminationReason)
+            : 'watchdog_cancel';
+        const cancelResult = await relayRef.cancelActiveSession(requestedReason);
+        sendJson(res, 200, {
+          ok: true,
+          ...cancelResult,
+          spendSummary: readSpendSummary(),
+        });
+        return;
       }
 
       // 1. Bootstrap & health
@@ -438,19 +550,23 @@ export async function createStudioServer(
         return;
       }
 
-      // 3. One-way / non-destructive world-forge importer
+      // 3. One-way / 3-way provenance-aware world-forge importer
       if (method === 'POST' && pathname === '/api/projects/import-wf') {
         const body = (await readJsonBody(req)) as {
           wfJson?: unknown;
           targetProjectId?: string;
+          allowSourceMismatch?: boolean;
+          confirmDropRemovedRooms?: boolean;
         };
-        if (!body.wfJson || typeof body.wfJson !== 'object') {
+        if (!body.wfJson || typeof body.wfJson !== 'object' || Array.isArray(body.wfJson)) {
           sendJson(res, 400, { error: 'INVALID_PAYLOAD', message: 'Missing wfJson object' });
           return;
         }
         const imported = store.importWorldForge({
           wfJson: body.wfJson,
           targetProjectId: body.targetProjectId,
+          allowSourceMismatch: Boolean(body.allowSourceMismatch),
+          confirmDropRemovedRooms: Boolean(body.confirmDropRemovedRooms),
         });
         sendJson(res, 200, {
           ...imported,
@@ -845,9 +961,17 @@ export async function createStudioServer(
 
       const rpgStopMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/stop$/);
       if (method === 'POST' && rpgStopMatch) {
-        inProcessRpgManager.stop();
-        await sidecarManager.stop();
-        sendJson(res, 200, { stopped: true });
+        const targetId = rpgStopMatch[1]!;
+        let stopped = false;
+        if (inProcessRpgManager.getActive()?.projectId === targetId) {
+          inProcessRpgManager.stop();
+          stopped = true;
+        }
+        if (sidecarManager.getActive()?.projectId === targetId) {
+          await sidecarManager.stop();
+          stopped = true;
+        }
+        sendJson(res, 200, { stopped });
         return;
       }
 
@@ -982,8 +1106,9 @@ export async function createStudioServer(
         let worldWidthMeters: number | undefined;
 
         if (contentType.includes('application/json')) {
-          const body = (await readJsonBody(req, Math.ceil(SPRITE_UPLOAD_MAX_BYTES * 1.4))) as {
+          const body = (await readJsonBody(req, Math.ceil(SPRITE_UPLOAD_MAX_BYTES * 2.5))) as {
             base64Data?: string;
+            frameBase64List?: string[];
             kind?: StandeeSpriteKind;
             license?: SpdxAssetLicense;
             commercialUseAllowed?: boolean;
@@ -991,16 +1116,34 @@ export async function createStudioServer(
             worldHeightMeters?: number;
             worldWidthMeters?: number;
           };
-          if (!body.base64Data || typeof body.base64Data !== 'string') {
+          if (Array.isArray(body.frameBase64List) && body.frameBase64List.length > 0) {
+            const frameBufs = body.frameBase64List.map((item) => {
+              const stripped = String(item).replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+              return Buffer.from(stripped, 'base64');
+            });
+            try {
+              const stitched = await stitchTurnaroundFramesToPng(frameBufs, { kind: body.kind });
+              rawBuf = stitched.pngBuffer;
+              kind = stitched.kind;
+            } catch (err) {
+              if (err instanceof SpriteCodecError) {
+                const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+                sendJson(res, status, { error: err.code, message: err.message });
+                return;
+              }
+              throw err;
+            }
+          } else if (body.base64Data && typeof body.base64Data === 'string') {
+            const stripped = body.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+            rawBuf = Buffer.from(stripped, 'base64');
+            kind = body.kind;
+          } else {
             sendJson(res, 400, {
               error: 'INVALID_SPRITE',
-              message: 'base64Data is required for JSON sprite upload.',
+              message: 'base64Data or frameBase64List is required for JSON sprite upload.',
             });
             return;
           }
-          const stripped = body.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
-          rawBuf = Buffer.from(stripped, 'base64');
-          kind = body.kind;
           license = body.license;
           commercialUseAllowed = body.commercialUseAllowed;
           attribution = body.attribution;
@@ -1090,8 +1233,9 @@ export async function createStudioServer(
         let worldWidthMeters: number | undefined;
 
         if (contentType.includes('application/json')) {
-          const body = (await readJsonBody(req, Math.ceil(SPRITE_UPLOAD_MAX_BYTES * 1.4))) as {
+          const body = (await readJsonBody(req, Math.ceil(SPRITE_UPLOAD_MAX_BYTES * 2.5))) as {
             base64Data?: string;
+            frameBase64List?: string[];
             kind?: StandeeSpriteKind;
             frameCount?: number;
             stateId?: string;
@@ -1101,18 +1245,40 @@ export async function createStudioServer(
             worldHeightMeters?: number;
             worldWidthMeters?: number;
           };
-          if (!body.base64Data || typeof body.base64Data !== 'string') {
-            sendJson(res, 400, {
-              error: 'INVALID_SPRITE',
-              message: 'base64Data is required for JSON prop sprite upload.',
-            });
-            return;
-          }
-          const stripped = body.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
-          rawBuf = Buffer.from(stripped, 'base64');
-          kind = body.kind;
           if (typeof body.frameCount === 'number' && Number.isFinite(body.frameCount)) {
             frameCount = Math.round(body.frameCount);
+          }
+          if (Array.isArray(body.frameBase64List) && body.frameBase64List.length > 0) {
+            const frameBufs = body.frameBase64List.map((item) => {
+              const stripped = String(item).replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+              return Buffer.from(stripped, 'base64');
+            });
+            try {
+              const stitched = await stitchTurnaroundFramesToPng(frameBufs, {
+                kind: body.kind ?? 'prop-strip',
+                frameCount: frameCount ?? frameBufs.length,
+              });
+              rawBuf = stitched.pngBuffer;
+              kind = stitched.kind;
+              frameCount = stitched.frameCount;
+            } catch (err) {
+              if (err instanceof SpriteCodecError) {
+                const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+                sendJson(res, status, { error: err.code, message: err.message });
+                return;
+              }
+              throw err;
+            }
+          } else if (body.base64Data && typeof body.base64Data === 'string') {
+            const stripped = body.base64Data.replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+            rawBuf = Buffer.from(stripped, 'base64');
+            kind = body.kind;
+          } else {
+            sendJson(res, 400, {
+              error: 'INVALID_SPRITE',
+              message: 'base64Data or frameBase64List is required for JSON prop sprite upload.',
+            });
+            return;
           }
           stateId = typeof body.stateId === 'string' ? body.stateId : undefined;
           license = body.license;
@@ -1407,165 +1573,206 @@ export async function createStudioServer(
 
         if (method === 'POST') {
           const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
-          let splatBuffer: Buffer;
-          let formatHint: SplatFormat | undefined;
-          let generatorId: string | undefined;
-          let sourceAnchorSha256: string | undefined;
-          let recommendedTransform: SplatTransform | undefined;
-          let ingestReport: SplatIngestReport | undefined;
-          let spawnPose:
-            | { position: [number, number, number]; yawDeg: number; moveRadiusMeters: number }
-            | undefined;
-
-          if (contentType.includes('application/json')) {
-            // Base64 expands by ~33%; keep JSON upload strictly capped at <= splatMaxBytes (96 MiB)
-            const body = (await readJsonBody(req, Math.ceil(splatMaxBytes * 1.38))) as {
-              base64Data?: string;
-              format?: SplatFormat;
-              generatorId?: string;
-              sourceAnchorSha256?: string;
-              spawnPose?: {
-                position: [number, number, number];
-                yawDeg: number;
-                moveRadiusMeters: number;
-              };
-            };
-            if (!body.base64Data || typeof body.base64Data !== 'string') {
-              sendJson(res, 400, {
-                error: 'INVALID_SPLAT',
-                message: 'base64Data is required for JSON splat upload',
-              });
-              return;
-            }
-            splatBuffer = Buffer.from(body.base64Data, 'base64');
-            if (splatBuffer.byteLength > splatMaxBytes) {
-              throw new Error('PAYLOAD_TOO_LARGE');
-            }
-            formatHint = body.format === 'spz' || body.format === 'ply' ? body.format : undefined;
-            generatorId = body.generatorId;
-            sourceAnchorSha256 = body.sourceAnchorSha256;
-            spawnPose = body.spawnPose;
-          } else {
-            const compactMode = parseCompactMode(urlObj.searchParams.get('compact'));
-            const qFmt = urlObj.searchParams.get('format');
-            formatHint = qFmt === 'spz' || qFmt === 'ply' ? qFmt : undefined;
-            generatorId = urlObj.searchParams.get('generatorId') ?? undefined;
-            const qAnchor = urlObj.searchParams.get('sourceAnchorSha256');
-            if (qAnchor !== null) sourceAnchorSha256 = qAnchor;
-            const qRadius = urlObj.searchParams.get('moveRadiusMeters');
-            const qYaw = urlObj.searchParams.get('yawDeg');
-            const qX = urlObj.searchParams.get('spawnX');
-            const qY = urlObj.searchParams.get('spawnY');
-            const qZ = urlObj.searchParams.get('spawnZ');
-            if (qRadius !== null || qYaw !== null || qX !== null || qY !== null || qZ !== null) {
-              const rad = Number(qRadius ?? 3.5);
-              const yaw = Number(qYaw ?? 0);
-              const sx = Number(qX ?? 0);
-              const sy = Number(qY ?? 1.65);
-              const sz = Number(qZ ?? 3.2);
-              if ([rad, yaw, sx, sy, sz].every(Number.isFinite) && rad > 0) {
-                spawnPose = { position: [sx, sy, sz], yawDeg: yaw, moveRadiusMeters: rad };
-              }
-            }
-
-            const rawCl = req.headers['content-length'];
-            const declaredContentLength =
-              typeof rawCl === 'string' && rawCl.trim() !== '' ? Number(rawCl) : undefined;
-
-            try {
-              const ingested = await ingestSplatStream(req, {
-                compactMode,
-                declaredContentLength,
-                splatMaxBytes,
-                plyStreamMaxBytes,
-                timeoutMs: splatIngestTimeoutMs,
-                mutex: splatIngestMutex,
-              });
-              splatBuffer = ingested.buffer;
-              formatHint = ingested.format;
-              recommendedTransform = ingested.recommendedTransform;
-              ingestReport = ingested.ingestReport;
-            } catch (err) {
-              if (err instanceof SplatIngestError) {
-                res.setHeader('Connection', 'close');
-                sendJson(res, err.statusCode, {
-                  error: err.code,
-                  message:
-                    err.code === 'PAYLOAD_TOO_LARGE'
-                      ? 'Splat upload exceeds maximum allowed ingest size limit.'
-                      : err.code === 'INVALID_PLY_VARIABLE_STRIDE'
-                        ? 'Variable-stride list properties are not supported inside PLY vertex elements.'
-                        : err.code === 'INGEST_BUSY'
-                          ? 'Another splat ingest is currently in progress; retry shortly.'
-                          : err.code === 'INGEST_TIMEOUT'
-                            ? 'Splat upload stream timed out before completion.'
-                            : 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
-                });
-                return;
-              }
-              throw err;
-            }
-          }
-
-          if (splatBuffer.byteLength < 16) {
-            sendJson(res, 400, {
-              error: 'INVALID_SPLAT',
-              message: 'Splat binary payload too small',
+          const isJsonSplatUpload = contentType.includes('application/json');
+          if (isJsonSplatUpload && !splatIngestMutex.tryAcquire()) {
+            req.resume();
+            res.setHeader('Connection', 'close');
+            sendJson(res, 429, {
+              error: 'INGEST_BUSY',
+              message: 'Another splat ingest is currently in progress; wait a moment and retry.',
             });
             return;
           }
 
           try {
-            const saved = await store.saveRoomSplat({
-              projectId: projectId!,
-              roomId: roomId!,
-              buffer: splatBuffer,
-              formatHint,
-              generatorId,
-              sourceAnchorSha256,
-              spawnPose,
-              transform: recommendedTransform,
-            });
-            const finalReport: SplatIngestReport = ingestReport ?? {
-              originalFormat: saved.splatRef.format,
-              originalBytes: saved.splatRef.byteLength,
-              storedFormat: saved.splatRef.format,
-              storedBytes: saved.splatRef.byteLength,
-              shDegreeIn: 0,
-              shDegreeOut: 0,
-              compressionRatio: 1,
-              compacted: false,
-              axisNormalized: 'unchanged',
-            };
-            sendJson(res, 200, {
-              ...saved,
-              ingestReport: finalReport,
-              compiledRooms: compileProjectDiagnostics(saved.project, store),
-            });
-          } catch (err) {
-            if (err instanceof PathContainmentError) {
-              throw err;
+            let splatBuffer: Buffer;
+            let formatHint: SplatFormat | undefined;
+            let generatorId: string | undefined;
+            let sourceAnchorSha256: string | undefined;
+            let recommendedTransform: SplatTransform | undefined;
+            let ingestReport: SplatIngestReport | undefined;
+            let spawnPose:
+              | { position: [number, number, number]; yawDeg: number; moveRadiusMeters: number }
+              | undefined;
+
+            if (isJsonSplatUpload) {
+              // Base64 expands by ~33%; keep JSON upload strictly capped at <= splatMaxBytes (96 MiB)
+              const body = (await readJsonBody(req, Math.ceil(splatMaxBytes * 1.38))) as {
+                base64Data?: string;
+                format?: SplatFormat;
+                generatorId?: string;
+                sourceAnchorSha256?: string;
+                spawnPose?: {
+                  position: [number, number, number];
+                  yawDeg: number;
+                  moveRadiusMeters: number;
+                };
+              };
+              if (!body.base64Data || typeof body.base64Data !== 'string') {
+                sendJson(res, 400, {
+                  error: 'INVALID_SPLAT',
+                  message: 'base64Data is required for JSON splat upload',
+                });
+                return;
+              }
+              splatBuffer = Buffer.from(body.base64Data, 'base64');
+              if (splatBuffer.byteLength > splatMaxBytes) {
+                throw new Error('PAYLOAD_TOO_LARGE');
+              }
+              formatHint = body.format === 'spz' || body.format === 'ply' ? body.format : undefined;
+              generatorId = body.generatorId;
+              sourceAnchorSha256 = body.sourceAnchorSha256;
+              spawnPose = body.spawnPose;
+            } else {
+              const compactMode = parseCompactMode(urlObj.searchParams.get('compact'));
+              const qFmt = urlObj.searchParams.get('format');
+              formatHint = qFmt === 'spz' || qFmt === 'ply' ? qFmt : undefined;
+              generatorId = urlObj.searchParams.get('generatorId') ?? undefined;
+              const qAnchor = urlObj.searchParams.get('sourceAnchorSha256');
+              if (qAnchor !== null) sourceAnchorSha256 = qAnchor;
+              const qRadius = urlObj.searchParams.get('moveRadiusMeters');
+              const qYaw = urlObj.searchParams.get('yawDeg');
+              const qX = urlObj.searchParams.get('spawnX');
+              const qY = urlObj.searchParams.get('spawnY');
+              const qZ = urlObj.searchParams.get('spawnZ');
+              if (qRadius !== null || qYaw !== null || qX !== null || qY !== null || qZ !== null) {
+                const rad = Number(qRadius ?? 3.5);
+                const yaw = Number(qYaw ?? 0);
+                const sx = Number(qX ?? 0);
+                const sy = Number(qY ?? 1.65);
+                const sz = Number(qZ ?? 3.2);
+                if ([rad, yaw, sx, sy, sz].every(Number.isFinite) && rad > 0) {
+                  spawnPose = { position: [sx, sy, sz], yawDeg: yaw, moveRadiusMeters: rad };
+                }
+              }
+
+              const rawCl = req.headers['content-length'];
+              const declaredContentLength =
+                typeof rawCl === 'string' && rawCl.trim() !== '' ? Number(rawCl) : undefined;
+
+              try {
+                const ingested = await ingestSplatStream(req, {
+                  compactMode,
+                  declaredContentLength,
+                  splatMaxBytes,
+                  plyStreamMaxBytes,
+                  timeoutMs: splatIngestTimeoutMs,
+                  mutex: splatIngestMutex,
+                });
+                splatBuffer = ingested.buffer;
+                formatHint = ingested.format;
+                recommendedTransform = ingested.recommendedTransform;
+                ingestReport = ingested.ingestReport;
+              } catch (err) {
+                if (err instanceof SplatIngestError) {
+                  res.setHeader('Connection', 'close');
+                  sendJson(res, err.statusCode, {
+                    error: err.code,
+                    message:
+                      err.code === 'PAYLOAD_TOO_LARGE'
+                        ? 'Splat upload exceeds maximum allowed ingest size limit.'
+                        : err.code === 'INVALID_PLY_VARIABLE_STRIDE'
+                          ? 'Variable-stride list properties are not supported inside PLY vertex elements.'
+                          : err.code === 'INGEST_BUSY'
+                            ? 'Another splat ingest is currently in progress; wait a moment and retry.'
+                            : err.code === 'INGEST_TIMEOUT'
+                              ? 'Splat upload stream timed out before completion.'
+                              : 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
+                  });
+                  return;
+                }
+                throw err;
+              }
             }
-            if (err instanceof ColmapParseError) {
-        const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
-        if (status === 413) {
-          res.setHeader('Connection', 'close');
-        }
-        sendJson(res, status, {
+
+            if (splatBuffer.byteLength < 16) {
+              sendJson(res, 400, {
+                error: 'INVALID_SPLAT',
+                message: 'Splat binary payload too small',
+              });
+              return;
+            }
+
+            try {
+              const saved = await store.saveRoomSplat({
+                projectId: projectId!,
+                roomId: roomId!,
+                buffer: splatBuffer,
+                formatHint,
+                generatorId,
+                sourceAnchorSha256,
+                spawnPose,
+                transform: recommendedTransform,
+              });
+              const finalReport: SplatIngestReport = ingestReport ?? {
+                originalFormat: saved.splatRef.format,
+                originalBytes: saved.splatRef.byteLength,
+                storedFormat: saved.splatRef.format,
+                storedBytes: saved.splatRef.byteLength,
+                shDegreeIn: 0,
+                shDegreeOut: 0,
+                compressionRatio: 1,
+                compacted: false,
+                axisNormalized: 'unchanged',
+              };
+              sendJson(res, 200, {
+                ...saved,
+                ingestReport: finalReport,
+                compiledRooms: compileProjectDiagnostics(saved.project, store),
+              });
+            } catch (err) {
+              if (err instanceof PathContainmentError) {
+                throw err;
+              }
+              if (err instanceof WfImportError) {
+        const wfMessages: Record<WfImportErrorCode, string> = {
+          WF_INVALID_JSON: 'Expected a valid World Forge JSON object.',
+          WF_KIT_NOT_PROJECT:
+            'Starter kit bundles (.wfkit.json) cannot be imported directly as world projects; export a .wfproject.json bundle from World Forge first.',
+          WF_INVALID_BUNDLE:
+            'Invalid World Forge ProjectBundle envelope (missing bundleVersion, name, or nested project).',
+          WF_UNSUPPORTED_BUNDLE_VERSION:
+            'Unsupported World Forge ProjectBundle version (expected bundleVersion 1).',
+          WF_EMPTY_ZONES: 'Cannot import a World Forge project with zero zones.',
+          WF_SOURCE_MISMATCH:
+            'Incoming World Forge project ID does not match the target project provenance; import as a new project or confirm source override.',
+          WF_REIMPORT_DELETION_CONFIRM_REQUIRED:
+            'Re-import removes upstream zones that hold Studio anchors, splats, or edited occupants; explicit deletion confirmation is required.',
+        };
+        sendJson(res, err.statusCode, {
           error: err.code,
-          message: COLMAP_PARSE_PUBLIC_MESSAGES[err.code] ?? 'Invalid camera pose payload.',
+          message: wfMessages[err.code] ?? 'World Forge import failed.',
+          ...(err.droppedRoomsWithAssets
+            ? { droppedRoomsWithAssets: err.droppedRoomsWithAssets }
+            : {}),
         });
         return;
       }
-      if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-              throw err;
+      if (err instanceof ColmapParseError) {
+                const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+                if (status === 413) {
+                  res.setHeader('Connection', 'close');
+                }
+                sendJson(res, status, {
+                  error: err.code,
+                  message: COLMAP_PARSE_PUBLIC_MESSAGES[err.code] ?? 'Invalid camera pose payload.',
+                });
+                return;
+              }
+              if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+                throw err;
+              }
+              sendJson(res, 400, {
+                error: 'INVALID_SPLAT',
+                message: 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
+              });
             }
-            sendJson(res, 400, {
-              error: 'INVALID_SPLAT',
-              message: 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
-            });
+            return;
+          } finally {
+            if (isJsonSplatUpload) {
+              splatIngestMutex.release();
+            }
           }
-          return;
         }
       }
 
@@ -1725,6 +1932,30 @@ export async function createStudioServer(
         });
         return;
       }
+      if (err instanceof WfImportError) {
+        const wfMessages: Record<WfImportErrorCode, string> = {
+          WF_INVALID_JSON: 'Expected a valid World Forge JSON object.',
+          WF_KIT_NOT_PROJECT:
+            'Starter kit bundles (.wfkit.json) cannot be imported directly as world projects; export a .wfproject.json bundle from World Forge first.',
+          WF_INVALID_BUNDLE:
+            'Invalid World Forge ProjectBundle envelope (missing bundleVersion, name, or nested project).',
+          WF_UNSUPPORTED_BUNDLE_VERSION:
+            'Unsupported World Forge ProjectBundle version (expected bundleVersion 1).',
+          WF_EMPTY_ZONES: 'Cannot import a World Forge project with zero zones.',
+          WF_SOURCE_MISMATCH:
+            'Incoming World Forge project ID does not match the target project provenance; import as a new project or confirm source override.',
+          WF_REIMPORT_DELETION_CONFIRM_REQUIRED:
+            'Re-import removes upstream zones that hold Studio anchors, splats, or edited occupants; explicit deletion confirmation is required.',
+        };
+        sendJson(res, err.statusCode, {
+          error: err.code,
+          message: wfMessages[err.code] ?? 'World Forge import failed.',
+          ...(err.droppedRoomsWithAssets
+            ? { droppedRoomsWithAssets: err.droppedRoomsWithAssets }
+            : {}),
+        });
+        return;
+      }
       if (err instanceof ColmapParseError) {
         const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
         if (status === 413) {
@@ -1743,9 +1974,24 @@ export async function createStudioServer(
         });
         return;
       }
-      sendJson(res, 400, {
-        error: 'REQUEST_ERROR',
-        message: 'Invalid request payload or parameters.',
+      if (
+        err instanceof SyntaxError ||
+        (err instanceof Error && err.name === 'ZodError')
+      ) {
+        sendJson(res, 400, {
+          error: 'REQUEST_ERROR',
+          message: 'Invalid request payload or parameters.',
+        });
+        return;
+      }
+      logServerEvent(options.logLevel, 'normal', 'studio-server', 'unhandled_request_error', {
+        method: req.method ?? 'UNKNOWN',
+        path: (req.url ?? '/').split('?', 1)[0] ?? '/',
+        error: err instanceof Error ? err.message : String(err),
+      });
+      sendJson(res, 500, {
+        error: 'INTERNAL_ERROR',
+        message: 'Unexpected internal server error.',
       });
     }
   });
@@ -1760,6 +2006,7 @@ export async function createStudioServer(
     defaultOpenSourceWorkerUrl: options.defaultOpenSourceWorkerUrl,
     maxCumulativeSpendUsd,
     dailyRpdLimit,
+    logLevel: options.logLevel,
     genie4ClientFactory: options.genie4ClientFactory,
     genie4SdkLoader: options.genie4SdkLoader,
     genie4ImpulseIntervalMs: options.genie4ImpulseIntervalMs,
@@ -1769,7 +2016,12 @@ export async function createStudioServer(
   relayRef = relay;
 
   // Crash-recovery sweep on startup: cleanly completes any orphaned Genie 4 session on disk ($0 when none)
-  await relay.rescueOrphanedGenie4Sessions().catch(() => 0);
+  const rescuedCount = await relay.rescueOrphanedGenie4Sessions().catch(() => 0);
+  if (rescuedCount > 0) {
+    logServerEvent(options.logLevel, 'normal', 'studio-server', 'startup_rescue_summary', {
+      rescuedCount,
+    });
+  }
 
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once('error', rejectListen);
@@ -1787,7 +2039,7 @@ export async function createStudioServer(
     store,
     csrfToken,
     port: actualPort,
-    url: `http://${host}:${actualPort}`,
+    url: `http://${urlHost}:${actualPort}`,
     close: async () => {
       inProcessRpgManager.stop();
       await sidecarManager.close();

@@ -17,6 +17,11 @@ export interface StageClientCallbacks {
   onConnectionChange(connected: boolean): void;
 }
 
+const RECONNECT_BASE_DELAY_MS = 1_000;
+const RECONNECT_MAX_DELAY_MS = 8_000;
+const RECONNECT_MAX_ATTEMPTS = 8;
+const WARN_LOG_MIN_INTERVAL_MS = 5_000;
+
 /** 250 ms (6-chunk) WebAudio jitter cushion for 48 kHz 16-bit LE stereo PCM streams (e.g. Genie 4). */
 class PcmJitterPlayer {
   private ctx: AudioContext | null = null;
@@ -24,6 +29,7 @@ class PcmJitterPlayer {
   private primed = false;
   private nextPlayTime = 0;
   private muted = false;
+  private readonly activeSources = new Set<AudioBufferSourceNode>();
 
   setMuted(muted: boolean): void {
     this.muted = muted;
@@ -37,7 +43,7 @@ class PcmJitterPlayer {
     }
     if (!this.ctx) return;
     if (this.ctx.state === 'suspended') {
-      void this.ctx.resume();
+      void this.ctx.resume().catch(() => {});
     }
 
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -74,6 +80,15 @@ class PcmJitterPlayer {
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.connect(this.ctx.destination);
+    this.activeSources.add(src);
+    src.onended = () => {
+      this.activeSources.delete(src);
+      try {
+        src.disconnect?.();
+      } catch {
+        // ignore already-disconnected source
+      }
+    };
     const now = this.ctx.currentTime;
     if (this.nextPlayTime < now) {
       this.nextPlayTime = now + 0.02;
@@ -83,6 +98,20 @@ class PcmJitterPlayer {
   }
 
   reset(): void {
+    for (const src of this.activeSources) {
+      src.onended = null;
+      try {
+        src.stop?.();
+      } catch {
+        // ignore already-stopped or mock source
+      }
+      try {
+        src.disconnect?.();
+      } catch {
+        // ignore already-disconnected or mock source
+      }
+    }
+    this.activeSources.clear();
     this.prebuffer = [];
     this.primed = false;
     this.nextPlayTime = 0;
@@ -99,6 +128,9 @@ export class StageClient {
   private ws: WebSocket | null = null;
   private disposed = false;
   private decodingFrame = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempts = 0;
+  private lastWarnAt = 0;
   private readonly pcmPlayer = new PcmJitterPlayer();
 
   constructor(
@@ -106,8 +138,40 @@ export class StageClient {
     private readonly callbacks: StageClientCallbacks,
   ) {}
 
+  private logWarnRateLimited(context: string, err: unknown): void {
+    const now = Date.now();
+    if (now - this.lastWarnAt < WARN_LOG_MIN_INTERVAL_MS) return;
+    this.lastWarnAt = now;
+    const detail = err instanceof Error ? err.message : String(err);
+    console.warn(`[StageClient] ${context}: ${detail}`);
+  }
+
+  private clearReconnectTimer(): void {
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+  }
+
+  private scheduleReconnect(): void {
+    if (this.disposed || this.reconnectTimer !== null) return;
+    if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) return;
+    const delayMs = Math.min(
+      RECONNECT_BASE_DELAY_MS * 2 ** this.reconnectAttempts,
+      RECONNECT_MAX_DELAY_MS,
+    );
+    this.reconnectAttempts += 1;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.disposed && !this.ws) {
+        this.connect();
+      }
+    }, delayMs);
+  }
+
   connect(): void {
     if (this.disposed || this.ws) return;
+    this.clearReconnectTimer();
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/api/stage?token=${encodeURIComponent(this.csrfToken)}`;
     const ws = new WebSocket(url);
@@ -123,6 +187,8 @@ export class StageClient {
         }
         return;
       }
+      this.reconnectAttempts = 0;
+      this.clearReconnectTimer();
       this.callbacks.onConnectionChange(true);
     };
 
@@ -133,6 +199,7 @@ export class StageClient {
       this.pcmPlayer.reset();
       if (!this.disposed) {
         this.callbacks.onConnectionChange(false);
+        this.scheduleReconnect();
       }
     };
 
@@ -145,8 +212,8 @@ export class StageClient {
             this.pcmPlayer.reset();
           }
           this.callbacks.onServerMessage(msg);
-        } catch {
-          // ignore
+        } catch (err) {
+          this.logWarnRateLimited('Malformed stage JSON message', err);
         }
         return;
       }
@@ -166,7 +233,9 @@ export class StageClient {
                 bmp.close();
               }
             })
-            .catch(() => {})
+            .catch((err) => {
+              this.logWarnRateLimited('Failed to decode stage JPEG frame', err);
+            })
             .finally(() => {
               this.decodingFrame = false;
             });
@@ -181,14 +250,22 @@ export class StageClient {
     this.pcmPlayer.setMuted(muted);
   }
 
+  resetNativeAudio(): void {
+    this.pcmPlayer.reset();
+  }
+
   send(msg: ClientStageMessage): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (msg.type === 'stage.freeze') {
+      this.pcmPlayer.reset();
+    }
     this.ws.send(JSON.stringify(msg));
     return true;
   }
 
   dispose(): void {
     this.disposed = true;
+    this.clearReconnectTimer();
     this.pcmPlayer.dispose();
     try {
       this.ws?.close();

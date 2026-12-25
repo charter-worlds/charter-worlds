@@ -1,10 +1,11 @@
 # Scorecard
 
 **Repo:** `charter-worlds/charter-worlds`
-**Date:** `2026-12-09`
+**Date:** `2026-12-25`
+**Version:** `1.0.0-rc.2` (`@next` pre-release; `@latest` `0.12.0`)
 **Type tags:** `[all]` `[npm]` `[cli]`
 
-## Pre-Remediation Assessment
+## Pre-Remediation Assessment (v0.1.0 Baseline)
 
 | Category | Score | Notes |
 |----------|-------|-------|
@@ -15,13 +16,13 @@
 | E. Identity (soft) | 2/10 | Basic GitHub description; no brand logo, no translations, and no landing page/handbook |
 | **Overall** | **23/50** | Strong core engine/tests (`34/34`), unhardened packaging & OpenSSF posture |
 
-## Key Gaps Addressed
+## Key Milestones & `v1.0.0-rc.2` Dogfood Swarm Closeout
 
-1. Upgraded `sharp`, `zod`, and `vitest` (+ `@vitest/coverage-v8`) to clear all 5 npm advisories (`0` vulnerabilities in root and `site/`).
-2. Built compiled `dist/server/cli.js` (`charter-worlds@0.1.0` `bin`/`exports`/`files`), added `--allow-non-loopback`, structured error codes, secret redaction, `--help`/`--version`, and 4 subprocess CLI regression tests (`38/38` Vitest passing).
-3. Added `SECURITY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, issue/PR templates, `dependabot.yml`, SHA-pinned `ci.yml`/`codeql.yml`/`scorecard.yml`/`pages.yml`/`release.yml`, brand logo (`mcp-tool-shop-org/brand`), 8-language README translations, landing page, and 6-page Starlight handbook.
+1. **Zero Advisories & Verifiable Supply Chain:** `0` vulnerabilities across root and `site/`, `13` strictly permissive runtime dependencies (`0` React, optional `@google/genai` & `@mcptoolshop/voice-soundboard-core` peers), offline `45`-component CycloneDX SBOM, `THIRD_PARTY_NOTICES.md`, `OSPS-BR-07.02` / `OSPS-VM-05` policies, and pre-release-safe Node 24 OIDC Immutable Releases (`--tag next` for `-rc.*`).
+2. **12-Wave Dogfood Swarm (`swarm-1798222617-1f6d`, `210` Items Resolved, `0` CRIT / `0` HIGH Open):** Completed Health Pass Stages A–D (`160` security, humanization, WCAG 2.1 AA contrast/motion/focus-trap, and code-splitting fixes) plus the 28-feature `1.x`-compatible Feature Pass (`init --genre --town`, headless `audit`, `import-sprite` turnaround/prop-strip stitcher, local sequential `bake --batch`, `GET /api/health`, Studio `Ctrl+K` quick-jump + `25`-step undo/redo + live `StandeeTurntablePreview`, Web Player lazy `?` Help + Town Map Fast-Travel + Standard Gamepad + Combat Log, and `38` SPDX commercial/NC generator checks).
+3. **Measured Verification Gates (`100%` `shipcheck audit` & `shipcheck pack`):** `429/429` Vitest tests across `65` suites (`13` `fast-check` fuzz suites) + `26/26` Python CPU bench tests, `91.41%` statement / `80.82%` branch V8 coverage, `26.39 KiB` (`27,026 B` gz9) core Web Player, `14`-page Starlight handbook (`VERIFY_SITE_DOCS_OK`), `@dogfood-lab/atlas@1.29.0` 13-part boundary enforcement (`unassigned: 0`), `SOAK_CHECKS_OK`, `REPRODUCIBLE_BUILD_OK`, and 8-language README translations.
 
-## Post-Remediation
+## Post-Remediation (`shipcheck audit`: 27 Checked / 0 Unchecked / 10 Skipped — 100%)
 
 | Category | Before | After |
 |----------|--------|-------|

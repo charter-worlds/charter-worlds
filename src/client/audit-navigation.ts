@@ -19,7 +19,8 @@ export interface StudioAuditFocusTarget {
   readonly itemId?: string;
   readonly questId?: string;
   readonly interactableId?: string;
-  readonly code: TownAuditFindingCode;
+  readonly exitId?: string;
+  readonly code?: TownAuditFindingCode;
   readonly buttonLabel: string;
 }
 
@@ -257,14 +258,38 @@ export function resolveAuditFindingFocusTarget(
     };
   }
 
-  // 7. Generic room/exit/occupant/item/dialogue fallback
-  if (finding.roomId) {
-    const room = project.rooms.find((r) => r.id === finding.roomId);
+  // 7. Generic room/exit/interactable/item/dialogue fallback
+  if (finding.exitId) {
+    const matchedExit = project.exits.find((e) => e.id === finding.exitId);
+    const roomId = finding.roomId ?? matchedExit?.fromRoomId;
+    const room = roomId ? project.rooms.find((r) => r.id === roomId) : undefined;
+    const tab: InspectorTabKey = room?.neural.bakedSplat ? 'anchors' : 'cast';
     return {
       nonce,
-      tab: finding.exitId || finding.interactableId ? 'cast' : 'space',
+      tab,
+      ...(roomId ? { roomId } : {}),
+      exitId: finding.exitId,
+      code: finding.code,
+      buttonLabel: `Focus Portal ${matchedExit?.transitionLabel ?? finding.exitId}`,
+    };
+  }
+
+  if (finding.roomId) {
+    const room = project.rooms.find((r) => r.id === finding.roomId);
+    if (finding.interactableId) {
+      return {
+        nonce,
+        tab: 'anchors',
+        roomId: finding.roomId,
+        interactableId: finding.interactableId,
+        code: finding.code,
+        buttonLabel: `Focus ${finding.interactableId}`,
+      };
+    }
+    return {
+      nonce,
+      tab: 'space',
       roomId: finding.roomId,
-      ...(finding.interactableId ? { interactableId: finding.interactableId } : {}),
       code: finding.code,
       buttonLabel: `Focus ${room?.name ?? finding.roomId}`,
     };

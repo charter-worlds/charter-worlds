@@ -12,8 +12,9 @@ import {
   projectWorldToScreen,
   type PortalTriggerCandidate,
 } from '../../src/shared/splat-math.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const FUZZ_RUNS = Number.parseInt(process.env.FUZZ_RUNS ?? '250', 10);
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 
 const coordArb = fc.double({ min: -20, max: 20, noNaN: true, noDefaultInfinity: true });
 
@@ -53,7 +54,7 @@ describe('PR 5B Portal Projection & Trigger Guard Property Fuzzing (fast-check)'
           }
         },
       ),
-      { numRuns: FUZZ_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -117,7 +118,7 @@ describe('PR 5B Portal Projection & Trigger Guard Property Fuzzing (fast-check)'
           expect(triggerCount).toBeLessThanOrEqual(1);
         },
       ),
-      { numRuns: FUZZ_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

@@ -571,4 +571,195 @@ describe('PR 10D Frozen cw_schema_version: "1.0" GLB & Multi-Engine Exports', ()
       expect(res.fileCount).toBeGreaterThanOrEqual(4);
     }
   });
+
+  it('round-trips non-multiple-of-8 turnaround-8dir sprites across Studio HTTP, .cwbundle, Static Player, --strip-nc, and all 4 engine packs', async () => {
+    const rootDir = makeTempDir('cw-8dir-e2e-');
+    const worldsDir = join(rootDir, 'worlds');
+    const ledgerPath = join(rootDir, 'spend-ledger.json');
+    const server = await createStudioServer({
+      worldsDir,
+      ledgerPath,
+      host: '127.0.0.1',
+      port: 0,
+      chapelFixturePath: CHAPEL_FIXTURE,
+    });
+    runningServers.push(server);
+
+    const boot = (await (await fetch(`${server.url}/api/bootstrap`)).json()) as {
+      csrfToken: string;
+    };
+    const csrfHeaders = { 'X-Charter-Token': boot.csrfToken };
+
+    const projRes = (await (await fetch(`${server.url}/api/projects/chapel-threshold`)).json()) as {
+      project: ReturnType<typeof createStarterTownProject>;
+    };
+    const entrance = projRes.project.rooms.find((r) => r.id === 'chapel-entrance')!;
+    const occId = entrance.occupants[0]!.id;
+
+    // Upload synthetic splat first
+    const plyBytes = generateSyntheticChapelSplatPly(42);
+    const splatUpload = await fetch(
+      `${server.url}/api/projects/chapel-threshold/rooms/chapel-entrance/splat?format=ply&generatorId=synthetic-chapel`,
+      {
+        method: 'POST',
+        headers: { ...csrfHeaders, 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(plyBytes),
+      },
+    );
+    expect(splatUpload.status).toBe(200);
+
+    // Intentionally non-multiple-of-8 width (515x192) for turnaround-8dir
+    const png8 = await createSyntheticStandeePng(515, 192);
+    const spriteUp = await fetch(
+      `${server.url}/api/projects/chapel-threshold/rooms/chapel-entrance/occupants/${occId}/sprite?kind=turnaround-8dir&license=CC0-1.0`,
+      {
+        method: 'POST',
+        headers: { ...csrfHeaders, 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(png8),
+      },
+    );
+    expect(spriteUp.status).toBe(200);
+    const spriteBody = (await spriteUp.json()) as {
+      standeeVisual: {
+        kind: string;
+        relativePath: string;
+        widthPx: number;
+        heightPx: number;
+        frameCount: number;
+        byteLength: number;
+        worldWidthMeters: number;
+        worldHeightMeters: number;
+        premultipliedAlpha: boolean;
+        provenance?: { license: string; commercialUseAllowed: boolean };
+      };
+    };
+    const vis = spriteBody.standeeVisual;
+    expect(vis.kind).toBe('turnaround-8dir');
+    expect(vis.frameCount).toBe(8);
+    expect(vis.widthPx % 8).toBe(0);
+    expect(vis.premultipliedAlpha).toBe(false);
+    expect(vis.byteLength).toBeLessThanOrEqual(SPRITE_OUTPUT_MAX_BYTES);
+    expect(vis.provenance?.license).toBe('CC0-1.0');
+    expect(vis.provenance?.commercialUseAllowed).toBe(true);
+
+    // Studio HTTP serve returns 200 image/webp with matching byteLength
+    const filename = vis.relativePath.replace(/^sprites\//, '');
+    const getDeclared = await fetch(`${server.url}/api/projects/chapel-threshold/sprites/${filename}`);
+    expect(getDeclared.status).toBe(200);
+    expect(getDeclared.headers.get('content-type')).toBe('image/webp');
+    expect((await getDeclared.arrayBuffer()).byteLength).toBe(vis.byteLength);
+
+    // .cwbundle.tgz commercial round-trip preserves 8-dir dimensions, premultipliedAlpha: false, and SPDX provenance
+    const store = new ProjectStore({ worldsDir });
+    const exported = exportProjectBundle(store, 'chapel-threshold', { commercialOnly: true });
+    const manifestEntry = exported.manifest.files.find((f) => f.path === vis.relativePath);
+    expect(manifestEntry).toMatchObject({
+      path: vis.relativePath,
+      license: 'CC0-1.0',
+      commercialUseAllowed: true,
+    });
+
+    const importStore = new ProjectStore({ worldsDir: makeTempDir('cw-8dir-import-') });
+    const imported = importProjectBundle(importStore, exported.tgzBuffer, {
+      projectId: 'chapel-8dir-roundtrip',
+    });
+    const rtVis = imported.project.rooms
+      .find((r) => r.id === 'chapel-entrance')!
+      .neural.bakedSplat?.occupantAnchors?.[occId]?.standeeVisual;
+    expect(rtVis).toMatchObject({
+      kind: 'turnaround-8dir',
+      relativePath: vis.relativePath,
+      frameCount: 8,
+      premultipliedAlpha: false,
+      provenance: {
+        license: 'CC0-1.0',
+        commercialUseAllowed: true,
+      },
+    });
+    expect((rtVis?.widthPx ?? 0) % 8).toBe(0);
+    expect(importStore.readSpriteBuffer('chapel-8dir-roundtrip', filename)?.byteLength).toBe(
+      vis.byteLength,
+    );
+
+    // Static Player export + serve returns 200 image/webp for declared 8-dir sprite
+    const playerOutDir = makeTempDir('cw-8dir-player-');
+    exportStaticPlayer(store, 'chapel-threshold', { outDir: playerOutDir });
+    expect(existsSync(join(playerOutDir, vis.relativePath))).toBe(true);
+    const playerSrv = await startPlayerServer({
+      target: 'chapel-threshold',
+      dataDir: rootDir,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    runningPlayerServers.push(playerSrv);
+    const pSprite = await fetch(`${playerSrv.url}/${vis.relativePath}`);
+    expect(pSprite.status).toBe(200);
+    expect(pSprite.headers.get('content-type')).toBe('image/webp');
+    const pMissing = await fetch(`${playerSrv.url}/sprites/missing-8dir.webp`);
+    expect(pMissing.status).toBe(404);
+
+    // All 4 engine packs preserve cw_schema_version: "1.0", frameCount: 8, and standeeSpritePath
+    const targets: EngineExportTarget[] = ['godot', 'unity', 'ue5', 'gltf'];
+    for (const target of targets) {
+      const outDir = makeTempDir(`cw-8dir-eng-${target}-`);
+      exportEnginePack(store, 'chapel-threshold', {
+        target,
+        outDir,
+        commercialOnly: true,
+      });
+
+      const manifest = JSON.parse(
+        readFileSync(join(outDir, 'world.cw.json'), 'utf8'),
+      ) as EngineWorldManifest;
+      expect(manifest.cwSchemaVersion).toBe('1.0');
+      expect(manifest.commercialOnly).toBe(true);
+      expect(manifest.omittedAssets).toEqual([]);
+      expect(manifest.spriteFiles).toContain(vis.relativePath);
+      expect(existsSync(join(outDir, vis.relativePath))).toBe(true);
+
+      const entManifest = manifest.rooms.find((r) => r.id === 'chapel-entrance')!;
+      expect(entManifest.occupants[0]).toMatchObject({
+        occupantId: occId,
+        frameCount: 8,
+        spriteFile: vis.relativePath,
+        solid: true,
+      });
+
+      const colDoc = parseGlbDoc(readFileSync(join(outDir, entManifest.collisionGlbFile!)));
+      const occNode = colDoc.nodes.find((n) => n.name === `CW_Occupant_${occId}`);
+      expect(occNode?.extras).toMatchObject({
+        cw_schema_version: '1.0',
+        frameCount: 8,
+        standeeSpritePath: vis.relativePath,
+        worldWidthMeters: vis.worldWidthMeters,
+        worldHeightMeters: vis.worldHeightMeters,
+      });
+    }
+
+    // Re-upload 8-dir sprite tagged CC-BY-NC-SA-4.0 -> commercialOnly rejects; stripNc omits cleanly
+    const ncUpload = await fetch(
+      `${server.url}/api/projects/chapel-threshold/rooms/chapel-entrance/occupants/${occId}/sprite?kind=turnaround-8dir&license=CC-BY-NC-SA-4.0`,
+      {
+        method: 'POST',
+        headers: { ...csrfHeaders, 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(png8),
+      },
+    );
+    expect(ncUpload.status).toBe(200);
+    expect(() => exportProjectBundle(store, 'chapel-threshold', { commercialOnly: true })).toThrow(
+      TarBundleError,
+    );
+    const stripped = exportProjectBundle(store, 'chapel-threshold', {
+      commercialOnly: true,
+      stripNc: true,
+    });
+    expect(stripped.manifest.omittedAssets.some((o) => o.path.startsWith('sprites/'))).toBe(true);
+    const strippedStore = new ProjectStore({ worldsDir: makeTempDir('cw-8dir-stripped-') });
+    const strippedImported = importProjectBundle(strippedStore, stripped.tgzBuffer);
+    expect(
+      strippedImported.project.rooms
+        .find((r) => r.id === 'chapel-entrance')!
+        .neural.bakedSplat?.occupantAnchors?.[occId]?.standeeVisual,
+    ).toBeUndefined();
+  });
 });

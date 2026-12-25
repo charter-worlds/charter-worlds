@@ -64,6 +64,9 @@ export function decodeWalkGrid(data: WalkGridData): DecodedWalkGrid {
   ) {
     throw new Error('Invalid WalkGrid metadata or payload bounds');
   }
+  if (!Number.isFinite(originX) || !Number.isFinite(originY) || !Number.isFinite(originZ)) {
+    throw new Error('Invalid WalkGrid origin coordinates');
+  }
 
   const raw = decodeBase64ToBytes(rleBase64);
   if (raw.byteLength === 0 || (raw.byteLength & 3) !== 0) {
@@ -101,11 +104,22 @@ export function decodeWalkGrid(data: WalkGridData): DecodedWalkGrid {
 
 /** Returns world floor elevation (meters) at (x, z), or null when blocked / out of bounds. */
 export function sampleWalkGridFloorY(grid: DecodedWalkGrid, x: number, z: number): number | null {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
   const gx = Math.floor((x - grid.originX) / grid.cellSizeMeters);
   const gz = Math.floor((z - grid.originZ) / grid.cellSizeMeters);
-  if (gx < 0 || gz < 0 || gx >= grid.width || gz >= grid.height) return null;
-  const v = grid.cells[gz * grid.width + gx]!;
-  return v === WALK_CELL_BLOCKED ? null : grid.originY + v * grid.heightStepMeters;
+  if (
+    !Number.isInteger(gx) ||
+    !Number.isInteger(gz) ||
+    gx < 0 ||
+    gz < 0 ||
+    gx >= grid.width ||
+    gz >= grid.height
+  ) {
+    return null;
+  }
+  const v = grid.cells[gz * grid.width + gx];
+  if (v === undefined || v === WALK_CELL_BLOCKED) return null;
+  return grid.originY + v * grid.heightStepMeters;
 }
 
 function findNearestWalkableCenter(
@@ -245,6 +259,14 @@ export function hasWalkGridLineOfSight(
   toX: number,
   toZ: number,
 ): boolean {
+  if (
+    !Number.isFinite(fromX) ||
+    !Number.isFinite(fromZ) ||
+    !Number.isFinite(toX) ||
+    !Number.isFinite(toZ)
+  ) {
+    return false;
+  }
   const cs = grid.cellSizeMeters;
   const x0 = (fromX - grid.originX) / cs;
   const z0 = (fromZ - grid.originZ) / cs;
@@ -277,9 +299,12 @@ export function hasWalkGridLineOfSight(
         ? (z0 - gz) * tDeltaZ
         : Infinity;
 
-  const maxSteps = Math.min(512, Math.abs(endGx - gx) + Math.abs(endGz - gz) + 2);
+  const maxSteps = Math.min(
+    Math.max(514, grid.width + grid.height + 2),
+    Math.abs(endGx - gx) + Math.abs(endGz - gz) + 2,
+  );
   for (let step = 0; step < maxSteps; step++) {
-    if (tMaxX < tMaxZ) {
+    if (gx !== endGx && (gz === endGz || tMaxX < tMaxZ)) {
       gx += stepX;
       tMaxX += tDeltaX;
     } else {
@@ -303,7 +328,7 @@ export function hasWalkGridLineOfSight(
       }
     }
   }
-  return true;
+  return false;
 }
 
 /**

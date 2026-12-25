@@ -68,29 +68,71 @@ jobs:
         run: node --expose-gc scripts/run-soak-checks.mjs --seed "${CW_FUZZ_SEED}" --parser-iterations 1000 --sessions 500 --require-gc --json-out /tmp/cw-soak-receipt.json
 
       - name: Verify cross-platform reproducible build
-        run: node scripts/verify-reproducible-build.mjs
+        id: repro-build
+        run: |
+          set -euo pipefail
+          node scripts/verify-reproducible-build.mjs | tee /tmp/cw-repro-build.out
 
       - name: Verify Handbook links, Pagefind, CLI, 30 audit codes & serializer parity
-        run: npm run verify:docs
+        id: verify-docs
+        run: |
+          set -euo pipefail
+          npm run verify:docs | tee /tmp/cw-verify-docs.out
 
       - name: Write deep fuzz & memory soak receipt to step summary
+        if: ${{ !cancelled() }}
         env:
           NODE_VER: ${{ matrix.node-version }}
+          REPRO_OUTCOME: ${{ steps.repro-build.outcome }}
+          DOCS_OUTCOME: ${{ steps.verify-docs.outcome }}
         run: |
           node -e '
             const fs = require("node:fs");
-            const r = JSON.parse(fs.readFileSync("/tmp/cw-soak-receipt.json", "utf8"));
-            const p = r.parserSoak;
-            const m = r.memorySoak;
+            const readJsonFromFile = (path) => {
+              if (!fs.existsSync(path)) return { raw: "", json: null };
+              const raw = fs.readFileSync(path, "utf8");
+              const start = raw.indexOf("{");
+              const end = raw.lastIndexOf("}");
+              if (start < 0 || end <= start) return { raw, json: null };
+              try {
+                return { raw, json: JSON.parse(raw.slice(start, end + 1)) };
+              } catch {
+                return { raw, json: null };
+              }
+            };
+            const soak = readJsonFromFile("/tmp/cw-soak-receipt.json").json;
+            const p = soak && soak.parserSoak;
+            const m = soak && soak.memorySoak;
+            const reproParsed = readJsonFromFile("/tmp/cw-repro-build.out");
+            const repro = reproParsed.json;
+            const reproOk = process.env.REPRO_OUTCOME === "success"
+              && Boolean(repro && repro.status === "REPRODUCIBLE_BUILD_OK" && reproParsed.raw.includes("REPRODUCIBLE_BUILD_OK"));
+            const reproStatus = process.env.REPRO_OUTCOME === "skipped" ? "SKIPPED" : (reproOk ? "PASS" : "FAIL");
+            const reproMetric = repro
+              ? `\`REPRODUCIBLE_BUILD_OK\` (\`distFiles=${repro.distFiles}\`, \`packFiles=${repro.packFiles}\`)`
+              : "metrics unavailable";
+            const docsParsed = readJsonFromFile("/tmp/cw-verify-docs.out");
+            const docs = docsParsed.json;
+            const docsOk = process.env.DOCS_OUTCOME === "success"
+              && Boolean(docs && docs.status === "VERIFY_SITE_DOCS_OK");
+            const docsStatus = process.env.DOCS_OUTCOME === "skipped" ? "SKIPPED" : (docsOk ? "PASS" : "FAIL");
+            const docsMetric = docs
+              ? `\`VERIFY_SITE_DOCS_OK\` (\`htmlFilesChecked=${docs.htmlFilesChecked}\`, \`internalLinksChecked=${docs.internalLinksChecked}\`, \`auditCodesVerified=${docs.auditCodesVerified}\`)`
+              : "metrics unavailable";
             const lines = [
               `### Deep Fuzz & Memory Soak (Node ${process.env.NODE_VER})`,
               "",
               "| Check | Result | Metric |",
               "| :--- | :--- | :--- |",
-              `| Daily Seed | OK | \`${process.env.CW_FUZZ_SEED}\` (\`CHARTER_FUZZ_RUNS=600\`) |`,
-              `| Adversarial Parser DoS | ${p.ok ? "PASS" : "FAIL"} | \`${p.rejectedCount}/${p.totalPayloads}\` typed rejections, \`0\` crashes, \`${p.totalDurationMs} ms\` |`,
-              `| 500-Session Memory Leak | ${m.ok ? "PASS" : "FAIL"} | \`${m.sessionCount}\` sessions, heap \`${m.baselineHeapMiB} -> ${m.finalHeapMiB} MiB\` (\`${m.heapGrowthMiB} MiB < ${m.maxHeapGrowthMiB} MiB\`), \`stateHash=${m.deterministicStateHash}\` |`,
-              `| Reproducible Build & Docs | PASS | \`REPRODUCIBLE_BUILD_OK\` & \`VERIFY_SITE_DOCS_OK\` |`,
+              `| Daily Seed | OK | \`${process.env.CW_FUZZ_SEED || "unavailable"}\` (\`CHARTER_FUZZ_RUNS=600\`) |`,
+              p
+                ? `| Adversarial Parser DoS | ${p.ok ? "PASS" : "FAIL"} | \`${p.rejectedCount}/${p.totalPayloads}\` typed rejections, \`0\` crashes, \`${p.totalDurationMs} ms\` |`
+                : "| Adversarial Parser DoS | FAIL | receipt unavailable |",
+              m
+                ? `| 500-Session Memory Leak | ${m.ok ? "PASS" : "FAIL"} | \`${m.sessionCount}\` sessions, heap \`${m.baselineHeapMiB} → ${m.finalHeapMiB} MiB\` (\`${m.heapGrowthMiB} MiB < ${m.maxHeapGrowthMiB} MiB\`), \`stateHash=${m.deterministicStateHash}\` |`
+                : "| 500-Session Memory Leak | FAIL | receipt unavailable |",
+              `| Reproducible Build | ${reproStatus} | ${reproMetric} |`,
+              `| Site & Docs Verification | ${docsStatus} | ${docsMetric} |`,
               "",
             ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
@@ -143,6 +185,7 @@ jobs:
         run: ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Run headless Chromium + 80 dual-theme axe-core WCAG 2.1 AA E2E smoke
+        id: e2e-chromium
         if: matrix.browser == 'chromium'
         run: npm run test:e2e
 
@@ -154,6 +197,7 @@ jobs:
           ./node_modules/.bin/playwright install --with-deps firefox
 
       - name: Run headless Firefox WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        id: e2e-firefox
         if: matrix.browser == 'firefox'
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
@@ -165,10 +209,12 @@ jobs:
         run: ./node_modules/.bin/playwright install webkit
 
       - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        id: e2e-webkit
         if: matrix.browser == 'webkit'
         run: ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
 
       - name: Clean-room published npm tarball smoke test
+        id: npm-smoke
         if: matrix.browser == 'chromium'
         env:
           DIST_TAG: ${{ inputs.dist_tag || 'next' }}
@@ -200,6 +246,7 @@ jobs:
           echo "SOAK_NPM_RESOLVED=${RESOLVED_VERSION} (@${RESOLVED_TAG})" >> "$GITHUB_ENV"
 
       - name: Verify live GitHub Pages surfaces return HTTP 200
+        id: live-pages
         if: matrix.browser == 'chromium'
         run: |
           set -euo pipefail
@@ -214,12 +261,42 @@ jobs:
               exit 1
             fi
           done
-          {
-            echo "### 4-Runtime & Live Surface Soak (Chromium)"
-            echo ""
-            echo "| Surface | Status |"
-            echo "| :--- | :--- |"
-            echo "| Clean-room npm smoke | PASS (\`charter-worlds@${SOAK_NPM_RESOLVED}\`) |"
-            echo "| Live Landing / Handbook / Demo | PASS (\`HTTP 200\` × 3) |"
-            echo "| 80 Dual-Theme axe-core + 4-Runtime Parity | PASS |"
-          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write browser & live surface soak summary
+        if: ${{ !cancelled() }}
+        env:
+          BROWSER: ${{ matrix.browser }}
+          MATRIX_OS: ${{ matrix.os }}
+          E2E_CHROMIUM: ${{ steps.e2e-chromium.outcome }}
+          E2E_FIREFOX: ${{ steps.e2e-firefox.outcome }}
+          E2E_WEBKIT: ${{ steps.e2e-webkit.outcome }}
+          NPM_SMOKE: ${{ steps.npm-smoke.outcome }}
+          LIVE_PAGES: ${{ steps.live-pages.outcome }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const browser = process.env.BROWSER || "unknown";
+            const statusLabel = (o) => (o === "success" ? "PASS" : o === "skipped" ? "SKIPPED" : "FAIL");
+            const titles = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+            const title = titles[browser] || browser;
+            const lines = [
+              `### 4-Runtime & Live Surface Soak (${title})`,
+              "",
+              "| Check | Result | Detail |",
+              "| :--- | :--- | :--- |",
+            ];
+            if (browser === "chromium") {
+              const npmResolved = process.env.SOAK_NPM_RESOLVED;
+              const npmDetail = npmResolved ? `\`charter-worlds@${npmResolved}\`` : "not available";
+              const pagesDetail = process.env.LIVE_PAGES === "success" ? "`HTTP 200` × 3" : "check failed or skipped";
+              lines.push(`| Clean-room npm smoke | ${statusLabel(process.env.NPM_SMOKE)} | ${npmDetail} |`);
+              lines.push(`| Live Landing / Handbook / Demo | ${statusLabel(process.env.LIVE_PAGES)} | ${pagesDetail} |`);
+              lines.push(`| 80 Dual-Theme axe-core + 4-Runtime Parity | ${statusLabel(process.env.E2E_CHROMIUM)} | \`${process.env.MATRIX_OS || "ubuntu-24.04"}\` |`);
+            } else if (browser === "firefox") {
+              lines.push(`| Firefox WebGL2 + axe-core E2E smoke | ${statusLabel(process.env.E2E_FIREFOX)} | \`${process.env.MATRIX_OS || "ubuntu-24.04"}\` |`);
+            } else {
+              lines.push(`| WebKit WebGL2 + axe-core E2E smoke | ${statusLabel(process.env.E2E_WEBKIT)} | \`${process.env.MATRIX_OS || "macos-15"}\` |`);
+            }
+            lines.push("");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '

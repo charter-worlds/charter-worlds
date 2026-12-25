@@ -42,9 +42,9 @@ function formatLicenseBadge(prov: {
 }): { label: string; color: string; title: string } {
   if (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0') {
     return {
-      label: `NC — Non-Commercial (${prov.license})`,
+      label: `NC (${prov.license})`,
       color: '#f4c663',
-      title: 'Non-commercial license: excluded or rejected under --commercial-only bundle export',
+      title: `Non-commercial license (${prov.license}): excluded or rejected under --commercial-only bundle export`,
     };
   }
   if (prov.license === 'UNSPECIFIED') {
@@ -56,13 +56,13 @@ function formatLicenseBadge(prov: {
   }
   if (prov.license === 'PROPRIETARY') {
     return {
-      label: 'Proprietary (Paid Terms)',
+      label: 'Proprietary',
       color: '#73b8ff',
-      title: 'Proprietary hosted provider terms',
+      title: 'Proprietary hosted provider terms (paid terms)',
     };
   }
   return {
-    label: `Commercial OK (${prov.license})`,
+    label: `Commercial (${prov.license})`,
     color: '#4fd9a2',
     title: `Permissive license (${prov.license}) cleared for commercial bundle export`,
   };
@@ -514,6 +514,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
       if (wsSession.confirmGenieModal || document.querySelector('[role="dialog"]')) return;
       if (isTyping(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       if (e.code === 'Space') {
         if (isBakedSplatActive || isInteractiveElement(e.target)) return;
@@ -529,7 +530,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         return;
       }
 
-      if (e.key >= '1' && e.key <= '9') {
+      if (!rpgActive && e.key >= '1' && e.key <= '9') {
         const choice = connectedExits[Number(e.key) - 1];
         if (choice) {
           e.preventDefault();
@@ -538,8 +539,8 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         }
       }
 
-      if (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'KeyR') {
-        const ia = room.interactables.find((i) => i.actionKey === e.code) ?? room.interactables[0];
+      if (!rpgActive && (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'KeyR')) {
+        const ia = room.interactables.find((i) => i.actionKey === e.code);
         if (ia) {
           e.preventDefault();
           wsSession.triggerImpulse(
@@ -586,6 +587,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     handleExitClick,
     isBakedSplatActive,
     room.interactables,
+    rpgActive,
     splatViewport.resetCameraToSpawn,
     wsSession,
   ]);
@@ -888,10 +890,10 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           {/* Top Viewport HUD */}
           <div className="stage-hud-top">
             <div
+              className="stage-hud-status"
               role="status"
               aria-live="polite"
               aria-atomic="false"
-              style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
             >
               {isBakedSplatActive ? (
                 <>
@@ -990,7 +992,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               )}
             </div>
 
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div className="stage-hud-actions">
               {isBakedSplatActive ? (
                 <>
                   {(fromRoomId || connectedExits[0]) && (

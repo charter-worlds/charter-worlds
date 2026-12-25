@@ -12,11 +12,13 @@ This reference mirrors live `dist/server/cli.js --help`, `src/server/studio-serv
 ```text
 Usage:
   charter-worlds [options]
-  charter-worlds init <dir> [--demo] [--living] [--force] [--json]
-  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds init <dir> [--demo] [--living] [--town] [--genre <gothic|frontier|scifi|noir>] [--name <title>] [--force] [--pretty] [--human] [--json]
+  charter-worlds audit <project-id | init-dir> [--data-dir <dir>] [--commercial-only] [--strict] [--json]
+  charter-worlds import-sprite <project-id | init-dir> [--data-dir <dir>] (--room <id> (--occupant <id> | --hotspot <id> [--state <id>]) (--sheet <file> | --frames-dir <dir>) | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>] [--attribution <text>] [--generator <id>] [--dry-run] [--json]
+  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
-  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
+  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--colab-shape <standard|high-mem>] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--timeout-s <sec>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
   charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
@@ -38,14 +40,16 @@ Usage:
 | `-V`, `--version` | — | Print package version and exit `0` |
 | `-h`, `--help` | — | Print help message and exit `0` |
 
-### `init`, `inspect`, `doctor`, `bake`, `bake-voices`, `export`, and `bundle` Flags
+### `init`, `audit`, `import-sprite`, `inspect`, `doctor`, `bake`, `bake-voices`, `export`, and `bundle` Flags
 
 | Subcommand Group | Flags |
 | :--- | :--- |
-| **`init`** | `--demo` (3-room MIT walkthrough), `--living` (with `--demo`, *The Chapel Threshold* Living Showcase), `--force`, `--json` |
+| **`init`** | `--demo` (3-room MIT walkthrough), `--living` (with `--demo`, *The Chapel Threshold* Living Showcase), `--town` (solvable 3-room starter town), `--genre <gothic\|frontier\|scifi\|noir>`, `--name <title>`, `--pretty` / `--human` (human-readable summary), `--force`, `--json` |
+| **`audit`** | `--data-dir <dir>`, `--commercial-only`, `--strict` (exit `1` on warnings), `--json` |
+| **`import-sprite`** | `--data-dir <dir>`, `--room <id>`, `--occupant <id>`, `--hotspot <id>`, `--state <id>`, `--sheet <file>`, `--frames-dir <dir>`, `--manifest <batch.json>`, `--kind <cutout-1dir\|turnaround-4dir\|turnaround-8dir\|prop-strip>`, `--frame-count <1..8>`, `--license <SPDX>`, `--attribution <text>`, `--generator <id>`, `--dry-run`, `--json` |
 | **`inspect colmap`** | `--json` |
-| **`doctor`** | `--bake`, `--colab`, `--colab-gpu <T4\|auto\|L4,T4>`, `--json` |
-| **`bake` (Local)** | `--room <id>`, `--project <id>`, `--data-dir <dir>`, `--preset fast-5k\|balanced-10k`, `--max-splats <1000..1000000>`, `--dry-run`, `--force-collapse`, `--json` |
+| **`doctor`** | `--bake`, `--colab`, `--colab-gpu <T4\|auto\|L4,T4>`, `--colab-shape <standard\|high-mem>`, `--json` |
+| **`bake` (Local)** | `--room <id>`, `--project <id>`, `--data-dir <dir>`, `--preset fast-5k\|balanced-10k`, `--max-splats <1000..1000000>`, `--timeout-s <sec>`, `--batch <roomId=framesDir>`, `--dry-run`, `--force-collapse`, `--json` |
 | **`bake` (Colab)** | `--colab`, `--colab-gpu <chain>`, `--colab-shape <standard\|high-mem>`, `--colab-cap <cu>`, `--colab-max-rate <r>`, `--colab-wall-s <sec>`, `--colab-workers <n>`, `--colab-session <name>`, `--batch <roomId=framesDir>` |
 | **`bake-voices`** | `--data-dir <dir>`, `--backend python\|http\|synthetic`, `--url <http://127.0.0.1:...>`, `--voice <id>`, `--speed <0.5..2.0>`, `--voice-license <SPDX>`, `--format auto\|mp3\|wav`, `--force`, `--dry-run`, `--json` |
 | **`export player`** | `--out <dir>`, `--zip <itch.zip>`, `--commercial-only`, `--strip-nc` |
@@ -88,10 +92,11 @@ Every `/api/*` request enforces a loopback `Origin` guard; every mutating reques
 
 | Route | Method | Auth | Purpose |
 | :--- | :--- | :---: | :--- |
+| `/api/health` | `GET`, `HEAD` | Loopback | Token-free readiness probe returning `{ ok, service, version, uptimeSec, genie4Configured, stage }` (player server also serves `GET /health`) |
 | `/api/bootstrap` | `GET` | Loopback | Returns per-boot CSRF token, worker URL, spend summary, `stageWsPath: "/api/stage"`, and upload limits (`96 MiB` `.spz`, `256 MiB` streaming `.ply`) |
 | `/api/worker/probe` | `GET` | Loopback | Non-disruptive `worker.hello` probe against `:8090` (returns RAM cache if worker is busy, zero CUDA perturbation) |
 | `/api/projects` | `GET`, `POST` | CSRF on `POST` | List project summaries or create a new blank room/town project |
-| `/api/projects/import-wf` | `POST` | CSRF | One-way import or 3-way provenance-preserving re-import of a `world-forge` `.wfproject.json` |
+| `/api/projects/import-wf` | `POST` | CSRF | Import or 3-way re-import a `world-forge` `.wfproject.json` `ProjectBundle` or `WorldProject` (`422` on `.wfkit.json`, `409` on source mismatch or unconfirmed asset-room deletion) |
 | `/api/projects/import-bundle` | `POST` | CSRF | Import `.cwbundle.tgz` (`128 MiB` compressed / `256 MiB` decompressed cap, regular files only, SHA-256 verified, atomic commit) |
 | `/api/projects/:id` | `GET`, `PUT`, `DELETE` | CSRF on `PUT`/`DELETE` | Read, save (via `parseWalkWorldProject`), or delete a project |
 | `/api/projects/:id/bundle` | `GET` | Loopback | Stream deterministic `.cwbundle.tgz` (`?commercialOnly=1&stripNc=1`; HTTP `409` on NC block) |
@@ -125,7 +130,8 @@ Every `/api/*` request enforces a loopback `Origin` guard; every mutating reques
 | `/api/projects/:id/rpg/advance` | `POST` | CSRF | Advance session tick |
 | `/api/projects/:id/rpg/save` | `POST` | CSRF | Serialize deterministic RPG session snapshot |
 | `/api/projects/:id/rpg/load` | `POST` | CSRF | Restore serialized RPG session snapshot |
-| `/api/projects/:id/rpg/stop` | `POST` | CSRF | Cleanly dispose active RPG session |
+| `/api/projects/:id/rpg/stop` | `POST` | CSRF | Cleanly dispose active RPG session scoped to `:id` |
+| `/api/stage/cancel` | `POST` | CSRF (`X-Charter-Token` or keepalive JSON body) | `pagehide`-safe rapid cancellation of active live stage sessions with settlement & orphan-rescue telemetry |
 | `/api/stage` | `WebSocket` | CSRF + Origin | Unified binary stage relay: `0x01` + JPEG video frame, `0x02` + 48 kHz Int16 PCM audio frame, and JSON control messages (`stage.start`, `stage.action`, `stage.input`, `stage.stop`) |
 
 ---

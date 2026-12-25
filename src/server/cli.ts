@@ -4,14 +4,28 @@
 // src/server/cli.ts
 // CLI entrypoint for Charter Worlds Studio (127.0.0.1 loopback by default, $0 offline stub mode).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  SPDX_ASSET_LICENSES,
+  type SpdxAssetLicense,
+} from '../shared/schema.js';
 import {
   BAKE_MAX_MAX_SPLATS,
   BAKE_MIN_MAX_SPLATS,
   BakeRunnerError,
   bakeRoomLocal,
+  bakeTownLocal,
   isBakePreset,
   runBakeDoctor,
   type BakePresetName,
@@ -32,12 +46,26 @@ import {
   isEngineExportTarget,
   type EngineExportTarget,
 } from './engine-exporter.js';
+import { redactSecrets, type LogLevel } from './path-guard.js';
 import { exportStaticPlayer, startPlayerServer } from './player-exporter.js';
-import { ProjectInitError, initCharterWorkspace } from './project-init.js';
+import {
+  INIT_GENRES,
+  ProjectInitError,
+  initCharterWorkspace,
+  isInitGenreKey,
+  type InitGenreKey,
+} from './project-init.js';
 import { ProjectStore } from './project-store.js';
+import {
+  SpriteCodecError,
+  sortDirectionalFramePaths,
+  stitchTurnaroundFramesToPng,
+  type StandeeSpriteKind,
+} from './sprite-codec.js';
 import { createStudioServer } from './studio-server.js';
 import {
   TarBundleError,
+  auditProjectWorkspace,
   exportProjectBundle,
   importProjectBundle,
   inspectProjectBundle,
@@ -52,7 +80,7 @@ import {
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
 
-export type LogLevel = 'silent' | 'normal' | 'verbose' | 'debug';
+export { redactSecrets, type LogLevel };
 
 export interface StructuredCliError {
   code: string;
@@ -93,17 +121,6 @@ export function readPackageVersion(): string {
   }
 }
 
-export function redactSecrets(input: string): string {
-  let out = input.replace(/\bAIza[0-9A-Za-z_-]{20,}\b/g, '[REDACTED]');
-  for (const envKey of ['GEMINI_API_KEY', 'GOOGLE_API_KEY']) {
-    const val = process.env[envKey];
-    if (val && val.length >= 6) {
-      out = out.split(val).join('[REDACTED]');
-    }
-  }
-  return out;
-}
-
 export function loadDotEnvIfPresent(dataDir: string): void {
   const candidates = [resolve(dataDir, '.env'), resolve(process.cwd(), '.env')];
   for (const envPath of candidates) {
@@ -133,15 +150,31 @@ export function printHelp(version: string): void {
 
 Usage:
   charter-worlds [options]
-  charter-worlds init <dir> [--demo] [--living] [--force] [--json]
-  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds init <dir> [--demo] [--living] [--town] [--genre <gothic|frontier|scifi|noir>]
+    [--name <title>] [--force] [--pretty] [--json]
+  charter-worlds audit <project-id | init-dir> [--data-dir <dir>] [--commercial-only]
+    [--strict] [--json]
+  charter-worlds import-sprite <project-id | init-dir> [--data-dir <dir>]
+    (--room <id> (--occupant <id> | --hotspot <id> [--state <id>]) (--sheet <file> | --frames-dir <dir>)
+    | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>]
+    [--attribution <text>] [--generator <id>] [--dry-run] [--json]
+  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>]
+    [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
-  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
-  charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
-  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
-  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
-  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
+  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>]
+    [--colab-shape <standard|high-mem>] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [bake-options] [colab-options]
+    [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake --batch <room=dir> [--batch <room=dir>...] [bake-options] [colab-options]
+    [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>]
+    [voice-bake-options] [--json]
+  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>]
+    [--commercial-only] [--strip-nc]
+  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf>
+    [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
+  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz>
+    [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
 
@@ -152,20 +185,42 @@ Options:
   --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
   --log-level <level>      Log verbosity: silent|normal|verbose|debug (default: normal)
   --debug                  Include redacted stack traces on fatal errors
+  --json                   Emit machine-readable JSON output for audit, import-sprite, inspect colmap,
+                           doctor --bake, bake (also silences stderr progress), bake-voices, and bundle inspect;
+                           init emits JSON by default (pass --pretty for human-readable output)
   -V, --version            Show version and exit
   -h, --help               Show this help message and exit
 
 Init Options:
   --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
   --living                 With --demo, scaffold The Chapel Threshold Living RPG Showcase (standees, 2-frame props, combat, parley, quests, equipment)
+  --town                   Scaffold a solvable 3-room starter town tailored to --genre
+  --genre <name>           Curated starter genre: gothic (default) | frontier | scifi | noir
+  --name <title>           Custom project display title (derives slug project ID)
+  --pretty, --human        Print human-readable init summary with next commands instead of raw JSON
   --force                  Overwrite an existing project JSON inside <dir>
-  --json                   Emit machine-readable JSON init summary (default output format)
 
-Local Apache-2.0 Bake & COLMAP Inspection Options:
+Audit & Sprite Import Options:
+  --strict                 With audit, fail with exit 1 if any warning findings are present
+  --room <id>              Target room ID for import-sprite (or bake)
+  --occupant <id>          Target occupant ID in --room for import-sprite
+  --hotspot <id>           Target interactable hotspot ID in --room for import-sprite
+  --state <id>             Optional prop state ID when targeting --hotspot with import-sprite
+  --sheet <file>           Single cutout or horizontal strip image (PNG/WebP/JPEG) for import-sprite
+  --frames-dir <dir>       Directory of 1..8 directional (N,NE,E,SE,S,SW,W,NW) or prop frames to stitch
+  --kind <kind>            Standee kind: cutout-1dir | turnaround-4dir | turnaround-8dir | prop-strip
+  --frame-count <1..8>     Explicit frame count for prop-strip sheets
+  --license <SPDX>         SPDX license for imported sprites (e.g. MIT, CC0-1.0, Apache-2.0)
+  --attribution <text>     Optional provenance attribution string for imported sprites
+  --generator <id>         Optional generator ID stamp (e.g. facet-turnaround)
+  --manifest <batch.json>  Batch JSON file importing multiple sprites in one command
+
+Local Apache-2.0 Bake & COLMAP Inspection Options ([bake-options], [colab-options]):
   --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
   --project <id>           Target project ID inside --data-dir (auto-detected if unique)
   --preset <name>          Local Brush preset: fast-5k (default, ~50s) | balanced-10k (~90s)
   --max-splats <n>         Cap baked Gaussians (1000..1000000): 60% COLMAP seed cap + Brush flag + SPZ clamp
+  --timeout-s <sec>        Per-subprocess timeout ceiling in seconds for local ffmpeg/python/brush steps
   --dry-run                Validate inputs & print planned Apache-2.0 MapAnything + Brush argv without running
   --force-collapse         Proceed with Brush even if inspect colmap flags OPPOSITE_VIEW_COLLAPSE
   --bake                   Run local Apache-2.0 bake toolchain checks (python, mapanything, brush, ffmpeg)
@@ -177,17 +232,35 @@ Local Apache-2.0 Bake & COLMAP Inspection Options:
   --colab-wall-s <sec>     Hard Colab wall-clock limit in seconds (default: 3600)
   --colab-workers <n>      Horizontal Colab worker count for --batch town baking (1-2 on T4, auto-degrades on 412)
   --colab-session <name>   Colab session name / prefix (default: cw-bake)
-  --batch <room=dir>       Repeatable room=framesDir pair for sharded 2x T4 Colab town baking
+  --batch <room=dir>       Repeatable room=framesDir pair for sequential local (or --colab sharded) town baking
+
+Voice Bake Options ([voice-bake-options], ITU-R BS.1770-4 -18.0 LUFS / -1.0 dBTP, <= 512 KiB/stem):
+  --backend <mode>         Synthesis backend: python (default, Kokoro) | http (loopback) | synthetic (offline PCM)
+  --url <loopback-url>     Loopback http:// endpoint required for --backend http (redirects blocked)
+  --voice <id>             Approved Kokoro voice ID (default: node voiceId or soundboard default)
+  --speed <0.5..2.0>       Speech rate multiplier between 0.5 and 2.0 (default: 1.0)
+  --voice-license <SPDX>   SPDX license for baked stems (default: Apache-2.0 for python/synthetic; NOASSERTION for http)
+  --format <fmt>           Output format: auto (default: 80k 24kHz .mp3 via ffmpeg, else 16kHz .wav) | mp3 | wav
+  --force                  Re-bake all dialogue nodes instead of reusing cached stems
+  --dry-run                Validate inputs and print planned voice stems without synthesizing or writing
 
 Bundle, Player & Engine Export Options:
   --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
   --out <path>             Output file for bundle export or folder for export player/engine
   --zip <file.zip>         Output deterministic PKZIP archive for export player or export engine
-  --commercial-only        Fail export if any non-commercial (CC-BY-NC-SA-4.0) asset is present
+  --commercial-only        Fail export or audit if any non-commercial (CC-BY-NC-SA-4.0 / NOASSERTION) asset is present
   --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
   --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
   --overwrite              Allow bundle import to replace an existing project with --project-id
-  --json                   Emit machine-readable JSON for bundle inspect
+
+Examples:
+  charter-worlds init ./my-world --demo --living
+  charter-worlds init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
+  charter-worlds audit ./my-world --commercial-only --json
+  charter-worlds import-sprite ./my-world --room chapel-nave --occupant warden --frames-dir ./warden-8dir --license MIT
+  charter-worlds play cloister-chapel-demo --data-dir ./my-world
+  charter-worlds --data-dir ./my-world
+  charter-worlds export player cloister-chapel-demo --data-dir ./my-world --out ./dist-player
 
 Environment:
   CHARTER_STUDIO_PORT      Override default Studio port (4310)
@@ -257,7 +330,42 @@ export interface InitCliCommand {
   targetDir: string;
   demo: boolean;
   living: boolean;
+  town: boolean;
+  genre?: InitGenreKey;
+  name?: string;
+  pretty: boolean;
   force: boolean;
+  json: boolean;
+}
+
+export interface AuditCliCommand {
+  kind: 'audit';
+  projectTarget: string;
+  dataDir: string;
+  commercialOnly: boolean;
+  strict: boolean;
+  json: boolean;
+}
+
+export interface ImportSpriteCliCommand {
+  kind: 'import-sprite';
+  projectTarget: string;
+  dataDir: string;
+  roomId?: string;
+  occupantId?: string;
+  hotspotId?: string;
+  stateId?: string;
+  sheetPath?: string;
+  framesDir?: string;
+  manifestPath?: string;
+  spriteKind?: StandeeSpriteKind;
+  frameCount?: number;
+  license?: SpdxAssetLicense;
+  attribution?: string;
+  generatorId?: string;
+  worldHeightMeters?: number;
+  worldWidthMeters?: number;
+  dryRun: boolean;
   json: boolean;
 }
 
@@ -283,6 +391,7 @@ export interface BakeCliCommand {
   dataDir: string;
   preset: BakePresetName;
   maxSplats?: number;
+  timeoutMs?: number;
   colab?: true;
   colabConfig?: ColabBakeConfig;
   batchRooms?: readonly ColabTownBakeItem[];
@@ -564,6 +673,7 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
   let projectId: string | undefined;
   let presetRaw = 'fast-5k';
   let maxSplatsRaw: string | undefined;
+  let timeoutSRaw: string | undefined;
   let dryRun = false;
   let forceCollapse = false;
   let json = false;
@@ -632,6 +742,11 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
       i++;
     } else if (!endOfOpts && arg.startsWith('--max-splats=')) {
       maxSplatsRaw = arg.slice('--max-splats='.length).trim();
+    } else if (!endOfOpts && arg === '--timeout-s') {
+      timeoutSRaw = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--timeout-s=')) {
+      timeoutSRaw = arg.slice('--timeout-s='.length).trim();
     } else if (!endOfOpts && arg === '--colab') {
       colab = true;
     } else if (!endOfOpts && arg === '--colab-gpu') {
@@ -684,7 +799,6 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
       colab = true;
       colabSession = arg.slice('--colab-session='.length).trim();
     } else if (!endOfOpts && (arg === '--batch' || arg.startsWith('--batch='))) {
-      colab = true;
       const rawPair = arg === '--batch' ? takeVal(i++, arg).trim() : arg.slice('--batch='.length).trim();
       const eq = rawPair.indexOf('=');
       if (eq <= 0 || eq === rawPair.length - 1) {
@@ -768,6 +882,21 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
     maxSplats = parsedMax;
   }
 
+  let timeoutMs: number | undefined;
+  if (timeoutSRaw !== undefined) {
+    const parsedTimeout = Number(timeoutSRaw);
+    if (!Number.isFinite(parsedTimeout) || parsedTimeout < 1 || parsedTimeout > 86_400) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_TIMEOUT',
+        message: `Invalid --timeout-s value "${timeoutSRaw}". Expected a number of seconds between 1 and 86400.`,
+        hint: 'Example: --timeout-s 1800',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    timeoutMs = Math.round(parsedTimeout * 1000);
+  }
+
   let colabConfig: ColabBakeConfig | undefined;
   if (colab) {
     try {
@@ -810,6 +939,7 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
     dataDir,
     preset: presetRaw,
     ...(maxSplats !== undefined ? { maxSplats } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(colab ? { colab: true as const } : {}),
     ...(colabConfig ? { colabConfig } : {}),
     ...(batchRooms.length > 0 ? { batchRooms } : {}),
@@ -819,14 +949,416 @@ export function parseBakeArgs(argv: readonly string[]): BakeCliCommand | null {
   };
 }
 
+export function parseAuditArgs(argv: readonly string[]): AuditCliCommand | null {
+  if (argv[0] !== 'audit') return null;
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let commercialOnly = false;
+  let strict = false;
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds audit --help" to see audit flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+    } else if (!endOfOpts && arg === '--commercial-only') {
+      commercialOnly = true;
+    } else if (!endOfOpts && arg === '--strict') {
+      strict = true;
+    } else if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (!endOfOpts && arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown audit flag: ${arg}`,
+        hint: 'Use "charter-worlds audit <project-id|init-dir> [--data-dir <dir>] [--commercial-only] [--strict] [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const projectTarget = positionals[0];
+  if (!projectTarget) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_PROJECT',
+      message: 'audit requires a <project-id | init-dir> target.',
+      hint: 'Example: charter-worlds audit ./my-world --commercial-only --json',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'audit',
+    projectTarget,
+    dataDir,
+    commercialOnly,
+    strict,
+    json,
+  };
+}
+
+const VALID_SPRITE_KINDS = new Set<StandeeSpriteKind>([
+  'cutout-1dir',
+  'turnaround-4dir',
+  'turnaround-8dir',
+  'prop-strip',
+]);
+
+function parseSpdxLicenseArg(raw: string, flagName: string): SpdxAssetLicense {
+  const trimmed = raw.trim();
+  if (!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimmed)) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_LICENSE',
+      message: `Unsupported ${flagName} "${trimmed}". Allowed: ${SPDX_ASSET_LICENSES.join(', ')}.`,
+      hint: 'Example: --license MIT or --license CC0-1.0',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  return trimmed as SpdxAssetLicense;
+}
+
+export function parseImportSpriteArgs(argv: readonly string[]): ImportSpriteCliCommand | null {
+  if (argv[0] !== 'import-sprite') return null;
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let roomId: string | undefined;
+  let occupantId: string | undefined;
+  let hotspotId: string | undefined;
+  let stateId: string | undefined;
+  let sheetPath: string | undefined;
+  let framesDir: string | undefined;
+  let manifestPath: string | undefined;
+  let spriteKind: StandeeSpriteKind | undefined;
+  let frameCount: number | undefined;
+  let license: SpdxAssetLicense | undefined;
+  let attribution: string | undefined;
+  let generatorId: string | undefined;
+  let worldHeightMeters: number | undefined;
+  let worldWidthMeters: number | undefined;
+  let dryRun = false;
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds import-sprite --help" to see valid flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+    } else if (!endOfOpts && arg === '--dry-run') {
+      dryRun = true;
+    } else if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (!endOfOpts && arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (!endOfOpts && arg === '--room') {
+      roomId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--room=')) {
+      roomId = arg.slice('--room='.length).trim();
+    } else if (!endOfOpts && arg === '--occupant') {
+      occupantId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--occupant=')) {
+      occupantId = arg.slice('--occupant='.length).trim();
+    } else if (!endOfOpts && arg === '--hotspot') {
+      hotspotId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--hotspot=')) {
+      hotspotId = arg.slice('--hotspot='.length).trim();
+    } else if (!endOfOpts && arg === '--state') {
+      stateId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--state=')) {
+      stateId = arg.slice('--state='.length).trim();
+    } else if (!endOfOpts && arg === '--sheet') {
+      sheetPath = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--sheet=')) {
+      sheetPath = resolve(arg.slice('--sheet='.length));
+    } else if (!endOfOpts && arg === '--frames-dir') {
+      framesDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--frames-dir=')) {
+      framesDir = resolve(arg.slice('--frames-dir='.length));
+    } else if (!endOfOpts && arg === '--manifest') {
+      manifestPath = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--manifest=')) {
+      manifestPath = resolve(arg.slice('--manifest='.length));
+    } else if (!endOfOpts && arg === '--kind') {
+      const k = takeVal(i, arg).trim() as StandeeSpriteKind;
+      i++;
+      if (!VALID_SPRITE_KINDS.has(k)) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_KIND',
+          message: `Unsupported --kind "${k}". Expected cutout-1dir, turnaround-4dir, turnaround-8dir, or prop-strip.`,
+          hint: 'Example: --kind turnaround-8dir',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      spriteKind = k;
+    } else if (!endOfOpts && arg.startsWith('--kind=')) {
+      const k = arg.slice('--kind='.length).trim() as StandeeSpriteKind;
+      if (!VALID_SPRITE_KINDS.has(k)) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_KIND',
+          message: `Unsupported --kind "${k}". Expected cutout-1dir, turnaround-4dir, turnaround-8dir, or prop-strip.`,
+          hint: 'Example: --kind turnaround-8dir',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      spriteKind = k;
+    } else if (!endOfOpts && arg === '--frame-count') {
+      const n = Number(takeVal(i, arg));
+      i++;
+      if (!Number.isInteger(n) || n < 1 || n > 8) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_FLAG',
+          message: `Invalid --frame-count "${String(n)}". Expected an integer between 1 and 8.`,
+          hint: 'Example: --frame-count 2',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      frameCount = n;
+    } else if (!endOfOpts && arg.startsWith('--frame-count=')) {
+      const n = Number(arg.slice('--frame-count='.length));
+      if (!Number.isInteger(n) || n < 1 || n > 8) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_FLAG',
+          message: `Invalid --frame-count "${String(n)}". Expected an integer between 1 and 8.`,
+          hint: 'Example: --frame-count 2',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      frameCount = n;
+    } else if (!endOfOpts && arg === '--license') {
+      license = parseSpdxLicenseArg(takeVal(i, arg), '--license');
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--license=')) {
+      license = parseSpdxLicenseArg(arg.slice('--license='.length), '--license');
+    } else if (!endOfOpts && arg === '--attribution') {
+      attribution = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--attribution=')) {
+      attribution = arg.slice('--attribution='.length).trim();
+    } else if (!endOfOpts && arg === '--generator') {
+      generatorId = takeVal(i, arg).trim();
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--generator=')) {
+      generatorId = arg.slice('--generator='.length).trim();
+    } else if (!endOfOpts && arg === '--world-height') {
+      const n = Number(takeVal(i, arg));
+      i++;
+      if (!Number.isFinite(n) || n < 0.25 || n > 4.0) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_FLAG',
+          message: `Invalid --world-height "${String(n)}". Expected 0.25..4.0 meters.`,
+          hint: 'Example: --world-height 1.72',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      worldHeightMeters = n;
+    } else if (!endOfOpts && arg.startsWith('--world-height=')) {
+      const n = Number(arg.slice('--world-height='.length));
+      if (!Number.isFinite(n) || n < 0.25 || n > 4.0) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_FLAG',
+          message: `Invalid --world-height "${String(n)}". Expected 0.25..4.0 meters.`,
+          hint: 'Example: --world-height 1.72',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      worldHeightMeters = n;
+    } else if (!endOfOpts && arg === '--world-width') {
+      const n = Number(takeVal(i, arg));
+      i++;
+      if (!Number.isFinite(n) || n < 0.15 || n > 1.6) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_FLAG',
+          message: `Invalid --world-width "${String(n)}". Expected 0.15..1.6 meters.`,
+          hint: 'Example: --world-width 0.72',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      worldWidthMeters = n;
+    } else if (!endOfOpts && arg.startsWith('--world-width=')) {
+      const n = Number(arg.slice('--world-width='.length));
+      if (!Number.isFinite(n) || n < 0.15 || n > 1.6) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_FLAG',
+          message: `Invalid --world-width "${String(n)}". Expected 0.15..1.6 meters.`,
+          hint: 'Example: --world-width 0.72',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      worldWidthMeters = n;
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown import-sprite flag: ${arg}`,
+        hint: 'Run "charter-worlds import-sprite --help" to see valid flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const projectTarget = positionals[0];
+  if (!projectTarget) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_PROJECT',
+      message: 'import-sprite requires a <project-id | init-dir> target.',
+      hint: 'Example: charter-worlds import-sprite ./my-world --room chapel-nave --occupant warden --frames-dir ./frames',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (!manifestPath) {
+    if (!roomId) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_ROOM',
+        message: 'import-sprite requires --room <room-id> (or --manifest <batch.json>).',
+        hint: 'Pass --room <room-id> and either --occupant <id> or --hotspot <id>.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    if ((occupantId && hotspotId) || (!occupantId && !hotspotId)) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_TARGET',
+        message: 'import-sprite requires exactly one of --occupant <id> or --hotspot <id>.',
+        hint: 'Pass --occupant <id> for a character standee or --hotspot <id> [--state <id>] for a prop.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    if (stateId && !hotspotId) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_FLAG',
+        message: '--state may only be used alongside --hotspot <id>.',
+        hint: 'Remove --state or target a prop with --hotspot <id>.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    if ((sheetPath && framesDir) || (!sheetPath && !framesDir)) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_SOURCE',
+        message: 'import-sprite requires exactly one of --sheet <file> or --frames-dir <dir>.',
+        hint: 'Pass --sheet ./strip.png for a pre-stitched strip or --frames-dir ./frames for directional PNGs.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+  }
+
+  return {
+    kind: 'import-sprite',
+    projectTarget,
+    dataDir,
+    ...(roomId ? { roomId } : {}),
+    ...(occupantId ? { occupantId } : {}),
+    ...(hotspotId ? { hotspotId } : {}),
+    ...(stateId ? { stateId } : {}),
+    ...(sheetPath ? { sheetPath } : {}),
+    ...(framesDir ? { framesDir } : {}),
+    ...(manifestPath ? { manifestPath } : {}),
+    ...(spriteKind ? { spriteKind } : {}),
+    ...(frameCount !== undefined ? { frameCount } : {}),
+    ...(license ? { license } : {}),
+    ...(attribution ? { attribution } : {}),
+    ...(generatorId ? { generatorId } : {}),
+    ...(worldHeightMeters !== undefined ? { worldHeightMeters } : {}),
+    ...(worldWidthMeters !== undefined ? { worldWidthMeters } : {}),
+    dryRun,
+    json,
+  };
+}
+
 export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
   if (argv[0] !== 'init') return null;
 
   let demo = false;
   let living = false;
+  let town = false;
+  let genre: InitGenreKey | undefined;
+  let name: string | undefined;
+  let pretty = false;
   let force = false;
   let json = false;
   const positionals: string[] = [];
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds init --help" to see valid init flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
 
   for (let i = 1; i < argv.length; i++) {
     const arg = argv[i]!;
@@ -834,6 +1366,40 @@ export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
       demo = true;
     } else if (arg === '--living') {
       living = true;
+    } else if (arg === '--town') {
+      town = true;
+    } else if (arg === '--genre') {
+      const raw = takeVal(i, arg).trim().toLowerCase();
+      i++;
+      if (!isInitGenreKey(raw)) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_GENRE',
+          message: `Unsupported --genre "${raw}". Expected one of: ${INIT_GENRES.join(', ')}.`,
+          hint: 'Example: charter-worlds init ./my-world --genre frontier --town',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      genre = raw;
+    } else if (arg.startsWith('--genre=')) {
+      const raw = arg.slice('--genre='.length).trim().toLowerCase();
+      if (!isInitGenreKey(raw)) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_GENRE',
+          message: `Unsupported --genre "${raw}". Expected one of: ${INIT_GENRES.join(', ')}.`,
+          hint: 'Example: charter-worlds init ./my-world --genre frontier --town',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      genre = raw;
+    } else if (arg === '--name') {
+      name = takeVal(i, arg).trim();
+      i++;
+    } else if (arg.startsWith('--name=')) {
+      name = arg.slice('--name='.length).trim();
+    } else if (arg === '--pretty' || arg === '--human') {
+      pretty = true;
     } else if (arg === '--force') {
       force = true;
     } else if (arg === '--json') {
@@ -844,7 +1410,7 @@ export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
       throw new CliExitError({
         code: 'INPUT_UNKNOWN_FLAG',
         message: `Unknown init flag: ${arg}`,
-        hint: 'Use "charter-worlds init <dir> [--demo] [--living] [--force] [--json]".',
+        hint: 'Use "charter-worlds init <dir> [--demo] [--living] [--town] [--genre gothic|frontier|scifi|noir] [--name <title>] [--force] [--pretty] [--json]".',
         retryable: false,
         exitCode: 1,
       });
@@ -874,11 +1440,25 @@ export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
     });
   }
 
+  if (town && demo) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_FLAG',
+      message: '--town cannot be combined with --demo.',
+      hint: 'Use "--town [--genre <gothic|frontier|scifi|noir>]" or "--demo [--living]".',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
   return {
     kind: 'init',
     targetDir: resolve(dirArg),
     demo,
     living,
+    town,
+    ...(genre ? { genre } : {}),
+    ...(name ? { name } : {}),
+    pretty: pretty && !json,
     force,
     json,
   };
@@ -1445,19 +2025,457 @@ function mapTarBundleErrorToCli(err: TarBundleError): CliExitError {
   );
 }
 
+function hasHelpFlagBeforeSeparator(argv: readonly string[]): boolean {
+  for (const arg of argv) {
+    if (arg === '--') break;
+    if (arg === '--help' || arg === '-h') return true;
+  }
+  return false;
+}
+
+const SPRITE_INPUT_EXTS = new Set(['.png', '.webp', '.jpg', '.jpeg']);
+
+interface SpriteImportManifestItem {
+  room: string;
+  occupant?: string;
+  hotspot?: string;
+  state?: string;
+  sheet?: string;
+  framesDir?: string;
+  kind?: StandeeSpriteKind;
+  frameCount?: number;
+  license?: SpdxAssetLicense;
+  attribution?: string;
+  generator?: string;
+  worldHeightMeters?: number;
+  worldWidthMeters?: number;
+}
+
+function readRegularSpriteFile(filePath: string): Buffer {
+  if (!existsSync(filePath)) {
+    throw new CliExitError({
+      code: 'INPUT_FILE_NOT_FOUND',
+      message: `Sprite file not found: ${filePath}`,
+      hint: 'Verify the --sheet or --frames-dir file path and retry.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  const st = lstatSync(filePath);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_SOURCE',
+      message: `Refusing non-regular or symlink sprite file: ${filePath}`,
+      hint: 'Provide regular PNG, WebP, or JPEG files (symlinks are disallowed).',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  return readFileSync(filePath);
+}
+
+function readFramesDirBuffers(dirPath: string): { paths: string[]; buffers: Buffer[] } {
+  if (!existsSync(dirPath)) {
+    throw new CliExitError({
+      code: 'INPUT_FILE_NOT_FOUND',
+      message: `Sprite frames directory not found: ${dirPath}`,
+      hint: 'Verify the --frames-dir path and retry.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  const st = lstatSync(dirPath);
+  if (st.isSymbolicLink() || !st.isDirectory()) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_SOURCE',
+      message: `Refusing non-directory or symlink frames-dir: ${dirPath}`,
+      hint: 'Provide a regular directory of PNG/WebP/JPEG turnaround frames.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  const rawFiles: string[] = [];
+  for (const entry of readdirSync(dirPath)) {
+    const full = join(dirPath, entry);
+    const est = lstatSync(full);
+    if (est.isSymbolicLink()) {
+      throw new CliExitError({
+        code: 'INPUT_INVALID_SOURCE',
+        message: `Refusing symlink inside frames-dir: ${entry}`,
+        hint: 'Replace symlinks with regular PNG/WebP/JPEG frame files.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    if (est.isFile() && SPRITE_INPUT_EXTS.has(extname(entry).toLowerCase())) {
+      rawFiles.push(full);
+    }
+  }
+  if (rawFiles.length === 0) {
+    throw new CliExitError({
+      code: 'INPUT_INVALID_SOURCE',
+      message: `No PNG/WebP/JPEG frame images found inside ${dirPath}.`,
+      hint: 'Populate --frames-dir with 1..8 directional or prop state images.',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+  const ordered = sortDirectionalFramePaths(rawFiles);
+  return { paths: ordered, buffers: ordered.map((p) => readFileSync(p)) };
+}
+
 export async function runCli(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
   const version = readPackageVersion();
-  if (
-    (argv[0] === 'init' ||
-      argv[0] === 'bundle' ||
-      argv[0] === 'export' ||
-      argv[0] === 'play' ||
-      argv[0] === 'inspect' ||
-      argv[0] === 'doctor' ||
-      argv[0] === 'bake') &&
-    (argv[1] === '--help' || argv[1] === '-h')
-  ) {
+  if (hasHelpFlagBeforeSeparator(argv)) {
     printHelp(version);
+    return;
+  }
+
+  const auditCmd = parseAuditArgs(argv);
+  if (auditCmd) {
+    const resolvedTarget = resolveExportPlayerTarget(auditCmd.projectTarget, auditCmd.dataDir);
+    const store = new ProjectStore({ worldsDir: resolvedTarget.worldsDir });
+    try {
+      const report = auditProjectWorkspace(store, resolvedTarget.projectId, {
+        commercialOnly: auditCmd.commercialOnly,
+        strict: auditCmd.strict,
+      });
+      if (auditCmd.json) {
+        console.log(JSON.stringify(report, null, 2));
+      } else {
+        const lines = [
+          `Audit: ${report.projectName} (${report.projectId}) — ${report.ok ? 'PASS' : 'FAIL'}`,
+          `Rooms: ${report.roomCount} · Exits: ${report.exitCount} · Discoverables: ${report.discoverableCount} · Solvable: ${report.solvable ? 'yes' : 'NO'}`,
+          `Findings: ${report.errorCount} error(s), ${report.warningCount} warning(s), ${report.infoCount} info`,
+          `Assets checked: ${report.declaredAssetCount} · Missing: ${report.missingAssets.length} · Corrupt: ${report.corruptAssets.length} · Commercial-ready: ${report.commercialReady ? 'yes' : `NO (${report.nonCommercialAssets.length} NC)`}`,
+        ];
+        for (const miss of report.missingAssets) {
+          lines.push(`  [MISSING] ${miss.path} (${miss.kind})`);
+        }
+        for (const corr of report.corruptAssets) {
+          lines.push(`  [CORRUPT] ${corr.path}: ${corr.reason}`);
+        }
+        for (const nc of report.nonCommercialAssets) {
+          lines.push(`  [NON-COMMERCIAL] ${nc.path} (${nc.license})`);
+        }
+        for (const f of report.findings.filter((item) => item.severity !== 'info')) {
+          lines.push(`  [${f.severity.toUpperCase()}] ${f.code}: ${f.message}`);
+        }
+        console.log(lines.join('\n'));
+      }
+      if (!report.ok) {
+        const reasons: string[] = [];
+        if (!report.solvable || report.errorCount > 0) reasons.push(`${report.errorCount} audit error(s)`);
+        if (report.missingAssets.length > 0) reasons.push(`${report.missingAssets.length} missing asset(s)`);
+        if (report.corruptAssets.length > 0) reasons.push(`${report.corruptAssets.length} corrupt asset(s)`);
+        if (auditCmd.commercialOnly && !report.commercialReady) {
+          reasons.push(`${report.nonCommercialAssets.length} non-commercial asset(s)`);
+        }
+        if (auditCmd.strict && report.warningCount > 0) {
+          reasons.push(`${report.warningCount} warning(s) under --strict`);
+        }
+        throw new CliExitError({
+          code: 'AUDIT_FAILED',
+          message: `Workspace audit failed for "${report.projectId}": ${reasons.join(', ') || 'not solvable'}.`,
+          hint: 'Fix the reported reachability, integrity, or SPDX license findings and re-run `charter-worlds audit`.',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      return;
+    } catch (err) {
+      if (err instanceof TarBundleError) {
+        throw mapTarBundleErrorToCli(err);
+      }
+      throw err;
+    }
+  }
+
+  const importSpriteCmd = parseImportSpriteArgs(argv);
+  if (importSpriteCmd) {
+    const resolvedTarget = resolveExportPlayerTarget(
+      importSpriteCmd.projectTarget,
+      importSpriteCmd.dataDir,
+    );
+    const store = new ProjectStore({ worldsDir: resolvedTarget.worldsDir });
+    const project = store.getProject(resolvedTarget.projectId);
+    if (!project) {
+      throw new CliExitError({
+        code: 'PROJECT_NOT_FOUND',
+        message: `Project "${resolvedTarget.projectId}" not found in "${resolvedTarget.worldsDir}".`,
+        hint: 'Pass a valid project ID + --data-dir or point directly to an initialized workspace directory.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+
+    const items: SpriteImportManifestItem[] = [];
+    if (importSpriteCmd.manifestPath) {
+      const manifestRaw = readRegularSpriteFile(importSpriteCmd.manifestPath);
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(manifestRaw.toString('utf8'));
+      } catch (err) {
+        throw new CliExitError(
+          {
+            code: 'INPUT_INVALID_MANIFEST',
+            message: `Invalid JSON in sprite manifest "${importSpriteCmd.manifestPath}".`,
+            hint: 'Provide a JSON array of sprite entries or `{ "sprites": [...] }`.',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      const rawList = Array.isArray(parsed)
+        ? parsed
+        : parsed && typeof parsed === 'object' && Array.isArray((parsed as { sprites?: unknown }).sprites)
+          ? (parsed as { sprites: unknown[] }).sprites
+          : null;
+      if (!rawList || rawList.length === 0) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_MANIFEST',
+          message: 'Sprite manifest must contain a non-empty array of sprite entries.',
+          hint: 'Each entry requires room, occupant|hotspot, and sheet|framesDir.',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      const manifestDir = dirname(importSpriteCmd.manifestPath);
+      for (const rawEntry of rawList) {
+        const entry = rawEntry as Partial<SpriteImportManifestItem>;
+        if (!entry.room || ((!entry.occupant && !entry.hotspot) || (entry.occupant && entry.hotspot))) {
+          throw new CliExitError({
+            code: 'INPUT_INVALID_MANIFEST',
+            message: 'Each sprite manifest entry must specify "room" and exactly one of "occupant" or "hotspot".',
+            hint: 'Fix the manifest JSON and retry.',
+            retryable: false,
+            exitCode: 1,
+          });
+        }
+        if ((!entry.sheet && !entry.framesDir) || (entry.sheet && entry.framesDir)) {
+          throw new CliExitError({
+            code: 'INPUT_INVALID_MANIFEST',
+            message: `Manifest entry for room "${entry.room}" must specify exactly one of "sheet" or "framesDir".`,
+            hint: 'Fix the manifest JSON and retry.',
+            retryable: false,
+            exitCode: 1,
+          });
+        }
+        const entryLicense =
+          entry.license !== undefined
+            ? parseSpdxLicenseArg(String(entry.license), 'manifest.license')
+            : importSpriteCmd.license;
+        items.push({
+          room: entry.room,
+          occupant: entry.occupant,
+          hotspot: entry.hotspot,
+          state: entry.state,
+          sheet: entry.sheet ? resolve(manifestDir, entry.sheet) : undefined,
+          framesDir: entry.framesDir ? resolve(manifestDir, entry.framesDir) : undefined,
+          kind: entry.kind ?? importSpriteCmd.spriteKind,
+          frameCount: entry.frameCount ?? importSpriteCmd.frameCount,
+          license: entryLicense,
+          attribution: entry.attribution ?? importSpriteCmd.attribution,
+          generator: entry.generator ?? importSpriteCmd.generatorId,
+          worldHeightMeters: entry.worldHeightMeters ?? importSpriteCmd.worldHeightMeters,
+          worldWidthMeters: entry.worldWidthMeters ?? importSpriteCmd.worldWidthMeters,
+        });
+      }
+    } else {
+      items.push({
+        room: importSpriteCmd.roomId!,
+        occupant: importSpriteCmd.occupantId,
+        hotspot: importSpriteCmd.hotspotId,
+        state: importSpriteCmd.stateId,
+        sheet: importSpriteCmd.sheetPath,
+        framesDir: importSpriteCmd.framesDir,
+        kind: importSpriteCmd.spriteKind,
+        frameCount: importSpriteCmd.frameCount,
+        license: importSpriteCmd.license,
+        attribution: importSpriteCmd.attribution,
+        generator: importSpriteCmd.generatorId,
+        worldHeightMeters: importSpriteCmd.worldHeightMeters,
+        worldWidthMeters: importSpriteCmd.worldWidthMeters,
+      });
+    }
+
+    const importedResults: Array<Record<string, unknown>> = [];
+    try {
+      for (const item of items) {
+        const latestProj = store.getProject(resolvedTarget.projectId)!;
+        const room = latestProj.rooms.find((r) => r.id === item.room);
+        if (!room) {
+          throw new CliExitError({
+            code: 'ROOM_NOT_FOUND',
+            message: `Room "${item.room}" not found in project "${resolvedTarget.projectId}".`,
+            hint: `Available rooms: ${latestProj.rooms.map((r) => r.id).join(', ')}.`,
+            retryable: false,
+            exitCode: 1,
+          });
+        }
+        if (!room.neural.bakedSplat) {
+          throw new CliExitError({
+            code: 'SPLAT_REQUIRED',
+            message: `Room "${item.room}" has no baked 3DGS splat; bake or upload a splat before importing standee sprites.`,
+            hint: 'Run `charter-worlds bake` or attach a splat first.',
+            retryable: false,
+            exitCode: 1,
+          });
+        }
+        if (item.occupant && !room.occupants.some((o) => o.id === item.occupant)) {
+          throw new CliExitError({
+            code: 'OCCUPANT_NOT_FOUND',
+            message: `Occupant "${item.occupant}" not found in room "${item.room}".`,
+            hint: `Available occupants: ${room.occupants.map((o) => o.id).join(', ') || '(none)'}.`,
+            retryable: false,
+            exitCode: 1,
+          });
+        }
+        if (item.hotspot && !room.interactables.some((ia) => ia.id === item.hotspot)) {
+          throw new CliExitError({
+            code: 'HOTSPOT_NOT_FOUND',
+            message: `Hotspot "${item.hotspot}" not found in room "${item.room}".`,
+            hint: `Available hotspots: ${room.interactables.map((ia) => ia.id).join(', ') || '(none)'}.`,
+            retryable: false,
+            exitCode: 1,
+          });
+        }
+
+        let inputBuf: Buffer;
+        let resolvedKind: StandeeSpriteKind | undefined = item.kind;
+        let resolvedFrameCount: number | undefined = item.frameCount;
+        let sourceFrames: string[] | undefined;
+
+        if (item.framesDir) {
+          const loaded = readFramesDirBuffers(item.framesDir);
+          sourceFrames = loaded.paths;
+          const stitched = await stitchTurnaroundFramesToPng(loaded.buffers, {
+            kind: item.kind ?? (item.hotspot ? 'prop-strip' : undefined),
+            frameCount: item.frameCount ?? loaded.buffers.length,
+          });
+          inputBuf = stitched.pngBuffer;
+          resolvedKind = stitched.kind;
+          resolvedFrameCount = stitched.frameCount;
+        } else {
+          inputBuf = readRegularSpriteFile(item.sheet!);
+          if (!resolvedKind && item.hotspot) {
+            resolvedKind = 'prop-strip';
+          }
+        }
+
+        if (importSpriteCmd.dryRun) {
+          importedResults.push({
+            roomId: item.room,
+            ...(item.occupant ? { occupantId: item.occupant } : {}),
+            ...(item.hotspot ? { hotspotId: item.hotspot } : {}),
+            ...(item.state ? { stateId: item.state } : {}),
+            kind: resolvedKind ?? (item.hotspot ? 'prop-strip' : 'cutout-1dir'),
+            frameCount: resolvedFrameCount ?? (resolvedKind === 'turnaround-8dir' ? 8 : resolvedKind === 'turnaround-4dir' ? 4 : 1),
+            license: item.license ?? 'UNSPECIFIED',
+            ...(sourceFrames ? { orderedFrames: sourceFrames } : { sheetPath: item.sheet }),
+            dryRun: true,
+          });
+          continue;
+        }
+
+        if (item.occupant) {
+          const saved = await store.saveOccupantSprite({
+            projectId: resolvedTarget.projectId,
+            roomId: item.room,
+            occupantId: item.occupant,
+            buffer: inputBuf,
+            kind: resolvedKind,
+            license: item.license,
+            attribution: item.attribution,
+            generatorId: item.generator ?? 'cli-import-sprite',
+            worldHeightMeters: item.worldHeightMeters,
+            worldWidthMeters: item.worldWidthMeters,
+          });
+          importedResults.push({
+            roomId: item.room,
+            occupantId: item.occupant,
+            relativePath: saved.standeeVisual.relativePath,
+            kind: saved.standeeVisual.kind,
+            frameCount: saved.standeeVisual.frameCount,
+            widthPx: saved.standeeVisual.widthPx,
+            heightPx: saved.standeeVisual.heightPx,
+            byteLength: saved.standeeVisual.byteLength,
+            sha256: saved.standeeVisual.sha256,
+            qualityUsed: saved.qualityUsed,
+            license: saved.standeeVisual.provenance?.license ?? 'UNSPECIFIED',
+          });
+        } else {
+          const saved = await store.saveHotspotSprite({
+            projectId: resolvedTarget.projectId,
+            roomId: item.room,
+            interactableId: item.hotspot!,
+            stateId: item.state,
+            buffer: inputBuf,
+            kind: resolvedKind ?? 'prop-strip',
+            frameCount: resolvedFrameCount,
+            license: item.license,
+            attribution: item.attribution,
+            generatorId: item.generator ?? 'cli-import-sprite',
+            worldHeightMeters: item.worldHeightMeters,
+            worldWidthMeters: item.worldWidthMeters,
+          });
+          importedResults.push({
+            roomId: item.room,
+            hotspotId: item.hotspot,
+            ...(item.state ? { stateId: item.state } : {}),
+            relativePath: saved.standeeVisual.relativePath,
+            kind: saved.standeeVisual.kind,
+            frameCount: saved.standeeVisual.frameCount,
+            widthPx: saved.standeeVisual.widthPx,
+            heightPx: saved.standeeVisual.heightPx,
+            byteLength: saved.standeeVisual.byteLength,
+            sha256: saved.standeeVisual.sha256,
+            qualityUsed: saved.qualityUsed,
+            license: saved.standeeVisual.provenance?.license ?? 'UNSPECIFIED',
+          });
+        }
+      }
+    } catch (err) {
+      if (err instanceof SpriteCodecError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: 'Check sprite image dimensions, format, and frame count (1..8) and retry.',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
+
+    const payload = {
+      action: 'import-sprite',
+      projectId: resolvedTarget.projectId,
+      dryRun: importSpriteCmd.dryRun,
+      count: importedResults.length,
+      imported: importedResults,
+    };
+    if (importSpriteCmd.json) {
+      console.log(JSON.stringify(payload, null, 2));
+    } else {
+      const verb = importSpriteCmd.dryRun ? 'Dry-run validated' : 'Imported';
+      const lines = [
+        `${verb} ${importedResults.length} standee sprite(s) for "${resolvedTarget.projectId}":`,
+        ...importedResults.map((r) => {
+          const target = r.occupantId
+            ? `${String(r.roomId)} / occupant:${String(r.occupantId)}`
+            : `${String(r.roomId)} / hotspot:${String(r.hotspotId)}${r.stateId ? `[${String(r.stateId)}]` : ''}`;
+          return r.dryRun
+            ? `  - [DRY-RUN] ${target} (${String(r.kind)}, ${String(r.frameCount)} frame(s), ${String(r.license)})`
+            : `  - ${target} -> ${String(r.relativePath)} (${String(r.widthPx)}x${String(r.heightPx)}, ${String(r.byteLength)} B, ${String(r.kind)}, ${String(r.license)})`;
+        }),
+      ];
+      console.log(lines.join('\n'));
+    }
     return;
   }
 
@@ -1647,6 +2665,15 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
               ].join('\n'),
             );
           }
+          if (summary.failed > 0) {
+            throw new CliExitError({
+              code: 'BAKE_BATCH_PARTIAL_FAILURE',
+              message: `Colab batch bake finished with ${summary.failed}/${summary.rooms.length} failed room(s).`,
+              hint: 'Inspect failed room errors above and re-run for the remaining rooms.',
+              retryable: true,
+              exitCode: 1,
+            });
+          }
           return;
         }
 
@@ -1690,6 +2717,45 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         return;
       }
 
+      if (bakeCmd.batchRooms && bakeCmd.batchRooms.length > 0) {
+        const summary = await bakeTownLocal({
+          store,
+          projectId: bakeCmd.projectId,
+          rooms: bakeCmd.batchRooms,
+          preset: bakeCmd.preset,
+          maxSplats: bakeCmd.maxSplats,
+          timeoutMs: bakeCmd.timeoutMs,
+          dryRun: bakeCmd.dryRun,
+          forceCollapse: bakeCmd.forceCollapse,
+          onProgress: bakeCmd.json ? undefined : (msg) => console.error(`[bake:batch] ${msg}`),
+        });
+        if (bakeCmd.json) {
+          console.log(JSON.stringify(summary, null, 2));
+        } else {
+          console.log(
+            [
+              `Local sequential town bake (${summary.dryRun ? 'DRY-RUN' : 'COMPLETE'} · project=${summary.projectId} · preset=${summary.preset.name})`,
+              `Succeeded: ${summary.succeeded}/${summary.rooms.length} · Failed: ${summary.failed}`,
+              ...summary.rooms.map((r) =>
+                r.ok
+                  ? `  - [OK] ${r.roomId}${r.splatRelativePath ? ` -> ${r.splatRelativePath} (${r.gaussianCount ?? 0} gaussians, ${r.walkGridCells ?? 0} cells)` : ' (dry-run)'}`
+                  : `  - [FAIL] ${r.roomId}: ${r.errorCode ?? 'ERROR'} — ${r.error ?? 'unknown error'}`,
+              ),
+            ].join('\n'),
+          );
+        }
+        if (summary.failed > 0) {
+          throw new CliExitError({
+            code: 'BAKE_BATCH_PARTIAL_FAILURE',
+            message: `Local batch bake finished with ${summary.failed}/${summary.rooms.length} failed room(s).`,
+            hint: 'Already-baked rooms were checkpointed atomically; inspect the failed rooms above and re-run.',
+            retryable: true,
+            exitCode: 1,
+          });
+        }
+        return;
+      }
+
       const result = await bakeRoomLocal({
         store,
         inputPath: bakeCmd.inputPath,
@@ -1697,6 +2763,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         projectId: bakeCmd.projectId,
         preset: bakeCmd.preset,
         maxSplats: bakeCmd.maxSplats,
+        timeoutMs: bakeCmd.timeoutMs,
         dryRun: bakeCmd.dryRun,
         forceCollapse: bakeCmd.forceCollapse,
         onProgress: bakeCmd.json ? undefined : (msg) => console.error(`[bake] ${msg}`),
@@ -1766,23 +2833,44 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         targetDir: initCmd.targetDir,
         demo: initCmd.demo,
         living: initCmd.living,
+        town: initCmd.town,
+        genre: initCmd.genre,
+        name: initCmd.name,
         force: initCmd.force,
       });
-      console.log(
-        JSON.stringify({
-          ...result,
-          nextCommands: {
-            play: `charter-worlds play ${result.projectId} --data-dir "${result.targetDir}"`,
-            studio: `charter-worlds --data-dir "${result.targetDir}"`,
-            exportPlayer: `charter-worlds export player ${result.projectId} --data-dir "${result.targetDir}" --out ./dist-player`,
-            ...(result.living
-              ? {
-                  bakeVoices: `charter-worlds bake-voices ${result.projectId} --data-dir "${result.targetDir}" --backend python`,
-                }
-              : {}),
-          },
-        }),
-      );
+      const nextCommands = {
+        play: `charter-worlds play ${result.projectId} --data-dir "${result.targetDir}"`,
+        studio: `charter-worlds --data-dir "${result.targetDir}"`,
+        audit: `charter-worlds audit "${result.targetDir}" --commercial-only`,
+        exportPlayer: `charter-worlds export player ${result.projectId} --data-dir "${result.targetDir}" --out ./dist-player`,
+        ...(result.living
+          ? {
+              bakeVoices: `charter-worlds bake-voices ${result.projectId} --data-dir "${result.targetDir}" --backend python`,
+            }
+          : {}),
+      };
+      if (initCmd.pretty) {
+        console.log(
+          [
+            `Initialized Charter Worlds workspace: ${result.projectName} (${result.projectId})`,
+            `Mode: ${result.mode}${result.genre ? ` · Genre: ${result.genre}` : ''} · Rooms: ${result.roomCount} · Solvable: ${result.solvable ? 'yes' : 'no'}`,
+            `Project JSON: ${result.projectJsonPath}`,
+            'Next commands:',
+            `  Studio: ${nextCommands.studio}`,
+            `  Play:   ${nextCommands.play}`,
+            `  Audit:  ${nextCommands.audit}`,
+            `  Export: ${nextCommands.exportPlayer}`,
+            ...(nextCommands.bakeVoices ? [`  Voices: ${nextCommands.bakeVoices}`] : []),
+          ].join('\n'),
+        );
+      } else {
+        console.log(
+          JSON.stringify({
+            ...result,
+            nextCommands,
+          }),
+        );
+      }
       return;
     } catch (err) {
       if (err instanceof ProjectInitError) {
@@ -1970,6 +3058,8 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         host: playCmd.host,
         port: playCmd.port,
         dataDir: playCmd.dataDir,
+        logLevel: playCmd.logLevel,
+        version,
       });
     } catch (err) {
       if (err instanceof TarBundleError) {
@@ -2013,12 +3103,15 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
   const instance = await createStudioServer({
     host: opts.host,
     port: opts.port,
+    allowNonLoopback: opts.allowNonLoopback,
     worldsDir: resolve(opts.dataDir, 'worlds'),
     ledgerPath: resolve(opts.dataDir, 'spend-ledger.json'),
     activeRescuePath: resolve(opts.dataDir, 'active-genie4-session.json'),
     chapelFixturePath: resolve(PACKAGE_ROOT, 'fixtures/chapel-threshold.json'),
     staticClientDir: resolve(PACKAGE_ROOT, 'dist/client'),
     staticPlayerDir: resolve(PACKAGE_ROOT, 'dist/player'),
+    logLevel: opts.logLevel,
+    version,
   });
 
   if (opts.logLevel !== 'silent') {

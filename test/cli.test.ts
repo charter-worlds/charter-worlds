@@ -3,7 +3,7 @@
 // test/cli.test.ts
 // Real-boundary subprocess verification of the compiled `dist/server/cli.js` binary.
 
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -78,6 +78,47 @@ describe.skipIf(!HAS_BUILT_CLI)('Charter Worlds CLI Binary (real process boundar
     expect(res.exitCode).toBe(1);
     expect(res.stderr).toContain('"code":"PERM_NON_LOOPBACK_HOST"');
     expect(res.stderr).toContain('--allow-non-loopback');
+  });
+
+  it('runs real-process audit --json on an initialized demo workspace and forwards --help for audit and bake-voices', () => {
+    const demoDir = mkdtempSync(join(tmpdir(), 'charter-cli-audit-'));
+    try {
+      execFileSync(process.execPath, [CLI_PATH, 'init', demoDir, '--demo', '--json'], {
+        encoding: 'utf8',
+        timeout: 15_000,
+      });
+
+      const auditStdout = execFileSync(
+        process.execPath,
+        [CLI_PATH, 'audit', demoDir, '--json'],
+        { encoding: 'utf8', timeout: 10_000 },
+      );
+      const auditJson = JSON.parse(auditStdout.trim()) as {
+        action: string;
+        ok: boolean;
+        solvable: boolean;
+        errorCount: number;
+      };
+      expect(auditJson.action).toBe('audit');
+      expect(auditJson.ok).toBe(true);
+      expect(auditJson.solvable).toBe(true);
+      expect(auditJson.errorCount).toBe(0);
+
+      const auditHelp = execFileSync(process.execPath, [CLI_PATH, 'audit', '--help'], {
+        encoding: 'utf8',
+        timeout: 10_000,
+      });
+      expect(auditHelp.length).toBeGreaterThan(0);
+
+      const bakeVoicesHelp = execFileSync(
+        process.execPath,
+        [CLI_PATH, 'bake-voices', '--help'],
+        { encoding: 'utf8', timeout: 10_000 },
+      );
+      expect(bakeVoicesHelp.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(demoDir, { recursive: true, force: true });
+    }
   });
 });
 

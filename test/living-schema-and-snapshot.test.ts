@@ -223,7 +223,7 @@ describe('PR 10A World-Forge RPG Import & 3-Way baseSha256 Re-Import Merge', () 
     expect(project.rpg).toBeDefined();
     expect(project.rpg!.enabled).toBe(true);
     expect(project.rpg!.playerName).toBe('Wanderer');
-    expect(project.rpg!.startingInventory).toEqual(['chapel-lantern']);
+    expect(project.rpg!.startingInventory).toEqual(['chapel-lantern', 'rusted-mace']);
     expect(project.rpg!.dialogues).toHaveLength(1);
     expect(project.rpg!.dialogues[0]!.id).toBe('pilgrim-talk');
     expect(Object.keys(project.rpg!.dialogues[0]!.nodes)).toHaveLength(6);

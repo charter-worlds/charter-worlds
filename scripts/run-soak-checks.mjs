@@ -684,29 +684,98 @@ export async function runAllSoakChecks(options = {}) {
   };
 }
 
+const CLI_USAGE = `Usage: node [--expose-gc] scripts/run-soak-checks.mjs [options]
+
+Runs the adversarial parser DoS soak and sequential CharterRpgSession memory
+leak / determinism soak.
+
+Options:
+  --seed <int>                  PRNG seed for adversarial payloads (default: CW_FUZZ_SEED or 20261213)
+  --parser-iterations <int>     Total adversarial payloads across 5 parsers (default: 1000)
+  --sessions <int>              Sequential CharterRpgSession iterations (default: 500)
+  --max-heap-growth-mib <num>   Maximum allowed heap growth in MiB (default: 32)
+  --require-gc                  Fail if globalThis.gc is unavailable (needs --expose-gc)
+  --json-out <path>             Write full JSON receipt to <path> (creates parent dirs)
+  --summary                     Print a concise human-readable summary table to stdout
+  -h, --help                    Show this help message and exit`;
+
+function requireNextValue(argv, i, flag) {
+  const value = argv[i + 1];
+  if (value === undefined || value.length === 0) {
+    throw new Error(`Missing value for ${flag}`);
+  }
+  return value;
+}
+
+function parseFiniteInteger(raw, flag, { min = 0 } = {}) {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || !Number.isInteger(value) || value < min) {
+    throw new Error(`Invalid value "${raw}" for ${flag}: expected an integer >= ${min}`);
+  }
+  return value;
+}
+
+function parsePositiveFiniteNumber(raw, flag) {
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new Error(`Invalid value "${raw}" for ${flag}: expected a finite number > 0`);
+  }
+  return value;
+}
+
+function formatSoakSummary(result) {
+  const p = result.parserSoak;
+  const m = result.memorySoak;
+  return [
+    `Status: ${result.status}`,
+    '',
+    'Check                   Result  Metric',
+    '----------------------  ------  ------------------------------------------------------',
+    `Adversarial Parser DoS  ${p.ok ? 'PASS  ' : 'FAIL  '}  ${p.rejectedCount}/${p.totalPayloads} typed rejections, ${p.uncaughtCrashCount} crashes, ${p.totalDurationMs} ms (seed=${p.seed})`,
+    `Session Memory Leak     ${m.ok ? 'PASS  ' : 'FAIL  '}  ${m.sessionCount} sessions, ${m.baselineHeapMiB} -> ${m.finalHeapMiB} MiB (growth=${m.heapGrowthMiB} < ${m.maxHeapGrowthMiB} MiB), hash=${m.deterministicStateHash}`,
+  ].join('\n');
+}
+
 function parseCliArgs(argv) {
+  const defaultSeedRaw =
+    process.env.CW_FUZZ_SEED !== undefined && process.env.CW_FUZZ_SEED !== ''
+      ? process.env.CW_FUZZ_SEED
+      : '20261213';
   const opts = {
-    seed: Number(process.env.CW_FUZZ_SEED ?? 20261213),
+    help: false,
+    seed: parseFiniteInteger(defaultSeedRaw, 'CW_FUZZ_SEED', { min: 0 }),
     parserIterations: 1000,
     sessions: 500,
     maxHeapGrowthMiB: 32,
     requireGc: false,
     jsonOut: null,
+    summary: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === '--seed' && argv[i + 1]) {
-      opts.seed = Number(argv[++i]);
-    } else if (arg === '--parser-iterations' && argv[i + 1]) {
-      opts.parserIterations = Number(argv[++i]);
-    } else if (arg === '--sessions' && argv[i + 1]) {
-      opts.sessions = Number(argv[++i]);
-    } else if (arg === '--max-heap-growth-mib' && argv[i + 1]) {
-      opts.maxHeapGrowthMiB = Number(argv[++i]);
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--seed') {
+      opts.seed = parseFiniteInteger(requireNextValue(argv, i, arg), arg, { min: 0 });
+      i++;
+    } else if (arg === '--parser-iterations') {
+      opts.parserIterations = parseFiniteInteger(requireNextValue(argv, i, arg), arg, { min: 1 });
+      i++;
+    } else if (arg === '--sessions') {
+      opts.sessions = parseFiniteInteger(requireNextValue(argv, i, arg), arg, { min: 1 });
+      i++;
+    } else if (arg === '--max-heap-growth-mib') {
+      opts.maxHeapGrowthMiB = parsePositiveFiniteNumber(requireNextValue(argv, i, arg), arg);
+      i++;
     } else if (arg === '--require-gc') {
       opts.requireGc = true;
-    } else if (arg === '--json-out' && argv[i + 1]) {
-      opts.jsonOut = argv[++i];
+    } else if (arg === '--json-out') {
+      opts.jsonOut = requireNextValue(argv, i, arg);
+      i++;
+    } else if (arg === '--summary') {
+      opts.summary = true;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
     }
   }
   return opts;
@@ -716,13 +785,26 @@ const isCliInvocation =
   process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isCliInvocation) {
-  const opts = parseCliArgs(process.argv.slice(2));
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+    console.log(CLI_USAGE);
+    process.exit(0);
+  }
+  let opts;
+  try {
+    opts = parseCliArgs(rawArgs);
+  } catch (err) {
+    console.error(`[run-soak-checks] ${err instanceof Error ? err.message : String(err)}`);
+    console.error(CLI_USAGE);
+    process.exit(1);
+  }
   const result = await runAllSoakChecks(opts);
   const serialized = JSON.stringify(result, null, 2);
   if (opts.jsonOut) {
+    mkdirSync(dirname(opts.jsonOut), { recursive: true });
     writeFileSync(opts.jsonOut, `${serialized}\n`, 'utf8');
   }
-  console.log(serialized);
+  console.log(opts.summary ? formatSoakSummary(result) : serialized);
   if (!result.ok) {
     process.exit(1);
   }

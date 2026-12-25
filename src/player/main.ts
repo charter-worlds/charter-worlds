@@ -12,7 +12,6 @@ import {
   SPLAT_QUALITY_PRESETS,
   computeSplatCanvasBackingSize,
   getConnectedExits,
-  inferRoomAcousticProfile,
   parseSafeRoomHash,
   resolveQualityPreset,
   toRelativeAssetUrl,
@@ -29,7 +28,7 @@ import {
   isExitLocked,
   isInteractableLocked,
 } from '../shared/town-audit.js';
-import { LocalFoleySynth } from '../client/foley-synth.js';
+import type { LocalFoleySynth } from '../client/foley-synth.js';
 import {
   PortalOverlayController,
   type HotspotOverlayItem,
@@ -48,13 +47,16 @@ import {
 } from '../client/splat-renderer.js';
 import type { CharterRpgSnapshotPose } from '../shared/snapshot-codec.js';
 import type { LazyPlayerRpgController } from './rpg-engine.js';
-import { buildTownMapModel, renderTownMapSvg } from './town-map.js';
+import type { PlayerComfortState, PlayerHelpController } from './player-help.js';
+import type { GamepadInputController } from './gamepad-input.js';
+type TownMapModule = typeof import('./town-map.js');
 
 interface EnterRoomOptions {
   overridePose?: CharterRpgSnapshotPose;
   inspectedHotspots?: readonly string[];
   skipRpgEnterZone?: boolean;
   skipAutosave?: boolean;
+  keepSession?: boolean;
 }
 
 async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
@@ -114,8 +116,16 @@ async function bootPlayer(): Promise<void> {
   const resetPoseBtn = byId<HTMLButtonElement>('reset-pose-btn');
   const resetWorldBtn = byId<HTMLButtonElement>('reset-world-btn');
   const fullscreenBtn = byId<HTMLButtonElement>('fullscreen-btn');
+  const helpToggleBtn = byId<HTMLButtonElement>('help-toggle-btn');
   const touchPadEl = byId('touch-pad');
   const viewportFrameEl = byId('viewport-frame');
+  const headerEl = titleEl.closest('header');
+  const footerEl = exitBarEl.parentElement;
+
+  const setStatus = (text: string, state = ''): void => {
+    statusEl.textContent = text;
+    statusEl.dataset.state = state;
+  };
 
   let project: WalkWorldProject;
   try {
@@ -125,7 +135,7 @@ async function bootPlayer(): Promise<void> {
     }
     project = validatePlayerProject(await res.json());
   } catch (err) {
-    statusEl.textContent = `Load error: ${err instanceof Error ? err.message : String(err)}`;
+    setStatus(`Load error: ${err instanceof Error ? err.message : String(err)}`, 'error');
     bootTitleEl.textContent = 'Unable to Load World';
     bootSubtitleEl.textContent =
       'Serve this exported player folder over HTTP (e.g. GitHub Pages, itch.io, or charter-worlds play).';
@@ -137,15 +147,25 @@ async function bootPlayer(): Promise<void> {
   titleEl.textContent = project.name;
   bootTitleEl.textContent = project.name;
   bootEnterBtn.textContent = `Enter ${project.name}`;
+  let isEmbeddedFrame = window.origin === 'null';
+  if (!isEmbeddedFrame) {
+    try {
+      isEmbeddedFrame = window.self !== window.top;
+    } catch {
+      isEmbeddedFrame = true;
+    }
+  }
+  if (!isEmbeddedFrame) {
+    bootEnterBtn.focus();
+  }
 
   if (document.fullscreenEnabled) {
     fullscreenBtn.hidden = false;
     fullscreenBtn.addEventListener('click', () => {
-      if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {});
-      } else {
-        void viewportFrameEl.requestFullscreen().catch(() => {});
-      }
+      void (document.fullscreenElement
+        ? document.exitFullscreen()
+        : viewportFrameEl.requestFullscreen()
+      ).catch(() => {});
     });
   }
 
@@ -189,13 +209,39 @@ async function bootPlayer(): Promise<void> {
     fpsLookBtn.hidden = false;
   }
 
-  const foley = new LocalFoleySynth();
+  let foley: LocalFoleySynth | null = null;
+  let foleyLoad: Promise<LocalFoleySynth | null> | null = null;
   let audioMuted = true;
+  let pendingDuck: boolean | number = false;
+  let pendingRoom: RoomNode | null = null;
+  const ensureFoley = (): Promise<LocalFoleySynth | null> => {
+    foleyLoad ??= import('../client/foley-synth.js')
+      .then(({ LocalFoleySynth: Synth }) => {
+        const inst = new Synth();
+        if (pendingRoom) inst.setRoom(pendingRoom);
+        inst.setAmbientDuck(pendingDuck);
+        inst.setMuted(audioMuted);
+        foley = inst;
+        return inst;
+      })
+      .catch(() => null);
+    return foleyLoad;
+  };
+  void ensureFoley();
+  const audioBusHost = {
+    getAudioBus: () => foley?.getAudioBus() ?? null,
+    setAmbientDuck: (d: boolean | number) => {
+      pendingDuck = d;
+      foley?.setAmbientDuck(d);
+    },
+    isMuted: () => audioMuted,
+  };
   const setAudioMuted = (muted: boolean) => {
     audioMuted = muted;
-    foley.setMuted(muted);
     audioToggleBtn.setAttribute('aria-pressed', String(!muted));
     audioToggleBtn.textContent = muted ? 'Audio: Off' : 'Audio: On';
+    if (foley) foley.setMuted(muted);
+    else if (!muted) void ensureFoley();
   };
   audioToggleBtn.addEventListener('click', () => setAudioMuted(!audioMuted));
 
@@ -221,12 +267,60 @@ async function bootPlayer(): Promise<void> {
   let activeRoomIs3D = false;
 
   let rpg: LazyPlayerRpgController | null = null;
+  let townMapMod: TownMapModule | null = null;
+  let helpCtrl: PlayerHelpController | null = null;
+  let gamepadCtrl: GamepadInputController | null = null;
+  let gamepadLoading = false;
+  const comfort: PlayerComfortState = { lookSensitivity: 1, invertY: false };
+  let overlaySeq = 0;
+  let pendingBootEntry: {
+    roomId: string;
+    fromRoomId?: string;
+    entryPose: CharterRpgSnapshotPose;
+  } | null = null;
   const getActiveFlags = (): ReadonlySet<string> => (rpg ? rpg.getActiveFlags() : localFlags);
 
   const keysHeld = new Set<string>();
-  const touchHeld = { forward: false, backward: false, left: false, right: false };
-  const dragState = { active: false, pointerId: -1, lastX: 0, lastY: 0 };
-  const pendingLook = { yaw: 0, pitch: 0 };
+  const touchHeld = new Set<string>();
+  let dragId = -1;
+  let dragX = 0;
+  let dragY = 0;
+  let lookYaw = 0;
+  let lookPitch = 0;
+
+  const isModalOpen = (rpgOpen?: boolean): boolean =>
+    !bootOverlayEl.hidden ||
+    !mapDrawerEl.hidden ||
+    Boolean(helpCtrl?.isOpen()) ||
+    (rpgOpen ?? Boolean(rpg?.isAnyDrawerOpen()));
+
+  const syncModalInert = (rpgOpen?: boolean): void => {
+    const locked = isModalOpen(rpgOpen);
+    if (headerEl) headerEl.inert = locked;
+    if (footerEl) footerEl.inert = locked;
+  };
+
+  const clearHeldInput = (): void => {
+    keysHeld.clear();
+    touchHeld.clear();
+    dragId = -1;
+    lookYaw = lookPitch = 0;
+  };
+
+  const notifyRoomEntered = (
+    roomId: string,
+    fromRoomId: string | undefined,
+    entryPose: CharterRpgSnapshotPose,
+    skip?: boolean,
+  ): void => {
+    const bootOpen = !bootOverlayEl.hidden;
+    pendingBootEntry = bootOpen && !skip ? { roomId, fromRoomId, entryPose } : null;
+    rpg?.onRoomEntered(roomId, {
+      fromRoomId,
+      entryPose,
+      skipEngageOnEntry: Boolean(skip || bootOpen),
+    });
+  };
 
   const unlockPointer = (): void => {
     if (document.pointerLockElement === canvasEl) {
@@ -244,11 +338,19 @@ async function bootPlayer(): Promise<void> {
     loreFlagNoteEl.textContent = note ?? '';
     loreFlagNoteEl.hidden = !note;
     loreCardEl.hidden = false;
-    foley.playInspectChime();
+    foley?.playInspectChime();
     narrationBarEl.textContent = `${title}: ${body}`;
     refreshInteractiveState();
   };
 
+  const captureCurrentPose = (): CharterRpgSnapshotPose | undefined => {
+    const p = renderer?.getCurrentPose();
+    return p
+      ? { position: p.position, yawDeg: p.yawDeg, pitchDeg: renderer?.getPitchDeg() ?? 0 }
+      : undefined;
+  };
+
+  let rpgLoadWarn = '';
   if (project.rpg && project.rpg.enabled !== false) {
     try {
       const rpgMod = await import('./rpg-engine.js');
@@ -258,37 +360,37 @@ async function bootPlayer(): Promise<void> {
         mountParent: viewportFrameEl,
         topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,
-        audioBus: foley,
+        audioBus: audioBusHost,
         callbacks: {
           onStateChanged: (narration) => {
             if (narration) narrationBarEl.textContent = narration;
             refreshInteractiveState();
           },
-          onPlayChime: () => foley.playInspectChime(),
+          onPlayChime: () => foley?.playInspectChime(),
           onLockedNotice: announceLockedDoor,
           onShowLore: showLoreCard,
+          onModalChange: syncModalInert,
           onCloseOverlays: () => {
-            keysHeld.clear();
+            clearHeldInput();
             closeLoreCard();
             closeMapDrawer(false);
+            helpCtrl?.close(false);
           },
           onUnlockPointer: unlockPointer,
           onSnapToPose: (pose) => {
             renderer?.setCameraPose(pose.position, pose.yawDeg, pose.pitchDeg);
           },
           onNavigateRoom: (roomId, narration) => enterRoom(roomId, currentRoomId, narration),
-          getCurrentPose: () => {
-            const p = renderer?.getCurrentPose();
-            return p
-              ? { position: p.position, yawDeg: p.yawDeg, pitchDeg: renderer?.getPitchDeg() ?? 0 }
-              : { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 };
-          },
+          getCurrentPose: () =>
+            captureCurrentPose() ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
           getInspectedHotspots: () => Array.from(inspectedInteractableIds),
           onApplySnapshot: (req) => enterRoom(req.roomId, undefined, req.narration, req),
         },
       });
-    } catch {
+    } catch (err) {
       rpg = null;
+      console.error('Failed to load RPG engine:', err);
+      rpgLoadWarn = 'RPG features unavailable — running in walkthrough mode.';
     }
   }
 
@@ -305,27 +407,91 @@ async function bootPlayer(): Promise<void> {
     loreCardEl.hidden = true;
   }
 
-  function openMapDrawer(): void {
-    if (rpg?.isEncounterOpen()) return;
-    rpg?.closeAllDrawers(false);
-    renderTownMapSvg(
+  function syncTownMap(): void {
+    if (!townMapMod) return;
+    const mod = townMapMod;
+    mod.renderTownMapSvg(
       mapSvgHostEl,
-      buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
+      mod.buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
+      {
+        onSelectRoom: (id, path) => {
+          closeMapDrawer(false);
+          if (rpg?.isEncounterOpen()) return;
+          mod.executeFastTravel(
+            id,
+            path,
+            currentRoomId,
+            (hop) => rpg?.moveToRoom(hop, true),
+            (hop, prev, reason) => {
+              announceLockedDoor(hop, reason);
+              if (prev !== currentRoomId) void enterRoom(prev, undefined, reason, { skipRpgEnterZone: true });
+            },
+            (dest, prev) => {
+              foley?.playThresholdLatch();
+              void enterRoom(dest, prev);
+            },
+          );
+        },
+      },
     );
+  }
+
+  const canOpenOverlay = (): boolean => bootOverlayEl.hidden && !rpg?.isEncounterOpen();
+  const prepOverlay = (): void => {
+    rpg?.closeAllDrawers(false);
+    clearHeldInput();
+    unlockPointer();
+  };
+
+  async function openHelp(): Promise<void> {
+    if (!canOpenOverlay()) return;
+    const seq = ++overlaySeq;
+    try {
+      helpCtrl ??= (await import('./player-help.js')).default(
+        viewportFrameEl,
+        helpToggleBtn,
+        comfort,
+        () => ({ hasRpg: Boolean(rpg), hasExits: project.exits.length > 0 }),
+        syncModalInert,
+      );
+    } catch {
+      return;
+    }
+    if (seq !== overlaySeq || !canOpenOverlay()) return;
+    closeMapDrawer(false);
+    prepOverlay();
+    helpCtrl.open();
+  }
+
+  async function openMapDrawer(): Promise<void> {
+    if (!canOpenOverlay()) return;
+    const seq = ++overlaySeq;
+    try {
+      townMapMod ??= await import('./town-map.js');
+    } catch {
+      return;
+    }
+    if (seq !== overlaySeq || !canOpenOverlay()) return;
+    helpCtrl?.close(false);
+    prepOverlay();
+    syncTownMap();
     mapDrawerEl.hidden = false;
     mapToggleBtn.setAttribute('aria-expanded', 'true');
+    syncModalInert();
     mapCloseBtn.focus();
   }
 
   function closeMapDrawer(restoreFocus = true): void {
+    overlaySeq++;
     if (mapDrawerEl.hidden) return;
     mapDrawerEl.hidden = true;
     mapToggleBtn.setAttribute('aria-expanded', 'false');
+    syncModalInert();
     if (restoreFocus) mapToggleBtn.focus();
   }
 
   function togglePointerLock(): void {
-    if (!pointerLockSupported || !activeRoomIs3D || !bootOverlayEl.hidden) return;
+    if (!pointerLockSupported || !activeRoomIs3D || isModalOpen()) return;
     if (document.pointerLockElement === canvasEl) {
       unlockPointer();
       return;
@@ -354,10 +520,11 @@ async function bootPlayer(): Promise<void> {
 
   fpsLookBtn.addEventListener('click', togglePointerLock);
   mapToggleBtn.addEventListener('click', () => {
-    if (mapDrawerEl.hidden) openMapDrawer();
+    if (mapDrawerEl.hidden) void openMapDrawer();
     else closeMapDrawer();
   });
   mapCloseBtn.addEventListener('click', () => closeMapDrawer());
+  helpToggleBtn.addEventListener('click', () => (helpCtrl?.isOpen() ? helpCtrl.close() : void openHelp()));
   mapDrawerEl.addEventListener('click', (ev) => {
     if (ev.target === mapDrawerEl) closeMapDrawer();
   });
@@ -375,7 +542,7 @@ async function bootPlayer(): Promise<void> {
         targetRoomId: targetId,
         label: anchor.label?.trim() || exit.transitionLabel,
         targetName,
-        position: [anchor.position[0], anchor.position[1], anchor.position[2]],
+        position: [...anchor.position] as [number, number, number],
         triggerRadiusMeters: anchor.triggerRadiusMeters,
         walkThroughEnabled: anchor.walkThroughEnabled,
         transitionNarration: exit.transitionNarration,
@@ -446,6 +613,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function talkToOccupant(room: RoomNode, occupantId: string): void {
+    if (isModalOpen()) return;
     const occ = room.occupants.find((o) => o.id === occupantId);
     if (!occ || rpg?.handleOccupantInteract(room.id, occupantId)) return;
     showLoreCard(
@@ -455,12 +623,12 @@ async function bootPlayer(): Promise<void> {
   }
 
   function announceLockedDoor(label: string, lockedMessage?: string): void {
-    foley.playLockedLatch();
+    foley?.playLockedLatch();
     narrationBarEl.textContent = lockedMessage?.trim() || `${label} is locked.`;
   }
 
   function inspectInteractable(room: RoomNode, ia: RoomInteractable): void {
-    if (isInteractableLocked(ia, getActiveFlags())) return;
+    if (isModalOpen() || isInteractableLocked(ia, getActiveFlags())) return;
     const key = `${room.id}:${ia.id}`;
     if (rpg) {
       if (rpg.handleHotspotInteract(room.id, ia) && isDiscoverableInteractable(ia)) {
@@ -479,6 +647,18 @@ async function bootPlayer(): Promise<void> {
       note = `Discovery already recorded (${setFlag}).`;
     }
     showLoreCard(ia.name, ia.inspectText?.trim() || ia.visualPrompt, note);
+  }
+
+  function activateExit(
+    targetId: string,
+    exit: (typeof activeConnectedExits)[number]['exit'],
+  ): void {
+    if (isExitLocked(exit, getActiveFlags())) {
+      announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
+      return;
+    }
+    foley?.playThresholdLatch();
+    void enterRoom(targetId, currentRoomId, exit.transitionNarration);
   }
 
   function renderInspectBar(room: RoomNode): void {
@@ -532,12 +712,7 @@ async function bootPlayer(): Promise<void> {
       const suffix = locked ? ' (Locked)' : ` → ${targetName}`;
       btn.appendChild(document.createTextNode(`${exit.transitionLabel}${suffix}`));
       btn.addEventListener('click', () => {
-        if (isExitLocked(exit, getActiveFlags())) {
-          announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
-          return;
-        }
-        foley.playThresholdLatch();
-        void enterRoom(targetId, room.id, exit.transitionNarration);
+        if (!isModalOpen()) activateExit(targetId, exit);
       });
       exitBarEl.appendChild(btn);
     });
@@ -555,20 +730,16 @@ async function bootPlayer(): Promise<void> {
       portalController.setHotspots(buildHotspotItems(activeRoomObj));
       portalController.setOccupants(buildOccupantItems(activeRoomObj));
     }
-    if (!mapDrawerEl.hidden) {
-      renderTownMapSvg(
-        mapSvgHostEl,
-        buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
-      );
-    }
+    if (!mapDrawerEl.hidden) syncTownMap();
   }
 
   const portalController = new PortalOverlayController(portalHostEl, {
     onActivatePortal: (portal) => {
-      if (rpg?.isEncounterOpen()) return;
+      if (isModalOpen()) return;
       void enterRoom(portal.targetRoomId, currentRoomId, portal.transitionNarration);
     },
     onLockedPortalAttempt: (portal) => {
+      if (isModalOpen()) return;
       announceLockedDoor(portal.label, portal.lockedMessage);
     },
     onActivateHotspot: (hotspot) => {
@@ -582,49 +753,69 @@ async function bootPlayer(): Promise<void> {
       renderer?.setFovYDeg(fov);
     },
     onThresholdStep: () => {
-      foley.playThresholdLatch();
+      foley?.playThresholdLatch();
     },
   });
 
   // Boot plaque focuses cross-origin itch.io iframe for WASD and unlocks WebAudio cleanly
   bootEnterBtn.addEventListener('click', () => {
     bootOverlayEl.hidden = true;
+    syncModalInert();
     setAudioMuted(false);
-    foley.playThresholdLatch();
+    if (foley) foley.playThresholdLatch();
+    else void ensureFoley().then((f) => f?.playThresholdLatch());
     window.focus();
+    const deferred = pendingBootEntry;
+    pendingBootEntry = null;
+    if (deferred && deferred.roomId === currentRoomId) {
+      rpg?.onRoomEntered(deferred.roomId, {
+        fromRoomId: deferred.fromRoomId,
+        entryPose: deferred.entryPose,
+      });
+    }
   });
 
   resetPoseBtn.addEventListener('click', () => {
-    renderer?.resetCameraToSpawn();
+    if (!isModalOpen()) renderer?.resetCameraToSpawn();
   });
 
   resetWorldBtn.addEventListener('click', () => {
+    if (isModalOpen()) return;
     localFlags.clear();
     inspectedInteractableIds.clear();
     visitedRoomIds.clear();
     rpg?.resetWorld();
     closeLoreCard();
     closeMapDrawer();
+    helpCtrl?.close(false);
     syncRoomHashSafe(null);
-    foley.playThresholdLatch();
+    foley?.playThresholdLatch();
     void enterRoom(project.startingRoomId, undefined, `Returned to ${project.name} start.`);
   });
 
+  const keepRoomOpts: EnterRoomOptions = {
+    skipRpgEnterZone: true,
+    skipAutosave: true,
+    keepSession: true,
+  };
+
   qualitySelectEl.addEventListener('change', () => {
+    if (isModalOpen() || rpg?.isEncounterOpen()) return;
     const preset = resolveQualityPreset(qualitySelectEl.value);
     activeMaxSplats = preset.maxSplats;
     cache.clear();
-    narrationBarEl.textContent = `Switched 3D splat quality to ${preset.label}.`;
-    void enterRoom(currentRoomId);
+    void enterRoom(currentRoomId, undefined, `Switched 3D splat quality to ${preset.label}.`, {
+      ...keepRoomOpts,
+      overridePose: captureCurrentPose(),
+    });
   });
 
   // Unified PointerEvent drag-to-look (mouse + touch) + Pointer-Lock mousemove delta
   canvasEl.addEventListener('pointerdown', (ev) => {
-    if (!bootOverlayEl.hidden || isPointerLocked) return;
-    dragState.active = true;
-    dragState.pointerId = ev.pointerId;
-    dragState.lastX = ev.clientX;
-    dragState.lastY = ev.clientY;
+    if (isModalOpen() || isPointerLocked) return;
+    dragId = ev.pointerId;
+    dragX = ev.clientX;
+    dragY = ev.clientY;
     try {
       canvasEl.setPointerCapture(ev.pointerId);
     } catch {
@@ -635,34 +826,47 @@ async function bootPlayer(): Promise<void> {
   canvasEl.addEventListener('pointermove', (ev) => {
     if (isPointerLocked) {
       if (Math.abs(ev.movementX) < 300 && Math.abs(ev.movementY) < 300) {
-        pendingLook.yaw -= ev.movementX * 0.0028;
-        pendingLook.pitch -= ev.movementY * 0.0024;
+        lookYaw -= ev.movementX * 0.0028;
+        lookPitch -= ev.movementY * 0.0024;
       }
       return;
     }
-    if (!dragState.active || ev.pointerId !== dragState.pointerId) return;
-    const dx = ev.clientX - dragState.lastX;
-    const dy = ev.clientY - dragState.lastY;
-    dragState.lastX = ev.clientX;
-    dragState.lastY = ev.clientY;
-    pendingLook.yaw -= dx * 0.0045;
-    pendingLook.pitch -= dy * 0.0035;
+    if (dragId < 0 || ev.pointerId !== dragId) return;
+    lookYaw -= (ev.clientX - dragX) * 0.0045;
+    lookPitch -= (ev.clientY - dragY) * 0.0035;
+    dragX = ev.clientX;
+    dragY = ev.clientY;
   });
 
   const endDrag = (ev: PointerEvent) => {
-    if (dragState.pointerId === ev.pointerId) {
-      dragState.active = false;
-      dragState.pointerId = -1;
-    }
+    if (dragId === ev.pointerId) dragId = -1;
   };
-  canvasEl.addEventListener('pointerup', endDrag);
-  canvasEl.addEventListener('pointercancel', endDrag);
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+    canvasEl.addEventListener(t, endDrag);
+  }
+  canvasEl.addEventListener('webglcontextlost', (ev) => {
+    ev.preventDefault();
+    teardownRenderer();
+    showAnchorFallback(activeRoomObj);
+    setStatus(`${activeRoomObj.name} · WebGL lost (2D fallback)`, 'error');
+    narrationBarEl.textContent = 'WebGL context lost — switched to 2D room view.';
+  });
+  canvasEl.addEventListener('webglcontextrestored', () => {
+    if (activeRoomObj.neural.bakedSplat) {
+      void enterRoom(currentRoomId, undefined, 'WebGL context restored.', keepRoomOpts);
+    }
+  });
+
+  window.addEventListener('blur', clearHeldInput);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) clearHeldInput();
+  });
 
   for (const btn of touchPadEl.querySelectorAll<HTMLButtonElement>('[data-move]')) {
-    const dir = btn.dataset.move as keyof typeof touchHeld;
+    const dir = btn.dataset.move ?? '';
     btn.addEventListener('pointerdown', (ev) => {
       ev.preventDefault();
-      touchHeld[dir] = true;
+      touchHeld.add(dir);
       try {
         btn.setPointerCapture(ev.pointerId);
       } catch {
@@ -670,22 +874,51 @@ async function bootPlayer(): Promise<void> {
       }
     });
     const release = () => {
-      touchHeld[dir] = false;
+      touchHeld.delete(dir);
     };
-    btn.addEventListener('pointerup', release);
-    btn.addEventListener('pointercancel', release);
-    btn.addEventListener('lostpointercapture', release);
-    btn.addEventListener('pointerleave', release);
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave'] as const) {
+      btn.addEventListener(t, release);
+    }
+  }
+
+  const ensureGamepad = (): void => {
+    if (gamepadLoading) return;
+    gamepadLoading = true;
+    void import('./gamepad-input.js').then(
+      (m) => {
+        gamepadCtrl = m.default(isModalOpen);
+      },
+      () => {
+        gamepadLoading = false;
+      },
+    );
+  };
+  window.addEventListener('gamepadconnected', ensureGamepad, { once: true });
+  try {
+    for (const p of navigator.getGamepads?.() ?? []) {
+      if (p?.connected) {
+        ensureGamepad();
+        break;
+      }
+    }
+  } catch {
+    // Permissions-Policy may block navigator.getGamepads()
   }
 
   window.addEventListener('keydown', (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (!bootOverlayEl.hidden) {
-      if (ev.key === 'Enter') {
+      if (ev.key === 'Tab') {
+        ev.preventDefault();
+        if (!bootEnterBtn.hidden) bootEnterBtn.focus();
+      } else if (ev.key === 'Enter' && !bootEnterBtn.hidden) {
         ev.preventDefault();
         bootEnterBtn.click();
       }
       return;
     }
+
+    if (helpCtrl?.handleKeyDown(ev)) return;
 
     if (rpg && rpg.handleKeyDown(ev)) {
       keysHeld.clear();
@@ -709,6 +942,16 @@ async function bootPlayer(): Promise<void> {
       return;
     }
 
+    if (!mapDrawerEl.hidden) {
+      if (ev.key === 'Tab') {
+        townMapMod?.trapMapTab(mapDrawerEl, ev);
+      } else if (!typing && ev.code === 'KeyM' && !ev.repeat) {
+        ev.preventDefault();
+        closeMapDrawer();
+      }
+      return;
+    }
+
     // Non-blocking Lore Card dismissal via E / Space / Enter with repeat guard (Chromium Esc cooldown lock)
     if (!loreCardEl.hidden && (ev.code === 'KeyE' || ev.code === 'Space' || ev.code === 'Enter')) {
       if (ev.repeat) return;
@@ -719,34 +962,32 @@ async function bootPlayer(): Promise<void> {
 
     if (typing) return;
 
-    if (ev.code === 'KeyM') {
-      if (ev.repeat) return;
-      ev.preventDefault();
-      if (mapDrawerEl.hidden) openMapDrawer();
-      else closeMapDrawer();
-      return;
-    }
-
-    if (!mapDrawerEl.hidden) return;
-
-    if (ev.code === 'KeyL' && pointerLockSupported) {
-      if (ev.repeat) return;
-      ev.preventDefault();
-      togglePointerLock();
-      return;
-    }
-
-    if (ev.code === 'KeyE') {
-      if (ev.repeat) return;
-      ev.preventDefault();
-      if (!portalController.activateReticleTarget()) {
-        // Fallback: inspect first unlocked discoverable interactable if none aimed in cone
-        const firstCue = activeRoomObj.interactables.find(
-          (ia) => !isInteractableLocked(ia, getActiveFlags()) && isDiscoverableInteractable(ia),
-        );
-        if (firstCue) inspectInteractable(activeRoomObj, firstCue);
+    if (!ev.repeat) {
+      if (ev.key === '?' || ev.code === 'KeyH') {
+        ev.preventDefault();
+        void openHelp();
+        return;
       }
-      return;
+      if (ev.code === 'KeyM') {
+        ev.preventDefault();
+        void openMapDrawer();
+        return;
+      }
+      if (ev.code === 'KeyL' && pointerLockSupported) {
+        ev.preventDefault();
+        togglePointerLock();
+        return;
+      }
+      if (ev.code === 'KeyE') {
+        ev.preventDefault();
+        if (!portalController.activateReticleTarget()) {
+          const firstCue = activeRoomObj.interactables.find(
+            (ia) => !isInteractableLocked(ia, getActiveFlags()) && isDiscoverableInteractable(ia),
+          );
+          if (firstCue) inspectInteractable(activeRoomObj, firstCue);
+        }
+        return;
+      }
     }
 
     if (ev.code === 'KeyR') {
@@ -756,16 +997,10 @@ async function bootPlayer(): Promise<void> {
     }
 
     if (ev.key >= '1' && ev.key <= '9') {
-      const idx = Number(ev.key) - 1;
-      const hit = activeConnectedExits[idx];
+      const hit = activeConnectedExits[Number(ev.key) - 1];
       if (hit) {
         ev.preventDefault();
-        if (isExitLocked(hit.exit, getActiveFlags())) {
-          announceLockedDoor(hit.exit.transitionLabel, hit.exit.lockedMessage);
-          return;
-        }
-        foley.playThresholdLatch();
-        void enterRoom(hit.targetId, currentRoomId, hit.exit.transitionNarration);
+        activateExit(hit.targetId, hit.exit);
         return;
       }
     }
@@ -801,7 +1036,7 @@ async function bootPlayer(): Promise<void> {
 
     anchorRoomNameEl.textContent = room.name;
     anchorRoomDescEl.textContent = `${room.povOpeningClause}. ${room.architectureAndMaterials}`;
-    statusEl.textContent = `${room.name} · 2D Room Still`;
+    setStatus(`${room.name} · 2D Room Still`);
     renderInspectBar(room);
   }
 
@@ -841,25 +1076,36 @@ async function bootPlayer(): Promise<void> {
     currentRoomId = room.id;
     activeRoomObj = room;
     visitedRoomIds.add(room.id);
-    closeLoreCard();
-    rpg?.stopVoice();
+    if (!opts?.keepSession) {
+      closeLoreCard();
+      rpg?.stopVoice();
+    }
 
     roomBadgeEl.textContent = `${room.name} (${room.scaleKind})`;
     narrationBarEl.textContent = narration?.trim() || room.povOpeningClause;
-    foley.setAcousticProfile(inferRoomAcousticProfile(room));
+    pendingRoom = room;
+    foley?.setRoom(room);
     syncRoomHashSafe(room.id);
     updateClueBadge();
     renderExitBar(room);
     teardownRenderer();
 
+    const fallback2D = (): void => {
+      teardownRenderer();
+      showAnchorFallback(room, fromRoomId);
+      if (!opts?.keepSession) {
+        notifyRoomEntered(
+          room.id,
+          fromRoomId,
+          opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
+          opts?.skipRpgEnterZone,
+        );
+      }
+    };
+
     const splat = room.neural.bakedSplat;
     if (!splat) {
-      showAnchorFallback(room, fromRoomId);
-      rpg?.onRoomEntered(room.id, {
-        fromRoomId,
-        entryPose: opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
-        skipEngageOnEntry: Boolean(opts?.skipRpgEnterZone),
-      });
+      fallback2D();
       return;
     }
 
@@ -869,18 +1115,18 @@ async function bootPlayer(): Promise<void> {
     anchorFallbackEl.hidden = true;
     syncCanvasBackingSize();
     canvasEl.setAttribute('aria-label', `Interactive 3D Gaussian Splat view of ${room.name}`);
-    statusEl.textContent = `Loading ${room.name}…`;
+    setStatus(`Loading ${room.name}…`, 'loading');
+
+    const decodeSplat = (relPath: string, fmt: typeof splat.format) =>
+      fetchRelativeBytes(relPath).then((raw) =>
+        decodeSplatOffThread(raw, fmt, { maxSplats: decodeMaxSplats, minAlpha: 10 }),
+      );
 
     const cacheKey = `${project.id}:${room.id}:${splat.sha256}:${decodeMaxSplats}`;
     try {
       let cloud = cache.get(cacheKey);
       if (!cloud) {
-        const bytes = await fetchRelativeBytes(splat.relativePath);
-        if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats) return;
-        cloud = await decodeSplatOffThread(bytes, splat.format, {
-          maxSplats: decodeMaxSplats,
-          minAlpha: 10,
-        });
+        cloud = await decodeSplat(splat.relativePath, splat.format);
         if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats) return;
         cache.set(cacheKey, cloud);
       }
@@ -923,16 +1169,8 @@ async function bootPlayer(): Promise<void> {
       );
 
       const entryPose: CharterRpgSnapshotPose = opts?.overridePose
-        ? {
-            position: [...opts.overridePose.position],
-            yawDeg: opts.overridePose.yawDeg,
-            pitchDeg: opts.overridePose.pitchDeg,
-          }
-        : {
-            position: [...resolvedPose.pose.position],
-            yawDeg: resolvedPose.pose.yawDeg,
-            pitchDeg: 0,
-          };
+        ? { ...opts.overridePose, position: [...opts.overridePose.position] }
+        : { position: [...resolvedPose.pose.position], yawDeg: resolvedPose.pose.yawDeg, pitchDeg: 0 };
 
       portalController.resetOnRoomEntry(
         entryPose.position,
@@ -953,16 +1191,13 @@ async function bootPlayer(): Promise<void> {
           const aim = portalController.getReticleTarget();
           reticleEl.classList.toggle('aimed', Boolean(aim));
           if (aim) {
-            reticleHintEl.textContent =
+            reticleHintEl.textContent = `[E] ${
               aim.kind === 'occupant'
-                ? aim.item.actionVerb === 'confront'
-                  ? `[E] Confront ${aim.item.label}`
-                  : `[E] Talk to ${aim.item.label}`
+                ? `${aim.item.actionVerb === 'confront' ? 'Confront' : 'Talk to'} ${aim.item.label}`
                 : aim.kind === 'hotspot'
-                  ? `[E] Inspect ${aim.item.label}`
-                  : aim.item.locked
-                    ? `[E] ${aim.item.label} (Locked)`
-                    : `[E] ${aim.item.label}`;
+                  ? `Inspect ${aim.item.label}`
+                  : `${aim.item.label}${aim.item.locked ? ' (Locked)' : ''}`
+            }`;
             reticleHintEl.hidden = false;
           } else {
             reticleHintEl.hidden = true;
@@ -984,13 +1219,7 @@ async function bootPlayer(): Promise<void> {
         const nKey = `${project.id}:${neighbor.id}:${nSplat.sha256}:${decodeMaxSplats}`;
         cancelPrefetch = scheduleNeighborPrefetch(() => {
           if (mySeq !== loadSeq || decodeMaxSplats !== activeMaxSplats || cache.has(nKey)) return;
-          void fetchRelativeBytes(nSplat.relativePath)
-            .then((raw) =>
-              decodeSplatOffThread(raw, nSplat.format, {
-                maxSplats: decodeMaxSplats,
-                minAlpha: 10,
-              }),
-            )
+          void decodeSplat(nSplat.relativePath, nSplat.format)
             .then((decoded) => {
               if (mySeq === loadSeq && decodeMaxSplats === activeMaxSplats) {
                 cache.set(nKey, decoded);
@@ -1016,40 +1245,43 @@ async function bootPlayer(): Promise<void> {
         const dt = Math.min(0.08, Math.max(0.001, (ts - lastTs) / 1000));
         lastTs = ts;
 
-        const frozen = Boolean(rpg?.isAnyDrawerOpen());
-        const forward = frozen
-          ? 0
-          : (keysHeld.has('KeyW') || touchHeld.forward ? 1 : 0) -
-            (keysHeld.has('KeyS') || touchHeld.backward ? 1 : 0);
-        const strafe = frozen
-          ? 0
-          : (keysHeld.has('KeyD') || touchHeld.right ? 1 : 0) -
-            (keysHeld.has('KeyA') || touchHeld.left ? 1 : 0);
-        const keyYaw = frozen
-          ? 0
-          : ((keysHeld.has('ArrowLeft') ? 1 : 0) - (keysHeld.has('ArrowRight') ? 1 : 0)) * 1.8 * dt;
-        const keyPitch = frozen
-          ? 0
-          : ((keysHeld.has('ArrowUp') ? 1 : 0) - (keysHeld.has('ArrowDown') ? 1 : 0)) * 1.4 * dt;
+        const frozen = isModalOpen();
+        let forward = 0;
+        let strafe = 0;
+        let yawDeltaRad = 0;
+        let pitchDeltaRad = 0;
+        if (!frozen) {
+          const gp = gamepadCtrl?.sampleMoveLook(dt);
+          const sens = comfort.lookSensitivity;
+          forward =
+            (keysHeld.has('KeyW') || touchHeld.has('forward') ? 1 : 0) -
+            (keysHeld.has('KeyS') || touchHeld.has('backward') ? 1 : 0) +
+            (gp?.forward ?? 0);
+          strafe =
+            (keysHeld.has('KeyD') || touchHeld.has('right') ? 1 : 0) -
+            (keysHeld.has('KeyA') || touchHeld.has('left') ? 1 : 0) +
+            (gp?.strafe ?? 0);
+          yawDeltaRad =
+            (((keysHeld.has('ArrowLeft') ? 1 : 0) - (keysHeld.has('ArrowRight') ? 1 : 0)) * 1.8 * dt +
+              lookYaw +
+              (gp?.yawDeltaRad ?? 0)) *
+            sens;
+          pitchDeltaRad =
+            (((keysHeld.has('ArrowUp') ? 1 : 0) - (keysHeld.has('ArrowDown') ? 1 : 0)) * 1.4 * dt +
+              lookPitch +
+              (gp?.pitchDeltaRad ?? 0)) *
+            sens *
+            (comfort.invertY ? -1 : 1);
+        }
+        lookYaw = lookPitch = 0;
 
-        const mYaw = frozen ? 0 : pendingLook.yaw;
-        const mPitch = frozen ? 0 : pendingLook.pitch;
-        pendingLook.yaw = 0;
-        pendingLook.pitch = 0;
-
-        activeRenderer.stepCamera({
-          forward,
-          strafe,
-          yawDeltaRad: keyYaw + mYaw,
-          pitchDeltaRad: keyPitch + mPitch,
-          dtSec: dt,
-        });
+        activeRenderer.stepCamera({ forward, strafe, yawDeltaRad, pitchDeltaRad, dtSec: dt });
 
         if (forward !== 0 || strafe !== 0) {
           stepAccum += dt;
           if (stepAccum > 0.45) {
             stepAccum = 0;
-            foley.playFootstep();
+            foley?.playFootstep();
           }
         }
 
@@ -1063,25 +1295,24 @@ async function bootPlayer(): Promise<void> {
           const fps = Math.round((fpsFrames * 1000) / (ts - fpsStart));
           fpsFrames = 0;
           fpsStart = ts;
-          statusEl.textContent = fmtStatus(fps);
+          setStatus(fmtStatus(fps));
         }
       };
 
       activeRenderer.render();
-      statusEl.textContent = fmtStatus(60);
-      rpg?.onRoomEntered(room.id, {
-        fromRoomId,
-        entryPose,
-        skipEngageOnEntry: Boolean(opts?.skipRpgEnterZone),
-      });
+      setStatus(fmtStatus(60));
+      if (!opts?.keepSession) {
+        notifyRoomEntered(room.id, fromRoomId, entryPose, opts?.skipRpgEnterZone);
+      }
       rafId = window.requestAnimationFrame(loop);
     } catch {
       if (mySeq !== loadSeq) return;
-      showAnchorFallback(room, fromRoomId);
+      fallback2D();
     }
   }
 
-  await enterRoom(currentRoomId);
+  syncModalInert();
+  await enterRoom(currentRoomId, undefined, rpgLoadWarn || undefined);
 }
 
 void bootPlayer();

@@ -5,6 +5,7 @@
 // keyboard-accessible Dialogue Drawer for the lazy `rpg-engine` Web Player chunk.
 
 import type { ActiveDialogueView, NpcAttitudeView } from '../shared/rpg-types.js';
+import { capturePlayerDrawerOpener, installPlayerFocusTracker } from './drawer-a11y.js';
 
 export interface DialogueDrawerCallbacks {
   onChoose(choiceId: string): void;
@@ -66,6 +67,7 @@ export class DialogueDrawerController {
   ) {
     this.callbacks = callbacks;
     this.fallbackFocusEl = fallbackFocusEl ?? null;
+    installPlayerFocusTracker();
 
     this.backdropEl = document.createElement('div');
     this.backdropEl.id = 'rpg-dialogue-drawer';
@@ -194,8 +196,7 @@ export class DialogueDrawerController {
 
     const wasClosed = !this.open;
     if (wasClosed) {
-      const active = document.activeElement;
-      this.returnFocusEl = active instanceof HTMLElement ? active : null;
+      this.returnFocusEl = capturePlayerDrawerOpener(this.backdropEl);
       if (document.pointerLockElement) {
         try {
           document.exitPointerLock?.();
@@ -377,6 +378,7 @@ export class DialogueDrawerController {
    */
   handleKeyDown(ev: KeyboardEvent): boolean {
     if (!this.open || !this.currentView) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
 
     if (ev.key === 'Escape') {
       ev.preventDefault();

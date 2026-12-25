@@ -86,6 +86,9 @@ export class EncounterHudController {
   private readonly partyEl: HTMLDivElement;
   private readonly targetsEl: HTMLDivElement;
   private readonly summaryEl: HTMLParagraphElement;
+  private readonly logDetailsEl: HTMLDetailsElement;
+  private readonly logSummaryEl: HTMLElement;
+  private readonly logListEl: HTMLOListElement;
   private readonly rewardEl: HTMLDivElement;
   private readonly itemPickerEl: HTMLDivElement;
   private readonly actionsEl: HTMLDivElement;
@@ -100,6 +103,8 @@ export class EncounterHudController {
   private returnFocusEl: HTMLElement | null = null;
   private lastAnnouncedRaw = '';
   private announceToggle = false;
+  private roundHistory: Array<{ round: number; text: string }> = [];
+  private lastLoggedKey = '';
   private vignetteTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
@@ -140,6 +145,13 @@ export class EncounterHudController {
     this.summaryEl.setAttribute('aria-live', 'polite');
     this.summaryEl.setAttribute('aria-atomic', 'true');
 
+    this.logDetailsEl = mkEl('details', 'cw-enc-log');
+    this.logDetailsEl.hidden = true;
+    this.logSummaryEl = mkEl('summary', 'cw-enc-log-toggle', 'Combat Log (0)');
+    this.logListEl = mkEl('ol', 'cw-enc-log-list');
+    this.logDetailsEl.appendChild(this.logSummaryEl);
+    this.logDetailsEl.appendChild(this.logListEl);
+
     this.rewardEl = mkEl('div', 'cw-dialogue-notice');
     this.rewardEl.hidden = true;
 
@@ -156,6 +168,7 @@ export class EncounterHudController {
     this.cardEl.appendChild(this.partyEl);
     this.cardEl.appendChild(this.targetsEl);
     this.cardEl.appendChild(this.summaryEl);
+    this.cardEl.appendChild(this.logDetailsEl);
     this.cardEl.appendChild(this.rewardEl);
     this.cardEl.appendChild(this.itemPickerEl);
     this.cardEl.appendChild(this.actionsEl);
@@ -174,6 +187,40 @@ export class EncounterHudController {
 
   getSelectedTargetId(): string | null {
     return this.selectedTargetId;
+  }
+
+  getRoundHistory(): readonly { round: number; text: string }[] {
+    return this.roundHistory;
+  }
+
+  private clearCombatLog(): void {
+    this.roundHistory = [];
+    this.lastLoggedKey = '';
+    this.logDetailsEl.open = false;
+    this.logDetailsEl.hidden = true;
+    this.logSummaryEl.textContent = 'Combat Log (0)';
+    this.logListEl.textContent = '';
+  }
+
+  private recordCombatLog(enc: EncounterStateView, rawText: string): void {
+    const clean = rawText.trim();
+    if (clean) {
+      const key = `${enc.round}|${enc.outcome}|${clean}`;
+      if (key !== this.lastLoggedKey) {
+        this.lastLoggedKey = key;
+        this.roundHistory.push({ round: enc.round, text: clean });
+        if (this.roundHistory.length > 12) {
+          this.roundHistory.splice(0, this.roundHistory.length - 12);
+        }
+      }
+    }
+    const count = this.roundHistory.length;
+    this.logDetailsEl.hidden = count === 0;
+    this.logSummaryEl.textContent = `Combat Log (${count})`;
+    this.logListEl.textContent = '';
+    for (const entry of this.roundHistory) {
+      this.logListEl.appendChild(mkEl('li', 'cw-enc-log-entry', `Round ${entry.round}: ${entry.text}`));
+    }
   }
 
   private announceSummary(rawText: string): void {
@@ -232,12 +279,13 @@ export class EncounterHudController {
     const wasClosed = !this.open;
     const prevFocusAction =
       document.activeElement instanceof HTMLElement
-        ? (document.activeElement.dataset.encVerb ?? document.activeElement.dataset.targetId ?? null)
+        ? (document.activeElement.dataset.encVerb ?? null)
         : null;
 
     if (wasClosed) {
       this.returnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       this.itemPickerOpen = false;
+      this.clearCombatLog();
       if (document.pointerLockElement) {
         try {
           document.exitPointerLock?.();
@@ -268,6 +316,7 @@ export class EncounterHudController {
     this.renderPartyStrip(enc, input.loadout);
     this.renderTargetRadiogroup(enc);
     this.announceSummary(input.summaryText);
+    this.recordCombatLog(enc, input.summaryText);
 
     const rewardParts: string[] = [];
     if (input.lootGranted?.length) rewardParts.push(`Loot: ${input.lootGranted.join(', ')}`);
@@ -502,8 +551,8 @@ export class EncounterHudController {
       return guardBtn;
     }
     if (prevFocusAction) {
-      const sameBtn = this.actionsEl.querySelector<HTMLButtonElement>(
-        `[data-enc-verb="${prevFocusAction}"]`,
+      const sameBtn = Array.from(this.actionsEl.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.dataset.encVerb === prevFocusAction,
       );
       if (sameBtn) return sameBtn;
     }
@@ -513,13 +562,14 @@ export class EncounterHudController {
   private getFocusableControls(): HTMLElement[] {
     return Array.from(
       this.cardEl.querySelectorAll<HTMLElement>(
-        'button:not(:disabled):not([hidden]):not([tabindex="-1"])',
+        'button:not(:disabled):not([hidden]):not([tabindex="-1"]), summary:not([hidden]):not([tabindex="-1"])',
       ),
     ).filter((el) => !el.hidden && (!el.closest || !el.closest('[hidden]')));
   }
 
   handleKeyDown(ev: KeyboardEvent): boolean {
     if (!this.open || !this.currentInput) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
     const enc = this.currentInput.encounter;
     const activeEl = document.activeElement;
 
@@ -551,7 +601,10 @@ export class EncounterHudController {
     }
 
     if (enc.outcome === 'victory' || enc.outcome === 'pacified') {
-      if (ev.key === 'Enter' || ev.key === 'Escape' || ev.key === ' ') {
+      if (
+        ev.key === 'Escape' ||
+        ((ev.key === 'Enter' || ev.key === ' ') && activeEl !== this.logSummaryEl)
+      ) {
         ev.preventDefault();
         this.callbacks.onContinueAfterVictory();
       }
@@ -600,6 +653,7 @@ export class EncounterHudController {
     this.open = false;
     this.currentInput = null;
     this.itemPickerOpen = false;
+    this.clearCombatLog();
     this.sectionEl.hidden = true;
     this.vignetteEl.classList.remove('active');
     if (this.vignetteTimer !== null) {

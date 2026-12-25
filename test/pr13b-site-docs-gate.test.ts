@@ -155,7 +155,7 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       const refPath = join(fakeSite, 'src', 'content', 'docs', 'handbook', 'reference.md');
       writeFileSync(
         refPath,
-        `${readFileSync(refPath, 'utf8')}\nGET /api/health\n\n\`\`\`json\n{ invalid json }\n\`\`\`\n`,
+        `${readFileSync(refPath, 'utf8')}\nStale key \`factionId\`\n\n\`\`\`json\n{ invalid json }\n\`\`\`\n`,
         'utf8',
       );
 

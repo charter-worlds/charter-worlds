@@ -108,6 +108,11 @@ export function useStageWsSession({
   const impulseGateRef = useRef<ImpulseCooldownGate | null>(null);
   const lastActivityRef = useRef<number>(Date.now());
   const warmupIntervalRef = useRef<number | null>(null);
+  const activeViewTargetRef = useRef<{ projectId: string; roomId: string }>({ projectId, roomId });
+  activeViewTargetRef.current = { projectId, roomId };
+  const streamTargetRef = useRef<{ projectId: string; roomId: string; pending: boolean } | null>(
+    null,
+  );
 
   // Keep volatile parent callbacks in a ref so the WS session never churns on re-renders
   const latestCallbacksRef = useRef({
@@ -132,6 +137,11 @@ export function useStageWsSession({
   } | null>(null);
 
   const [mode, setMode] = useState<StageMode>('STILL_FREEZE');
+  const modeRef = useRef<StageMode>('STILL_FREEZE');
+  const setStageMode = useCallback((next: StageMode) => {
+    modeRef.current = next;
+    setMode(next);
+  }, []);
   const [liveInfo, setLiveInfo] = useState<LiveStreamInfo | null>(null);
   const [burstDurationSec, setBurstDurationSec] = useState<number>(30);
   const [burstRemainingSec, setBurstRemainingSec] = useState<number>(30);
@@ -165,13 +175,20 @@ export function useStageWsSession({
         if (disposed) return;
         setWsConnected(connected);
         if (!connected) {
+          streamTargetRef.current = null;
           clearWarmupTimer();
-          setMode('STILL_FREEZE');
+          setStageMode('STILL_FREEZE');
           setLiveInfo(null);
         }
       },
       onVideoBitmap(bmp) {
         if (disposed) {
+          bmp.close();
+          return;
+        }
+        const st = streamTargetRef.current;
+        const cur = activeViewTargetRef.current;
+        if (!st || st.projectId !== cur.projectId || st.roomId !== cur.roomId) {
           bmp.close();
           return;
         }
@@ -186,9 +203,17 @@ export function useStageWsSession({
           setWorkerUrl(msg.defaultWorkerUrl);
           latestCallbacksRef.current.onSpendSummaryUpdate(msg.spendSummary);
         } else if (msg.type === 'stage.warming_up') {
+          const st = streamTargetRef.current;
+          const cur = activeViewTargetRef.current;
+          if (!st || st.projectId !== cur.projectId || st.roomId !== cur.roomId) {
+            streamTargetRef.current = null;
+            client.send({ type: 'stage.freeze', reason: 'room_exit' });
+            return;
+          }
+          st.pending = false;
           setTransitionNarration(msg.narration);
           setWarmupProgress(6);
-          setMode('WARMING_UP');
+          setStageMode('WARMING_UP');
           clearWarmupTimer();
           const startTs = performance.now();
           const est = Math.max(200, msg.estimatedTtffMs);
@@ -198,6 +223,15 @@ export function useStageWsSession({
             setWarmupProgress(pct);
           }, 40);
         } else if (msg.type === 'stage.live') {
+          const st = streamTargetRef.current;
+          const cur = activeViewTargetRef.current;
+          if (!st || st.projectId !== cur.projectId || st.roomId !== cur.roomId) {
+            streamTargetRef.current = null;
+            client.resetNativeAudio();
+            client.send({ type: 'stage.freeze', reason: 'room_exit' });
+            return;
+          }
+          st.pending = false;
           clearWarmupTimer();
           setWarmupProgress(100);
           setLiveInfo({
@@ -213,7 +247,7 @@ export function useStageWsSession({
           });
           setBurstRemainingSec(msg.maxBurstSec);
           lastActivityRef.current = Date.now();
-          setMode('LIVE_BURST');
+          setStageMode('LIVE_BURST');
           // Mute local Foley synth automatically if stream delivers native 48 kHz audio (Genie 4)
           if (msg.capabilities.nativeAudioOutput) {
             foleyRef.current?.setMuted(true);
@@ -237,9 +271,10 @@ export function useStageWsSession({
             if (!disposed) setImpulseBurstActive(null);
           }, 1600);
         } else if (msg.type === 'stage.frozen') {
+          streamTargetRef.current = null;
           clearWarmupTimer();
           keysHeldRef.current.clear();
-          setMode('STILL_FREEZE');
+          setStageMode('STILL_FREEZE');
           setIdleCountdownSec(null);
           latestCallbacksRef.current.onSpendSummaryUpdate(msg.spendSummary);
           if (msg.receipt.estimatedCostUsd > 0) {
@@ -255,9 +290,10 @@ export function useStageWsSession({
             `Pinned lossless ${msg.slot} anchor (${ref.byteLength.toLocaleString()} B · Q${msg.qualityUsed} · 1280×720 JPEG).`,
           );
         } else if (msg.type === 'stage.error') {
+          streamTargetRef.current = null;
           clearWarmupTimer();
           setPinning(false);
-          setMode('STILL_FREEZE');
+          setStageMode('STILL_FREEZE');
           latestCallbacksRef.current.onToast(`Stage error [${msg.code}]: ${msg.message}`);
         }
       },
@@ -280,7 +316,7 @@ export function useStageWsSession({
       liveBitmapRef.current?.close();
       liveBitmapRef.current = null;
     };
-  }, [clearWarmupTimer, csrfToken, foleyRef, keysHeldRef]);
+  }, [clearWarmupTimer, csrfToken, foleyRef, keysHeldRef, setStageMode]);
 
   // Single-slot 2.0s trailing cooldown gate for Play Mode visual impulses
   useEffect(() => {
@@ -299,28 +335,44 @@ export function useStageWsSession({
     };
   }, []);
 
-  // Reset live bitmap & transient HUD state on room switch
+  const freezeStage = useCallback(
+    (reason: 'user_freeze' | 'room_exit' | 'idle_timeout' = 'user_freeze') => {
+      streamTargetRef.current = null;
+      clearWarmupTimer();
+      keysHeldRef.current.clear();
+      impulseGateRef.current?.clear();
+      stageClientRef.current?.resetNativeAudio();
+      stageClientRef.current?.send({ type: 'stage.freeze', reason });
+      setStageMode('STILL_FREEZE');
+      setIdleCountdownSec(null);
+    },
+    [clearWarmupTimer, keysHeldRef, setStageMode],
+  );
+
+  // Stop any active/warming/pending stream and reset live bitmap & transient HUD state on room/project switch
   useEffect(() => {
+    const st = streamTargetRef.current;
+    const targetMismatch = st !== null && (st.projectId !== projectId || st.roomId !== roomId);
+    if (targetMismatch || (modeRef.current !== 'STILL_FREEZE' && st === null)) {
+      freezeStage('room_exit');
+    } else if (st === null) {
+      clearWarmupTimer();
+      keysHeldRef.current.clear();
+      impulseGateRef.current?.clear();
+    }
     camRef.current = { x: 0, z: 0, yaw: 0, pitch: 0, phase: 0, stepAccum: 0 };
-    keysHeldRef.current.clear();
     liveBitmapRef.current?.close();
     liveBitmapRef.current = null;
+    setLiveInfo(null);
     setHasServerFrame(false);
+    setWarmupProgress(0);
+    setTransitionNarration('');
+    setConfirmGenieModal(null);
     setResumeHops(0);
     setActiveVisualEffect(null);
     setSubtitle(null);
     setIdleCountdownSec(null);
-  }, [camRef, keysHeldRef, roomId]);
-
-  const freezeStage = useCallback(
-    (reason: 'user_freeze' | 'room_exit' | 'idle_timeout' = 'user_freeze') => {
-      keysHeldRef.current.clear();
-      stageClientRef.current?.send({ type: 'stage.freeze', reason });
-      setMode('STILL_FREEZE');
-      setIdleCountdownSec(null);
-    },
-    [keysHeldRef],
-  );
+  }, [camRef, clearWarmupTimer, freezeStage, keysHeldRef, projectId, roomId]);
 
   // Burst countdown + idle auto-freeze while LIVE_BURST
   useEffect(() => {
@@ -382,6 +434,11 @@ export function useStageWsSession({
       const targetPresentIds = roomOverride ? roomOverride.presentEntityIds : effectivePresentIds;
       const targetHasAnchor =
         roomOverride?.hasAnchor !== undefined ? roomOverride.hasAnchor : hasResolvedAnchor;
+      streamTargetRef.current = {
+        projectId,
+        roomId: targetRoomId,
+        pending: true,
+      };
       stageClientRef.current?.send({
         type: 'stage.start',
         projectId,

@@ -603,11 +603,12 @@ export class PortalOverlayController {
       typeof window === 'undefined' ||
       typeof window.requestAnimationFrame !== 'function'
     ) {
-      this.callbacks.onSetFovYDeg?.(DEFAULT_SPLAT_FOV_Y_DEG);
-      this.curtainEl.style.opacity = '0';
-      this.transitioning = false;
-      this.guard.clearTransition();
-      this.callbacks.onActivatePortal(portal);
+      try {
+        this.callbacks.onSetFovYDeg?.(DEFAULT_SPLAT_FOV_Y_DEG);
+        this.callbacks.onActivatePortal(portal);
+      } finally {
+        this.endTransition();
+      }
       return;
     }
 
@@ -629,8 +630,13 @@ export class PortalOverlayController {
       }
 
       // Peak dark: swap room via LRU cache and restore resting FOV
-      this.callbacks.onSetFovYDeg?.(DEFAULT_SPLAT_FOV_Y_DEG);
-      this.callbacks.onActivatePortal(portal);
+      try {
+        this.callbacks.onSetFovYDeg?.(DEFAULT_SPLAT_FOV_Y_DEG);
+        this.callbacks.onActivatePortal(portal);
+      } catch (err) {
+        this.endTransition();
+        throw err;
+      }
 
       const inStart = performance.now();
       const stepIn = (tInNow: number) => {
@@ -641,16 +647,20 @@ export class PortalOverlayController {
           this.transitionRafId = window.requestAnimationFrame(stepIn);
           return;
         }
-        this.curtainEl.style.opacity = '0';
-        this.transitionRafId = 0;
-        this.transitioning = false;
-        this.guard.clearTransition();
+        this.endTransition();
       };
 
       this.transitionRafId = window.requestAnimationFrame(stepIn);
     };
 
     this.transitionRafId = window.requestAnimationFrame(stepOut);
+  }
+
+  private endTransition(): void {
+    this.curtainEl.style.opacity = '0';
+    this.transitionRafId = 0;
+    this.transitioning = false;
+    this.guard.clearTransition();
   }
 
   private cancelTransitionAnimation(): void {

@@ -74,8 +74,9 @@ jobs:
 
       - name: Generate and export live interactive Living Showcase demo into site/dist/demo
         run: |
+          set -euo pipefail
           node dist/server/cli.js init /tmp/cw-demo --demo --living --force
-          node scripts/overlay-pages-demo.mjs --workspace /tmp/cw-demo --cache-dir .cache/demo-showcase
+          node scripts/overlay-pages-demo.mjs --workspace /tmp/cw-demo --cache-dir .cache/demo-showcase | tee /tmp/cw-demo-overlay.json
           node dist/server/cli.js export player cloister-chapel-demo --data-dir /tmp/cw-demo --out site/dist/demo --commercial-only
           rm -rf /tmp/cw-demo
           test -f site/dist/demo/index.html
@@ -97,6 +98,56 @@ jobs:
           test "$(wc -c < site/dist/demo/splats/cloister-courtyard.spz)" -gt 1000000
           test "$(wc -c < site/dist/demo/splats/chapel-nave.spz)" -gt 1000000
           test -f site/dist/demo/anchors/crypt-threshold.jpg
+
+      - name: Write Living Showcase demo overlay summary
+        if: ${{ !cancelled() }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const path = "/tmp/cw-demo-overlay.json";
+            let data = null;
+            if (fs.existsSync(path)) {
+              const raw = fs.readFileSync(path, "utf8");
+              const start = raw.indexOf("{");
+              const end = raw.lastIndexOf("}");
+              if (start >= 0 && end > start) {
+                try {
+                  data = JSON.parse(raw.slice(start, end + 1));
+                } catch {
+                  data = null;
+                }
+              }
+            }
+            const lines = [
+              "### Living Showcase Demo Overlay",
+              "",
+            ];
+            if (!data) {
+              lines.push("Overlay receipt unavailable (`/tmp/cw-demo-overlay.json` missing or unreadable).");
+              lines.push("");
+            } else {
+              const sha = data.hfCommitSha ? `\`${data.hfCommitSha}\`` : "unavailable";
+              const audit = data.audit;
+              const quests = audit
+                ? (Array.isArray(audit.completableQuests) ? audit.completableQuests.length : audit.completableQuests)
+                : null;
+              const auditStatus = audit
+                ? `${audit.solvable ? "PASS" : "FAIL"} (\`errors=${audit.errorCount}\`, \`warnings=${audit.warningCount}\`, \`quests=${quests}\`)`
+                : "not run";
+              lines.push(`- **Pinned HF Commit:** ${sha}`);
+              lines.push(`- **Reachability Audit:** ${auditStatus}`);
+              lines.push("- **Live Demo:** https://charter-worlds.github.io/charter-worlds/demo/");
+              lines.push("");
+              lines.push("| Room | `.spz` Size (bytes) | Gaussians | Reachable Cells | Cache |");
+              lines.push("| :--- | ---: | ---: | ---: | :--- |");
+              for (const room of Array.isArray(data.rooms) ? data.rooms : []) {
+                const cache = room.cacheHit ? "HIT" : "MISS";
+                lines.push(`| \`${room.roomId}\` | \`${room.byteLength}\` | \`${room.gaussianCount}\` | \`${room.reachableCellCount}\` | ${cache} |`);
+              }
+              lines.push("");
+            }
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0

@@ -30,6 +30,8 @@ files = [
   { src = "gpu_iris.py", dst = "gpu_iris.py" },
   { src = "gpu_flashworld.py", dst = "gpu_flashworld.py" },
   { src = "ws_worker.py", dst = "ws_worker.py" },
+  { src = "vitals_monitor.py", dst = "vitals_monitor.py" },
+  { src = "zing_optim.py", dst = "zing_optim.py" },
   { src = "chapel-nave-anchor.jpg", dst = "chapel-nave-anchor.jpg" },
 ]
 

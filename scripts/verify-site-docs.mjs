@@ -12,7 +12,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -143,7 +143,7 @@ function htmlFileToUrlPath(siteDistDir, htmlPath, basePath = SITE_BASE_PATH) {
 
 function resolveDistTargetFile(siteDistDir, pathname, basePath = SITE_BASE_PATH) {
   const normalizedBase = basePath.endsWith('/') ? basePath.slice(0, -1) : basePath;
-  let relPath = pathname;
+  let relPath = pathname.replace(/\\/g, '/');
   if (normalizedBase) {
     if (relPath === normalizedBase) {
       relPath = '/';
@@ -154,9 +154,19 @@ function resolveDistTargetFile(siteDistDir, pathname, basePath = SITE_BASE_PATH)
     }
   }
 
+  const resolvedDistDir = resolve(siteDistDir);
+  const distPrefix = resolvedDistDir.endsWith(sep) ? resolvedDistDir : `${resolvedDistDir}${sep}`;
+  const isWithinDistDir = (candidatePath) => {
+    const resolvedCand = resolve(candidatePath);
+    if (process.platform === 'win32') {
+      return resolvedCand.toLowerCase().startsWith(distPrefix.toLowerCase());
+    }
+    return resolvedCand.startsWith(distPrefix);
+  };
+
   const trimmed = relPath.replace(/^\/+/, '');
   if (trimmed === 'demo' || trimmed === 'demo/' || trimmed === 'demo/index.html') {
-    const demoIndex = join(siteDistDir, 'demo', 'index.html');
+    const demoIndex = join(resolvedDistDir, 'demo', 'index.html');
     return {
       kind: existsSync(demoIndex) ? 'file' : 'demo-overlay',
       filePath: demoIndex,
@@ -166,18 +176,22 @@ function resolveDistTargetFile(siteDistDir, pathname, basePath = SITE_BASE_PATH)
 
   const candidates = [];
   if (!trimmed || trimmed.endsWith('/')) {
-    candidates.push(join(siteDistDir, trimmed, 'index.html'));
+    candidates.push(join(resolvedDistDir, trimmed, 'index.html'));
   } else {
-    candidates.push(join(siteDistDir, trimmed));
-    candidates.push(join(siteDistDir, trimmed, 'index.html'));
+    candidates.push(join(resolvedDistDir, trimmed));
+    candidates.push(join(resolvedDistDir, trimmed, 'index.html'));
   }
 
   for (const cand of candidates) {
-    if (existsSync(cand) && statSync(cand).isFile()) {
-      return { kind: 'file', filePath: cand, relPath: `/${trimmed}` };
+    if (!isWithinDistDir(cand)) {
+      return { kind: 'outside-base', relPath: `/${trimmed}` };
+    }
+    const resolvedCand = resolve(cand);
+    if (existsSync(resolvedCand) && statSync(resolvedCand).isFile()) {
+      return { kind: 'file', filePath: resolvedCand, relPath: `/${trimmed}` };
     }
   }
-  return { kind: 'missing', filePath: candidates[0], relPath: `/${trimmed}` };
+  return { kind: 'missing', filePath: resolve(candidates[0]), relPath: `/${trimmed}` };
 }
 
 function parseGlbJsonChunk(glbBytes) {
@@ -301,7 +315,17 @@ export async function verifySiteDocs(options = {}) {
           continue;
         }
 
-        const target = resolveDistTargetFile(siteDistDir, decodeURIComponent(resolvedUrl.pathname), basePath);
+        let decodedPathname;
+        try {
+          decodedPathname = decodeURIComponent(resolvedUrl.pathname);
+        } catch {
+          errors.push(
+            `[links] ${relHtml}: broken ${ref.tag} ${ref.attr}="${ref.raw}" (malformed percent-encoding in URL path)`,
+          );
+          continue;
+        }
+
+        const target = resolveDistTargetFile(siteDistDir, decodedPathname, basePath);
         if (target.kind === 'outside-base') {
           errors.push(
             `[links] ${relHtml}: ${ref.tag} ${ref.attr}="${ref.raw}" resolves outside base "${basePath}" (${resolvedUrl.pathname})`,
@@ -316,7 +340,15 @@ export async function verifySiteDocs(options = {}) {
         }
 
         if (resolvedUrl.hash && resolvedUrl.hash.length > 1) {
-          const frag = decodeURIComponent(resolvedUrl.hash.slice(1));
+          let frag;
+          try {
+            frag = decodeURIComponent(resolvedUrl.hash.slice(1));
+          } catch {
+            errors.push(
+              `[links] ${relHtml}: broken ${ref.tag} ${ref.attr}="${ref.raw}" (malformed percent-encoding in URL fragment)`,
+            );
+            continue;
+          }
           if (target.kind === 'demo-overlay' && frag.startsWith('room=')) {
             continue;
           }
@@ -544,7 +576,6 @@ export async function verifySiteDocs(options = {}) {
   ].filter((p) => existsSync(p));
 
   const bannedGlobalRules = [
-    { re: /\bGET\s+\/api\/health\b|`\/api\/health`/, label: 'phantom /api/health endpoint' },
     { re: /`factionId`/, label: 'stale GLB/manifest key `factionId` (live key is `faction`)' },
     { re: /`combatBehavior`/, label: 'stale GLB/manifest key `combatBehavior` (live key is `ai_profile` / `aiProfile`)' },
     { re: /Charter Worlds v0\.8\.0/i, label: 'stale "Charter Worlds v0.8.0" version claim' },
@@ -593,15 +624,65 @@ export async function verifySiteDocs(options = {}) {
   return { ok: errors.length === 0, errors, stats };
 }
 
+const CLI_USAGE = `Usage: node scripts/verify-site-docs.mjs [options]
+
+Verifies built Starlight handbook HTML links, anchors, Pagefind index, sidebar
+parity, CLI parity, TownAuditFindingCode coverage, serializer keys, and JSON fences.
+
+Options:
+  --json      Emit structured JSON on stdout for both pass and fail results
+  -h, --help  Show this help message and exit`;
+
+function parseCliArgs(argv) {
+  const opts = { help: false, json: false };
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--json') {
+      opts.json = true;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  return opts;
+}
+
 const isCliInvocation =
   process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isCliInvocation) {
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+    console.log(CLI_USAGE);
+    process.exit(0);
+  }
+  let opts;
+  try {
+    opts = parseCliArgs(rawArgs);
+  } catch (err) {
+    console.error(`[verify-site-docs] ${err instanceof Error ? err.message : String(err)}`);
+    console.error(CLI_USAGE);
+    process.exit(1);
+  }
   const result = await verifySiteDocs({ requireBuiltSite: true });
   if (!result.ok) {
-    console.error('[verify-site-docs] FAILED with', result.errors.length, 'error(s):');
-    for (const err of result.errors) {
-      console.error('  -', err);
+    if (opts.json) {
+      console.log(
+        JSON.stringify(
+          {
+            status: 'VERIFY_SITE_DOCS_FAILED',
+            errors: result.errors,
+            ...result.stats,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error('[verify-site-docs] FAILED with', result.errors.length, 'error(s):');
+      for (const err of result.errors) {
+        console.error('  -', err);
+      }
     }
     process.exit(1);
   }

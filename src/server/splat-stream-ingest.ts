@@ -140,17 +140,32 @@ const PLY_TYPE_SIZES: Readonly<Record<string, number>> = Object.freeze({
 const END_HEADER_LF = Buffer.from('end_header\n', 'ascii');
 const END_HEADER_CRLF = Buffer.from('end_header\r\n', 'ascii');
 
+function finiteOr(v: number, fallback: number): number {
+  return Number.isFinite(v) ? v : fallback;
+}
+
 function clamp01(v: number): number {
+  if (!Number.isFinite(v)) return 0;
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
 function sigmoid(x: number): number {
+  if (!Number.isFinite(x)) {
+    return x === Infinity ? 1 : 0;
+  }
   if (x >= 0) {
     const z = Math.exp(-x);
     return 1 / (1 + z);
   }
   const z = Math.exp(x);
   return z / (1 + z);
+}
+
+function sanitizePlyScale(rawLogScale: number): number {
+  if (!Number.isFinite(rawLogScale)) return 0.05;
+  const linear = Math.exp(rawLogScale);
+  if (!Number.isFinite(linear)) return rawLogScale > 0 ? 25.0 : 1e-5;
+  return Math.min(25.0, Math.max(1e-5, linear));
 }
 
 function readPlyScalar(view: DataView, offset: number, type: string): number {
@@ -634,9 +649,9 @@ export function createPlyStreamIngestor(options: PlyStreamIngestorOptions = {}):
     const outIdx = verticesParsed;
     ensureCapacity(outIdx + 1);
 
-    const x = readPlyScalar(view, base + px.offset, px.type);
-    const y = readPlyScalar(view, base + py.offset, py.type);
-    const z = readPlyScalar(view, base + pz.offset, pz.type);
+    const x = finiteOr(readPlyScalar(view, base + px.offset, px.type), 0);
+    const y = finiteOr(readPlyScalar(view, base + py.offset, py.type), 0);
+    const z = finiteOr(readPlyScalar(view, base + pz.offset, pz.type), 0);
     positions![outIdx * 3] = x;
     positions![outIdx * 3 + 1] = y;
     positions![outIdx * 3 + 2] = z;
@@ -648,42 +663,49 @@ export function createPlyStreamIngestor(options: PlyStreamIngestorOptions = {}):
     if (z > maxZ) maxZ = z;
 
     scales![outIdx * 3] = ps0
-      ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps0.offset, ps0.type))))
+      ? sanitizePlyScale(readPlyScalar(view, base + ps0.offset, ps0.type))
       : 0.05;
     scales![outIdx * 3 + 1] = ps1
-      ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps1.offset, ps1.type))))
+      ? sanitizePlyScale(readPlyScalar(view, base + ps1.offset, ps1.type))
       : 0.05;
     scales![outIdx * 3 + 2] = ps2
-      ? Math.min(25.0, Math.max(1e-5, Math.exp(readPlyScalar(view, base + ps2.offset, ps2.type))))
+      ? sanitizePlyScale(readPlyScalar(view, base + ps2.offset, ps2.type))
       : 0.05;
 
-    const rw = pr0 ? readPlyScalar(view, base + pr0.offset, pr0.type) : 1;
-    const rx = pr1 ? readPlyScalar(view, base + pr1.offset, pr1.type) : 0;
-    const ry = pr2 ? readPlyScalar(view, base + pr2.offset, pr2.type) : 0;
-    const rz = pr3 ? readPlyScalar(view, base + pr3.offset, pr3.type) : 0;
-    const len = Math.hypot(rw, rx, ry, rz) || 1;
-    rotations![outIdx * 4] = rw / len;
-    rotations![outIdx * 4 + 1] = rx / len;
-    rotations![outIdx * 4 + 2] = ry / len;
-    rotations![outIdx * 4 + 3] = rz / len;
+    const rw = pr0 ? finiteOr(readPlyScalar(view, base + pr0.offset, pr0.type), 1) : 1;
+    const rx = pr1 ? finiteOr(readPlyScalar(view, base + pr1.offset, pr1.type), 0) : 0;
+    const ry = pr2 ? finiteOr(readPlyScalar(view, base + pr2.offset, pr2.type), 0) : 0;
+    const rz = pr3 ? finiteOr(readPlyScalar(view, base + pr3.offset, pr3.type), 0) : 0;
+    const len = Math.hypot(rw, rx, ry, rz);
+    if (Number.isFinite(len) && len > 0) {
+      rotations![outIdx * 4] = rw / len;
+      rotations![outIdx * 4 + 1] = rx / len;
+      rotations![outIdx * 4 + 2] = ry / len;
+      rotations![outIdx * 4 + 3] = rz / len;
+    } else {
+      rotations![outIdx * 4] = 1;
+      rotations![outIdx * 4 + 1] = 0;
+      rotations![outIdx * 4 + 2] = 0;
+      rotations![outIdx * 4 + 3] = 0;
+    }
 
     let r = 0.7;
     let g = 0.7;
     let b = 0.7;
     if (pDc0 && pDc1 && pDc2) {
-      r = clamp01(0.5 + SH_C0 * readPlyScalar(view, base + pDc0.offset, pDc0.type));
-      g = clamp01(0.5 + SH_C0 * readPlyScalar(view, base + pDc1.offset, pDc1.type));
-      b = clamp01(0.5 + SH_C0 * readPlyScalar(view, base + pDc2.offset, pDc2.type));
+      r = clamp01(0.5 + SH_C0 * finiteOr(readPlyScalar(view, base + pDc0.offset, pDc0.type), 0));
+      g = clamp01(0.5 + SH_C0 * finiteOr(readPlyScalar(view, base + pDc1.offset, pDc1.type), 0));
+      b = clamp01(0.5 + SH_C0 * finiteOr(readPlyScalar(view, base + pDc2.offset, pDc2.type), 0));
     } else if (pRed && pGreen && pBlue) {
-      r = clamp01(readPlyScalar(view, base + pRed.offset, pRed.type) / rgbDiv);
-      g = clamp01(readPlyScalar(view, base + pGreen.offset, pGreen.type) / rgbDiv);
-      b = clamp01(readPlyScalar(view, base + pBlue.offset, pBlue.type) / rgbDiv);
+      r = clamp01(finiteOr(readPlyScalar(view, base + pRed.offset, pRed.type), 0) / rgbDiv);
+      g = clamp01(finiteOr(readPlyScalar(view, base + pGreen.offset, pGreen.type), 0) / rgbDiv);
+      b = clamp01(finiteOr(readPlyScalar(view, base + pBlue.offset, pBlue.type), 0) / rgbDiv);
     }
 
     const alpha = pOp
       ? clamp01(sigmoid(readPlyScalar(view, base + pOp.offset, pOp.type)))
       : pAlpha
-        ? clamp01(readPlyScalar(view, base + pAlpha.offset, pAlpha.type) / alphaDiv)
+        ? clamp01(finiteOr(readPlyScalar(view, base + pAlpha.offset, pAlpha.type), 0) / alphaDiv)
         : 0.9;
 
     colors![outIdx * 4] = Math.round(r * 255);
@@ -876,6 +898,11 @@ export function createPlyStreamIngestor(options: PlyStreamIngestorOptions = {}):
 
 export interface IngestSplatStreamOptions {
   readonly compactMode?: SplatCompactMode;
+  /**
+   * Optional Gaussian cap applied when compacting `.ply` uploads to `.spz` v3.
+   * In `auto` mode, `.ply` inputs exceeding `maxSplats` are compacted and decimated to `.spz` v3;
+   * in `keep-ply` mode (or raw `.spz` pass-through), the original file is preserved verbatim.
+   */
   readonly maxSplats?: number;
   readonly declaredContentLength?: number;
   readonly splatMaxBytes?: number;
@@ -1014,10 +1041,12 @@ export async function ingestSplatStream(
       plyStreamCompactToSpz = true;
       plyKeepChunks = null;
     } else {
-      // compact=auto: compact whenever shDegreeIn > 0 or size > 32 MiB (or > splatMaxBytes)
+      // compact=auto: compact whenever shDegreeIn > 0, exceeds maxSplats, or size > 32 MiB (or > splatMaxBytes)
       const autoLimit = Math.min(compactAutoThreshold, splatMaxBytes);
+      const exceedsMaxSplats = Boolean(options.maxSplats && parsed.vertexCount > options.maxSplats);
       const shouldCompact =
         parsed.shDegreeIn > 0 ||
+        exceedsMaxSplats ||
         parsed.requiredVertexBytes > autoLimit ||
         (declaredLen !== undefined && declaredLen > autoLimit);
       plyStreamCompactToSpz = shouldCompact;
@@ -1243,7 +1272,9 @@ export async function ingestSplatStream(
       const hdr = asciiHeader!;
       const cloud = decodePlySplat(buf);
       const shouldCompact =
-        compactMode === 'spz' || (compactMode === 'auto' && hdr.shDegreeIn > 0);
+        compactMode === 'spz' ||
+        (compactMode === 'auto' &&
+          (hdr.shDegreeIn > 0 || Boolean(options.maxSplats && cloud.count > options.maxSplats)));
       if (shouldCompact) {
         const rawCount = cloud.count;
         const rubCloud = applyRdfToRubInPlace(cloud);

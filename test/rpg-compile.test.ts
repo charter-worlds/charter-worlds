@@ -74,6 +74,7 @@ describe('PR 10A compileContentPack() — Unified Single Flag Store Compiler', (
     expect(compiled1!.contentPack.entities.some((e) => e.id === 'player')).toBe(true);
     expect(compiled1!.contentPack.entities.find((e) => e.id === 'player')?.inventory).toEqual([
       'chapel-lantern',
+      'rusted-mace',
     ]);
     expect(compiled1!.contentPack.dialogues).toHaveLength(1);
     expect(compiled1!.contentPack.items).toHaveLength(3);

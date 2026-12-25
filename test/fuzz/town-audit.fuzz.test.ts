@@ -17,8 +17,9 @@ import {
   type SplatTransform,
 } from '../../src/shared/splat-math.js';
 import { auditTownReachability } from '../../src/shared/town-audit.js';
+import { fuzzAssertOptions } from './fuzz-config.js';
 
-const NUM_RUNS = Math.max(10, Number(process.env.CHARTER_FUZZ_RUNS ?? 250));
+const FUZZ_OPTIONS = fuzzAssertOptions(250);
 const FLAGS = ['flag_a', 'flag_b', 'flag_c', 'flag_d'] as const;
 
 function buildFuzzRoom(id: string, interactables: RoomNode['interactables']): RoomNode {
@@ -155,7 +156,7 @@ describe('Fuzz: Joint Monotone Town Reachability, Locked-Door Deadband, Reticle 
         for (const rId of auditA.reachableRoomIds) expect(boostedRoomsSet.has(rId)).toBe(true);
         for (const fl of auditA.obtainableFlags) expect(boostedFlagsSet.has(fl)).toBe(true);
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -189,7 +190,7 @@ describe('Fuzz: Joint Monotone Town Reachability, Locked-Door Deadband, Reticle 
         }
         expect(bumpCount).toBeLessThanOrEqual(1);
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -220,7 +221,7 @@ describe('Fuzz: Joint Monotone Town Reachability, Locked-Door Deadband, Reticle 
           expect(pickReticleTarget(list)?.id).toBe('h-uninspected');
         },
       ),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 
@@ -254,7 +255,7 @@ describe('Fuzz: Joint Monotone Town Reachability, Locked-Door Deadband, Reticle 
           expect(Math.abs(rev.hotspotAnchors!.h1!.position[i]! - pt[i]!)).toBeLessThan(0.05);
         }
       }),
-      { numRuns: NUM_RUNS },
+      FUZZ_OPTIONS,
     );
   });
 });

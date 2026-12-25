@@ -12,6 +12,7 @@ import type {
   QuestJournalEntryView,
   SkillCheckOutcome,
 } from '../shared/rpg-types.js';
+import { SNAPSHOT_MAX_JSON_BYTES } from '../shared/snapshot-codec.js';
 import { mkPill, ModalDrawerShell } from './drawer-a11y.js';
 import type { SaveSlotId, SaveSlotSummary, StorageTierKind } from './save-slot-manager.js';
 
@@ -321,6 +322,7 @@ export class InventoryDrawerController {
 
   handleKeyDown(ev: KeyboardEvent): boolean {
     if (!this.shell.isOpen()) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
     if (ev.code === 'KeyI' && !ev.repeat) {
       ev.preventDefault();
       this.callbacks.onClose();
@@ -494,6 +496,7 @@ export class QuestJournalDrawerController {
 
   handleKeyDown(ev: KeyboardEvent): boolean {
     if (!this.shell.isOpen()) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
     if (ev.code === 'KeyJ' && !ev.repeat) {
       ev.preventDefault();
       this.callbacks.onClose();
@@ -701,6 +704,7 @@ export interface SavesDrawerCallbacks {
   onDownloadBackup(rawJson: string, filenameHint: string): void;
   onDownloadCurrent(): void;
   onImportFile(rawJson: string, filename: string): void;
+  onImportFileError?(message: string): void;
   onCopyClipboardCode(): void;
   onLoadClipboardCode(rawCode: string): void;
   onDismissMismatch(): void;
@@ -787,7 +791,20 @@ export class SavesDrawerController {
       const file = this.fileInputEl.files?.[0];
       this.fileInputEl.value = '';
       if (!file) return;
-      void file.text().then((text) => this.callbacks.onImportFile(text, file.name));
+      if (typeof file.size === 'number' && file.size > SNAPSHOT_MAX_JSON_BYTES) {
+        this.reportImportError(
+          `Save file "${file.name}" exceeds the ${Math.round(SNAPSHOT_MAX_JSON_BYTES / 1024)} KiB limit (${Math.ceil(file.size / 1024)} KiB).`,
+        );
+        return;
+      }
+      Promise.resolve()
+        .then(() => file.text())
+        .then((text) => this.callbacks.onImportFile(text, file.name))
+        .catch((err) => {
+          this.reportImportError(
+            `Could not read save file "${file.name}": ${err instanceof Error ? err.message : String(err)}`,
+          );
+        });
     });
     importBtn.addEventListener('click', () => this.fileInputEl.click());
 
@@ -855,6 +872,22 @@ export class SavesDrawerController {
     return this.shell.backdropEl;
   }
 
+  private showFeedback(message: string, tone: 'info' | 'warn' | 'error' = 'info'): void {
+    this.feedbackEl.hidden = false;
+    this.feedbackEl.className =
+      tone === 'error'
+        ? 'cw-dialogue-check fail'
+        : tone === 'warn'
+          ? 'cw-saves-warn'
+          : 'cw-dialogue-notice';
+    this.feedbackEl.textContent = message;
+  }
+
+  private reportImportError(message: string): void {
+    this.showFeedback(message, 'error');
+    this.callbacks.onImportFileError?.(message);
+  }
+
   render(state: SavesDrawerRenderState, focusDrawer = true): void {
     this.tierBannerEl.textContent = state.statusLabel;
     this.tierBannerEl.className =
@@ -863,14 +896,7 @@ export class SavesDrawerController {
         : 'cw-saves-tier portable';
 
     if (state.feedbackMessage) {
-      this.feedbackEl.hidden = false;
-      this.feedbackEl.className =
-        state.feedbackTone === 'error'
-          ? 'cw-dialogue-check fail'
-          : state.feedbackTone === 'warn'
-            ? 'cw-saves-warn'
-            : 'cw-dialogue-notice';
-      this.feedbackEl.textContent = state.feedbackMessage;
+      this.showFeedback(state.feedbackMessage, state.feedbackTone ?? 'info');
     } else {
       this.feedbackEl.hidden = true;
       this.feedbackEl.textContent = '';

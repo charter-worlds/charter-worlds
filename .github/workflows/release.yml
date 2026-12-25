@@ -7,31 +7,45 @@ on:
     inputs:
       tag:
         description: 'Release tag to publish (e.g. v1.0.0-rc.1 or v1.0.0)'
-        required: false
+        required: true
         type: string
 
 permissions: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Publish to npm + Attested GitHub Release (OIDC)
+  build:
+    name: Build, Verify & Pack Release Artifacts
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
-      id-token: write
-      attestations: write
+      contents: read
+    outputs:
+      release_tag: ${{ steps.pkg.outputs.release_tag }}
+      name: ${{ steps.pkg.outputs.name }}
+      version: ${{ steps.pkg.outputs.version }}
+      is_prerelease: ${{ steps.pkg.outputs.is_prerelease }}
+      npm_dist_tag: ${{ steps.pkg.outputs.npm_dist_tag }}
+      tarball: ${{ steps.pkg.outputs.tarball }}
+      sbom: ${{ steps.pkg.outputs.sbom }}
     env:
       RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
     steps:
+      - name: Validate release tag format
+        run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '${RELEASE_TAG}'. Must match ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$"
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.ref }}
           fetch-depth: 0
           persist-credentials: false
 
@@ -39,29 +53,45 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
 
-      - name: Verify release tag matches package.json version
+      - name: Verify release tag exists and matches package.json version
         id: pkg
         run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '${RELEASE_TAG}'. Must start with 'v' and be valid SemVer."
+            exit 1
+          fi
+          if ! git show-ref --verify --quiet "refs/tags/${RELEASE_TAG}"; then
+            echo "::error::Release tag '${RELEASE_TAG}' does not exist as a git tag."
+            exit 1
+          fi
+          TAG_COMMIT=$(git rev-list -n 1 "refs/tags/${RELEASE_TAG}")
+          HEAD_COMMIT=$(git rev-parse HEAD)
+          if [ "${TAG_COMMIT}" != "${HEAD_COMMIT}" ]; then
+            echo "::error::Checked-out HEAD (${HEAD_COMMIT}) does not match tag ${RELEASE_TAG} (${TAG_COMMIT})."
+            exit 1
+          fi
           PKG_NAME=$(node -p "require('./package.json').name")
           PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "${RELEASE_TAG}" != "v${PKG_VERSION}" ]; then
+            echo "::error::Release tag ${RELEASE_TAG} does not match package.json version v${PKG_VERSION}"
+            exit 1
+          fi
+          echo "Tag: ${RELEASE_TAG} | Package: ${PKG_NAME}@${PKG_VERSION}"
+          TARBALL="${PKG_NAME}-${PKG_VERSION}.tgz"
+          SBOM="${PKG_NAME}-${PKG_VERSION}.sbom.cdx.json"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
           echo "name=${PKG_NAME}" >> "$GITHUB_OUTPUT"
           echo "version=${PKG_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tarball=${TARBALL}" >> "$GITHUB_OUTPUT"
+          echo "sbom=${SBOM}" >> "$GITHUB_OUTPUT"
           if [[ "${PKG_VERSION}" == *-* ]]; then
             echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
             echo "npm_dist_tag=next" >> "$GITHUB_OUTPUT"
           else
             echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
             echo "npm_dist_tag=latest" >> "$GITHUB_OUTPUT"
-          fi
-          if [[ "${RELEASE_TAG}" == v* ]]; then
-            TAG_VERSION="${RELEASE_TAG#v}"
-            echo "Tag: ${RELEASE_TAG} -> ${TAG_VERSION} | Package: ${PKG_VERSION}"
-            if [ "${PKG_VERSION}" != "${TAG_VERSION}" ]; then
-              echo "::error::Release tag ${TAG_VERSION} does not match package.json version ${PKG_VERSION}"
-              exit 1
-            fi
           fi
 
       - name: Install dependencies
@@ -88,55 +118,109 @@ jobs:
 
       - name: Pack tarball, generate CycloneDX SBOM, and compute SHA256SUMS
         env:
-          PKG_VERSION: ${{ steps.pkg.outputs.version }}
+          TARBALL: ${{ steps.pkg.outputs.tarball }}
+          SBOM: ${{ steps.pkg.outputs.sbom }}
         run: |
+          set -euo pipefail
           npm pack
-          test -f "charter-worlds-${PKG_VERSION}.tgz"
-          node scripts/generate-prod-sbom.mjs > "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
-          sha256sum "charter-worlds-${PKG_VERSION}.tgz" "charter-worlds-${PKG_VERSION}.sbom.cdx.json" > SHA256SUMS
+          test -f "${TARBALL}"
+          node scripts/generate-prod-sbom.mjs > "${SBOM}"
+          sha256sum "${TARBALL}" "${SBOM}" > SHA256SUMS
           cat SHA256SUMS
+
+      - name: Upload verified release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-artifacts
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            ${{ steps.pkg.outputs.tarball }}
+            ${{ steps.pkg.outputs.sbom }}
+            SHA256SUMS
+
+  publish:
+    name: Publish to npm + Attested GitHub Release (OIDC)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+      PKG_NAME: ${{ needs.build.outputs.name }}
+      PKG_VERSION: ${{ needs.build.outputs.version }}
+      NPM_DIST_TAG: ${{ needs.build.outputs.npm_dist_tag }}
+      TARBALL: ${{ needs.build.outputs.tarball }}
+      SBOM: ${{ needs.build.outputs.sbom }}
+    steps:
+      - name: Set up Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Download verified release artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: release-artifacts
+
+      - name: Verify SHA256SUMS
+        run: |
+          set -euo pipefail
+          test -f "${TARBALL}"
+          test -f "${SBOM}"
+          test -f SHA256SUMS
+          sha256sum -c SHA256SUMS
 
       - name: Attest build provenance (Sigstore bundle)
         id: attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
-            charter-worlds-*.tgz
-            charter-worlds-*.sbom.cdx.json
+            ${{ needs.build.outputs.tarball }}
+            ${{ needs.build.outputs.sbom }}
             SHA256SUMS
 
       - name: Stage Sigstore provenance bundle asset
         env:
-          PKG_VERSION: ${{ steps.pkg.outputs.version }}
           ATTEST_BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
         run: |
+          set -euo pipefail
           cp "${ATTEST_BUNDLE_PATH}" "charter-worlds-${PKG_VERSION}.sigstore.json"
-          ls -lh "charter-worlds-${PKG_VERSION}.tgz" "charter-worlds-${PKG_VERSION}.sbom.cdx.json" SHA256SUMS "charter-worlds-${PKG_VERSION}.sigstore.json"
+          ls -lh "${TARBALL}" "${SBOM}" SHA256SUMS "charter-worlds-${PKG_VERSION}.sigstore.json"
 
-      - name: Publish to npm with provenance (OIDC trusted publisher)
-        env:
-          PKG_NAME: ${{ steps.pkg.outputs.name }}
-          PKG_VERSION: ${{ steps.pkg.outputs.version }}
+      - name: Publish verified tarball to npm with provenance (OIDC trusted publisher)
         run: |
+          set -euo pipefail
           if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
             echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
+            echo "NPM_PUBLISH_STATUS=skipped (already published)" >> "$GITHUB_ENV"
           elif [[ "${PKG_VERSION}" == *-* ]]; then
             echo "Publishing SemVer pre-release ${PKG_NAME}@${PKG_VERSION} to npm dist-tag @next (preserving @latest)."
-            npm publish --provenance --access public --tag next
+            npm publish "./${TARBALL}" --provenance --access public --tag next
+            echo "NPM_PUBLISH_STATUS=published" >> "$GITHUB_ENV"
           else
             echo "Publishing stable release ${PKG_NAME}@${PKG_VERSION} to npm dist-tag @latest."
-            npm publish --provenance --access public
+            npm publish "./${TARBALL}" --provenance --access public
+            echo "NPM_PUBLISH_STATUS=published" >> "$GITHUB_ENV"
           fi
 
       - name: Create or update GitHub Release with attested assets
-        if: startsWith(env.RELEASE_TAG, 'v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PKG_VERSION: ${{ steps.pkg.outputs.version }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag '${RELEASE_TAG}'."
+            exit 1
+          fi
           ASSETS=(
-            "charter-worlds-${PKG_VERSION}.tgz"
-            "charter-worlds-${PKG_VERSION}.sbom.cdx.json"
+            "${TARBALL}"
+            "${SBOM}"
             "SHA256SUMS"
             "charter-worlds-${PKG_VERSION}.sigstore.json"
           )
@@ -168,9 +252,67 @@ jobs:
             gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
             if [ "${IS_PRERELEASE}" = "true" ]; then
               gh release edit "${RELEASE_TAG}" --draft=false --prerelease=true
+              echo "GH_RELEASE_STATE=published (pre-release)" >> "$GITHUB_ENV"
             else
               gh release edit "${RELEASE_TAG}" --draft=false --latest
+              echo "GH_RELEASE_STATE=published (latest)" >> "$GITHUB_ENV"
             fi
           else
             echo "GitHub Release ${RELEASE_TAG} is already published/sealed; skipping asset upload."
+            echo "GH_RELEASE_STATE=already published/sealed (upload skipped)" >> "$GITHUB_ENV"
           fi
+          GH_RELEASE_URL=$(gh release view "${RELEASE_TAG}" --json url --jq '.url' 2>/dev/null || true)
+          echo "GH_RELEASE_URL=${GH_RELEASE_URL}" >> "$GITHUB_ENV"
+
+      - name: Write release receipt to step summary
+        if: ${{ !cancelled() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const clean = (v) => String(v || "").replace(/[\r\n|`]/g, " ").trim();
+            const tag = clean(process.env.RELEASE_TAG) || "unknown";
+            const pkgName = clean(process.env.PKG_NAME) || "unknown";
+            const pkgVer = clean(process.env.PKG_VERSION) || "unknown";
+            const distTag = clean(process.env.NPM_DIST_TAG) || (pkgVer.includes("-") ? "next" : "latest");
+            const tarball = clean(process.env.TARBALL) || `${pkgName}-${pkgVer}.tgz`;
+            const sbom = clean(process.env.SBOM) || `${pkgName}-${pkgVer}.sbom.cdx.json`;
+            const sigstore = `charter-worlds-${pkgVer}.sigstore.json`;
+            const assets = [tarball, sbom, "SHA256SUMS", sigstore].map((a) => `\`${a}\``).join(", ");
+            const npmStatus = clean(process.env.NPM_PUBLISH_STATUS) || "not run";
+            const relState = clean(process.env.GH_RELEASE_STATE) || "unknown";
+            const relUrl = clean(process.env.GH_RELEASE_URL);
+            const relCell = /^https:\/\//i.test(relUrl)
+              ? `[${tag}](${relUrl}) (${relState})`
+              : `\`${tag}\` (${relState})`;
+            let digestCell = "unavailable";
+            if (fs.existsSync("SHA256SUMS")) {
+              const entries = fs.readFileSync("SHA256SUMS", "utf8")
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((line) => {
+                  const m = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
+                  return m ? `\`${clean(m[2])}\`: \`${m[1]}\`` : `\`${clean(line)}\``;
+                });
+              if (entries.length > 0) digestCell = entries.join("<br>");
+            }
+            const jobStatus = clean(process.env.JOB_STATUS) || "unknown";
+            const lines = [
+              `### Release Receipt (${tag})`,
+              "",
+              "| Field | Value |",
+              "| :--- | :--- |",
+              `| Release Tag | \`${tag}\` |`,
+              `| Package | \`${pkgName}@${pkgVer}\` |`,
+              `| npm Dist-Tag | \`@${distTag}\` |`,
+              `| npm Publish Status | ${npmStatus} |`,
+              `| Attested Assets | ${assets} |`,
+              `| SHA-256 Digests | ${digestCell} |`,
+              `| GitHub Release | ${relCell} |`,
+              `| Publish Job Status | \`${jobStatus}\` |`,
+              "",
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '

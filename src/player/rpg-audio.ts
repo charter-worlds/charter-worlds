@@ -27,15 +27,28 @@ const STINGER_BUS_GAIN = 0.2; // Strictly <= 0.22 ceiling
 const STINGER_STAGGER_SEC = 0.18; // +180 ms multi-actor round stagger
 const EARLY_ADVANCE_FADE_SEC = 0.015; // 15 ms pop-free early-advance fade
 
+/** Adapts a boolean-only `VoiceAudioBusHost` so unducked `1.0` maps to `false` instead of truthy `true`. */
+export function adaptBooleanAudioBusHost(host: VoiceAudioBusHost): DuckableAudioBusHost {
+  return {
+    getAudioBus: () => host.getAudioBus(),
+    setAmbientDuck: (duckedOrLevel: boolean | number) => {
+      host.setAmbientDuck(
+        typeof duckedOrLevel === 'number' ? duckedOrLevel < 0.999 : Boolean(duckedOrLevel),
+      );
+    },
+    isMuted: () => host.isMuted(),
+  };
+}
+
 /**
  * Min-aggregator over `'voice'` and `'director'` ambient ducking channels so a short stinger
  * ending after 0.6 s NEVER cancels an active `-18 LUFS` `VoiceStemPlayer` speech duck mid-sentence.
  */
 export class AmbientDuckCoordinator {
-  private readonly host: DuckableAudioBusHost | VoiceAudioBusHost | null;
+  private readonly host: DuckableAudioBusHost | null;
   private readonly activeDucks = new Map<AmbientDuckSource, number>();
 
-  constructor(host: DuckableAudioBusHost | VoiceAudioBusHost | null | undefined) {
+  constructor(host: DuckableAudioBusHost | null | undefined) {
     this.host = host ?? null;
   }
 
@@ -64,8 +77,7 @@ export class AmbientDuckCoordinator {
 
   private syncHost(): void {
     if (!this.host) return;
-    const eff = this.getEffectiveDuckLevel();
-    (this.host.setAmbientDuck as (duckedOrLevel: boolean | number) => void)(eff);
+    this.host.setAmbientDuck(this.getEffectiveDuckLevel());
   }
 
   /** Returns a `VoiceAudioBusHost` wrapper routing VoiceStemPlayer duck requests through `'voice'`. */
@@ -144,7 +156,7 @@ interface ActiveRoundBus {
 }
 
 export interface RpgAudioControllerOptions {
-  readonly audioBus?: DuckableAudioBusHost | VoiceAudioBusHost | null;
+  readonly audioBus?: DuckableAudioBusHost | null;
   readonly duckCoordinator?: AmbientDuckCoordinator;
   readonly nowMs?: () => number;
 }
@@ -163,7 +175,7 @@ export interface ScheduledRoundPresentation {
  *   `15 ms` linear fade on any previous round bus if the player advances early.
  */
 export class RpgAudioController {
-  private readonly host: DuckableAudioBusHost | VoiceAudioBusHost | null;
+  private readonly host: DuckableAudioBusHost | null;
   readonly ducks: AmbientDuckCoordinator;
   private readonly clockMs: () => number;
   private director: AudioDirector;
