@@ -494,20 +494,25 @@ export class CharterRpgSession {
 
     this.engine = this.bootFreshEngine(startRoomId, seed, true);
 
-    // Seed canonical state invariants silently before initial boot event
-    this.syncInvariantGlobals();
+    try {
+      // Seed canonical state invariants silently before initial boot event
+      this.syncInvariantGlobals();
 
-    // Emit fresh-boot event ONCE on new games (never on loadSnapshot) so `activeFromStart` quests activate
-    if (this.hasQuests) {
-      this.runDeterministicStep(() => {
-        this.engine.store.recordEvent({
-          id: '',
-          tick: this.engine.tick,
-          type: 'charter.session.boot',
-          actorId: this.playerId,
-          payload: { startRoomId },
+      // Emit fresh-boot event ONCE on new games (never on loadSnapshot) so `activeFromStart` quests activate
+      if (this.hasQuests) {
+        this.runDeterministicStep(() => {
+          this.engine.store.recordEvent({
+            id: '',
+            tick: this.engine.tick,
+            type: 'charter.session.boot',
+            actorId: this.playerId,
+            payload: { startRoomId },
+          });
         });
-      });
+      }
+    } catch (err) {
+      this.dispose();
+      throw err;
     }
   }
 
@@ -572,9 +577,15 @@ export class CharterRpgSession {
       );
     }
 
-    const intake = applyContentPack(engine, compiled.contentPack, {
-      profiles: CHARTER_INTENT_PROFILES,
-    });
+    let intake: ReturnType<typeof applyContentPack>;
+    try {
+      intake = applyContentPack(engine, compiled.contentPack, {
+        profiles: CHARTER_INTENT_PROFILES,
+      });
+    } catch (err) {
+      if (incrementRefs) this.dispose();
+      throw err;
+    }
     if (!intake.ok && intake.errors.length > 0) {
       if (incrementRefs) this.dispose();
       throw new Error(`RPG ContentPack intake failed: ${intake.errors.join('; ')}`);
@@ -658,7 +669,11 @@ export class CharterRpgSession {
             const base = Number.isFinite(cur) ? cur : 0;
             const rawNext = base + usable.addGlobal.delta;
             world.globals[usable.addGlobal.key] =
-              usable.addGlobal.max !== undefined ? Math.min(usable.addGlobal.max, rawNext) : rawNext;
+              usable.addGlobal.max !== undefined
+                ? usable.addGlobal.delta >= 0
+                  ? Math.max(base, Math.min(usable.addGlobal.max, rawNext))
+                  : Math.min(usable.addGlobal.max, rawNext)
+                : rawNext;
           }
           if (usable.resourceDeltas) {
             for (const rk of Object.keys(usable.resourceDeltas).sort(compareUtf16)) {
@@ -1483,6 +1498,17 @@ export class CharterRpgSession {
         reason: `${displayName} has no direct use.`,
       };
     }
+    if (usable.consumeOnUse !== false && !this.hasItemSpendable(clean)) {
+      const reason = `${displayName} is equipped — unequip in Bag [I] before consuming it.`;
+      return {
+        ok: false,
+        itemId: clean,
+        consumed: false,
+        message: reason,
+        flagsChanged: [],
+        reason,
+      };
+    }
     if (usable.requiresRoomId && this.locationId !== usable.requiresRoomId) {
       const targetRoom = this.project.rooms.find((r) => r.id === usable.requiresRoomId);
       const roomLabel = targetRoom?.name ?? usable.requiresRoomId;
@@ -1540,7 +1566,11 @@ export class CharterRpgSession {
         const base = Number.isFinite(cur) ? cur : 0;
         const rawNext = base + usable.addGlobal.delta;
         world.globals[usable.addGlobal.key] =
-          usable.addGlobal.max !== undefined ? Math.min(usable.addGlobal.max, rawNext) : rawNext;
+          usable.addGlobal.max !== undefined
+            ? usable.addGlobal.delta >= 0
+              ? Math.max(base, Math.min(usable.addGlobal.max, rawNext))
+              : Math.min(usable.addGlobal.max, rawNext)
+            : rawNext;
       }
       if (player && usable.resourceDeltas) {
         for (const rk of Object.keys(usable.resourceDeltas).sort(compareUtf16)) {
@@ -1783,7 +1813,7 @@ export class CharterRpgSession {
         this.playerId,
       ).ok;
     }
-    return true;
+    return false;
   }
 
   private consumePendingDialogueEncounter(): { roomId: string; targetId?: string } | null {
@@ -1969,9 +1999,19 @@ export class CharterRpgSession {
         const key = String(ef.params.resource ?? ef.params.stat ?? ef.params.id ?? '').trim();
         const delta = Number(ef.params.delta ?? 0);
         if (player && key && Number.isFinite(delta)) {
-          const map = t === 'resource-modify' ? player.resources : player.stats;
-          const prev = typeof map[key] === 'number' ? map[key] : 0;
-          map[key] = prev + delta;
+          if (t === 'resource-modify') {
+            const prev = typeof player.resources[key] === 'number' ? player.resources[key]! : 0;
+            const maxKey = `max${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+            const cap =
+              typeof player.resources[maxKey] === 'number' ? player.resources[maxKey]! : undefined;
+            player.resources[key] = Math.max(
+              0,
+              cap !== undefined ? Math.min(cap, prev + delta) : prev + delta,
+            );
+          } else {
+            const prev = typeof player.stats[key] === 'number' ? player.stats[key]! : 0;
+            player.stats[key] = prev + delta;
+          }
         }
         continue;
       }
@@ -2202,13 +2242,20 @@ export class CharterRpgSession {
         this.engine.store.advanceTick();
       }
 
+      this.activeDialogueId = dlg.id;
+      this.activeNodeId = entryNode.id;
+      this.activeSpeakerId = resolvedSpeaker;
+      this.pendingDialogueEncounter = null;
       const extra = this.applyExtraEffects(entryNode.effects, usedCore);
       this.lastFlagsChanged = extra.flagsChanged;
       this.lastItemsGranted = extra.itemsGranted;
 
-      this.activeDialogueId = dlg.id;
-      this.activeNodeId = entryNode.id;
-      this.activeSpeakerId = resolvedSpeaker;
+      const triggered = this.consumePendingDialogueEncounter();
+      if (triggered) {
+        this.closeDialogue();
+        this.startEncounter({ roomId: triggered.roomId, primaryTargetId: triggered.targetId });
+        return null;
+      }
       return this.getActiveDialogue();
     });
   }
@@ -2315,9 +2362,11 @@ export class CharterRpgSession {
 
           let nextFlags = [...failFlags];
           let nextItems: string[] = [];
+          let triggered: { roomId: string; targetId?: string } | null = null;
           if (skillSpec.failNextNodeId && dlg.nodes[skillSpec.failNextNodeId]) {
             this.activeNodeId = skillSpec.failNextNodeId;
             const failNode = dlg.nodes[skillSpec.failNextNodeId]!;
+            this.pendingDialogueEncounter = null;
             const extra = this.applyExtraEffects(failNode.effects, false);
             nextFlags = [...nextFlags, ...extra.flagsChanged];
             nextItems = extra.itemsGranted;
@@ -2329,15 +2378,21 @@ export class CharterRpgSession {
               dState.activeNodeId = failNode.id;
               dState.speakerId = this.activeSpeakerId;
             }
+            triggered = this.consumePendingDialogueEncounter();
+            if (triggered) {
+              this.closeDialogue();
+              this.startEncounter({ roomId: triggered.roomId, primaryTargetId: triggered.targetId });
+            }
           }
           this.lastFlagsChanged = nextFlags;
           this.lastItemsGranted = nextItems;
           return {
-            dialogue: this.getActiveDialogue(),
+            dialogue: triggered ? null : this.getActiveDialogue(),
             checkOutcome,
             flagsChanged: nextFlags,
             itemsGranted: nextItems,
-            ended: false,
+            ...(triggered ? { startEncounterTriggered: triggered } : {}),
+            ended: Boolean(triggered),
           };
         }
       }
@@ -2440,6 +2495,7 @@ export class CharterRpgSession {
     return this.runDeterministicStep(() => {
       const nextNode = dlg.nodes[currentNode.nextNodeId!]!;
       this.engine.store.advanceTick();
+      this.pendingDialogueEncounter = null;
       const extra = this.applyExtraEffects(nextNode.effects, false);
       this.activeNodeId = nextNode.id;
       this.lastSkillCheck = null;
@@ -2455,12 +2511,20 @@ export class CharterRpgSession {
         dState.speakerId = this.activeSpeakerId;
       }
 
+      const triggered = this.consumePendingDialogueEncounter();
+      if (triggered) {
+        this.closeDialogue();
+        this.startEncounter({ roomId: triggered.roomId, primaryTargetId: triggered.targetId });
+      }
+
       return {
-        dialogue: this.getActiveDialogue(),
+        dialogue: triggered ? null : this.getActiveDialogue(),
         checkOutcome: null,
         flagsChanged: extra.flagsChanged,
         itemsGranted: extra.itemsGranted,
-        ended: false,
+        ...(extra.itemsConsumed.length > 0 ? { itemsConsumed: extra.itemsConsumed } : {}),
+        ...(triggered ? { startEncounterTriggered: triggered } : {}),
+        ended: Boolean(triggered),
       };
     });
   }
@@ -2469,9 +2533,10 @@ export class CharterRpgSession {
     this.activeDialogueId = null;
     this.activeNodeId = null;
     this.activeSpeakerId = null;
+    this.pendingDialogueEncounter = null;
     this.lastFlagsChanged = [];
     this.lastItemsGranted = [];
-    const dState = this.engine.store.state.modules['dialogue-core'] as
+    const dState = this.engine?.store?.state?.modules?.['dialogue-core'] as
       | Record<string, unknown>
       | undefined;
     if (dState) {

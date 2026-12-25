@@ -102,17 +102,85 @@ export function parseSafeRoomHash(rawHash: string, validRoomIds: readonly string
   return null;
 }
 
-/** Normalizes a project-relative asset path into a subpath-safe `./...` URL (GitHub Pages / itch.io). */
+const UNSAFE_URI_SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+function isForbiddenProjectKey(key: string): boolean {
+  return key === '__proto__' || key === 'constructor' || key === 'prototype';
+}
+
+function assertNoForbiddenProjectKeys(root: unknown): void {
+  const visited = new WeakSet<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object') continue;
+    if (visited.has(cur)) continue;
+    visited.add(cur);
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) stack.push(cur[i]);
+      continue;
+    }
+    const rec = cur as Record<string, unknown>;
+    if (
+      Object.hasOwn(rec, '__proto__') ||
+      Object.hasOwn(rec, 'constructor') ||
+      Object.hasOwn(rec, 'prototype')
+    ) {
+      throw new Error('Invalid project.charter.json: forbidden prototype key');
+    }
+    for (const key of Object.keys(rec)) {
+      if (isForbiddenProjectKey(key)) {
+        throw new Error(`Invalid project.charter.json: forbidden key "${key}"`);
+      }
+      stack.push(rec[key]);
+    }
+  }
+}
+
+/**
+ * Normalizes a project-relative asset path into a subpath-safe `./...` URL (GitHub Pages / itch.io).
+ * Rejects `..` traversal, backslashes, ASCII control chars, protocol-relative (`//host`) URLs,
+ * and URI schemes (`javascript:`, `data:`, `http:`, `https:`, `file:`, drive letters).
+ */
 export function toRelativeAssetUrl(relPath: string): string {
-  const clean = relPath.replace(/^\/+/, '').replace(/^\.\//, '');
+  if (typeof relPath !== 'string' || relPath.length === 0 || relPath.length > 512) {
+    throw new Error('Invalid relative asset path');
+  }
+  for (let i = 0; i < relPath.length; i++) {
+    const code = relPath.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      throw new Error('Invalid relative asset path');
+    }
+  }
+  const trimmed = relPath.trim();
+  if (
+    trimmed.length === 0 ||
+    trimmed.includes('\\') ||
+    /^\/\/[^/]/.test(trimmed) ||
+    trimmed.includes(':') ||
+    UNSAFE_URI_SCHEME_RE.test(trimmed)
+  ) {
+    throw new Error('Invalid relative asset path');
+  }
+  const clean = trimmed.replace(/^\/+/, '').replace(/^\.\//, '');
+  if (clean.length === 0) {
+    throw new Error('Invalid relative asset path');
+  }
+  const segments = clean.split('/');
+  for (const seg of segments) {
+    if (seg.length === 0 || seg === '.' || seg === '..') {
+      throw new Error('Invalid relative asset path');
+    }
+  }
   return `./${clean}`;
 }
 
 /** Lightweight zero-Zod runtime validator for standalone Player `project.charter.json` payloads. */
 export function validatePlayerProject(raw: unknown): WalkWorldProject {
-  if (!raw || typeof raw !== 'object') {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Invalid project.charter.json: expected JSON object');
   }
+  assertNoForbiddenProjectKeys(raw);
   const obj = raw as Record<string, unknown>;
   if (typeof obj.id !== 'string' || typeof obj.name !== 'string') {
     throw new Error('Invalid project.charter.json: missing id or name');
@@ -122,6 +190,23 @@ export function validatePlayerProject(raw: unknown): WalkWorldProject {
   }
   if (!Array.isArray(obj.exits)) {
     throw new Error('Invalid project.charter.json: missing exits array');
+  }
+  const roomIds = new Set<string>();
+  for (let i = 0; i < obj.rooms.length; i++) {
+    const room = obj.rooms[i];
+    if (!room || typeof room !== 'object' || Array.isArray(room)) {
+      throw new Error(`Invalid project.charter.json: rooms[${i}] must be an object`);
+    }
+    const r = room as Record<string, unknown>;
+    if (typeof r.id !== 'string' || r.id.trim().length === 0 || typeof r.name !== 'string') {
+      throw new Error(`Invalid project.charter.json: rooms[${i}] missing valid id or name`);
+    }
+    roomIds.add(r.id);
+  }
+  if (typeof obj.startingRoomId !== 'string' || !roomIds.has(obj.startingRoomId)) {
+    throw new Error(
+      'Invalid project.charter.json: startingRoomId must reference an existing room in rooms',
+    );
   }
   return obj as unknown as WalkWorldProject;
 }

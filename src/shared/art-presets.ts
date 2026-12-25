@@ -14,6 +14,9 @@ export interface ArtStylePreset {
   recommendedGrain: GrainOverlayKind;
   tones: string[];
   bestFor: string;
+  badge?: string;
+  swatchHex?: readonly [string, string, string];
+  contrastMode?: 'light' | 'dark';
 }
 
 export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
@@ -27,6 +30,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     recommendedGrain: 'paper',
     tones: ['lived-in', 'warm', 'inviting'],
     bestFor: 'Harbor towns, inns, sunlit courtyards, markets',
+    badge: 'Recommended #1',
+    swatchHex: ['#d89b52', '#7d9e6b', '#f2e4c9'],
+    contrastMode: 'light',
   },
   {
     id: 'chiaroscuro-oil-impasto',
@@ -38,6 +44,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     recommendedGrain: 'canvas',
     tones: ['atmospheric', 'painterly', 'solemn'],
     bestFor: 'Chapels, crypts, taverns, torchlit streets',
+    badge: 'Recommended #2',
+    swatchHex: ['#1c1614', '#c9802c', '#5e2b1d'],
+    contrastMode: 'dark',
   },
   {
     id: 'tinted-ink-woodcut',
@@ -48,6 +57,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     recommendedGrain: 'paper',
     tones: ['crisp', 'storybook', 'historic'],
     bestFor: 'Town squares, workshops, frontier outposts',
+    badge: 'Crisp Linework',
+    swatchHex: ['#2c2d30', '#b8945a', '#e6dfd0'],
+    contrastMode: 'light',
   },
   {
     id: 'weathered-fresco',
@@ -58,6 +70,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     recommendedGrain: 'canvas',
     tones: ['ancient', 'luminous', 'monumental'],
     bestFor: 'Ruins, sanctuaries, desert plazas, vaulted halls',
+    badge: 'Mineral Plaster',
+    swatchHex: ['#c46d4e', '#6f9688', '#e8dcc8'],
+    contrastMode: 'light',
   },
   {
     id: 'noir-charcoal',
@@ -68,6 +83,9 @@ export const ART_STYLE_PRESETS: readonly ArtStylePreset[] = [
     recommendedGrain: 'paper',
     tones: ['moody', 'noir', 'tense'],
     bestFor: 'Rainy offices, foggy docks, mystery alleys',
+    badge: 'High Contrast',
+    swatchHex: ['#14161a', '#5b6675', '#e2a84b'],
+    contrastMode: 'dark',
   },
 ] as const;
 
@@ -80,7 +98,10 @@ export function getArtStylePreset(id: string | undefined): ArtStylePreset | unde
 }
 
 /**
- * Selects between the two Window-1/2 empirically promoted default presets:
+ * Selects a curated default art preset from genre and tone cues:
+ * - `noir-charcoal` for noir / detective / mystery / rain worlds
+ * - `weathered-fresco` for fresco / desert / sanctuary / ruin worlds
+ * - `tinted-ink-woodcut` for woodcut / engraving / print / ink / historic worlds
  * - `chiaroscuro-oil-impasto` for dark-fantasy / gothic / crypt / dungeon / solemn worlds
  * - `storybook-gouache` for frontier towns, harbors, inns, courtyards, and general rooms
  */
@@ -89,9 +110,21 @@ export function selectDefaultArtPreset(
   tones?: readonly string[],
 ): ArtStylePreset {
   const text = `${genre ?? ''} ${(tones ?? []).join(' ')}`.toLowerCase();
-  const isDark = /\b(dark|gothic|horror|crypt|chapel|dungeon|grim|bleak|solemn|occult|vampire|undead)\b/.test(
-    text,
-  );
-  const targetId = isDark ? DEFAULT_DARK_ART_PRESET_ID : DEFAULT_TOWN_ART_PRESET_ID;
+  let targetId: string;
+  if (/\b(noir|detective|mystery|rain|rainy|hardboiled)\b/.test(text)) {
+    targetId = 'noir-charcoal';
+  } else if (/\b(fresco|desert|sanctuary|ruin|ruins|plaster|terracotta|monumental)\b/.test(text)) {
+    targetId = 'weathered-fresco';
+  } else if (/\b(woodcut|engraving|print|ink|historic|historical|etching)\b/.test(text)) {
+    targetId = 'tinted-ink-woodcut';
+  } else if (
+    /\b(dark|gothic|horror|crypt|chapel|dungeon|grim|bleak|solemn|occult|vampire|undead)\b/.test(
+      text,
+    )
+  ) {
+    targetId = DEFAULT_DARK_ART_PRESET_ID;
+  } else {
+    targetId = DEFAULT_TOWN_ART_PRESET_ID;
+  }
   return getArtStylePreset(targetId) ?? ART_STYLE_PRESETS[0]!;
 }

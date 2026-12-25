@@ -208,8 +208,20 @@ export function computeContactShadowFogRgba(
   return [fogColor[0] * fogWeight, fogColor[1] * fogWeight, fogColor[2] * fogWeight, a];
 }
 
+const FRINGE_DILATION_ALPHA_THRESHOLD = 128;
+const FRINGE_NEIGHBORS_8: readonly (readonly [number, number, number])[] = [
+  [-1, 0, 1.0],
+  [1, 0, 1.0],
+  [0, -1, 1.0],
+  [0, 1, 1.0],
+  [-1, -1, 0.7071],
+  [1, -1, 0.7071],
+  [-1, 1, 0.7071],
+  [1, 1, 0.7071],
+];
+
 /**
- * Cleans low-alpha matte fringes via 1px opaque-neighbor RGB dilation and premultiplies RGBA
+ * Cleans low-alpha matte fringes via 1px 8-connected opaque-neighbor RGB dilation and premultiplies RGBA
  * strictly in JS before `gl.texSubImage3D` (avoiding WebKit/Safari `UNPACK_PREMULTIPLY_ALPHA_WEBGL`
  * quirks on 3D/2D-array uploads). Preserves exact premultiplied invariant `r,g,b <= a` and `(0,0,0,0)` where `a === 0`.
  */
@@ -251,32 +263,31 @@ export function premultiplyAndDilateRgba(
       let g = src[idx + 1]!;
       let b = src[idx + 2]!;
 
-      // Clean semi-transparent anti-aliased fringe pixels from opaque neighbors before premultiplying
-      if (a < 32) {
+      // Clean semi-transparent anti-aliased fringe pixels (< 128 alpha) from 8-connected opaque neighbors before premultiplying
+      if (a < FRINGE_DILATION_ALPHA_THRESHOLD) {
         let sr = 0;
         let sg = 0;
         let sb = 0;
-        let cnt = 0;
-        const neighbors = [
-          [x - 1, y],
-          [x + 1, y],
-          [x, y - 1],
-          [x, y + 1],
-        ] as const;
-        for (const [nx, ny] of neighbors) {
+        let weightSum = 0;
+        for (let k = 0; k < FRINGE_NEIGHBORS_8.length; k++) {
+          const [dx, dy, distWeight] = FRINGE_NEIGHBORS_8[k]!;
+          const nx = x + dx;
+          const ny = y + dy;
           if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
           const nIdx = (ny * width + nx) * 4;
-          if (src[nIdx + 3]! >= 128) {
-            sr += src[nIdx]!;
-            sg += src[nIdx + 1]!;
-            sb += src[nIdx + 2]!;
-            cnt++;
+          const na = src[nIdx + 3]!;
+          if (na >= FRINGE_DILATION_ALPHA_THRESHOLD) {
+            const w = na * distWeight;
+            sr += src[nIdx]! * w;
+            sg += src[nIdx + 1]! * w;
+            sb += src[nIdx + 2]! * w;
+            weightSum += w;
           }
         }
-        if (cnt > 0) {
-          r = Math.round(sr / cnt);
-          g = Math.round(sg / cnt);
-          b = Math.round(sb / cnt);
+        if (weightSum > 0) {
+          r = Math.round(sr / weightSum);
+          g = Math.round(sg / weightSum);
+          b = Math.round(sb / weightSum);
         }
       }
 

@@ -59,6 +59,8 @@ export interface ExtractWalkGridResult {
 const DEFAULT_CELL_SIZE = 0.1;
 const DEFAULT_HEIGHT_STEP = 0.002;
 const VERTICAL_BIN_SIZE = 0.05;
+const MAX_FLOOR_BINS = 1024;
+const MAX_FLOOR_BIN_ELEMENTS = 16_777_216;
 const MAX_GRID_DIM = 256;
 const MIN_OPACITY = 0.22;
 const MAX_MIN_AXIS_SCALE = 0.25;
@@ -129,12 +131,22 @@ export function computeWalkGridTransformHash(
       : null,
   };
   if (captureEnvelope) {
-    basePayload.e = {
+    const envPayload: Record<string, unknown> = {
       m: captureEnvelope.mode,
       p: captureEnvelope.camera0Pose.position.map((n) => Math.round(n * 1000) / 1000),
       y: Math.round(captureEnvelope.camera0Pose.yawDeg * 10) / 10,
       d: captureEnvelope.maxYawDeviationDeg ?? DEFAULT_FRONT_HEMISPHERE_YAW_DEG,
     };
+    if (captureEnvelope.arcBoundsRub !== undefined) {
+      envPayload.a = {
+        min: captureEnvelope.arcBoundsRub.min.map((n) => Math.round(n * 1000) / 1000),
+        max: captureEnvelope.arcBoundsRub.max.map((n) => Math.round(n * 1000) / 1000),
+      };
+    }
+    if (captureEnvelope.lockYawToEnvelope !== undefined) {
+      envPayload.l = captureEnvelope.lockYawToEnvelope;
+    }
+    basePayload.e = envPayload;
   }
   const payload = JSON.stringify(basePayload);
 
@@ -179,8 +191,13 @@ export function extractWalkGrid(
   const modelRot = composeSplatRotationMatrix3(normTransform);
   const scaleFactor = normTransform.scale;
   const heightStep = clamp(opts.heightStepMeters ?? DEFAULT_HEIGHT_STEP, 0.001, 0.05);
-  const floorBandMinY = opts.floorBandMinY ?? -0.6;
-  const floorBandMaxY = opts.floorBandMaxY ?? 1.6;
+  const rawFloorBandMinY = Number.isFinite(opts.floorBandMinY) ? opts.floorBandMinY! : -0.6;
+  const rawFloorBandMaxY = Number.isFinite(opts.floorBandMaxY) ? opts.floorBandMaxY! : 1.6;
+  const floorBandMinY = Math.min(rawFloorBandMinY, rawFloorBandMaxY);
+  const floorBandMaxY = Math.max(
+    floorBandMinY + VERTICAL_BIN_SIZE,
+    Math.max(rawFloorBandMinY, rawFloorBandMaxY),
+  );
   const headroomMin = opts.headroomMinOffset ?? 0.3;
   const headroomMax = opts.headroomMaxOffset ?? 1.75;
   const maxStep = opts.maxStepMeters ?? 0.3;
@@ -354,7 +371,19 @@ export function extractWalkGrid(
   const obstacleThreshold = clamp(survCount / 25_000, 0.75, 8.0);
 
   // Step 3: 5 cm vertical bin floor heightfield with horizontal pancake footprint rasterization
-  const numBins = Math.max(1, Math.ceil((floorBandMaxY - floorBandMinY) / VERTICAL_BIN_SIZE));
+  const floorBandSpan = floorBandMaxY - floorBandMinY;
+  const maxBinsForMemory = Math.max(
+    1,
+    Math.min(MAX_FLOOR_BINS, Math.floor(MAX_FLOOR_BIN_ELEMENTS / Math.max(1, totalCells))),
+  );
+  const rawNumBins = Math.max(1, Math.ceil(floorBandSpan / VERTICAL_BIN_SIZE));
+  const numBins = Math.min(rawNumBins, maxBinsForMemory);
+  const binSizeY = rawNumBins > numBins ? floorBandSpan / numBins : VERTICAL_BIN_SIZE;
+  if (rawNumBins > numBins) {
+    warnings.push(
+      `Floor band vertical span (${floorBandSpan.toFixed(2)} m) exceeded bin cap; adapted vertical bin size to ${binSizeY.toFixed(3)} m (${numBins} bins).`,
+    );
+  }
   const floorBins = new Float32Array(totalCells * numBins);
 
   for (let i = 0; i < survCount; i++) {
@@ -364,7 +393,7 @@ export function extractWalkGrid(
     // Reject tall vertical wall slabs from polluting the floor heightfield
     if (ry > 0.24) continue;
 
-    const bin = clamp(Math.floor((wy - floorBandMinY) / VERTICAL_BIN_SIZE), 0, numBins - 1);
+    const bin = clamp(Math.floor((wy - floorBandMinY) / binSizeY), 0, numBins - 1);
     const wx = survX[i]!;
     const wz = survZ[i]!;
     const radX = clamp(survRx[i]!, cellSize * 0.5, MAX_PANCAKE_FOOTPRINT);
@@ -404,7 +433,7 @@ export function extractWalkGrid(
         const w0 = floorBins[base + b]!;
         const w1 = b + 1 < numBins ? floorBins[base + b + 1]! : 0;
         const weightedBin = w0 + w1 > 0 ? (b * w0 + (b + 1) * w1) / (w0 + w1) : b;
-        floorY[c] = floorBandMinY + (weightedBin + 0.5) * VERTICAL_BIN_SIZE;
+        floorY[c] = floorBandMinY + (weightedBin + 0.5) * binSizeY;
         hasFloor[c] = 1;
         break;
       }
