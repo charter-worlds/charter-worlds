@@ -54,6 +54,17 @@ import {
 
 const BACKPRESSURE_DROP_BYTES = 512_000;
 const MAX_PACER_QUEUE = 8;
+const STAGE_WS_MAX_PAYLOAD_BYTES = 256 * 1024; // 256 KiB cap on inbound client control frames
+
+function isValidPinSlot(
+  slot: unknown,
+): slot is 'canonical' | 'architectural' | `entry:${string}` | `variant:${string}` {
+  if (typeof slot !== 'string') return false;
+  if (slot === 'canonical' || slot === 'architectural') return true;
+  if (slot.startsWith('entry:')) return slot.length > 'entry:'.length && slot.length <= 128;
+  if (slot.startsWith('variant:')) return slot.length > 'variant:'.length && slot.length <= 128;
+  return false;
+}
 
 const CONTROL_TO_GENIE_KEY: Record<LocomotionControl, string> = {
   move_forward: 'key_w',
@@ -290,7 +301,7 @@ export interface StageRelayHandle {
 }
 
 export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: STAGE_WS_MAX_PAYLOAD_BYTES });
   const genie4SdkLoader = options.genie4SdkLoader ?? loadGenie4Sdk;
   const usesCustomGenieFactory = Boolean(options.genie4ClientFactory);
   const genie4Client =
@@ -655,6 +666,19 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
       try {
         if (msg.type === 'stage.control') {
+          if (
+            typeof msg.control !== 'string' ||
+            !Object.prototype.hasOwnProperty.call(CONTROL_TO_GENIE_KEY, msg.control) ||
+            (msg.state !== 'down' && msg.state !== 'up')
+          ) {
+            sendJson(clientWs, {
+              type: 'stage.error',
+              code: 'INVALID_CONTROL',
+              message:
+                'Invalid stage.control payload: expected an allowed locomotion control and state ("down" or "up").',
+            });
+            return;
+          }
           if (ownedSession) {
             await ownedSession.sendControl(msg.control, msg.state);
           }
@@ -695,10 +719,20 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         if (msg.type === 'stage.pin_frame') {
           const reqPin = msg as {
             type: 'stage.pin_frame';
-            slot: 'canonical' | 'architectural' | `entry:${string}` | `variant:${string}`;
+            slot?: unknown;
             projectId?: string;
             roomId?: string;
           };
+          if (!isValidPinSlot(reqPin.slot)) {
+            sendJson(clientWs, {
+              type: 'stage.error',
+              code: 'INVALID_SLOT',
+              message:
+                'Invalid stage.pin_frame slot: expected "canonical", "architectural", "entry:<id>", or "variant:<key>".',
+            });
+            return;
+          }
+          const validatedSlot = reqPin.slot;
           const activeFrame: FinishedStageFrame | null =
             ownedSession && ownedSession.latestJpegBuffer
               ? {
@@ -749,9 +783,9 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
           const saved = await options.store.saveRoomAnchor({
             projectId: activeFrame.projectId,
             roomId: activeFrame.roomId,
-            slot: msg.slot,
+            slot: validatedSlot,
             imageBuffer: activeFrame.jpeg,
-            architecturalOnly: msg.slot === 'architectural',
+            architecturalOnly: validatedSlot === 'architectural',
             provenanceKind: 'pinned-walk-frame',
             providerId: activeFrame.backendId,
             synthIdWatermarked: activeFrame.synthIdWatermarked,
@@ -759,7 +793,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
           sendJson(clientWs, {
             type: 'stage.pinned',
             roomId: activeFrame.roomId,
-            slot: msg.slot,
+            slot: validatedSlot,
             anchorRef: saved.anchorRef,
             qualityUsed: saved.qualityUsed,
             project: saved.project,

@@ -1409,165 +1409,182 @@ export async function createStudioServer(
 
         if (method === 'POST') {
           const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
-          let splatBuffer: Buffer;
-          let formatHint: SplatFormat | undefined;
-          let generatorId: string | undefined;
-          let sourceAnchorSha256: string | undefined;
-          let recommendedTransform: SplatTransform | undefined;
-          let ingestReport: SplatIngestReport | undefined;
-          let spawnPose:
-            | { position: [number, number, number]; yawDeg: number; moveRadiusMeters: number }
-            | undefined;
-
-          if (contentType.includes('application/json')) {
-            // Base64 expands by ~33%; keep JSON upload strictly capped at <= splatMaxBytes (96 MiB)
-            const body = (await readJsonBody(req, Math.ceil(splatMaxBytes * 1.38))) as {
-              base64Data?: string;
-              format?: SplatFormat;
-              generatorId?: string;
-              sourceAnchorSha256?: string;
-              spawnPose?: {
-                position: [number, number, number];
-                yawDeg: number;
-                moveRadiusMeters: number;
-              };
-            };
-            if (!body.base64Data || typeof body.base64Data !== 'string') {
-              sendJson(res, 400, {
-                error: 'INVALID_SPLAT',
-                message: 'base64Data is required for JSON splat upload',
-              });
-              return;
-            }
-            splatBuffer = Buffer.from(body.base64Data, 'base64');
-            if (splatBuffer.byteLength > splatMaxBytes) {
-              throw new Error('PAYLOAD_TOO_LARGE');
-            }
-            formatHint = body.format === 'spz' || body.format === 'ply' ? body.format : undefined;
-            generatorId = body.generatorId;
-            sourceAnchorSha256 = body.sourceAnchorSha256;
-            spawnPose = body.spawnPose;
-          } else {
-            const compactMode = parseCompactMode(urlObj.searchParams.get('compact'));
-            const qFmt = urlObj.searchParams.get('format');
-            formatHint = qFmt === 'spz' || qFmt === 'ply' ? qFmt : undefined;
-            generatorId = urlObj.searchParams.get('generatorId') ?? undefined;
-            const qAnchor = urlObj.searchParams.get('sourceAnchorSha256');
-            if (qAnchor !== null) sourceAnchorSha256 = qAnchor;
-            const qRadius = urlObj.searchParams.get('moveRadiusMeters');
-            const qYaw = urlObj.searchParams.get('yawDeg');
-            const qX = urlObj.searchParams.get('spawnX');
-            const qY = urlObj.searchParams.get('spawnY');
-            const qZ = urlObj.searchParams.get('spawnZ');
-            if (qRadius !== null || qYaw !== null || qX !== null || qY !== null || qZ !== null) {
-              const rad = Number(qRadius ?? 3.5);
-              const yaw = Number(qYaw ?? 0);
-              const sx = Number(qX ?? 0);
-              const sy = Number(qY ?? 1.65);
-              const sz = Number(qZ ?? 3.2);
-              if ([rad, yaw, sx, sy, sz].every(Number.isFinite) && rad > 0) {
-                spawnPose = { position: [sx, sy, sz], yawDeg: yaw, moveRadiusMeters: rad };
-              }
-            }
-
-            const rawCl = req.headers['content-length'];
-            const declaredContentLength =
-              typeof rawCl === 'string' && rawCl.trim() !== '' ? Number(rawCl) : undefined;
-
-            try {
-              const ingested = await ingestSplatStream(req, {
-                compactMode,
-                declaredContentLength,
-                splatMaxBytes,
-                plyStreamMaxBytes,
-                timeoutMs: splatIngestTimeoutMs,
-                mutex: splatIngestMutex,
-              });
-              splatBuffer = ingested.buffer;
-              formatHint = ingested.format;
-              recommendedTransform = ingested.recommendedTransform;
-              ingestReport = ingested.ingestReport;
-            } catch (err) {
-              if (err instanceof SplatIngestError) {
-                res.setHeader('Connection', 'close');
-                sendJson(res, err.statusCode, {
-                  error: err.code,
-                  message:
-                    err.code === 'PAYLOAD_TOO_LARGE'
-                      ? 'Splat upload exceeds maximum allowed ingest size limit.'
-                      : err.code === 'INVALID_PLY_VARIABLE_STRIDE'
-                        ? 'Variable-stride list properties are not supported inside PLY vertex elements.'
-                        : err.code === 'INGEST_BUSY'
-                          ? 'Another splat ingest is currently in progress; retry shortly.'
-                          : err.code === 'INGEST_TIMEOUT'
-                            ? 'Splat upload stream timed out before completion.'
-                            : 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
-                });
-                return;
-              }
-              throw err;
-            }
-          }
-
-          if (splatBuffer.byteLength < 16) {
-            sendJson(res, 400, {
-              error: 'INVALID_SPLAT',
-              message: 'Splat binary payload too small',
+          const isJsonSplatUpload = contentType.includes('application/json');
+          if (isJsonSplatUpload && !splatIngestMutex.tryAcquire()) {
+            req.resume();
+            res.setHeader('Connection', 'close');
+            sendJson(res, 429, {
+              error: 'INGEST_BUSY',
+              message: 'Another splat ingest is currently in progress; wait a moment and retry.',
             });
             return;
           }
 
           try {
-            const saved = await store.saveRoomSplat({
-              projectId: projectId!,
-              roomId: roomId!,
-              buffer: splatBuffer,
-              formatHint,
-              generatorId,
-              sourceAnchorSha256,
-              spawnPose,
-              transform: recommendedTransform,
-            });
-            const finalReport: SplatIngestReport = ingestReport ?? {
-              originalFormat: saved.splatRef.format,
-              originalBytes: saved.splatRef.byteLength,
-              storedFormat: saved.splatRef.format,
-              storedBytes: saved.splatRef.byteLength,
-              shDegreeIn: 0,
-              shDegreeOut: 0,
-              compressionRatio: 1,
-              compacted: false,
-              axisNormalized: 'unchanged',
-            };
-            sendJson(res, 200, {
-              ...saved,
-              ingestReport: finalReport,
-              compiledRooms: compileProjectDiagnostics(saved.project, store),
-            });
-          } catch (err) {
-            if (err instanceof PathContainmentError) {
-              throw err;
+            let splatBuffer: Buffer;
+            let formatHint: SplatFormat | undefined;
+            let generatorId: string | undefined;
+            let sourceAnchorSha256: string | undefined;
+            let recommendedTransform: SplatTransform | undefined;
+            let ingestReport: SplatIngestReport | undefined;
+            let spawnPose:
+              | { position: [number, number, number]; yawDeg: number; moveRadiusMeters: number }
+              | undefined;
+
+            if (isJsonSplatUpload) {
+              // Base64 expands by ~33%; keep JSON upload strictly capped at <= splatMaxBytes (96 MiB)
+              const body = (await readJsonBody(req, Math.ceil(splatMaxBytes * 1.38))) as {
+                base64Data?: string;
+                format?: SplatFormat;
+                generatorId?: string;
+                sourceAnchorSha256?: string;
+                spawnPose?: {
+                  position: [number, number, number];
+                  yawDeg: number;
+                  moveRadiusMeters: number;
+                };
+              };
+              if (!body.base64Data || typeof body.base64Data !== 'string') {
+                sendJson(res, 400, {
+                  error: 'INVALID_SPLAT',
+                  message: 'base64Data is required for JSON splat upload',
+                });
+                return;
+              }
+              splatBuffer = Buffer.from(body.base64Data, 'base64');
+              if (splatBuffer.byteLength > splatMaxBytes) {
+                throw new Error('PAYLOAD_TOO_LARGE');
+              }
+              formatHint = body.format === 'spz' || body.format === 'ply' ? body.format : undefined;
+              generatorId = body.generatorId;
+              sourceAnchorSha256 = body.sourceAnchorSha256;
+              spawnPose = body.spawnPose;
+            } else {
+              const compactMode = parseCompactMode(urlObj.searchParams.get('compact'));
+              const qFmt = urlObj.searchParams.get('format');
+              formatHint = qFmt === 'spz' || qFmt === 'ply' ? qFmt : undefined;
+              generatorId = urlObj.searchParams.get('generatorId') ?? undefined;
+              const qAnchor = urlObj.searchParams.get('sourceAnchorSha256');
+              if (qAnchor !== null) sourceAnchorSha256 = qAnchor;
+              const qRadius = urlObj.searchParams.get('moveRadiusMeters');
+              const qYaw = urlObj.searchParams.get('yawDeg');
+              const qX = urlObj.searchParams.get('spawnX');
+              const qY = urlObj.searchParams.get('spawnY');
+              const qZ = urlObj.searchParams.get('spawnZ');
+              if (qRadius !== null || qYaw !== null || qX !== null || qY !== null || qZ !== null) {
+                const rad = Number(qRadius ?? 3.5);
+                const yaw = Number(qYaw ?? 0);
+                const sx = Number(qX ?? 0);
+                const sy = Number(qY ?? 1.65);
+                const sz = Number(qZ ?? 3.2);
+                if ([rad, yaw, sx, sy, sz].every(Number.isFinite) && rad > 0) {
+                  spawnPose = { position: [sx, sy, sz], yawDeg: yaw, moveRadiusMeters: rad };
+                }
+              }
+
+              const rawCl = req.headers['content-length'];
+              const declaredContentLength =
+                typeof rawCl === 'string' && rawCl.trim() !== '' ? Number(rawCl) : undefined;
+
+              try {
+                const ingested = await ingestSplatStream(req, {
+                  compactMode,
+                  declaredContentLength,
+                  splatMaxBytes,
+                  plyStreamMaxBytes,
+                  timeoutMs: splatIngestTimeoutMs,
+                  mutex: splatIngestMutex,
+                });
+                splatBuffer = ingested.buffer;
+                formatHint = ingested.format;
+                recommendedTransform = ingested.recommendedTransform;
+                ingestReport = ingested.ingestReport;
+              } catch (err) {
+                if (err instanceof SplatIngestError) {
+                  res.setHeader('Connection', 'close');
+                  sendJson(res, err.statusCode, {
+                    error: err.code,
+                    message:
+                      err.code === 'PAYLOAD_TOO_LARGE'
+                        ? 'Splat upload exceeds maximum allowed ingest size limit.'
+                        : err.code === 'INVALID_PLY_VARIABLE_STRIDE'
+                          ? 'Variable-stride list properties are not supported inside PLY vertex elements.'
+                          : err.code === 'INGEST_BUSY'
+                            ? 'Another splat ingest is currently in progress; wait a moment and retry.'
+                            : err.code === 'INGEST_TIMEOUT'
+                              ? 'Splat upload stream timed out before completion.'
+                              : 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
+                  });
+                  return;
+                }
+                throw err;
+              }
             }
-            if (err instanceof ColmapParseError) {
-        const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
-        if (status === 413) {
-          res.setHeader('Connection', 'close');
-        }
-        sendJson(res, status, {
-          error: err.code,
-          message: COLMAP_PARSE_PUBLIC_MESSAGES[err.code] ?? 'Invalid camera pose payload.',
-        });
-        return;
-      }
-      if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
-              throw err;
+
+            if (splatBuffer.byteLength < 16) {
+              sendJson(res, 400, {
+                error: 'INVALID_SPLAT',
+                message: 'Splat binary payload too small',
+              });
+              return;
             }
-            sendJson(res, 400, {
-              error: 'INVALID_SPLAT',
-              message: 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
-            });
+
+            try {
+              const saved = await store.saveRoomSplat({
+                projectId: projectId!,
+                roomId: roomId!,
+                buffer: splatBuffer,
+                formatHint,
+                generatorId,
+                sourceAnchorSha256,
+                spawnPose,
+                transform: recommendedTransform,
+              });
+              const finalReport: SplatIngestReport = ingestReport ?? {
+                originalFormat: saved.splatRef.format,
+                originalBytes: saved.splatRef.byteLength,
+                storedFormat: saved.splatRef.format,
+                storedBytes: saved.splatRef.byteLength,
+                shDegreeIn: 0,
+                shDegreeOut: 0,
+                compressionRatio: 1,
+                compacted: false,
+                axisNormalized: 'unchanged',
+              };
+              sendJson(res, 200, {
+                ...saved,
+                ingestReport: finalReport,
+                compiledRooms: compileProjectDiagnostics(saved.project, store),
+              });
+            } catch (err) {
+              if (err instanceof PathContainmentError) {
+                throw err;
+              }
+              if (err instanceof ColmapParseError) {
+                const status = err.code === 'PAYLOAD_TOO_LARGE' ? 413 : 400;
+                if (status === 413) {
+                  res.setHeader('Connection', 'close');
+                }
+                sendJson(res, status, {
+                  error: err.code,
+                  message: COLMAP_PARSE_PUBLIC_MESSAGES[err.code] ?? 'Invalid camera pose payload.',
+                });
+                return;
+              }
+              if (err instanceof Error && err.message === 'PAYLOAD_TOO_LARGE') {
+                throw err;
+              }
+              sendJson(res, 400, {
+                error: 'INVALID_SPLAT',
+                message: 'Invalid 3D Gaussian Splat upload (expected valid .ply or .spz payload).',
+              });
+            }
+            return;
+          } finally {
+            if (isJsonSplatUpload) {
+              splatIngestMutex.release();
+            }
           }
-          return;
         }
       }
 
