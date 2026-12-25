@@ -127,6 +127,27 @@ def update_breach_streak(breach_streak: int, *, gpu_ok: bool, reasons: list[str]
     return breach_streak
 
 
+def _opt_float(raw: str, decimals: int) -> float | None:
+    """Parse an optional nvidia-smi numeric field, mapping [N/A]/[Not Supported] to None."""
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() in (
+        "[n/a]",
+        "n/a",
+        "[not supported]",
+        "not supported",
+        "[unknown error]",
+        "none",
+    ):
+        return None
+    try:
+        value = float(cleaned)
+    except ValueError:
+        return None
+    if not math.isfinite(value):
+        return None
+    return round(value, decimals)
+
+
 def query_nvidia_smi() -> dict[str, Any]:
     """Poll single-GPU telemetry via nvidia-smi."""
     cmd = [
@@ -139,23 +160,28 @@ def query_nvidia_smi() -> dict[str, Any]:
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
     if proc.returncode != 0 or not proc.stdout.strip():
-        return {"ok": False, "error": (proc.stderr or proc.stdout).strip()}
+        err = (proc.stderr or proc.stdout).strip()
+        return {"ok": False, "error": err or f"nvidia-smi exited with code {proc.returncode} and no output"}
     first = proc.stdout.strip().splitlines()[0]
     parts = [p.strip() for p in first.split(",")]
     if len(parts) < 6:
         return {"ok": False, "error": f"unexpected nvidia-smi row: {first}"}
-    try:
-        return {
-            "ok": True,
-            "nvidia_timestamp": parts[0],
-            "gpu_temp_c": round(float(parts[1]), 2),
-            "power_draw_w": round(float(parts[2]), 2),
-            "gpu_util_pct": round(float(parts[3]), 2),
-            "vram_used_mib": round(float(parts[4]), 1),
-            "vram_total_mib": round(float(parts[5]), 1),
-        }
-    except ValueError as exc:
-        return {"ok": False, "error": f"parse error: {exc} ({first})"}
+    gpu_temp_c = _opt_float(parts[1], 2)
+    power_draw_w = _opt_float(parts[2], 2)
+    gpu_util_pct = _opt_float(parts[3], 2)
+    vram_used_mib = _opt_float(parts[4], 1)
+    vram_total_mib = _opt_float(parts[5], 1)
+    if all(v is None for v in (gpu_temp_c, power_draw_w, gpu_util_pct, vram_used_mib, vram_total_mib)):
+        return {"ok": False, "error": f"no numeric GPU telemetry in nvidia-smi row: {first}"}
+    return {
+        "ok": True,
+        "nvidia_timestamp": parts[0],
+        "gpu_temp_c": gpu_temp_c,
+        "power_draw_w": power_draw_w,
+        "gpu_util_pct": gpu_util_pct,
+        "vram_used_mib": vram_used_mib,
+        "vram_total_mib": vram_total_mib,
+    }
 
 
 def _percentile(values: list[float], pct: float) -> float:
@@ -319,16 +345,21 @@ def main() -> int:
 
                 reasons: list[str] = []
                 gpu_ok = bool(gpu.get("ok"))
+                has_threshold_metric = False
                 if gpu_ok:
-                    if float(gpu["vram_used_mib"]) >= args.max_vram_mib:
-                        reasons.append(f"vram={gpu['vram_used_mib']}MiB>={args.max_vram_mib}")
-                    if float(gpu["gpu_temp_c"]) >= args.max_temp_c:
-                        reasons.append(f"temp={gpu['gpu_temp_c']}C>={args.max_temp_c}")
+                    if gpu.get("vram_used_mib") is not None:
+                        has_threshold_metric = True
+                        if float(gpu["vram_used_mib"]) >= args.max_vram_mib:
+                            reasons.append(f"vram={gpu['vram_used_mib']}MiB>={args.max_vram_mib}")
+                    if gpu.get("gpu_temp_c") is not None:
+                        has_threshold_metric = True
+                        if float(gpu["gpu_temp_c"]) >= args.max_temp_c:
+                            reasons.append(f"temp={gpu['gpu_temp_c']}C>={args.max_temp_c}")
                 ram_pct = ram.get("ram_used_pct")
                 if ram_pct is not None and float(ram_pct) >= args.max_ram_pct:
                     reasons.append(f"ram={ram_pct}%>={args.max_ram_pct}")
 
-                breach_streak = update_breach_streak(breach_streak, gpu_ok=gpu_ok, reasons=reasons)
+                breach_streak = update_breach_streak(breach_streak, gpu_ok=has_threshold_metric, reasons=reasons)
 
                 row: dict[str, Any] = {
                     "timestamp_utc": now_utc,
@@ -389,7 +420,11 @@ def main() -> int:
     time.sleep(2.0)
     post_gpu = query_nvidia_smi()
     post_ram = query_host_ram()
-    post_idle_vram = float(post_gpu["vram_used_mib"]) if post_gpu.get("ok") else -1.0
+    post_idle_vram = (
+        float(post_gpu["vram_used_mib"])
+        if post_gpu.get("ok") and post_gpu.get("vram_used_mib") is not None
+        else -1.0
+    )
 
     by_phase: dict[str, Any] = {}
     phase_names = []

@@ -24,15 +24,18 @@ import io
 import json
 import os
 import re
+import signal
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
 STAGE_BIN_JPEG = 0x01
 SUPPORTED_BACKENDS: tuple[str, ...] = ("mock", "zing-0.5")
 MAX_REF_IMAGE_BYTES = 8 * 1024 * 1024  # 8 MiB decoded reference image ceiling
+MAX_WS_MESSAGE_BYTES = 12 * 1024 * 1024  # Accommodates base64 expansion of MAX_REF_IMAGE_BYTES + JSON overhead
 MAX_REF_IMAGE_PIXELS = 16_777_216  # 16 MP decompression-bomb ceiling
 _DATA_URI_IMAGE_RE = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,", re.IGNORECASE)
 
@@ -509,6 +512,9 @@ async def run_server(args: argparse.Namespace) -> None:
         target_fps = 8
 
     hello_msg = build_hello(args.backend, gpu_name, target_fps=target_fps)
+    shutdown_event = asyncio.Event()
+    active_stop_events: set[threading.Event] = set()
+    active_stop_lock = threading.Lock()
 
     async def handle(ws: Any) -> None:
         await ws.send(json.dumps(hello_msg))
@@ -517,22 +523,61 @@ async def run_server(args: argparse.Namespace) -> None:
         if args.backend == "zing-0.5":
             assert engine is not None
             out_queue: asyncio.Queue[bytes | str | None] = asyncio.Queue(maxsize=64)
+            overflow_control: deque[str | None] = deque()
+            dropped_frames = 0
+            sent_frames = 0
             state_lock = threading.Lock()
             held_keys: set[str] = set()
             pending_impulse: list[str | None] = [None]
             stop_event = threading.Event()
+            with active_stop_lock:
+                active_stop_events.add(stop_event)
             worker_thread: threading.Thread | None = None
 
+            def _record_dropped_frame() -> None:
+                nonlocal dropped_frames
+                dropped_frames += 1
+                if dropped_frames == 1 or dropped_frames % 30 == 0:
+                    print(
+                        f"[ws_worker:zing-0.5] WARNING: client backpressure dropped {dropped_frames} video frame(s) "
+                        f"(queue maxsize={out_queue.maxsize}; control/error messages preserved)",
+                        flush=True,
+                    )
+
             def _enqueue_on_loop(item: bytes | str | None) -> None:
-                while out_queue.full():
+                if overflow_control and not isinstance(item, bytes):
+                    if item is None and None in overflow_control:
+                        return
+                    overflow_control.append(item)
+                    return
+                if not out_queue.full():
+                    out_queue.put_nowait(item)
+                    return
+                # Under backpressure, evict only the oldest binary JPEG frame so str control/error
+                # messages (e.g. worker.error) and None shutdown sentinels are never dropped.
+                preserved: list[bytes | str | None] = []
+                evicted_frame = False
+                while True:
                     try:
-                        out_queue.get_nowait()
+                        existing = out_queue.get_nowait()
                     except asyncio.QueueEmpty:
                         break
-                try:
+                    if not evicted_frame and isinstance(existing, bytes):
+                        evicted_frame = True
+                        _record_dropped_frame()
+                        continue
+                    preserved.append(existing)
+                for p in preserved:
+                    out_queue.put_nowait(p)
+                if evicted_frame:
                     out_queue.put_nowait(item)
-                except asyncio.QueueFull:
-                    pass
+                    return
+                if isinstance(item, bytes):
+                    _record_dropped_frame()
+                    return
+                if item is None and (None in preserved or None in overflow_control):
+                    return
+                overflow_control.append(item)
 
             def _schedule_enqueue(item: bytes | str | None) -> None:
                 if loop.is_closed():
@@ -546,12 +591,18 @@ async def run_server(args: argparse.Namespace) -> None:
                 _schedule_enqueue(bytes([STAGE_BIN_JPEG]) + jpeg_bytes)
 
             async def drain_queue() -> None:
+                nonlocal sent_frames
                 while True:
-                    item = await out_queue.get()
+                    if out_queue.empty() and overflow_control:
+                        item = overflow_control.popleft()
+                    else:
+                        item = await out_queue.get()
                     if item is None:
                         break
                     try:
                         await ws.send(item)
+                        if isinstance(item, bytes):
+                            sent_frames += 1
                     except Exception:
                         break
 
@@ -620,11 +671,26 @@ async def run_server(args: argparse.Namespace) -> None:
                         if imp:
                             with state_lock:
                                 pending_impulse[0] = imp
+                    elif etype == "worker.stats":
+                        _enqueue_on_loop(
+                            json.dumps(
+                                {
+                                    "type": "worker.stats",
+                                    "backend": args.backend,
+                                    "sentFrames": sent_frames,
+                                    "droppedFrames": dropped_frames,
+                                    "queueDepth": out_queue.qsize(),
+                                    "queueMaxSize": out_queue.maxsize,
+                                }
+                            )
+                        )
                     elif etype == "worker.stop":
                         stop_event.set()
                         break
             finally:
                 stop_event.set()
+                with active_stop_lock:
+                    active_stop_events.discard(stop_event)
                 if worker_thread is not None:
                     await asyncio.to_thread(worker_thread.join, 15.0)
                 _enqueue_on_loop(None)
@@ -647,12 +713,15 @@ async def run_server(args: argparse.Namespace) -> None:
         # Explicit --backend mock ($0 offline mode)
         seed_jpeg: bytes | None = None
         running = False
+        mock_sent_frames = 0
 
         async def pump_frames() -> None:
+            nonlocal mock_sent_frames
             interval = 1.0 / max(1, int(hello_msg["targetFps"]))
-            while running:
+            while running and not shutdown_event.is_set():
                 if seed_jpeg:
                     await ws.send(bytes([STAGE_BIN_JPEG]) + seed_jpeg)
+                    mock_sent_frames += 1
                 await asyncio.sleep(interval)
 
         pump_task: asyncio.Task[None] | None = None
@@ -687,6 +756,19 @@ async def run_server(args: argparse.Namespace) -> None:
                     running = True
                     if pump_task is None:
                         pump_task = asyncio.create_task(pump_frames())
+                elif etype == "worker.stats":
+                    await ws.send(
+                        json.dumps(
+                            {
+                                "type": "worker.stats",
+                                "backend": args.backend,
+                                "sentFrames": mock_sent_frames,
+                                "droppedFrames": 0,
+                                "queueDepth": 0,
+                                "queueMaxSize": 0,
+                            }
+                        )
+                    )
                 elif etype == "worker.stop":
                     running = False
                     break
@@ -699,9 +781,48 @@ async def run_server(args: argparse.Namespace) -> None:
                 except (asyncio.CancelledError, Exception):
                     pass
 
-    print(f"[ws_worker] Listening on ws://{args.host}:{args.port} (backend={args.backend}, gpu={gpu_name})", flush=True)
-    async with websockets.serve(handle, args.host, args.port, max_size=8 * 1024 * 1024):
-        await asyncio.Future()
+    loop = asyncio.get_running_loop()
+
+    def _request_shutdown() -> None:
+        if not shutdown_event.is_set():
+            print("[ws_worker] Shutdown signal received; stopping active session(s).", flush=True)
+        with active_stop_lock:
+            for ev in active_stop_events:
+                ev.set()
+        shutdown_event.set()
+
+    installed_loop_sigs: list[signal.Signals] = []
+    prev_handlers: dict[signal.Signals, Any] = {}
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, _request_shutdown)
+            installed_loop_sigs.append(sig)
+        except (NotImplementedError, RuntimeError):
+            try:
+                prev_handlers[sig] = signal.getsignal(sig)
+                signal.signal(sig, lambda _s, _f: loop.call_soon_threadsafe(_request_shutdown))
+            except (OSError, ValueError):
+                pass
+
+    print(
+        f"[ws_worker] Listening on ws://{args.host}:{args.port} "
+        f"(backend={args.backend}, gpu={gpu_name}, max_size={MAX_WS_MESSAGE_BYTES})",
+        flush=True,
+    )
+    try:
+        async with websockets.serve(handle, args.host, args.port, max_size=MAX_WS_MESSAGE_BYTES):
+            await shutdown_event.wait()
+    finally:
+        for sig in installed_loop_sigs:
+            try:
+                loop.remove_signal_handler(sig)
+            except (NotImplementedError, RuntimeError):
+                pass
+        for sig, prev in prev_handlers.items():
+            try:
+                signal.signal(sig, prev)
+            except (OSError, ValueError):
+                pass
 
 
 def main() -> int:

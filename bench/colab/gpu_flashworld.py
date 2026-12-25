@@ -94,6 +94,41 @@ def _terminate_process_tree(proc: subprocess.Popen[Any], grace_s: float = 5.0) -
             pass
 
 
+def _detect_image_mime(raw: bytes, fallback_suffix: str = "") -> str:
+    """Detect image MIME type from header magic bytes, falling back to file extension."""
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if len(raw) >= 12 and raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        return "image/webp"
+    if raw.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    suffix = fallback_suffix.lower()
+    if suffix in (".jpg", ".jpeg"):
+        return "image/jpeg"
+    if suffix == ".webp":
+        return "image/webp"
+    if suffix == ".gif":
+        return "image/gif"
+    return "image/png"
+
+
+def _read_log_tail(log_path: Path | None, *, max_lines: int = 40, max_chars: int = 4000) -> str:
+    """Return a bounded trailing snippet from a subprocess log file."""
+    if log_path is None or not log_path.exists():
+        return ""
+    try:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = text.splitlines()[-max_lines:]
+    tail = "\n".join(lines).strip()
+    if len(tail) > max_chars:
+        return tail[-max_chars:]
+    return tail
+
+
 def _run_with_vram_monitor(
     cmd: list[str],
     *,
@@ -102,12 +137,14 @@ def _run_with_vram_monitor(
     poll_interval_s: float = 0.25,
     timeout_s: float = 600.0,
     soft_abort_file: Path | None = None,
+    log_file: Path | None = None,
 ) -> tuple[int, float | None, float, float, str | None, bool]:
     """Run a subprocess with bounded timeout, soft-abort watching, and nvidia-smi VRAM/temp polling.
 
     Returns `(returncode, peak_vram_gib, peak_vram_mib, peak_temp_c, telemetry_error, soft_aborted)`.
     """
     stop_event = threading.Event()
+    stats_lock = threading.Lock()
     peak_mib: float | None = None
     peak_temp_c: float | None = None
     last_error: str | None = None
@@ -116,14 +153,15 @@ def _run_with_vram_monitor(
     def _poll_once() -> None:
         nonlocal peak_mib, peak_temp_c, last_error, sample_count
         mib, temp_c, err = _query_live_gpu_telemetry()
-        if mib is not None and temp_c is not None:
-            sample_count += 1
-            if peak_mib is None or mib > peak_mib:
-                peak_mib = mib
-            if peak_temp_c is None or temp_c > peak_temp_c:
-                peak_temp_c = temp_c
-        elif err:
-            last_error = err
+        with stats_lock:
+            if mib is not None and temp_c is not None:
+                sample_count += 1
+                if peak_mib is None or mib > peak_mib:
+                    peak_mib = mib
+                if peak_temp_c is None or temp_c > peak_temp_c:
+                    peak_temp_c = temp_c
+            elif err:
+                last_error = err
 
     def _poller() -> None:
         while not stop_event.is_set():
@@ -133,7 +171,23 @@ def _run_with_vram_monitor(
     started = time.monotonic()
     soft_aborted = False
     timed_out = False
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
+    log_fh = None
+    if log_file is not None:
+        log_file.parent.mkdir(parents=True, exist_ok=True)
+        log_fh = log_file.open("w", encoding="utf-8", errors="replace", buffering=1)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh if log_fh is not None else None,
+            stderr=subprocess.STDOUT if log_fh is not None else None,
+        )
+    except Exception:
+        if log_fh is not None:
+            log_fh.close()
+        raise
     poller_thread = threading.Thread(target=_poller, daemon=True)
     poller_thread.start()
     try:
@@ -153,16 +207,21 @@ def _run_with_vram_monitor(
                 break
             time.sleep(min(poll_interval_s, 0.25))
     finally:
-        _poll_once()
+        if proc.poll() is None:
+            _terminate_process_tree(proc)
         stop_event.set()
         poller_thread.join(timeout=2.0)
+        _poll_once()
+        if log_fh is not None:
+            log_fh.close()
 
     if timed_out:
         raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout_s)
 
-    if peak_mib is not None and peak_temp_c is not None and sample_count > 0:
-        return returncode, round(peak_mib / 1024.0, 2), round(peak_mib, 1), round(peak_temp_c, 1), None, soft_aborted
-    return returncode, None, -1.0, -1.0, (last_error or "nvidia-smi VRAM/temp telemetry unavailable"), soft_aborted
+    with stats_lock:
+        if peak_mib is not None and peak_temp_c is not None and sample_count > 0:
+            return returncode, round(peak_mib / 1024.0, 2), round(peak_mib, 1), round(peak_temp_c, 1), None, soft_aborted
+        return returncode, None, -1.0, -1.0, (last_error or "nvidia-smi VRAM/temp telemetry unavailable"), soft_aborted
 
 
 def build_orbit_cameras(n_frames: int = 24, width: int = 704, height: int = 480) -> list[dict[str, Any]]:
@@ -233,7 +292,8 @@ def main() -> int:
     strips_dir = artifacts_dir / "keyframes"
     in_dir = artifacts_dir / "flash_inputs"
     out_dir = artifacts_dir / "flash_outputs"
-    for d in (artifacts_dir, progress_dir, seeds_dir, strips_dir, in_dir, out_dir):
+    logs_dir = artifacts_dir / "logs"
+    for d in (artifacts_dir, progress_dir, seeds_dir, strips_dir, in_dir, out_dir, logs_dir):
         d.mkdir(parents=True, exist_ok=True)
 
     cameras = build_orbit_cameras(24, 704, 480)
@@ -284,13 +344,15 @@ def main() -> int:
             "cameras": cameras,
         }
         if seed_img.exists():
-            ext = "jpeg" if seed_img.suffix.lower() in (".jpg", ".jpeg") else "png"
-            b64 = base64.b64encode(seed_img.read_bytes()).decode("ascii")
-            payload["image_prompt"] = f"data:image/{ext};base64,{b64}"
+            img_bytes = seed_img.read_bytes()
+            mime = _detect_image_mime(img_bytes, seed_img.suffix)
+            b64 = base64.b64encode(img_bytes).decode("ascii")
+            payload["image_prompt"] = f"data:{mime};base64,{b64}"
         (in_dir / f"{cid}.json").write_text(json.dumps(payload), encoding="utf-8")
 
+        cell_log = logs_dir / f"{cid}.log"
         print(
-            f"[gpu_flashworld] {idx}/{len(flash_cells)} {cid}: running CLI (timeout={args.timeout_s:.0f}s): "
+            f"[gpu_flashworld] {idx}/{len(flash_cells)} {cid}: running CLI (timeout={args.timeout_s:.0f}s, log={cell_log}): "
             f"{' '.join(base_cmd)}",
             flush=True,
         )
@@ -302,6 +364,7 @@ def main() -> int:
                 env=env,
                 timeout_s=args.timeout_s,
                 soft_abort_file=soft_abort_path,
+                log_file=cell_log,
             )
         )
         bake_s = time.perf_counter() - t0
@@ -313,7 +376,12 @@ def main() -> int:
             )
             break
         if returncode != 0:
-            raise RuntimeError(f"FlashWorld cli.py exited with code {returncode} for cell {cid}")
+            tail = _read_log_tail(cell_log)
+            detail = f"\nLast output ({cell_log}):\n{tail}" if tail else f" (log: {cell_log}, no output captured)"
+            raise RuntimeError(
+                f"FlashWorld cli.py exited with code {returncode} for cell {cid}. "
+                f"Inspect {cell_log} for full diagnostics.{detail}"
+            )
 
         scene_dir = out_dir / cid
         mp4 = scene_dir / "video.mp4"
