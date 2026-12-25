@@ -4,6 +4,7 @@
 // Root Charter Worlds — Walkable Neural Room & Town Studio + Phase 2 Sidecar Play Mode.
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import type {
   RpgAvailableActionChip,
   RpgSessionState,
@@ -55,9 +56,49 @@ import {
   type StudioRpgLoadMismatch,
 } from './api.js';
 import type { StandeeKindOption } from './components/CharacterAuthoringPanel.js';
+import {
+  QuickJumpPalette,
+  type QuickJumpCommandId,
+} from './components/QuickJumpPalette.js';
 import { RoomInspector } from './components/RoomInspector.js';
 import { TownGraphPane } from './components/TownGraphPane.js';
 import { WalkableStage } from './components/WalkableStage.js';
+import { useProjectHistory } from './hooks/useProjectHistory.js';
+
+const GENRE_QUICK_TEMPLATES = [
+  { label: 'Harbor Frontier', genre: 'harbor frontier' },
+  { label: 'Gothic Chapel', genre: 'gothic chapel' },
+  { label: 'Woodcut Outpost', genre: 'woodcut outpost' },
+  { label: 'Desert Sanctuary', genre: 'desert sanctuary' },
+  { label: 'Noir Rain Alley', genre: 'noir rain alley' },
+] as const;
+
+function isFormControlTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (target.isContentEditable || target.getAttribute('contenteditable') === 'true') return true;
+  return Boolean(target.closest('input, textarea, select, [contenteditable="true"]'));
+}
+
+function isTextEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.getAttribute('contenteditable') === 'true') return true;
+  if (target.tagName === 'TEXTAREA') return true;
+  if (target.tagName === 'INPUT') {
+    const type = ((target as HTMLInputElement).type || 'text').toLowerCase();
+    return (
+      type === 'text' ||
+      type === 'search' ||
+      type === 'url' ||
+      type === 'tel' ||
+      type === 'email' ||
+      type === 'password' ||
+      type === 'number'
+    );
+  }
+  return false;
+}
 
 function downloadJsonFile(filename: string, data: unknown): void {
   const blob = new Blob([JSON.stringify(data, null, 2) + '\n'], { type: 'application/json' });
@@ -168,11 +209,11 @@ export const App: React.FC = () => {
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [bootstrapLoaded, setBootstrapLoaded] = useState(false);
   const [summaries, setSummaries] = useState<ProjectSummary[]>([]);
-  const [project, setProject] = useState<WalkWorldProject | null>(null);
+  const history = useProjectHistory();
+  const { project, dirty } = history;
   const [compiledRooms, setCompiledRooms] = useState<Record<string, RoomCompiledDiagnostic>>({});
   const [selectedRoomId, setSelectedRoomId] = useState<string>('');
   const [fromRoomId, setFromRoomId] = useState<string | undefined>(undefined);
-  const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState<{ message: string; tone: 'info' | 'error' } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -222,8 +263,13 @@ export const App: React.FC = () => {
   const [bundleBusy, setBundleBusy] = useState(false);
   const [engineExportTarget, setEngineExportTarget] = useState<ClientEngineExportTarget>('godot');
   const [auditModalOpen, setAuditModalOpen] = useState(false);
+  const [auditSeverityFilter, setAuditSeverityFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
+  const [quickJumpOpen, setQuickJumpOpen] = useState(false);
   const [auditFocusTarget, setAuditFocusTarget] = useState<StudioAuditFocusTarget | null>(null);
   const auditFocusNonceRef = useRef(0);
+  const modalReturnFocusRef = useRef<HTMLElement | null>(null);
+  const skipModalRestoreRef = useRef(false);
+  const activeModalDialogRef = useRef<HTMLElement | null>(null);
 
   const showToast = useCallback((msg: string, tone: 'info' | 'error' = 'info') => {
     setToast({ message: msg, tone });
@@ -238,17 +284,16 @@ export const App: React.FC = () => {
     ) => {
       if (projectIdRef.current !== targetProjectId) return;
       if (editRevisionRef.current === startRev) {
-        setProject(res.project);
+        history.markSaved(res.project);
         setCompiledRooms(res.compiledRooms);
-        setDirty(false);
       } else {
-        setProject((prev) =>
+        history.replacePresent((prev) =>
           prev && prev.id === targetProjectId ? mergeConcurrent(prev, res.project) : prev,
         );
         setCompiledRooms(res.compiledRooms);
       }
     },
-    [],
+    [history],
   );
 
   useEffect(() => {
@@ -290,11 +335,10 @@ export const App: React.FC = () => {
         if (openProjectReqIdRef.current !== reqId) return;
         editRevisionRef.current += 1;
         projectIdRef.current = bundle.project.id;
-        setProject(bundle.project);
+        history.reset(bundle.project);
         setCompiledRooms(bundle.compiledRooms);
         setSelectedRoomId(bundle.project.startingRoomId);
         setFromRoomId(undefined);
-        setDirty(false);
       } catch (err) {
         if (openProjectReqIdRef.current !== reqId) return;
         showToast(
@@ -303,7 +347,7 @@ export const App: React.FC = () => {
         );
       }
     },
-    [rpgState, showToast],
+    [history, rpgState, showToast],
   );
 
   // Initial bootstrap + single non-disruptive local worker probe
@@ -328,11 +372,10 @@ export const App: React.FC = () => {
           if (!active) return;
           editRevisionRef.current += 1;
           projectIdRef.current = bundle.project.id;
-          setProject(bundle.project);
+          history.reset(bundle.project);
           setCompiledRooms(bundle.compiledRooms);
           setSelectedRoomId(bundle.project.startingRoomId);
           setFromRoomId(undefined);
-          setDirty(false);
         }
         if (active) {
           setBootstrapLoaded(true);
@@ -359,9 +402,8 @@ export const App: React.FC = () => {
         editRevisionRef.current === saveRevision &&
         projectIdRef.current === saveProjectId
       ) {
-        setProject(res.project);
+        history.markSaved(res.project);
         setCompiledRooms(res.compiledRooms);
-        setDirty(false);
       }
       await refreshSummaries();
       showToast(`Saved "${res.project.name}" to local workspace.`);
@@ -372,7 +414,51 @@ export const App: React.FC = () => {
     } finally {
       setSaving(false);
     }
-  }, [project, refreshSummaries, saving, showToast]);
+  }, [history, project, refreshSummaries, saving, showToast]);
+
+  const handleUndo = useCallback(() => {
+    const restored = history.undo();
+    if (!restored) return;
+    editRevisionRef.current += 1;
+    if (!restored.rooms.some((r) => r.id === selectedRoomId)) {
+      setSelectedRoomId(restored.startingRoomId);
+      setFromRoomId(undefined);
+    }
+  }, [history, selectedRoomId]);
+
+  const handleRedo = useCallback(() => {
+    const restored = history.redo();
+    if (!restored) return;
+    editRevisionRef.current += 1;
+    if (!restored.rooms.some((r) => r.id === selectedRoomId)) {
+      setSelectedRoomId(restored.startingRoomId);
+      setFromRoomId(undefined);
+    }
+  }, [history, selectedRoomId]);
+
+  // Modal focus-trap & focus-restore for App-level modals (Export, Town Audit, Worker Probe, New World)
+  const anyAppModalOpen =
+    bundleModalOpen || auditModalOpen || workerModalOpen || newModalKind !== null;
+
+  useEffect(() => {
+    if (anyAppModalOpen) {
+      skipModalRestoreRef.current = false;
+      if (!modalReturnFocusRef.current && document.activeElement instanceof HTMLElement) {
+        modalReturnFocusRef.current = document.activeElement;
+      }
+      return;
+    }
+    const target = modalReturnFocusRef.current;
+    modalReturnFocusRef.current = null;
+    if (!skipModalRestoreRef.current && target && target.isConnected) {
+      try {
+        target.focus();
+      } catch {
+        // ignore focus error
+      }
+    }
+    skipModalRestoreRef.current = false;
+  }, [anyAppModalOpen]);
 
   // Warn before closing or refreshing the browser tab when unsaved edits exist
   useEffect(() => {
@@ -385,16 +471,91 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, []);
 
-  // Ctrl+S / Cmd+S shortcut and Escape modal dismissal
+  // Global Studio shortcuts: Ctrl+S, Ctrl+K / /, Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y, Modal Tab trap & Escape
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const mod = e.ctrlKey || e.metaKey;
+      const lowerKey = e.key.toLowerCase();
+
+      if (mod && lowerKey === 's') {
         e.preventDefault();
         void handleSave();
         return;
       }
+
+      if (mod && lowerKey === 'k') {
+        if (project && !rpgState?.active && !creatingProjectRef.current) {
+          e.preventDefault();
+          setQuickJumpOpen((open) => !open);
+        }
+        return;
+      }
+
+      if (
+        e.key === '/' &&
+        !mod &&
+        !e.altKey &&
+        project &&
+        !rpgState?.active &&
+        !anyAppModalOpen &&
+        !quickJumpOpen &&
+        !document.querySelector('[role="dialog"]') &&
+        !isFormControlTarget(e.target) &&
+        !isFormControlTarget(document.activeElement)
+      ) {
+        e.preventDefault();
+        setQuickJumpOpen(true);
+        return;
+      }
+
+      if (
+        mod &&
+        !e.altKey &&
+        (lowerKey === 'z' || lowerKey === 'y') &&
+        project &&
+        !rpgState?.active &&
+        !anyAppModalOpen &&
+        !quickJumpOpen &&
+        !document.querySelector('[role="dialog"]') &&
+        !isTextEditableTarget(e.target) &&
+        !isTextEditableTarget(document.activeElement)
+      ) {
+        if (lowerKey === 'y' || e.shiftKey) {
+          e.preventDefault();
+          handleRedo();
+        } else {
+          e.preventDefault();
+          handleUndo();
+        }
+        return;
+      }
+
+      if (e.key === 'Tab' && anyAppModalOpen && activeModalDialogRef.current) {
+        const selector =
+          'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+        const focusables = Array.from(
+          activeModalDialogRef.current.querySelectorAll<HTMLElement>(selector),
+        ).filter((node) => !node.hidden && !node.closest('[hidden]'));
+        if (focusables.length > 0) {
+          const idx = focusables.indexOf(document.activeElement as HTMLElement);
+          const nextIdx = e.shiftKey
+            ? idx <= 0
+              ? focusables.length - 1
+              : idx - 1
+            : idx < 0 || idx >= focusables.length - 1
+              ? 0
+              : idx + 1;
+          e.preventDefault();
+          focusables[nextIdx]!.focus();
+        }
+        return;
+      }
+
       if (e.key === 'Escape') {
-        if (bundleModalOpen) {
+        if (quickJumpOpen) {
+          e.preventDefault();
+          setQuickJumpOpen(false);
+        } else if (bundleModalOpen) {
           e.preventDefault();
           setBundleModalOpen(false);
         } else if (auditModalOpen) {
@@ -411,15 +572,26 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [auditModalOpen, bundleModalOpen, handleSave, newModalKind, workerModalOpen]);
+  }, [
+    anyAppModalOpen,
+    auditModalOpen,
+    bundleModalOpen,
+    handleRedo,
+    handleSave,
+    handleUndo,
+    newModalKind,
+    project,
+    quickJumpOpen,
+    rpgState?.active,
+    workerModalOpen,
+  ]);
 
   const handleChangeProject = useCallback(
     (next: WalkWorldProject | ((prev: WalkWorldProject) => WalkWorldProject)) => {
       editRevisionRef.current += 1;
-      setProject((prev) => (typeof next === 'function' ? (prev ? next(prev) : prev) : next));
-      setDirty(true);
+      history.pushChange(next);
     },
-    [],
+    [history],
   );
 
   const handleNavigateRoom = useCallback(
@@ -447,10 +619,64 @@ export const App: React.FC = () => {
         setSelectedRoomId(target.roomId);
         setFromRoomId(undefined);
       }
+      skipModalRestoreRef.current = true;
       setAuditModalOpen(false);
       setAuditFocusTarget(target);
     },
     [project],
+  );
+
+  const handleJumpToRoomAnchors = useCallback(
+    (roomId: string) => {
+      if (!project) return;
+      auditFocusNonceRef.current += 1;
+      setSelectedRoomId(roomId);
+      setFromRoomId(undefined);
+      skipModalRestoreRef.current = true;
+      setAuditModalOpen(false);
+      setAuditFocusTarget({
+        nonce: auditFocusNonceRef.current,
+        tab: 'anchors',
+        roomId,
+        buttonLabel: 'Focus Anchors',
+      });
+    },
+    [project],
+  );
+
+  const handleQuickJumpFocusTarget = useCallback(
+    (target: Omit<StudioAuditFocusTarget, 'nonce'>) => {
+      auditFocusNonceRef.current += 1;
+      if (target.roomId && project?.rooms.some((r) => r.id === target.roomId)) {
+        setSelectedRoomId(target.roomId);
+        setFromRoomId(undefined);
+      }
+      setAuditFocusTarget({
+        ...target,
+        nonce: auditFocusNonceRef.current,
+      });
+    },
+    [project],
+  );
+
+  const handleQuickJumpCommand = useCallback(
+    (cmd: QuickJumpCommandId) => {
+      if (cmd === 'save') {
+        void handleSave();
+      } else if (cmd === 'audit') {
+        setAuditSeverityFilter('all');
+        setAuditModalOpen(true);
+      } else if (cmd === 'export') {
+        setBundleModalOpen(true);
+      } else if (cmd === 'new-room') {
+        setNewModalKind('room');
+        setNewTitle('');
+      } else if (cmd === 'new-town') {
+        setNewModalKind('town');
+        setNewTitle('');
+      }
+    },
+    [handleSave],
   );
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
@@ -471,11 +697,10 @@ export const App: React.FC = () => {
       openProjectReqIdRef.current += 1;
       editRevisionRef.current += 1;
       projectIdRef.current = res.project.id;
-      setProject(res.project);
+      history.reset(res.project);
       setCompiledRooms(res.compiledRooms);
       setSelectedRoomId(res.project.startingRoomId);
       setFromRoomId(undefined);
-      setDirty(false);
       setNewModalKind(null);
       setNewTitle('');
       await refreshSummaries();
@@ -504,13 +729,12 @@ export const App: React.FC = () => {
       if (!concurrentSameProject) {
         editRevisionRef.current += 1;
         projectIdRef.current = res.project.id;
-        setProject(res.project);
+        history.reset(res.project);
         setCompiledRooms(res.compiledRooms);
         if (!res.project.rooms.some((r) => r.id === selectedRoomId)) {
           setSelectedRoomId(res.project.startingRoomId);
           setFromRoomId(undefined);
         }
-        setDirty(false);
       }
       await refreshSummaries();
       const preserveNote =
@@ -981,11 +1205,10 @@ export const App: React.FC = () => {
       openProjectReqIdRef.current += 1;
       editRevisionRef.current += 1;
       projectIdRef.current = res.project.id;
-      setProject(res.project);
+      history.reset(res.project);
       setCompiledRooms(res.compiledRooms);
       setSelectedRoomId(res.project.startingRoomId);
       setFromRoomId(undefined);
-      setDirty(false);
       await refreshSummaries();
       const omitNote =
         res.omittedAssets.length > 0 ? ` (${res.omittedAssets.length} omitted NC assets noted)` : '';
@@ -1039,9 +1262,8 @@ export const App: React.FC = () => {
           editRevisionRef.current === startRev &&
           projectIdRef.current === targetProjectId
         ) {
-          setProject(saved.project);
+          history.markSaved(saved.project);
           setCompiledRooms(saved.compiledRooms);
-          setDirty(false);
         }
       }
       const startRoomId = selectedRoomId || project.startingRoomId;
@@ -1067,7 +1289,7 @@ export const App: React.FC = () => {
     } finally {
       setRpgBusy(false);
     }
-  }, [dirty, project, rpgBusy, selectedRoomId, showToast]);
+  }, [dirty, history, project, rpgBusy, selectedRoomId, showToast]);
 
   const handleStopRpg = useCallback(async () => {
     if (!project || rpgBusy) return;
@@ -1218,10 +1440,9 @@ export const App: React.FC = () => {
         return;
       }
       if (!dirtyRef.current) {
-        setProject(updated);
-        setDirty(false);
+        history.markSaved(updated);
       } else {
-        setProject((prev) => {
+        history.replacePresent((prev) => {
           if (!prev || prev.id !== updated.id) return prev;
           const byId = new Map(updated.rooms.map((r) => [r.id, r]));
           return {
@@ -1246,7 +1467,7 @@ export const App: React.FC = () => {
       void refreshSummaries();
       showToast(toastMsg);
     },
-    [refreshSummaries, showToast],
+    [history, refreshSummaries, showToast],
   );
 
   const handleSpendSummaryUpdate = useCallback(
@@ -1256,75 +1477,125 @@ export const App: React.FC = () => {
     [],
   );
 
-  const createProjectModal = newModalKind ? (
-    <div
-      className="modal-backdrop"
-      onClick={() => {
-        if (!creatingProjectRef.current) setNewModalKind(null);
-      }}
-    >
-      <form
-        className="modal-card"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="create-world-modal-title"
-        onClick={(e) => e.stopPropagation()}
-        onSubmit={(e) => void handleCreateSubmit(e)}
+  const createProjectModal = newModalKind ? (() => {
+    const matchedPreset = selectDefaultArtPreset(newGenre);
+    return (
+      <div
+        className="modal-backdrop"
+        onClick={() => {
+          if (!creatingProjectRef.current) setNewModalKind(null);
+        }}
       >
-        <h2 id="create-world-modal-title" className="modal-title">
-          Create New Walkable {newModalKind === 'room' ? 'Room' : 'Town'} ($0 Offline)
-        </h2>
-        <div className="field-group">
-          <label className="field-label" htmlFor="create-world-title-input">
-            World Title
-          </label>
-          <input
-            id="create-world-title-input"
-            type="text"
-            placeholder={
-              newModalKind === 'room' ? 'e.g. Rainy Noir Office' : 'e.g. Redstone Outpost'
-            }
-            value={newTitle}
-            onChange={(e) => setNewTitle(e.target.value)}
-            disabled={creatingProject}
-            autoFocus
-          />
-        </div>
-        <div className="field-group">
-          <label className="field-label" htmlFor="create-world-genre-input">
-            Genre / Aesthetic
-          </label>
-          <input
-            id="create-world-genre-input"
-            type="text"
-            placeholder="e.g. sci-fi station, dark fantasy, frontier noir..."
-            value={newGenre}
-            onChange={(e) => setNewGenre(e.target.value)}
-            disabled={creatingProject}
-          />
-        </div>
-        <div className="modal-actions">
-          <button
-            type="button"
-            disabled={creatingProject}
-            onClick={() => setNewModalKind(null)}
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={creatingProject}
-            aria-busy={creatingProject}
-          >
-            {creatingProject
-              ? 'Creating…'
-              : `Create ${newModalKind === 'room' ? 'Room' : 'Town'}`}
-          </button>
-        </div>
-      </form>
-    </div>
-  ) : null;
+        <form
+          ref={(el) => {
+            activeModalDialogRef.current = el;
+          }}
+          className="modal-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-world-modal-title"
+          onClick={(e) => e.stopPropagation()}
+          onSubmit={(e) => void handleCreateSubmit(e)}
+        >
+          <h2 id="create-world-modal-title" className="modal-title">
+            Create New Walkable {newModalKind === 'room' ? 'Room' : 'Town'} ($0 Offline)
+          </h2>
+          <div className="field-group">
+            <label className="field-label" htmlFor="create-world-title-input">
+              World Title
+            </label>
+            <input
+              id="create-world-title-input"
+              type="text"
+              placeholder={
+                newModalKind === 'room' ? 'e.g. Rainy Noir Office' : 'e.g. Redstone Outpost'
+              }
+              value={newTitle}
+              onChange={(e) => setNewTitle(e.target.value)}
+              disabled={creatingProject}
+              autoFocus
+            />
+          </div>
+          <div className="field-group">
+            <label className="field-label" htmlFor="create-world-genre-input">
+              Genre / Aesthetic
+            </label>
+            <input
+              id="create-world-genre-input"
+              type="text"
+              placeholder="e.g. sci-fi station, dark fantasy, frontier noir..."
+              value={newGenre}
+              onChange={(e) => setNewGenre(e.target.value)}
+              disabled={creatingProject}
+            />
+            <div className="genre-chip-row" role="group" aria-label="Genre quick templates">
+              {GENRE_QUICK_TEMPLATES.map((tpl) => {
+                const isActive = newGenre.trim().toLowerCase() === tpl.genre;
+                return (
+                  <button
+                    key={tpl.label}
+                    type="button"
+                    className={`sm filter-chip${isActive ? ' active' : ''}`}
+                    aria-pressed={isActive}
+                    disabled={creatingProject}
+                    onClick={() => setNewGenre(tpl.genre)}
+                  >
+                    {tpl.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="preset-live-preview" aria-live="polite">
+              <div className="art-preset-header">
+                <span className="preset-live-label">
+                  Auto-selected preset: <strong>{matchedPreset.name}</strong>
+                </span>
+                <span className="art-preset-badges">
+                  {matchedPreset.badge && (
+                    <span className="pill accent">{matchedPreset.badge}</span>
+                  )}
+                  <span className="pill">{matchedPreset.recommendedGrain}</span>
+                </span>
+              </div>
+              {matchedPreset.swatchHex && (
+                <div className="art-swatch-strip" aria-hidden="true">
+                  {matchedPreset.swatchHex.map((hex, idx) => (
+                    <span
+                      key={`create-sw-${idx}`}
+                      className="art-swatch-cell"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="art-preset-bestfor">
+                <strong>Best for:</strong> {matchedPreset.bestFor}
+              </div>
+            </div>
+          </div>
+          <div className="modal-actions">
+            <button
+              type="button"
+              disabled={creatingProject}
+              onClick={() => setNewModalKind(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="primary"
+              disabled={creatingProject}
+              aria-busy={creatingProject}
+            >
+              {creatingProject
+                ? 'Creating…'
+                : `Create ${newModalKind === 'room' ? 'Room' : 'Town'}`}
+            </button>
+          </div>
+        </form>
+      </div>
+    );
+  })() : null;
 
   const toastBanner = toast ? (
     <div
@@ -1569,7 +1840,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="sm"
-              onClick={() => setAuditModalOpen(true)}
+              onClick={() => {
+                setAuditSeverityFilter('all');
+                setAuditModalOpen(true);
+              }}
               title="Inspect per-room 3DGS splat readiness, staleness, 3D portal coverage, and commercial license audit"
             >
               Town Audit
@@ -1599,6 +1873,48 @@ export const App: React.FC = () => {
               title="Export signed Phase 2 @ai-rpg-engine/content-schema 4.5.0 pack + manifest.json + stage.neural.json"
             >
               {exportingSplit ? 'Exporting Split…' : 'Export Phase 2 Split'}
+            </button>
+            <button
+              type="button"
+              className="sm"
+              disabled={!history.canUndo}
+              onClick={handleUndo}
+              aria-label={
+                history.canUndo ? `Undo (${history.undoCount} available)` : 'Undo'
+              }
+              title={
+                history.canUndo
+                  ? `Undo last edit (Ctrl+Z · ${history.undoCount} step${history.undoCount === 1 ? '' : 's'})`
+                  : 'Nothing to undo (Ctrl+Z)'
+              }
+            >
+              ↶ Undo
+            </button>
+            <button
+              type="button"
+              className="sm"
+              disabled={!history.canRedo}
+              onClick={handleRedo}
+              aria-label={
+                history.canRedo ? `Redo (${history.redoCount} available)` : 'Redo'
+              }
+              title={
+                history.canRedo
+                  ? `Redo edit (Ctrl+Shift+Z / Ctrl+Y · ${history.redoCount} step${history.redoCount === 1 ? '' : 's'})`
+                  : 'Nothing to redo (Ctrl+Shift+Z / Ctrl+Y)'
+              }
+            >
+              ↷ Redo
+            </button>
+            <button
+              type="button"
+              className="sm"
+              disabled={Boolean(rpgState?.active)}
+              onClick={() => setQuickJumpOpen(true)}
+              aria-label="Quick Jump (Ctrl+K)"
+              title="Quick Jump to any room, tab, character, dialogue, item, quest, or command (Ctrl+K or /)"
+            >
+              Jump
             </button>
             <button
               type="button"
@@ -1716,6 +2032,9 @@ export const App: React.FC = () => {
       {bundleModalOpen && (
         <div className="modal-backdrop" onClick={() => setBundleModalOpen(false)}>
           <div
+            ref={(el) => {
+              activeModalDialogRef.current = el;
+            }}
             className="modal-card"
             role="dialog"
             aria-modal="true"
@@ -1872,10 +2191,19 @@ export const App: React.FC = () => {
         const ncRoomCount = rows.filter((r) => r.ncReasons.length > 0).length;
         const reachability = auditTownReachability(project);
         const reachabilityErrors = reachability.findings.filter((f) => f.severity === 'error');
+        const reachabilityWarnings = reachability.findings.filter((f) => f.severity === 'warning');
+        const reachabilityInfos = reachability.findings.filter((f) => f.severity === 'info');
+        const visibleFindings =
+          auditSeverityFilter === 'all'
+            ? reachability.findings
+            : reachability.findings.filter((f) => f.severity === auditSeverityFilter);
 
         return (
           <div className="modal-backdrop" onClick={() => setAuditModalOpen(false)}>
             <div
+              ref={(el) => {
+                activeModalDialogRef.current = el;
+              }}
               className="modal-card wide"
               role="dialog"
               aria-modal="true"
@@ -1930,6 +2258,7 @@ export const App: React.FC = () => {
                               onClick={() => {
                                 setSelectedRoomId(room.id);
                                 setFromRoomId(undefined);
+                                skipModalRestoreRef.current = true;
                                 setAuditModalOpen(false);
                               }}
                             >
@@ -1937,22 +2266,36 @@ export const App: React.FC = () => {
                             </button>
                           </td>
                           <td>
-                            {splat ? (
-                              <span className={`pill ${staleSplat ? 'warn' : 'emerald'}`}>
-                                {staleSplat
-                                  ? `Stale .${splat.format} (Anchor changed)`
-                                  : `Baked .${splat.format} (${(splat.byteLength / 1024).toFixed(0)} KB)`}
-                              </span>
-                            ) : anchor ? (
-                              <span className="pill">2D Anchor Only</span>
-                            ) : (
-                              <span className="pill">Text Prompt Only</span>
-                            )}
+                            <button
+                              type="button"
+                              className="audit-cell-btn"
+                              aria-label={`Open Anchors tab for ${room.name} (3DGS Splat)`}
+                              onClick={() => handleJumpToRoomAnchors(room.id)}
+                            >
+                              {splat ? (
+                                <span className={`pill ${staleSplat ? 'warn' : 'emerald'}`}>
+                                  {staleSplat
+                                    ? `Stale .${splat.format} (Anchor changed)`
+                                    : `Baked .${splat.format} (${(splat.byteLength / 1024).toFixed(0)} KB)`}
+                                </span>
+                              ) : anchor ? (
+                                <span className="pill">2D Anchor Only</span>
+                              ) : (
+                                <span className="pill">Text Prompt Only</span>
+                              )}
+                            </button>
                           </td>
                           <td>
-                            <span className="audit-mono">
-                              {placedPortals} / {connectedCount}
-                            </span>
+                            <button
+                              type="button"
+                              className="audit-cell-btn"
+                              aria-label={`Open Anchors tab for ${room.name} (3D Portals)`}
+                              onClick={() => handleJumpToRoomAnchors(room.id)}
+                            >
+                              <span className="audit-mono">
+                                {placedPortals} / {connectedCount}
+                              </span>
+                            </button>
                           </td>
                           <td>
                             {ncReasons.length > 0 ? (
@@ -1969,55 +2312,88 @@ export const App: React.FC = () => {
 
                 {reachability.findings.length > 0 && (
                   <div style={{ marginTop: 10 }}>
-                    <div className="field-label" style={{ marginBottom: 4 }}>
-                      Reachability, Encounter &amp; Equipment Audit ({reachability.findings.length})
+                    <div className="audit-findings-header">
+                      <div className="field-label" style={{ marginBottom: 0 }}>
+                        Reachability, Encounter &amp; Equipment Audit ({visibleFindings.length}/
+                        {reachability.findings.length})
+                      </div>
+                      <div
+                        className="audit-filter-row"
+                        role="group"
+                        aria-label="Filter audit findings by severity"
+                      >
+                        {(
+                          [
+                            ['all', `All (${reachability.findings.length})`],
+                            ['error', `Errors (${reachabilityErrors.length})`],
+                            ['warning', `Warnings (${reachabilityWarnings.length})`],
+                            ['info', `Info (${reachabilityInfos.length})`],
+                          ] as const
+                        ).map(([sevKey, sevLabel]) => (
+                          <button
+                            key={sevKey}
+                            type="button"
+                            className={`sm filter-chip${auditSeverityFilter === sevKey ? ' active' : ''}`}
+                            aria-pressed={auditSeverityFilter === sevKey}
+                            onClick={() => setAuditSeverityFilter(sevKey)}
+                          >
+                            {sevLabel}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    {reachability.findings.map((finding, idx) => {
-                      const navTarget = resolveAuditFindingFocusTarget(project, finding, idx + 1);
-                      const auditFinding = finding as TownAuditFinding & {
-                        title?: string;
-                        remediation?: string;
-                      };
-                      const severityClass =
-                        finding.severity === 'error'
-                          ? 'error'
-                          : finding.severity === 'warning'
-                            ? 'warning'
-                            : 'info';
-                      return (
-                        <div
-                          key={`${finding.code}-${idx}`}
-                          className={`lint-item lint-item-row ${severityClass}`}
-                        >
-                          <div className="lint-item-content">
-                            <div>
-                              <strong>
-                                {auditFinding.title
-                                  ? `${auditFinding.title} (${finding.code})`
-                                  : finding.code}
-                                :
-                              </strong>{' '}
-                              {finding.message}
-                            </div>
-                            {auditFinding.remediation && (
-                              <div className="lint-item-remediation">
-                                {auditFinding.remediation}
+                    {visibleFindings.length === 0 ? (
+                      <div className="lint-item info">
+                        No {auditSeverityFilter} findings in this project.
+                      </div>
+                    ) : (
+                      visibleFindings.map((finding, idx) => {
+                        const navTarget = resolveAuditFindingFocusTarget(project, finding, idx + 1);
+                        const auditFinding = finding as TownAuditFinding & {
+                          title?: string;
+                          remediation?: string;
+                        };
+                        const severityClass =
+                          finding.severity === 'error'
+                            ? 'error'
+                            : finding.severity === 'warning'
+                              ? 'warning'
+                              : 'info';
+                        return (
+                          <div
+                            key={`${finding.code}-${idx}`}
+                            className={`lint-item lint-item-row ${severityClass}`}
+                          >
+                            <div className="lint-item-content">
+                              <div>
+                                <strong>
+                                  {auditFinding.title
+                                    ? `${auditFinding.title} (${finding.code})`
+                                    : finding.code}
+                                  :
+                                </strong>{' '}
+                                {finding.message}
                               </div>
+                              {auditFinding.remediation && (
+                                <div className="lint-item-remediation">
+                                  {auditFinding.remediation}
+                                </div>
+                              )}
+                            </div>
+                            {navTarget && (
+                              <button
+                                type="button"
+                                className="sm lint-item-focus-btn"
+                                aria-label={`${navTarget.buttonLabel} (${finding.code})`}
+                                onClick={() => handleFocusAuditFinding(finding)}
+                              >
+                                {navTarget.buttonLabel} →
+                              </button>
                             )}
                           </div>
-                          {navTarget && (
-                            <button
-                              type="button"
-                              className="sm lint-item-focus-btn"
-                              aria-label={`${navTarget.buttonLabel} (${finding.code})`}
-                              onClick={() => handleFocusAuditFinding(finding)}
-                            >
-                              {navTarget.buttonLabel} →
-                            </button>
-                          )}
-                        </div>
-                      );
-                    })}
+                        );
+                      })
+                    )}
                   </div>
                 )}
               </div>
@@ -2046,6 +2422,9 @@ export const App: React.FC = () => {
       {workerModalOpen && (
         <div className="modal-backdrop" onClick={() => setWorkerModalOpen(false)}>
           <div
+            ref={(el) => {
+              activeModalDialogRef.current = el;
+            }}
             className="modal-card"
             role="dialog"
             aria-modal="true"
@@ -2129,6 +2508,18 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Quick-Jump Command Palette (Ctrl+K / Cmd+K and /) */}
+      <QuickJumpPalette
+        open={quickJumpOpen}
+        project={project}
+        selectedRoomId={activeRoom.id}
+        dirty={dirty}
+        onClose={() => setQuickJumpOpen(false)}
+        onSelectRoom={handleSelectRoomFromGraph}
+        onFocusTarget={handleQuickJumpFocusTarget}
+        onRunCommand={handleQuickJumpCommand}
+      />
 
       {/* Create New Room / Town Modal */}
       {createProjectModal}

@@ -47,6 +47,9 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [addPanel, setAddPanel] = useState<'none' | 'room' | 'exit' | 'building'>('none');
+  const [roomSearchQuery, setRoomSearchQuery] = useState('');
+  const [roomFilter, setRoomFilter] = useState<'all' | 'unbaked' | 'no-anchor' | 'district'>('all');
+  const [selectedDistrictFilterId, setSelectedDistrictFilterId] = useState<string>('');
 
   // Add Room form state
   const [newRoomName, setNewRoomName] = useState('');
@@ -105,6 +108,47 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
     }
     return map;
   }, [project.rooms, bounds]);
+
+  const effectiveDistrictFilterId = useMemo(() => {
+    if (
+      selectedDistrictFilterId &&
+      project.districts.some((d) => d.id === selectedDistrictFilterId)
+    ) {
+      return selectedDistrictFilterId;
+    }
+    const activeDistrict = project.rooms.find((r) => r.id === selectedRoomId)?.districtId;
+    if (activeDistrict && project.districts.some((d) => d.id === activeDistrict)) {
+      return activeDistrict;
+    }
+    return project.districts[0]?.id ?? '';
+  }, [project.districts, project.rooms, selectedDistrictFilterId, selectedRoomId]);
+
+  const filteredRooms = useMemo(() => {
+    const q = roomSearchQuery.trim().toLowerCase();
+    return project.rooms.filter((room) => {
+      if (roomFilter === 'unbaked' && room.neural.bakedSplat) return false;
+      if (roomFilter === 'no-anchor' && room.neural.canonicalAnchor) return false;
+      if (roomFilter === 'district') {
+        if (effectiveDistrictFilterId) {
+          if (room.districtId !== effectiveDistrictFilterId) return false;
+        } else if (!room.districtId) {
+          return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        room.name.toLowerCase().includes(q) ||
+        room.id.toLowerCase().includes(q) ||
+        room.scaleKind.toLowerCase().includes(q)
+      );
+    });
+  }, [effectiveDistrictFilterId, project.rooms, roomFilter, roomSearchQuery]);
+
+  const matchingRoomIds = useMemo(
+    () => new Set(filteredRooms.map((r) => r.id)),
+    [filteredRooms],
+  );
+  const hasActiveRoomFilter = Boolean(roomSearchQuery.trim()) || roomFilter !== 'all';
 
   const handlePointerMove = (ev: React.PointerEvent<SVGSVGElement>) => {
     if (!draggingId || !svgRef.current) return;
@@ -338,10 +382,14 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             if (!a || !b) return null;
             const isTouchingSelected =
               ex.fromRoomId === selectedRoomId || ex.toRoomId === selectedRoomId;
+            const isExitDimmed =
+              hasActiveRoomFilter &&
+              !matchingRoomIds.has(ex.fromRoomId) &&
+              !matchingRoomIds.has(ex.toRoomId);
             const mx = (a.x + b.x) / 2;
             const my = (a.y + b.y) / 2;
             return (
-              <g key={ex.id} aria-hidden="true">
+              <g key={ex.id} aria-hidden="true" opacity={isExitDimmed ? 0.22 : 1}>
                 <line
                   x1={a.x}
                   y1={a.y}
@@ -381,17 +429,19 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             const isSelected = room.id === selectedRoomId;
             const isStart = room.id === project.startingRoomId;
             const hasAnchor = Boolean(room.neural.canonicalAnchor);
+            const isNodeDimmed = hasActiveRoomFilter && !matchingRoomIds.has(room.id);
             const label = room.name.length > 16 ? `${room.name.slice(0, 15)}…` : room.name;
 
             return (
               <g
                 key={room.id}
-                className="graph-node"
+                className={`graph-node${isNodeDimmed ? ' dimmed' : ''}`}
                 role="button"
                 tabIndex={0}
                 aria-pressed={isSelected}
                 aria-label={`Select room ${room.name}${isStart ? ' (starting room)' : ''}${hasAnchor ? ', anchor pinned' : ''}`}
                 transform={`translate(${pos.x}, ${pos.y})`}
+                opacity={isNodeDimmed ? 0.28 : 1}
                 style={{ cursor: draggingId === room.id ? 'grabbing' : 'grab' }}
                 onPointerDown={(ev) => {
                   ev.stopPropagation();
@@ -664,59 +714,138 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
           </form>
         )}
 
+        <div className="graph-filter-bar">
+          <div className="graph-search-row">
+            <label htmlFor="town-graph-room-search" className="sr-only">
+              Filter rooms by name or ID
+            </label>
+            <input
+              id="town-graph-room-search"
+              type="text"
+              className="graph-search-input"
+              placeholder="Filter rooms… (/ to jump)"
+              value={roomSearchQuery}
+              onChange={(e) => setRoomSearchQuery(e.target.value)}
+            />
+            {roomSearchQuery && (
+              <button
+                type="button"
+                className="ghost sm"
+                aria-label="Clear room filter"
+                onClick={() => setRoomSearchQuery('')}
+              >
+                ✕
+              </button>
+            )}
+          </div>
+          <div className="graph-filter-chips" role="group" aria-label="Room readiness filters">
+            {(
+              [
+                ['all', 'All'],
+                ['unbaked', 'Unbaked'],
+                ['no-anchor', 'No Anchor'],
+                ['district', 'District'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`sm filter-chip${roomFilter === key ? ' active' : ''}`}
+                aria-pressed={roomFilter === key}
+                onClick={() => setRoomFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {roomFilter === 'district' && project.districts.length > 0 && (
+            <select
+              aria-label="Filter rooms by district"
+              className="graph-district-select"
+              value={effectiveDistrictFilterId}
+              onChange={(e) => setSelectedDistrictFilterId(e.target.value)}
+            >
+              {project.districts.map((d) => (
+                <option key={d.id} value={d.id}>
+                  District: {d.name}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
+
         <div className="field-label" style={{ marginBottom: 6 }}>
-          <span>Rooms ({project.rooms.length})</span>
+          <span>
+            Rooms ({hasActiveRoomFilter ? `${filteredRooms.length}/${project.rooms.length}` : project.rooms.length})
+          </span>
           <span>
             {project.exits.length} exits · {project.buildings.length} bldgs
           </span>
         </div>
 
         <nav aria-label="Town Rooms">
-          <ul className="room-list">
-            {project.rooms.map((room) => {
-              const isSelected = room.id === selectedRoomId;
-              const anchor = room.neural.canonicalAnchor;
-              return (
-                <li key={room.id} className={`room-card ${isSelected ? 'active' : ''}`}>
-                  <button
-                    type="button"
-                    className="room-card-select"
-                    aria-current={isSelected ? 'page' : undefined}
-                    onClick={() => onSelectRoom(room.id)}
-                  >
-                    <div style={{ minWidth: 0 }}>
-                      <div className="room-card-name">
-                        {room.id === project.startingRoomId ? '★ ' : ''}
-                        {room.name}
-                      </div>
-                      <div className="room-card-meta">
-                        {room.scaleKind} · {room.occupants.length} cast ·{' '}
-                        {room.neural.causalRules.length} rules
-                      </div>
-                    </div>
-                    {anchor ? (
-                      <span className="pill emerald" title={`Pinned ${anchor.byteLength} B JPEG`}>
-                        {(anchor.byteLength / 1024).toFixed(1)} KB
-                      </span>
-                    ) : (
-                      <span className="pill">Text</span>
-                    )}
-                  </button>
-                  {project.rooms.length > 1 && (
+          {filteredRooms.length === 0 ? (
+            <div className="subcard" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+              <div>No rooms match the current filter.</div>
+              <button
+                type="button"
+                className="sm"
+                style={{ marginTop: 6 }}
+                onClick={() => {
+                  setRoomSearchQuery('');
+                  setRoomFilter('all');
+                }}
+              >
+                Reset Filter
+              </button>
+            </div>
+          ) : (
+            <ul className="room-list">
+              {filteredRooms.map((room) => {
+                const isSelected = room.id === selectedRoomId;
+                const anchor = room.neural.canonicalAnchor;
+                return (
+                  <li key={room.id} className={`room-card ${isSelected ? 'active' : ''}`}>
                     <button
                       type="button"
-                      className="ghost sm"
-                      aria-label={`Delete room ${room.name}`}
-                      title={`Delete ${room.name}`}
-                      onClick={() => handleDeleteRoom(room.id)}
+                      className="room-card-select"
+                      aria-current={isSelected ? 'page' : undefined}
+                      onClick={() => onSelectRoom(room.id)}
                     >
-                      ✕
+                      <div style={{ minWidth: 0 }}>
+                        <div className="room-card-name">
+                          {room.id === project.startingRoomId ? '★ ' : ''}
+                          {room.name}
+                        </div>
+                        <div className="room-card-meta">
+                          {room.scaleKind} · {room.occupants.length} cast ·{' '}
+                          {room.neural.causalRules.length} rules
+                        </div>
+                      </div>
+                      {anchor ? (
+                        <span className="pill emerald" title={`Pinned ${anchor.byteLength} B JPEG`}>
+                          {(anchor.byteLength / 1024).toFixed(1)} KB
+                        </span>
+                      ) : (
+                        <span className="pill">Text</span>
+                      )}
                     </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+                    {project.rooms.length > 1 && (
+                      <button
+                        type="button"
+                        className="ghost sm"
+                        aria-label={`Delete room ${room.name}`}
+                        title={`Delete ${room.name}`}
+                        onClick={() => handleDeleteRoom(room.id)}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </nav>
       </div>
     </aside>

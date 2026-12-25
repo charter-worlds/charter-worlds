@@ -26,6 +26,7 @@ import {
 } from '../../shared/splat-math.js';
 import { decodeWalkGrid, sampleWalkGridFloorY } from '../../shared/walk-grid-runtime.js';
 import { spriteAssetUrl } from '../api.js';
+import { StandeeTurntablePreview } from './StandeeTurntablePreview.js';
 
 export type StandeeKindOption = 'cutout-1dir' | 'turnaround-4dir' | 'turnaround-8dir';
 
@@ -1036,27 +1037,18 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
                     </div>
 
                     {vis && spriteUrl && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          marginBottom: 6,
-                        }}
-                      >
-                        <img
-                          src={spriteUrl}
+                      <div style={{ marginBottom: 6 }}>
+                        <StandeeTurntablePreview
+                          spriteUrl={spriteUrl}
                           alt={`${occ.name} standee sprite`}
-                          style={{
-                            width: 48,
-                            height: 48,
-                            objectFit: 'contain',
-                            borderRadius: 4,
-                            background: 'rgba(255,255,255,0.06)',
-                            border: '1px solid var(--border)',
-                          }}
+                          label={occ.name}
+                          frameCount={vis.frameCount}
+                          widthPx={vis.widthPx}
+                          heightPx={vis.heightPx}
+                          mode="turnaround"
+                          idPrefix={`occ-turn-${occ.id}`}
                         />
-                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 5 }}>
                           <span className="pill emerald">
                             {(vis.byteLength / 1024).toFixed(1)} KiB
                           </span>

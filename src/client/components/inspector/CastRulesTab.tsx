@@ -56,8 +56,16 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
   const items = project.rpg?.items ?? [];
 
   useEffect(() => {
-    if (!auditFocusTarget?.nonce || !auditFocusTarget.occupantId) return;
-    const el = document.getElementById(`cast-occ-card-${auditFocusTarget.occupantId}`);
+    if (!auditFocusTarget?.nonce) return;
+    const targetId = auditFocusTarget.occupantId
+      ? `cast-occ-card-${auditFocusTarget.occupantId}`
+      : auditFocusTarget.interactableId
+        ? `cast-ia-card-${auditFocusTarget.interactableId}`
+        : auditFocusTarget.exitId
+          ? `cast-exit-card-${auditFocusTarget.exitId}`
+          : null;
+    if (!targetId) return;
+    const el = document.getElementById(targetId);
     if (el) {
       const reduceMotion =
         typeof window !== 'undefined' &&
@@ -66,7 +74,12 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
       el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
       el.focus();
     }
-  }, [auditFocusTarget?.nonce, auditFocusTarget?.occupantId]);
+  }, [
+    auditFocusTarget?.nonce,
+    auditFocusTarget?.occupantId,
+    auditFocusTarget?.interactableId,
+    auditFocusTarget?.exitId,
+  ]);
   const addLandmark = () => {
     const lm: RoomLandmark = {
       id: `lm-${Date.now().toString(36)}`,
@@ -397,7 +410,12 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
         </button>
       </div>
       {room.interactables.map((ia, idx) => (
-        <div key={ia.id} className="subcard">
+        <div
+          key={ia.id}
+          id={`cast-ia-card-${ia.id}`}
+          tabIndex={-1}
+          className={`subcard${auditFocusTarget?.interactableId === ia.id ? ' audit-focus-highlight' : ''}`}
+        >
           <div className="subcard-header">
             <span>{ia.name}</span>
             <button
@@ -544,7 +562,12 @@ export const CastRulesTab: React.FC<CastRulesTabProps> = ({
         <span>Connected Exits ({roomExits.length})</span>
       </div>
       {roomExits.map((ex) => (
-        <div key={ex.id} className="subcard">
+        <div
+          key={ex.id}
+          id={`cast-exit-card-${ex.id}`}
+          tabIndex={-1}
+          className={`subcard${auditFocusTarget?.exitId === ex.id ? ' audit-focus-highlight' : ''}`}
+        >
           <div className="subcard-header">
             <span>
               {ex.transitionLabel} ({ex.kind})
