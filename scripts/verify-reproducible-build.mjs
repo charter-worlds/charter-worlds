@@ -107,7 +107,44 @@ function findPackedTarball(dir) {
   return join(dir, tgz);
 }
 
+const CLI_USAGE = `Usage: node scripts/verify-reproducible-build.mjs [options]
+
+Archives HEAD into two temporary directories, builds both cleanly under UTC +
+SOURCE_DATE_EPOCH, and verifies byte-identical SHA-256 across dist/ and npm pack.
+
+Options:
+  --json      Emit pure JSON output (omit trailing REPRODUCIBLE_BUILD_OK line)
+  -h, --help  Show this help message and exit`;
+
+function parseCliArgs(argv) {
+  const opts = { help: false, json: false };
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--json') {
+      opts.json = true;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  return opts;
+}
+
 function main() {
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+    console.log(CLI_USAGE);
+    return;
+  }
+  let opts;
+  try {
+    opts = parseCliArgs(rawArgs);
+  } catch (err) {
+    console.error(`[verify-reproducible-build] ${err instanceof Error ? err.message : String(err)}`);
+    console.error(CLI_USAGE);
+    process.exit(1);
+  }
+
   const repoRoot = process.cwd();
   const commitSha = execFileSync('git', ['rev-parse', 'HEAD'], {
     cwd: repoRoot,
@@ -149,9 +186,16 @@ function main() {
     };
     delete buildEnv.NODE_ENV;
 
-    for (const dir of [dirA, dirB]) {
+    const buildTargets = [
+      { label: 'A', dir: dirA },
+      { label: 'B', dir: dirB },
+    ];
+    for (const { label, dir } of buildTargets) {
+      console.error(`[verify-reproducible-build] Build ${label}: running npm ci...`);
       runNpm(['ci', '--no-audit', '--no-fund'], dir, buildEnv);
+      console.error(`[verify-reproducible-build] Build ${label}: running npm run build...`);
       runNpm(['run', 'build'], dir, buildEnv);
+      console.error(`[verify-reproducible-build] Build ${label}: running npm pack...`);
       runNpm(['pack', '--silent'], dir, buildEnv);
     }
 
@@ -183,7 +227,9 @@ function main() {
         2,
       ),
     );
-    console.log('REPRODUCIBLE_BUILD_OK');
+    if (!opts.json) {
+      console.log('REPRODUCIBLE_BUILD_OK');
+    }
   } finally {
     rmSync(tempRoot, { recursive: true, force: true });
     rmSync(dirA, { recursive: true, force: true });

@@ -90,7 +90,9 @@ jobs:
         if: matrix.node-version == 24
         run: |
           python3 -m py_compile bench/colab/*.py
+          python3 -m unittest bench/colab/test_bench_cpu.py
           mkdir -p /tmp/cw-ci-eval
+          (cd /tmp/cw-ci-eval && python3 "$GITHUB_WORKSPACE/bench/colab/run_eval.py" --mode validate-setup --matrix "$GITHUB_WORKSPACE/bench/colab/eval-matrix.json")
           (cd /tmp/cw-ci-eval && python3 "$GITHUB_WORKSPACE/bench/colab/run_eval.py" --mode local-cpu --matrix "$GITHUB_WORKSPACE/bench/colab/eval-matrix.json" --max-cells 4 --work-root /tmp/cw-ci-eval)
           rm -rf /tmp/cw-ci-eval
 

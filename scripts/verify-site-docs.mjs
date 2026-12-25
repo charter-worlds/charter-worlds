@@ -625,15 +625,65 @@ export async function verifySiteDocs(options = {}) {
   return { ok: errors.length === 0, errors, stats };
 }
 
+const CLI_USAGE = `Usage: node scripts/verify-site-docs.mjs [options]
+
+Verifies built Starlight handbook HTML links, anchors, Pagefind index, sidebar
+parity, CLI parity, TownAuditFindingCode coverage, serializer keys, and JSON fences.
+
+Options:
+  --json      Emit structured JSON on stdout for both pass and fail results
+  -h, --help  Show this help message and exit`;
+
+function parseCliArgs(argv) {
+  const opts = { help: false, json: false };
+  for (const arg of argv) {
+    if (arg === '--help' || arg === '-h') {
+      opts.help = true;
+    } else if (arg === '--json') {
+      opts.json = true;
+    } else {
+      throw new Error(`Unknown option: ${arg}`);
+    }
+  }
+  return opts;
+}
+
 const isCliInvocation =
   process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
 
 if (isCliInvocation) {
+  const rawArgs = process.argv.slice(2);
+  if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
+    console.log(CLI_USAGE);
+    process.exit(0);
+  }
+  let opts;
+  try {
+    opts = parseCliArgs(rawArgs);
+  } catch (err) {
+    console.error(`[verify-site-docs] ${err instanceof Error ? err.message : String(err)}`);
+    console.error(CLI_USAGE);
+    process.exit(1);
+  }
   const result = await verifySiteDocs({ requireBuiltSite: true });
   if (!result.ok) {
-    console.error('[verify-site-docs] FAILED with', result.errors.length, 'error(s):');
-    for (const err of result.errors) {
-      console.error('  -', err);
+    if (opts.json) {
+      console.log(
+        JSON.stringify(
+          {
+            status: 'VERIFY_SITE_DOCS_FAILED',
+            errors: result.errors,
+            ...result.stats,
+          },
+          null,
+          2,
+        ),
+      );
+    } else {
+      console.error('[verify-site-docs] FAILED with', result.errors.length, 'error(s):');
+      for (const err of result.errors) {
+        console.error('  -', err);
+      }
     }
     process.exit(1);
   }
