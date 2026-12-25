@@ -49,6 +49,9 @@ export const BAKE_VIDEO_TARGET_FRAMES = 32;
 export const BAKE_MIN_MAX_SPLATS = 1_000;
 export const BAKE_MAX_MAX_SPLATS = 1_000_000;
 export const BAKE_SEED_BUDGET_RATIO = 0.6;
+export const DEFAULT_BAKE_FFMPEG_TIMEOUT_MS = 5 * 60 * 1000;
+export const DEFAULT_BAKE_PYTHON_TIMEOUT_MS = 30 * 60 * 1000;
+export const DEFAULT_BAKE_BRUSH_TIMEOUT_MS = 30 * 60 * 1000;
 
 export type BakePresetName = 'fast-5k' | 'balanced-10k';
 
@@ -265,6 +268,7 @@ export const MAPANYTHING_APACHE_DRIVER_PY = [
 export type BakeErrorCode =
   | 'BAKE_INVALID_INPUT_NAME'
   | 'BAKE_INVALID_MAX_SPLATS'
+  | 'BAKE_INVALID_TIMEOUT'
   | 'BAKE_INPUT_NOT_FOUND'
   | 'BAKE_SYMLINK_REJECTED'
   | 'BAKE_UNSUPPORTED_INPUT'
@@ -277,6 +281,7 @@ export type BakeErrorCode =
   | 'BAKE_ROOM_NOT_FOUND'
   | 'BAKE_COLMAP_COLLAPSE'
   | 'BAKE_SUBPROCESS_FAILED'
+  | 'BAKE_SUBPROCESS_TIMEOUT'
   | 'BAKE_MISSING_OUTPUT_PLY';
 
 export class BakeRunnerError extends Error {
@@ -305,12 +310,14 @@ export interface SubprocessInvocation {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly watchOutputPath?: string;
+  readonly timeoutMs?: number;
 }
 
 export interface SubprocessResult {
   readonly exitCode: number;
   readonly stdout: string;
   readonly stderr: string;
+  readonly timedOut?: boolean;
 }
 
 /** Internal test-only hook for injecting fake binaries without weakening production allowlists. */
@@ -542,8 +549,15 @@ export function validateBakeInput(rawInput: string): ValidatedBakeInput {
   );
 }
 
+function defaultTimeoutMsForTool(tool: BakeToolKind): number {
+  if (tool === 'ffmpeg') return DEFAULT_BAKE_FFMPEG_TIMEOUT_MS;
+  if (tool === 'python') return DEFAULT_BAKE_PYTHON_TIMEOUT_MS;
+  return DEFAULT_BAKE_BRUSH_TIMEOUT_MS;
+}
+
 /**
  * Default production subprocess executor using execFile/spawn with `{ shell: false }`.
+ * Enforces per-subprocess timeout guards and cleanly terminates hung child processes.
  * When `watchOutputPath` is set (Brush `.ply`), polls `fs.stat` for progress ONLY and
  * resolves strictly after child `'close'` fires — eliminating Windows EBUSY partial-write races.
  */
@@ -551,6 +565,11 @@ async function defaultSubprocessExecutor(
   invocation: SubprocessInvocation,
   onProgress?: (msg: string) => void,
 ): Promise<SubprocessResult> {
+  const effectiveTimeoutMs =
+    invocation.timeoutMs !== undefined && invocation.timeoutMs > 0
+      ? invocation.timeoutMs
+      : defaultTimeoutMsForTool(invocation.tool);
+
   if (!invocation.watchOutputPath) {
     try {
       const { stdout, stderr } = await execFileAsync(
@@ -562,15 +581,26 @@ async function defaultSubprocessExecutor(
           shell: false,
           windowsHide: true,
           maxBuffer: 16 * 1024 * 1024,
+          timeout: effectiveTimeoutMs,
+          killSignal: 'SIGKILL',
         },
       );
       return { exitCode: 0, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') };
     } catch (err) {
-      const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string };
+      const e = err as {
+        code?: number | string;
+        killed?: boolean;
+        signal?: string | null;
+        stdout?: string;
+        stderr?: string;
+        message?: string;
+      };
+      const timedOut = Boolean(e.killed || e.signal === 'SIGKILL' || e.signal === 'SIGTERM');
       return {
-        exitCode: typeof e.code === 'number' ? e.code : 1,
+        exitCode: timedOut ? 124 : typeof e.code === 'number' ? e.code : 1,
         stdout: String(e.stdout ?? ''),
         stderr: String(e.stderr ?? e.message ?? ''),
+        ...(timedOut ? { timedOut: true } : {}),
       };
     }
   }
@@ -587,7 +617,26 @@ async function defaultSubprocessExecutor(
     let stdout = '';
     let stderr = '';
     let lastBytes = -1;
+    let settled = false;
+    let timedOut = false;
+    let hardKillTimer: ReturnType<typeof setTimeout> | null = null;
     const watchPath = invocation.watchOutputPath!;
+
+    const cleanupTimers = () => {
+      clearInterval(pollTimer);
+      clearTimeout(timeoutTimer);
+      if (hardKillTimer) {
+        clearTimeout(hardKillTimer);
+        hardKillTimer = null;
+      }
+    };
+
+    const finish = (result: SubprocessResult) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimers();
+      resolveProc(result);
+    };
 
     const pollTimer = setInterval(() => {
       try {
@@ -604,6 +653,30 @@ async function defaultSubprocessExecutor(
       }
     }, 500);
 
+    const timeoutTimer = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      hardKillTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // ignore
+        }
+        finish({
+          exitCode: 124,
+          stdout,
+          stderr: `${stderr}\nSubprocess "${invocation.tool}" timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.`.trim(),
+          timedOut: true,
+        });
+      }, 1500);
+      hardKillTimer.unref();
+    }, effectiveTimeoutMs);
+
     child.stdout?.on('data', (chunk: Buffer) => {
       if (stdout.length < 65_536) stdout += chunk.toString('utf8');
     });
@@ -612,14 +685,24 @@ async function defaultSubprocessExecutor(
     });
 
     child.once('error', (err) => {
-      clearInterval(pollTimer);
-      resolveProc({ exitCode: 1, stdout, stderr: `${stderr}\n${err.message}`.trim() });
+      finish({
+        exitCode: timedOut ? 124 : 1,
+        stdout,
+        stderr: `${stderr}\n${err.message}`.trim(),
+        ...(timedOut ? { timedOut: true } : {}),
+      });
     });
 
     // Strictly resolve on 'close' (never before child finishes flushing & closing output handles)
     child.once('close', (code) => {
-      clearInterval(pollTimer);
-      resolveProc({ exitCode: typeof code === 'number' ? code : 1, stdout, stderr });
+      finish({
+        exitCode: timedOut ? 124 : typeof code === 'number' ? code : 1,
+        stdout,
+        stderr: timedOut
+          ? `${stderr}\nSubprocess "${invocation.tool}" timed out after ${Math.round(effectiveTimeoutMs / 1000)}s.`.trim()
+          : stderr,
+        ...(timedOut ? { timedOut: true } : {}),
+      });
     });
   });
 }
@@ -869,6 +952,7 @@ export interface BakeRoomOptions {
   readonly projectId?: string;
   readonly preset?: BakePresetName;
   readonly maxSplats?: number;
+  readonly timeoutMs?: number;
   readonly dryRun?: boolean;
   readonly forceCollapse?: boolean;
   readonly pythonPath?: string;
@@ -1045,6 +1129,18 @@ function resolveTargetProject(store: ProjectStore, requestedProjectId?: string):
   );
 }
 
+function normalizeBakeTimeoutMs(raw: number | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  if (!Number.isFinite(raw) || raw < 1000 || raw > 86_400_000) {
+    throw new BakeRunnerError(
+      'BAKE_INVALID_TIMEOUT',
+      `Invalid bake subprocess timeout "${String(raw)}" ms. Expected between 1000 ms (1s) and 86400000 ms (24h).`,
+      'Pass --timeout-s <seconds> between 1 and 86400 (e.g. --timeout-s 1800).',
+    );
+  }
+  return Math.round(raw);
+}
+
 /**
  * Executes the end-to-end local Apache-2.0 room bake pipeline:
  * [optional ffmpeg 32-frame extract] -> MapAnything (--apache, memory_efficient_inference=True)
@@ -1054,6 +1150,7 @@ function resolveTargetProject(store: ProjectStore, requestedProjectId?: string):
 export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomResult> {
   const preset = BAKE_PRESETS[options.preset ?? 'fast-5k'];
   const maxSplats = normalizeBakeMaxSplats(options.maxSplats);
+  const timeoutMs = normalizeBakeTimeoutMs(options.timeoutMs);
   const seedCap = maxSplats !== undefined ? Math.max(1, Math.floor(maxSplats * BAKE_SEED_BUDGET_RATIO)) : undefined;
   const validated = validateBakeInput(options.inputPath);
   const project = resolveTargetProject(options.store, options.projectId);
@@ -1219,7 +1316,15 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
         argv: ['-hide_banner', '-i', validated.absPath],
         cwd: workDir,
         env: cleanEnv,
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
+      if (probe.timedOut) {
+        throw new BakeRunnerError(
+          'BAKE_SUBPROCESS_TIMEOUT',
+          `ffmpeg video probe timed out after ${Math.round((timeoutMs ?? DEFAULT_BAKE_FFMPEG_TIMEOUT_MS) / 1000)}s.`,
+          'Increase --timeout-s or pass a directory of extracted PNG/JPEG frames.',
+        );
+      }
       const dur = parseFfmpegDurationSeconds(probe.stderr);
       const targetFps = dur ? BAKE_VIDEO_TARGET_FRAMES / dur : 2;
       const extRes = await runSub({
@@ -1228,7 +1333,15 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
         argv: buildFfmpegExtractArgv(validated.absPath, framesDir, targetFps),
         cwd: workDir,
         env: cleanEnv,
+        ...(timeoutMs !== undefined ? { timeoutMs } : {}),
       });
+      if (extRes.timedOut) {
+        throw new BakeRunnerError(
+          'BAKE_SUBPROCESS_TIMEOUT',
+          `ffmpeg frame extraction timed out after ${Math.round((timeoutMs ?? DEFAULT_BAKE_FFMPEG_TIMEOUT_MS) / 1000)}s.`,
+          'Increase --timeout-s or extract 16-32 PNG/JPEG frames manually.',
+        );
+      }
       if (extRes.exitCode !== 0) {
         throw new BakeRunnerError(
           'BAKE_SUBPROCESS_FAILED',
@@ -1262,7 +1375,15 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       argv: buildMapAnythingArgv(framesDir, workDir),
       cwd: workDir,
       env: cleanEnv,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
+    if (maRes.timedOut) {
+      throw new BakeRunnerError(
+        'BAKE_SUBPROCESS_TIMEOUT',
+        `MapAnything Apache-2.0 timed out after ${Math.round((timeoutMs ?? DEFAULT_BAKE_PYTHON_TIMEOUT_MS) / 1000)}s.`,
+        'Increase --timeout-s or reduce the number of input frames.',
+      );
+    }
     if (maRes.exitCode !== 0) {
       const detail = maRes.stderr.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 320);
       throw new BakeRunnerError(
@@ -1316,7 +1437,15 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       cwd: workDir,
       env: cleanEnv,
       watchOutputPath: brushPlyPath,
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     });
+    if (brushRes.timedOut) {
+      throw new BakeRunnerError(
+        'BAKE_SUBPROCESS_TIMEOUT',
+        `Brush 3DGS training timed out after ${Math.round((timeoutMs ?? DEFAULT_BAKE_BRUSH_TIMEOUT_MS) / 1000)}s.`,
+        'Increase --timeout-s or switch to --preset fast-5k.',
+      );
+    }
     if (brushRes.exitCode !== 0) {
       const detail = brushRes.stderr.trim().split(/\r?\n/).slice(-3).join(' | ').slice(0, 320);
       throw new BakeRunnerError(
@@ -1356,7 +1485,16 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       ingested.finalGaussianCount !== undefined &&
       ingested.finalGaussianCount < ingested.rawGaussianCount;
 
-    // 6. Save .spz atomically with Apache-2.0 commercial provenance + camera0Pose
+    // 6. Compute WalkGrid (with oriented front-hemisphere frustum-fan when applicable) BEFORE atomic save
+    options.onProgress?.('Extracting 10 cm 2.5D WalkGrid with captureEnvelope...');
+    const decodedCloud = await decodeSplatBytes(ingested.buffer, 'spz');
+    const extractedGrid = extractWalkGrid(decodedCloud, {
+      transform: ingested.recommendedTransform,
+      spawnPose: colmapHealth.captureEnvelope.camera0Pose,
+      captureEnvelope: colmapHealth.captureEnvelope,
+    });
+
+    // 7. Save .spz + WalkGrid + captureEnvelope atomically in one project checkpoint
     const saved = await options.store.saveRoomSplat({
       projectId: project.id,
       roomId: targetRoom.id,
@@ -1368,36 +1506,10 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
       attribution: BAKE_ATTRIBUTION,
       spawnPose: colmapHealth.captureEnvelope.camera0Pose,
       transform: ingested.recommendedTransform,
-    });
-
-    // 7. Compute WalkGrid (with oriented front-hemisphere frustum-fan when applicable) & attach captureEnvelope
-    options.onProgress?.('Extracting 10 cm 2.5D WalkGrid with captureEnvelope...');
-    const decodedCloud = await decodeSplatBytes(ingested.buffer, 'spz');
-    const extractedGrid = extractWalkGrid(decodedCloud, {
-      transform: ingested.recommendedTransform,
-      spawnPose: colmapHealth.captureEnvelope.camera0Pose,
       captureEnvelope: colmapHealth.captureEnvelope,
+      walkGrid: extractedGrid.walkGrid,
     });
-
-    const enrichedProject: WalkWorldProject = {
-      ...saved.project,
-      rooms: saved.project.rooms.map((r) =>
-        r.id === targetRoom.id && r.neural.bakedSplat
-          ? {
-              ...r,
-              neural: {
-                ...r.neural,
-                bakedSplat: {
-                  ...r.neural.bakedSplat,
-                  captureEnvelope: colmapHealth.captureEnvelope,
-                  walkGrid: extractedGrid.walkGrid,
-                },
-              },
-            }
-          : r,
-      ),
-    };
-    const finalProject = options.store.saveProject(enrichedProject);
+    const finalProject = saved.project;
 
     return {
       action: 'bake',
@@ -1426,4 +1538,149 @@ export async function bakeRoomLocal(options: BakeRoomOptions): Promise<BakeRoomR
   } finally {
     rmSync(workDir, { recursive: true, force: true });
   }
+}
+
+export interface LocalTownBakeItem {
+  readonly roomId: string;
+  readonly inputPath: string;
+}
+
+export interface LocalTownBakeOptions {
+  readonly store: ProjectStore;
+  readonly projectId?: string;
+  readonly rooms: readonly LocalTownBakeItem[];
+  readonly preset?: BakePresetName;
+  readonly maxSplats?: number;
+  readonly timeoutMs?: number;
+  readonly dryRun?: boolean;
+  readonly forceCollapse?: boolean;
+  readonly pythonPath?: string;
+  readonly brushPath?: string;
+  readonly ffmpegPath?: string;
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly onProgress?: (msg: string) => void;
+  readonly _testSubprocessRunner?: BakeSubprocessExecutor;
+}
+
+export interface LocalTownBakeRoomResult {
+  readonly roomId: string;
+  readonly inputPath: string;
+  readonly ok: boolean;
+  readonly splatRelativePath?: string;
+  readonly gaussianCount?: number;
+  readonly walkGridCells?: number;
+  readonly errorCode?: string;
+  readonly error?: string;
+  readonly plannedSteps?: readonly BakeDryRunStep[];
+}
+
+export interface LocalTownBakeSummary {
+  readonly action: 'bake-local-town';
+  readonly dryRun: boolean;
+  readonly projectId: string;
+  readonly preset: BakePresetSpec;
+  readonly maxSplats?: number;
+  readonly timeoutMs?: number;
+  readonly succeeded: number;
+  readonly failed: number;
+  readonly rooms: readonly LocalTownBakeRoomResult[];
+}
+
+/**
+ * Sequentially bakes multiple rooms on the local GPU workstation with per-room atomic
+ * checkpointing (`ProjectStore.saveRoomSplat`) so a failure in one room never loses already-baked
+ * rooms and callers receive deterministic per-room diagnostics + exit status.
+ */
+export async function bakeTownLocal(options: LocalTownBakeOptions): Promise<LocalTownBakeSummary> {
+  const preset = BAKE_PRESETS[options.preset ?? 'fast-5k'];
+  const maxSplats = normalizeBakeMaxSplats(options.maxSplats);
+  const timeoutMs = normalizeBakeTimeoutMs(options.timeoutMs);
+  const dryRun = Boolean(options.dryRun);
+  const project = resolveTargetProject(options.store, options.projectId);
+
+  if (options.rooms.length === 0) {
+    throw new BakeRunnerError(
+      'BAKE_INVALID_INPUT_NAME',
+      'Local batch town bake requires at least one --batch <roomId>=<framesDir|video> entry.',
+      'Example: charter-worlds bake --batch courtyard=./frames/courtyard --batch nave=./frames/nave',
+    );
+  }
+
+  const results: LocalTownBakeRoomResult[] = [];
+  let succeeded = 0;
+  let failed = 0;
+
+  for (let i = 0; i < options.rooms.length; i++) {
+    const item = options.rooms[i]!;
+    options.onProgress?.(
+      `[${i + 1}/${options.rooms.length}] Local ${dryRun ? 'dry-run' : 'bake'} room "${item.roomId}"...`,
+    );
+    try {
+      const res = await bakeRoomLocal({
+        store: options.store,
+        projectId: project.id,
+        roomId: item.roomId,
+        inputPath: item.inputPath,
+        preset: preset.name,
+        maxSplats,
+        timeoutMs,
+        dryRun,
+        forceCollapse: options.forceCollapse,
+        pythonPath: options.pythonPath,
+        brushPath: options.brushPath,
+        ffmpegPath: options.ffmpegPath,
+        env: options.env,
+        onProgress: options.onProgress
+          ? (msg) => options.onProgress?.(`[${item.roomId}] ${msg}`)
+          : undefined,
+        _testSubprocessRunner: options._testSubprocessRunner,
+      });
+      succeeded += 1;
+      if (res.dryRun) {
+        results.push({
+          roomId: item.roomId,
+          inputPath: res.inputPath,
+          ok: true,
+          plannedSteps: res.plannedSteps,
+        });
+      } else {
+        results.push({
+          roomId: item.roomId,
+          inputPath: item.inputPath,
+          ok: true,
+          splatRelativePath: res.splatRelativePath,
+          gaussianCount: res.gaussianCount,
+          walkGridCells: res.walkGrid.reachableCellCount,
+        });
+      }
+    } catch (err) {
+      failed += 1;
+      const errorCode =
+        err instanceof BakeRunnerError
+          ? err.code
+          : err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
+            ? (err as { code: string }).code
+            : 'BAKE_ROOM_FAILED';
+      const message = err instanceof Error ? err.message : String(err);
+      results.push({
+        roomId: item.roomId,
+        inputPath: item.inputPath,
+        ok: false,
+        errorCode,
+        error: message,
+      });
+    }
+  }
+
+  return {
+    action: 'bake-local-town',
+    dryRun,
+    projectId: project.id,
+    preset,
+    ...(maxSplats !== undefined ? { maxSplats } : {}),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    succeeded,
+    failed,
+    rooms: results,
+  };
 }

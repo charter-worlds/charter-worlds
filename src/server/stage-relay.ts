@@ -8,7 +8,7 @@
 //   3) Genie 4 Premium Cloud (~$0.10/s opt-in, SpendGuard + maxBurstFrames-8 cutoff + WS Rescue-Attach)
 
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, Server } from 'node:http';
 import { createRequire } from 'node:module';
 import { dirname } from 'node:path';
@@ -40,7 +40,7 @@ import {
   type StageBackendId,
   type WorkerHelloMessage,
 } from '../shared/stage-protocol.js';
-import { verifyCsrfToken } from './path-guard.js';
+import { logServerEvent, verifyCsrfToken, type LogLevel } from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   GENIE4_ESTIMATED_USD_PER_SEC,
@@ -191,6 +191,7 @@ export interface StageRelayOptions {
   dailyRpdLimit?: number;
   maxBurstSeconds?: number;
   maxSessionCostUsd?: number;
+  logLevel?: LogLevel;
   /** Optional injectable Genie 4 client factory (e.g., real 127.0.0.1 loopback WS test harness). */
   genie4ClientFactory?: Genie4ClientFactory;
   /** Optional injectable Genie 4 SDK dynamic loader (for missing-SDK error testing). */
@@ -294,10 +295,29 @@ class FramePacer {
   }
 }
 
+export interface StageHealthSnapshot {
+  readonly active: boolean;
+  readonly backendId: StageBackendId | null;
+  readonly sessionId: string | null;
+  readonly orphanedRescuePending: boolean;
+  readonly lastCancelLatencyMs: number | null;
+  readonly startupRescuedCount: number;
+}
+
+export interface StageCancelResult {
+  readonly cancelled: boolean;
+  readonly sessionId: string | null;
+  readonly backendId: StageBackendId | null;
+  readonly cancelLatencyMs: number;
+  readonly receipt?: SessionUsageReceipt;
+}
+
 export interface StageRelayHandle {
   close(): Promise<void>;
   rescueOrphanedGenie4Sessions(): Promise<number>;
   probeOpenSourceWorker(customUrl?: string): Promise<WorkerProbeResult>;
+  cancelActiveSession(reason?: TerminationReason): Promise<StageCancelResult>;
+  getHealthSnapshot(): StageHealthSnapshot;
 }
 
 export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
@@ -347,14 +367,33 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
       }
       return;
     }
-    writeFileSync(options.activeRescuePath, JSON.stringify(record, null, 2) + '\n', 'utf8');
+    const tmpPath = `${options.activeRescuePath}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(tmpPath, JSON.stringify(record, null, 2) + '\n', 'utf8');
+      renameSync(tmpPath, options.activeRescuePath);
+    } catch (err) {
+      rmSync(tmpPath, { force: true });
+      throw err;
+    }
   };
+
+  let lastCancelLatencyMs: number | null = null;
+  let startupRescuedCount = 0;
 
   /** Proven Phase 0 526 ms WS Rescue-Attach: cleanly completes any orphaned Genie 4 interaction left on disk. */
   const rescueOrphanedGenie4Sessions = async (): Promise<number> => {
-    if (!existsSync(options.activeRescuePath)) return 0;
+    if (!existsSync(options.activeRescuePath)) {
+      logServerEvent(options.logLevel, 'debug', 'stage-relay', 'startup_rescue_clean', { rescued: 0 });
+      return 0;
+    }
     const apiKey = process.env.GEMINI_API_KEY?.trim();
-    if (!apiKey) return 0;
+    if (!apiKey) {
+      logServerEvent(options.logLevel, 'normal', 'stage-relay', 'startup_rescue_pending_no_api_key', {
+        orphanedRescuePending: true,
+      });
+      return 0;
+    }
+    const t0 = Date.now();
     try {
       const rec = JSON.parse(readFileSync(options.activeRescuePath, 'utf8')) as {
         sessionId?: string;
@@ -401,13 +440,26 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         }
       }
       persistActiveInteraction(null);
+      startupRescuedCount += 1;
+      const rescueLatencyMs = Date.now() - t0;
+      logServerEvent(options.logLevel, 'normal', 'stage-relay', 'startup_rescue_completed', {
+        sessionId: rec.sessionId ?? null,
+        interactionId: rec.interactionId,
+        rescueLatencyMs,
+        outputTokens: usage.outputTokens ?? null,
+      });
       return 1;
-    } catch {
+    } catch (err) {
+      logServerEvent(options.logLevel, 'normal', 'stage-relay', 'startup_rescue_failed', {
+        error: err instanceof Error ? err.message : String(err),
+        elapsedMs: Date.now() - t0,
+      });
       return 0;
     }
   };
 
   let globalActiveSession: ActiveStageSession | null = null;
+  let globalActiveTeardown: ((reason: TerminationReason) => Promise<SessionUsageReceipt | undefined>) | null = null;
   let startingSessionLock: string | null = null;
   let cachedWorkerHello: WorkerHelloMessage | null = null;
 
@@ -626,27 +678,47 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     };
     emitHello();
 
-    const teardownOwned = async (reason: TerminationReason) => {
+    const teardownOwned = async (reason: TerminationReason): Promise<SessionUsageReceipt | undefined> => {
       const s = ownedSession;
-      if (!s) return;
+      if (!s) return undefined;
       ownedSession = null;
       if (globalActiveSession?.sessionId === s.sessionId) {
         globalActiveSession = null;
+        globalActiveTeardown = null;
       }
+      const t0 = Date.now();
       try {
         const receipt = await s.terminate(reason);
+        const cancelLatencyMs = Date.now() - t0;
+        lastCancelLatencyMs = cancelLatencyMs;
+        logServerEvent(options.logLevel, 'verbose', 'stage-relay', 'session_settled', {
+          sessionId: s.sessionId,
+          backendId: s.backendId,
+          reason,
+          framesEmitted: receipt.framesEmitted,
+          estimatedCostUsd: receipt.estimatedCostUsd,
+          cancelLatencyMs,
+        });
         sendJson(clientWs, {
           type: 'stage.frozen',
           sessionId: s.sessionId,
           receipt,
           spendSummary: readSpendSummary(),
         });
+        return receipt;
       } catch (err) {
+        logServerEvent(options.logLevel, 'normal', 'stage-relay', 'session_teardown_error', {
+          sessionId: s.sessionId,
+          backendId: s.backendId,
+          reason,
+          error: err instanceof Error ? err.message : String(err),
+        });
         sendJson(clientWs, {
           type: 'stage.error',
           code: 'TEARDOWN_ERROR',
           message: err instanceof Error ? err.message : String(err),
         });
+        return undefined;
       }
     };
 
@@ -955,6 +1027,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
               ownedSession = session;
               globalActiveSession = session;
+              globalActiveTeardown = teardownOwned;
               if (startingSessionLock === sessionId) {
                 startingSessionLock = null;
               }
@@ -1174,6 +1247,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
               ownedSession = session;
               globalActiveSession = session;
+              globalActiveTeardown = teardownOwned;
 
               const emitLiveOnce = () => {
                 if (liveEmitted || ended) return;
@@ -1443,6 +1517,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                 const boundUpstream = upstream;
                 let ended = false;
                 let completeSent = false;
+                let cutoffTriggered = false;
                 let liveEmitted = false;
                 const startedAtMs = Date.now();
                 const wsEvents: SanitizedWsEvent[] = [];
@@ -1551,6 +1626,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
                 ownedSession = session;
                 globalActiveSession = session;
+                globalActiveTeardown = teardownOwned;
                 sessionAssigned = true;
 
                 // Pump upstream Genie 4 WebSocket -> binary 0x01 JPEG + 0x02 PCM down to browser
@@ -1617,6 +1693,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                         const jpeg = Buffer.from(ev.delta.data, 'base64');
                         sendBinaryJpeg(clientWs, session, jpeg, recordFinishedFrame);
                         if (!completeSent && session.framesEmitted >= maxCutoffFrames) {
+                          cutoffTriggered = true;
                           await triggerComplete();
                         }
                       } else if (
@@ -1626,7 +1703,9 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
                       ) {
                         sendBinaryPcm(clientWs, Buffer.from(ev.delta.data, 'base64'));
                       } else if (ev.event_type === 'interaction.completed') {
-                        if (!ended) await teardownOwned('budget_cap');
+                        if (!ended) {
+                          await teardownOwned(cutoffTriggered ? 'budget_cap' : 'provider_eof');
+                        }
                         break;
                       }
                     }
@@ -1662,15 +1741,69 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     });
   });
 
+  const cancelActiveSession = async (
+    reason: TerminationReason = 'watchdog_cancel',
+  ): Promise<StageCancelResult> => {
+    const active = globalActiveSession;
+    if (!active) {
+      return {
+        cancelled: false,
+        sessionId: null,
+        backendId: null,
+        cancelLatencyMs: 0,
+      };
+    }
+    const t0 = Date.now();
+    const { sessionId, backendId } = active;
+    const teardown = globalActiveTeardown;
+    let receipt: SessionUsageReceipt | undefined;
+    if (teardown) {
+      receipt = await teardown(reason);
+    } else {
+      globalActiveSession = null;
+      globalActiveTeardown = null;
+      receipt = await active.terminate(reason);
+    }
+    const cancelLatencyMs = Date.now() - t0;
+    lastCancelLatencyMs = cancelLatencyMs;
+    logServerEvent(options.logLevel, 'normal', 'stage-relay', 'rapid_cancel_settled', {
+      sessionId,
+      backendId,
+      reason,
+      cancelLatencyMs,
+      estimatedCostUsd: receipt?.estimatedCostUsd ?? 0,
+    });
+    return {
+      cancelled: true,
+      sessionId,
+      backendId,
+      cancelLatencyMs,
+      ...(receipt ? { receipt } : {}),
+    };
+  };
+
+  const getHealthSnapshot = (): StageHealthSnapshot => ({
+    active: globalActiveSession !== null,
+    backendId: globalActiveSession?.backendId ?? null,
+    sessionId: globalActiveSession?.sessionId ?? null,
+    orphanedRescuePending:
+      globalActiveSession?.backendId !== 'genie-4-cloud' && existsSync(options.activeRescuePath),
+    lastCancelLatencyMs,
+    startupRescuedCount,
+  });
+
   return {
     rescueOrphanedGenie4Sessions,
     probeOpenSourceWorker,
+    cancelActiveSession,
+    getHealthSnapshot,
     async close() {
       options.server.off('upgrade', onUpgrade);
       startingSessionLock = null;
       if (globalActiveSession) {
         await globalActiveSession.terminate('watchdog_cancel').catch(() => {});
         globalActiveSession = null;
+        globalActiveTeardown = null;
       }
       for (const client of wss.clients) {
         try {
