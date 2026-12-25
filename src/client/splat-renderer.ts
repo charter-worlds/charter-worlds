@@ -405,12 +405,29 @@ function createFloatTexture(
 }
 
 const SORT_BUCKETS = 4096;
+const UNIFORMS = [
+  'uModel',
+  'uModelView',
+  'uModelRotView',
+  'uModelScale',
+  'uAntialiased',
+  'uCropEnabled',
+  'uCropMin',
+  'uCropMax',
+  'uColorTintExposure',
+  'uFogColorDensity',
+  'uViewport',
+  'uFocal',
+  'uTanFov',
+  'uTexWidth',
+] as const;
 
 export class BakedSplatRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly preserveDrawingBuffer: boolean;
   private gl: WebGL2RenderingContext | null = null;
   private ctx2d: CanvasRenderingContext2D | null = null;
+  private fb: HTMLCanvasElement | null = null;
   private rendererKind: 'webgl2' | 'canvas2d-fallback' = 'webgl2';
 
   private program: WebGLProgram | null = null;
@@ -423,20 +440,7 @@ export class BakedSplatRenderer {
   private colorTex: WebGLTexture | null = null;
   private texWidth = 1;
 
-  private uModelLoc: WebGLUniformLocation | null = null;
-  private uModelViewLoc: WebGLUniformLocation | null = null;
-  private uModelRotViewLoc: WebGLUniformLocation | null = null;
-  private uModelScaleLoc: WebGLUniformLocation | null = null;
-  private uAntialiasedLoc: WebGLUniformLocation | null = null;
-  private uCropEnabledLoc: WebGLUniformLocation | null = null;
-  private uCropMinLoc: WebGLUniformLocation | null = null;
-  private uCropMaxLoc: WebGLUniformLocation | null = null;
-  private uColorTintExposureLoc: WebGLUniformLocation | null = null;
-  private uFogColorDensityLoc: WebGLUniformLocation | null = null;
-  private uViewportLoc: WebGLUniformLocation | null = null;
-  private uFocalLoc: WebGLUniformLocation | null = null;
-  private uTanFovLoc: WebGLUniformLocation | null = null;
-  private uTexWidthLoc: WebGLUniformLocation | null = null;
+  private u: (WebGLUniformLocation | null)[] = [];
 
   private cloud: DecodedSplatCloud | null = null;
   private transform: SplatTransform = normalizeSplatTransform();
@@ -490,19 +494,24 @@ export class BakedSplatRenderer {
       this.disposeGpuResources();
     };
 
+    const glOpts = {
+      alpha: false,
+      antialias: false,
+      depth: false,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: this.preserveDrawingBuffer,
+    } as const;
+
     this.handleContextRestored = () => {
       this.contextLost = false;
-      const restoredGl = this.canvas.getContext('webgl2', {
-        alpha: false,
-        antialias: false,
-        depth: false,
-        powerPreference: 'high-performance',
-        preserveDrawingBuffer: this.preserveDrawingBuffer,
-      });
+      const restoredGl = this.canvas.getContext('webgl2', glOpts);
       if (!restoredGl) return;
       try {
-        this.initWebGL2(restoredGl);
         this.gl = restoredGl;
+        this.initWebGL2(restoredGl);
+        this.fb?.remove();
+        this.fb = null;
+        this.ctx2d = null;
         this.rendererKind = 'webgl2';
         if (this.cloud) {
           this.uploadCloudToGpu(this.cloud);
@@ -511,9 +520,7 @@ export class BakedSplatRenderer {
           this.render();
         }
       } catch {
-        this.gl = null;
-        this.ctx2d = this.canvas.getContext('2d');
-        this.rendererKind = 'canvas2d-fallback';
+        this.fallback2d();
       }
     };
 
@@ -521,18 +528,12 @@ export class BakedSplatRenderer {
     this.canvas.addEventListener('webglcontextrestored', this.handleContextRestored, false);
 
     this.updateModelMatrices();
-    const gl = canvas.getContext('webgl2', {
-      alpha: false,
-      antialias: false,
-      depth: false,
-      powerPreference: 'high-performance',
-      preserveDrawingBuffer: this.preserveDrawingBuffer,
-    });
+    const gl = canvas.getContext('webgl2', glOpts);
 
     if (gl) {
       try {
-        this.initWebGL2(gl);
         this.gl = gl;
+        this.initWebGL2(gl);
         this.rendererKind = 'webgl2';
         return;
       } catch {
@@ -540,8 +541,30 @@ export class BakedSplatRenderer {
       }
     }
 
-    this.ctx2d = canvas.getContext('2d');
+    this.fallback2d();
+  }
+
+  private fallback2d(): void {
+    this.disposeGpuResources();
+    this.gl = null;
     this.rendererKind = 'canvas2d-fallback';
+    if (this.ctx2d) return;
+    const c = this.canvas;
+    let ctx = c.getContext('2d');
+    if (!ctx && c.parentElement && typeof document !== 'undefined') {
+      const fb = document.createElement('canvas');
+      fb.width = c.width;
+      fb.height = c.height;
+      const s = fb.style;
+      s.position = 'absolute';
+      s.inset = '0';
+      s.width = s.height = '100%';
+      s.pointerEvents = 'none';
+      c.parentElement.insertBefore(fb, c.nextSibling);
+      this.fb = fb;
+      ctx = fb.getContext('2d');
+    }
+    this.ctx2d = ctx;
   }
 
   private initWebGL2(gl: WebGL2RenderingContext): void {
@@ -561,27 +584,12 @@ export class BakedSplatRenderer {
     }
     this.program = prog;
 
-    const uLoc = (name: string) => gl.getUniformLocation(prog, name);
-    this.uModelLoc = uLoc('uModel');
-    this.uModelViewLoc = uLoc('uModelView');
-    this.uModelRotViewLoc = uLoc('uModelRotView');
-    this.uModelScaleLoc = uLoc('uModelScale');
-    this.uAntialiasedLoc = uLoc('uAntialiased');
-    this.uCropEnabledLoc = uLoc('uCropEnabled');
-    this.uCropMinLoc = uLoc('uCropMin');
-    this.uCropMaxLoc = uLoc('uCropMax');
-    this.uColorTintExposureLoc = uLoc('uColorTintExposure');
-    this.uFogColorDensityLoc = uLoc('uFogColorDensity');
-    this.uViewportLoc = uLoc('uViewport');
-    this.uFocalLoc = uLoc('uFocal');
-    this.uTanFovLoc = uLoc('uTanFov');
-    this.uTexWidthLoc = uLoc('uTexWidth');
+    this.u = UNIFORMS.map((n) => gl.getUniformLocation(prog, n));
 
     gl.useProgram(prog);
-    gl.uniform1i(uLoc('uPosTex'), 0);
-    gl.uniform1i(uLoc('uScaleTex'), 1);
-    gl.uniform1i(uLoc('uRotTex'), 2);
-    gl.uniform1i(uLoc('uColorTex'), 3);
+    ['uPosTex', 'uScaleTex', 'uRotTex', 'uColorTex'].forEach((n, i) =>
+      gl.uniform1i(gl.getUniformLocation(prog, n), i),
+    );
 
     const vao = gl.createVertexArray();
     if (!vao) throw new Error('WebGL2 failed to create VAO');
@@ -1097,14 +1105,10 @@ export class BakedSplatRenderer {
 
     if (this.gl && this.program && this.vao) {
       const gl = this.gl;
+      const atm = this.atmosphere;
       gl.viewport(0, 0, W, H);
-      if (this.atmosphere.fogDensity > 0) {
-        gl.clearColor(
-          this.atmosphere.fogColor[0],
-          this.atmosphere.fogColor[1],
-          this.atmosphere.fogColor[2],
-          1.0,
-        );
+      if (atm.fogDensity > 0) {
+        gl.clearColor(atm.fogColor[0], atm.fogColor[1], atm.fogColor[2], 1.0);
       } else {
         gl.clearColor(0.045, 0.055, 0.082, 1.0);
       }
@@ -1115,56 +1119,30 @@ export class BakedSplatRenderer {
         return;
       }
 
+      const u = this.u;
+      const cb = this.cropBox;
       gl.useProgram(this.program);
-      gl.uniformMatrix4fv(this.uModelLoc, false, this.modelMat);
-      gl.uniformMatrix4fv(this.uModelViewLoc, false, this.modelViewMat);
-      gl.uniformMatrix3fv(this.uModelRotViewLoc, false, this.modelRotViewMat);
-      gl.uniform1f(this.uModelScaleLoc, this.transform.scale);
-      gl.uniform1f(this.uAntialiasedLoc, this.cloud?.antialiased ? 1.0 : 0.0);
-      if (this.cropBox) {
-        gl.uniform1f(this.uCropEnabledLoc, 1.0);
-        gl.uniform3f(
-          this.uCropMinLoc,
-          this.cropBox.min[0],
-          this.cropBox.min[1],
-          this.cropBox.min[2],
-        );
-        gl.uniform3f(
-          this.uCropMaxLoc,
-          this.cropBox.max[0],
-          this.cropBox.max[1],
-          this.cropBox.max[2],
-        );
-      } else {
-        gl.uniform1f(this.uCropEnabledLoc, 0.0);
+      gl.uniformMatrix4fv(u[0]!, false, this.modelMat);
+      gl.uniformMatrix4fv(u[1]!, false, this.modelViewMat);
+      gl.uniformMatrix3fv(u[2]!, false, this.modelRotViewMat);
+      gl.uniform1f(u[3]!, this.transform.scale);
+      gl.uniform1f(u[4]!, this.cloud?.antialiased ? 1.0 : 0.0);
+      gl.uniform1f(u[5]!, cb ? 1.0 : 0.0);
+      if (cb) {
+        gl.uniform3f(u[6]!, cb.min[0], cb.min[1], cb.min[2]);
+        gl.uniform3f(u[7]!, cb.max[0], cb.max[1], cb.max[2]);
       }
-      gl.uniform4f(
-        this.uColorTintExposureLoc,
-        this.atmosphere.tint[0],
-        this.atmosphere.tint[1],
-        this.atmosphere.tint[2],
-        this.atmosphere.exposure,
-      );
-      gl.uniform4f(
-        this.uFogColorDensityLoc,
-        this.atmosphere.fogColor[0],
-        this.atmosphere.fogColor[1],
-        this.atmosphere.fogColor[2],
-        this.atmosphere.fogDensity,
-      );
-      gl.uniform2f(this.uViewportLoc, W, H);
-      gl.uniform2f(this.uFocalLoc, focalX, focalY);
-      gl.uniform2f(this.uTanFovLoc, tanHalfX, tanHalfY);
-      gl.uniform1i(this.uTexWidthLoc, this.texWidth);
+      gl.uniform4f(u[8]!, atm.tint[0], atm.tint[1], atm.tint[2], atm.exposure);
+      gl.uniform4f(u[9]!, atm.fogColor[0], atm.fogColor[1], atm.fogColor[2], atm.fogDensity);
+      gl.uniform2f(u[10]!, W, H);
+      gl.uniform2f(u[11]!, focalX, focalY);
+      gl.uniform2f(u[12]!, tanHalfX, tanHalfY);
+      gl.uniform1i(u[13]!, this.texWidth);
 
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, this.posTex);
-      gl.activeTexture(gl.TEXTURE1);
-      gl.bindTexture(gl.TEXTURE_2D, this.scaleTex);
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, this.rotTex);
-      gl.activeTexture(gl.TEXTURE3);
-      gl.bindTexture(gl.TEXTURE_2D, this.colorTex);
+      [this.posTex, this.scaleTex, this.rotTex, this.colorTex].forEach((t, i) => {
+        gl.activeTexture(gl.TEXTURE0 + i);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+      });
 
       const plan = this.standeePass?.planFrame(
         this.viewMat,
@@ -1217,6 +1195,11 @@ export class BakedSplatRenderer {
 
     // Safe software Canvas2D projection fallback when WebGL2 is unavailable
     if (this.ctx2d && this.cloud) {
+      const fb = this.fb;
+      if (fb && (fb.width !== W || fb.height !== H)) {
+        fb.width = W;
+        fb.height = H;
+      }
       const ctx = this.ctx2d;
       const atm = this.atmosphere;
       const crop = this.cropBox;
@@ -1327,46 +1310,27 @@ export class BakedSplatRenderer {
   }
 
   private destroyTextures(): void {
-    if (!this.gl) return;
-    if (this.posTex) this.gl.deleteTexture(this.posTex);
-    if (this.scaleTex) this.gl.deleteTexture(this.scaleTex);
-    if (this.rotTex) this.gl.deleteTexture(this.rotTex);
-    if (this.colorTex) this.gl.deleteTexture(this.colorTex);
-    this.posTex = null;
-    this.scaleTex = null;
-    this.rotTex = null;
-    this.colorTex = null;
+    const gl = this.gl;
+    if (!gl) return;
+    for (const t of [this.posTex, this.scaleTex, this.rotTex, this.colorTex]) {
+      if (t) gl.deleteTexture(t);
+    }
+    this.posTex = this.scaleTex = this.rotTex = this.colorTex = null;
   }
 
   /** Releases all WebGL2 textures, VAOs, buffers, and programs cleanly (1-active-room GPU ceiling). */
   disposeGpuResources(): void {
     this.standeePass?.disposeGpu();
     this.destroyTextures();
-    if (this.gl) {
-      if (this.quadVbo) this.gl.deleteBuffer(this.quadVbo);
-      if (this.indexVbo) this.gl.deleteBuffer(this.indexVbo);
-      if (this.vao) this.gl.deleteVertexArray(this.vao);
-      if (this.program) this.gl.deleteProgram(this.program);
+    const gl = this.gl;
+    if (gl) {
+      if (this.quadVbo) gl.deleteBuffer(this.quadVbo);
+      if (this.indexVbo) gl.deleteBuffer(this.indexVbo);
+      if (this.vao) gl.deleteVertexArray(this.vao);
+      if (this.program) gl.deleteProgram(this.program);
     }
-    this.quadVbo = null;
-    this.indexVbo = null;
-    this.vao = null;
-    this.program = null;
-    this.uModelLoc =
-      this.uModelViewLoc =
-      this.uModelRotViewLoc =
-      this.uModelScaleLoc =
-      this.uAntialiasedLoc =
-      this.uCropEnabledLoc =
-      this.uCropMinLoc =
-      this.uCropMaxLoc =
-      this.uColorTintExposureLoc =
-      this.uFogColorDensityLoc =
-      this.uViewportLoc =
-      this.uFocalLoc =
-      this.uTanFovLoc =
-      this.uTexWidthLoc =
-        null;
+    this.quadVbo = this.indexVbo = this.vao = this.program = null;
+    this.u = [];
   }
 
   dispose(): void {
@@ -1381,6 +1345,8 @@ export class BakedSplatRenderer {
     this.solidObstacles = [];
     this.gl = null;
     this.ctx2d = null;
+    this.fb?.remove();
+    this.fb = null;
     this.cloud = null;
   }
 }

@@ -393,11 +393,14 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [auditModalOpen, bundleModalOpen, handleSave, newModalKind, workerModalOpen]);
 
-  const handleChangeProject = useCallback((next: WalkWorldProject) => {
-    editRevisionRef.current += 1;
-    setProject(next);
-    setDirty(true);
-  }, []);
+  const handleChangeProject = useCallback(
+    (next: WalkWorldProject | ((prev: WalkWorldProject) => WalkWorldProject)) => {
+      editRevisionRef.current += 1;
+      setProject((prev) => (typeof next === 'function' ? (prev ? next(prev) : prev) : next));
+      setDirty(true);
+    },
+    [],
+  );
 
   const handleNavigateRoom = useCallback(
     (targetId: string) => {
