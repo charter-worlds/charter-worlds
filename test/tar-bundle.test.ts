@@ -30,6 +30,7 @@ import {
   createStarterTownProject,
   inferAssetLicenseProvenance,
 } from '../src/shared/schema.js';
+import { StandeeProvenanceSchema } from '../src/shared/living-schema.js';
 import { generateSyntheticChapelSplatPly, type DecodedSplatCloud } from '../src/shared/splat-codec.js';
 import {
   SplatLruCache,
@@ -190,6 +191,121 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     const fromEmpty = resolveDirectionalSplatPose(undefined);
     expect(fromEmpty.source).toBe('default');
     expect(fromEmpty.pose).toEqual(DEFAULT_SPLAT_SPAWN_POSE);
+  });
+
+  it.each<Array<[string, string, boolean]>[number]>([
+    ['flashworld', 'CC-BY-NC-SA-4.0', false],
+    ['lingbot-world-1', 'Apache-2.0', true],
+    ['lingbot-v1', 'Apache-2.0', true],
+    ['lingbot-world-2', 'CC-BY-NC-SA-4.0', false],
+    ['lingbot-world-infinity', 'CC-BY-NC-SA-4.0', false],
+    ['spatiallm', 'CC-BY-NC-4.0', false],
+    ['spatialgen', 'MIT', true],
+    ['FLUX.2 [klein 4B]', 'Apache-2.0', true],
+    ['flux.2-klein-4b', 'Apache-2.0', true],
+    ['FLUX.2 [dev]', 'NOASSERTION', false],
+    ['FLUX.2 [klein 9B]', 'NOASSERTION', false],
+    ['LTX-2.3', 'NOASSERTION', false],
+    ['LTX-2.5', 'NOASSERTION', false],
+    ['NVIDIA Cosmos 3', 'OpenMDW-1.1', true],
+    ['HunyuanWorld', 'NOASSERTION', false],
+    ['HY-World', 'NOASSERTION', false],
+    ['Hunyuan3D', 'NOASSERTION', false],
+    ['zing-0.5', 'Apache-2.0', true],
+    ['iris-5b', 'Apache-2.0', true],
+    ['abot-world-0.5', 'Apache-2.0', true],
+    ['genie-4', 'PROPRIETARY', true],
+    ['amazing', 'UNSPECIFIED', true],
+    ['osiris', 'UNSPECIFIED', true],
+    ['chatbot', 'UNSPECIFIED', true],
+    ['hygienic', 'UNSPECIFIED', true],
+    ['manual-upload', 'UNSPECIFIED', true],
+  ])(
+    'classifies SPDX license provenance for %s -> %s (commercial=%s)',
+    (generatorId, license, commercialUseAllowed) => {
+      expect(inferAssetLicenseProvenance(generatorId)).toEqual({
+        license,
+        commercialUseAllowed,
+      });
+    },
+  );
+
+  it('infers non-commercial standee provenance from generatorId when license is omitted', () => {
+    const parsed = StandeeProvenanceSchema.parse({
+      generatorId: 'spatiallm',
+      createdAt: '2026-12-25T00:00:00.000Z',
+    });
+    expect(parsed.license).toBe('CC-BY-NC-4.0');
+    expect(parsed.commercialUseAllowed).toBe(false);
+  });
+
+  it('enforces --commercial-only rejection and --strip-nc omission across version-split and late-2026 models', async () => {
+    const base = createTempDir('charter-spdx-matrix-');
+    const store = new ProjectStore({ worldsDir: join(base, 'worlds') });
+    const town = createStarterTownProject('License Matrix Cove');
+    store.saveProject(town);
+
+    const img = await generateSyntheticRoomImage(23, 640, 360);
+    await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: 'market-square',
+      slot: 'canonical',
+      imageBuffer: img,
+      providerId: 'lingbot-world-1', // Apache-2.0 (commercial OK)
+    });
+    await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: 'market-square',
+      slot: 'entry:harbor-tavern',
+      imageBuffer: img,
+      providerId: 'spatialgen', // MIT (commercial OK)
+    });
+    await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: 'market-square',
+      slot: 'architectural',
+      imageBuffer: img,
+      providerId: 'spatiallm', // CC-BY-NC-4.0 (NC)
+    });
+
+    const plyBuf = Buffer.from(generateSyntheticChapelSplatPly(42));
+    await store.saveRoomSplat({
+      projectId: town.id,
+      roomId: 'market-square',
+      buffer: plyBuf,
+      formatHint: 'ply',
+      generatorId: 'hunyuanworld', // NOASSERTION (non-commercial)
+    });
+
+    try {
+      exportProjectBundle(store, town.id, { commercialOnly: true, stripNc: false });
+      expect.unreachable('Expected NON_COMMERCIAL_ASSET error');
+    } catch (err) {
+      expect(err).toBeInstanceOf(TarBundleError);
+      const te = err as TarBundleError;
+      expect(te.code).toBe('NON_COMMERCIAL_ASSET');
+      expect(te.offendingAssets?.length).toBe(2);
+    }
+
+    const stripped = exportProjectBundle(store, town.id, {
+      commercialOnly: true,
+      stripNc: true,
+      exportedAt: '2026-12-25T00:00:00.000Z',
+    });
+    expect(stripped.manifest.commercialOnly).toBe(true);
+    expect(stripped.manifest.omittedAssets).toHaveLength(2);
+    expect(stripped.manifest.files.every((f) => f.commercialUseAllowed)).toBe(true);
+
+    const destStore = new ProjectStore({ worldsDir: join(base, 'dest-worlds') });
+    const imported = importProjectBundle(destStore, stripped.tgzBuffer, {
+      projectId: 'license-matrix-commercial',
+    });
+    const room = imported.project.rooms.find((r) => r.id === 'market-square')!;
+    expect(room.neural.canonicalAnchor?.provenance.license).toBe('Apache-2.0');
+    expect(room.neural.canonicalAnchor?.provenance.commercialUseAllowed).toBe(true);
+    expect(room.neural.entryAnchors?.['harbor-tavern']?.provenance.license).toBe('MIT');
+    expect(room.neural.architecturalAnchor).toBeUndefined();
+    expect(room.neural.bakedSplat).toBeUndefined();
   });
 
   it('enforces <= 3 room cap and byte budget deterministically in SplatLruCache', () => {

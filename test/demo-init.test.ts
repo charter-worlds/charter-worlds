@@ -27,6 +27,7 @@ import {
   generateSyntheticCryptAnchorRgb,
 } from '../src/server/demo-splats.js';
 import { inferRoomAcousticProfile } from '../src/shared/player-state.js';
+import { WalkWorldProjectSchema } from '../src/shared/schema.js';
 import {
   decodePlySplat,
   decodeSplatBytes,
@@ -216,9 +217,13 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     const demoDir = makeTempDir('cw-init-cli-');
     const outDir = makeTempDir('cw-export-cli-');
 
-    const initStdout = execFileSync(process.execPath, [cliPath, 'init', demoDir, '--demo'], {
-      encoding: 'utf8',
-    });
+    const initStdout = execFileSync(
+      process.execPath,
+      [cliPath, 'init', demoDir, '--demo', '--json'],
+      {
+        encoding: 'utf8',
+      },
+    );
     const initJson = JSON.parse(initStdout.trim()) as {
       action: string;
       projectId: string;
@@ -286,5 +291,62 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     expect(existsSync(join(outDir, 'splats/cloister-courtyard.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'splats/chapel-nave.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
+  });
+
+  it('scaffolds solvable multi-genre starter workspaces and --town layout via real dist/server/cli.js', () => {
+    const cliPath = resolve(process.cwd(), 'dist/server/cli.js');
+    const genres = ['gothic', 'frontier', 'scifi', 'noir'] as const;
+
+    for (const genre of genres) {
+      const dir = makeTempDir(`cw-init-genre-${genre}-`);
+      const stdout = execFileSync(
+        process.execPath,
+        [cliPath, 'init', dir, '--genre', genre, '--json'],
+        { encoding: 'utf8' },
+      );
+      const result = JSON.parse(stdout.trim()) as {
+        action: string;
+        projectJsonPath: string;
+        roomCount: number;
+        solvable: boolean;
+      };
+      expect(result.action).toBe('init');
+      expect(result.solvable).toBe(true);
+      expect(result.roomCount).toBeGreaterThanOrEqual(1);
+
+      const raw = JSON.parse(readFileSync(result.projectJsonPath, 'utf8'));
+      const parsed = WalkWorldProjectSchema.safeParse(raw);
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        const audit = auditTownReachability(parsed.data);
+        expect(audit.solvable).toBe(true);
+        expect(audit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+      }
+    }
+
+    const townDir = makeTempDir('cw-init-genre-scifi-town-');
+    const townStdout = execFileSync(
+      process.execPath,
+      [cliPath, 'init', townDir, '--genre', 'scifi', '--town', '--json'],
+      { encoding: 'utf8' },
+    );
+    const townResult = JSON.parse(townStdout.trim()) as {
+      action: string;
+      projectJsonPath: string;
+      roomCount: number;
+      solvable: boolean;
+    };
+    expect(townResult.action).toBe('init');
+    expect(townResult.solvable).toBe(true);
+    expect(townResult.roomCount).toBeGreaterThanOrEqual(3);
+
+    const townRaw = JSON.parse(readFileSync(townResult.projectJsonPath, 'utf8'));
+    const townParsed = WalkWorldProjectSchema.safeParse(townRaw);
+    expect(townParsed.success).toBe(true);
+    if (townParsed.success) {
+      const townAudit = auditTownReachability(townParsed.data);
+      expect(townAudit.solvable).toBe(true);
+      expect(townAudit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+    }
   });
 });
