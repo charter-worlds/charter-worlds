@@ -155,6 +155,7 @@ export class ModalDrawerShell {
 
   handleKeyDown(ev: KeyboardEvent, opts?: { onDigit?: (idx: number) => boolean }): boolean {
     if (!this.open) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
 
     if (ev.key === 'Escape') {
       ev.preventDefault();

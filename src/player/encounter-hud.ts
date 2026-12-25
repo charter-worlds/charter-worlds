@@ -520,6 +520,7 @@ export class EncounterHudController {
 
   handleKeyDown(ev: KeyboardEvent): boolean {
     if (!this.open || !this.currentInput) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
     const enc = this.currentInput.encounter;
     const activeEl = document.activeElement;
 
