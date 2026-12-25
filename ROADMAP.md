@@ -8,7 +8,7 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 
 ### `v0.1.0` — Local-First Authoring, Hybrid Anchors & Sidecar Play Mode
 - Local-first `$0.00` room/town graph studio (`127.0.0.1:4310`), `<= 44 KB` 16:9 JPEG anchors, and 4-tier hybrid anchor precedence (`variant-directional` > `variant-state` > `entry-directional` > `architectural` > `canonical`).
-- Unified binary WebSocket stage (`/api/stage`) supporting Offline Stub, local Open-Source GPU workers (`ws://127.0.0.1:8090`, `Zing-0.5` / `Iris-5B`), and opt-in `SpendGuard`-capped `genie-4`.
+- Unified binary WebSocket stage (`/api/stage`) supporting Offline Stub, local Open-Source GPU workers (`ws://127.0.0.1:8090`, live `Zing-0.5` + offline `mock` worker; `Iris-5B` & `FlashWorld` via Colab eval harness), and opt-in `SpendGuard`-capped `genie-4`.
 - Phase 2 `@ai-rpg-engine/sidecar` Play Mode with canonical `sha256:` split packs and strict 5-key `submitAction` validation.
 
 ### `v0.2.0` — Zero-Dependency Baked 3DGS Room Viewer (`.spz` / `.ply`)
