@@ -847,9 +847,17 @@ export async function createStudioServer(
 
       const rpgStopMatch = pathname.match(/^\/api\/projects\/([^/]+)\/rpg\/stop$/);
       if (method === 'POST' && rpgStopMatch) {
-        inProcessRpgManager.stop();
-        await sidecarManager.stop();
-        sendJson(res, 200, { stopped: true });
+        const targetId = rpgStopMatch[1]!;
+        let stopped = false;
+        if (inProcessRpgManager.getActive()?.projectId === targetId) {
+          inProcessRpgManager.stop();
+          stopped = true;
+        }
+        if (sidecarManager.getActive()?.projectId === targetId) {
+          await sidecarManager.stop();
+          stopped = true;
+        }
+        sendJson(res, 200, { stopped });
         return;
       }
 
