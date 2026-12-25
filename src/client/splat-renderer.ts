@@ -494,13 +494,13 @@ export class BakedSplatRenderer {
       this.disposeGpuResources();
     };
 
-    const glOpts = {
+    const glOpts: WebGLContextAttributes = {
       alpha: false,
       antialias: false,
       depth: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: this.preserveDrawingBuffer,
-    } as const;
+    };
 
     this.handleContextRestored = () => {
       this.contextLost = false;
