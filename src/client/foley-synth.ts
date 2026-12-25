@@ -6,8 +6,10 @@
 
 import {
   ACOUSTIC_PROFILE_SPECS,
+  inferRoomAcousticProfile,
   type RoomAcousticProfile,
 } from '../shared/player-state.js';
+import type { RoomNode } from '../shared/schema.js';
 
 export interface FoleyAudioBus {
   readonly ctx: AudioContext;
@@ -100,6 +102,11 @@ export class LocalFoleySynth {
 
   getAcousticProfile(): RoomAcousticProfile {
     return this.activeProfile;
+  }
+
+  /** Infers and applies the room's broadband acoustic filter profile. */
+  setRoom(room: Pick<RoomNode, 'scaleKind' | 'ambient'>): void {
+    this.setAcousticProfile(inferRoomAcousticProfile(room));
   }
 
   /** Smoothly ramps the existing brown-noise lowpass filter + gain (capped <= 0.14) over 0.35 s. */

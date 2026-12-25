@@ -12,7 +12,6 @@ import {
   SPLAT_QUALITY_PRESETS,
   computeSplatCanvasBackingSize,
   getConnectedExits,
-  inferRoomAcousticProfile,
   parseSafeRoomHash,
   resolveQualityPreset,
   toRelativeAssetUrl,
@@ -29,7 +28,7 @@ import {
   isExitLocked,
   isInteractableLocked,
 } from '../shared/town-audit.js';
-import { LocalFoleySynth } from '../client/foley-synth.js';
+import type { LocalFoleySynth } from '../client/foley-synth.js';
 import {
   PortalOverlayController,
   type HotspotOverlayItem,
@@ -198,13 +197,39 @@ async function bootPlayer(): Promise<void> {
     fpsLookBtn.hidden = false;
   }
 
-  const foley = new LocalFoleySynth();
+  let foley: LocalFoleySynth | null = null;
+  let foleyLoad: Promise<LocalFoleySynth | null> | null = null;
   let audioMuted = true;
+  let pendingDuck: boolean | number = false;
+  let pendingRoom: RoomNode | null = null;
+  const ensureFoley = (): Promise<LocalFoleySynth | null> => {
+    foleyLoad ??= import('../client/foley-synth.js')
+      .then(({ LocalFoleySynth: Synth }) => {
+        const inst = new Synth();
+        if (pendingRoom) inst.setRoom(pendingRoom);
+        inst.setAmbientDuck(pendingDuck);
+        inst.setMuted(audioMuted);
+        foley = inst;
+        return inst;
+      })
+      .catch(() => null);
+    return foleyLoad;
+  };
+  void ensureFoley();
+  const audioBusHost = {
+    getAudioBus: () => foley?.getAudioBus() ?? null,
+    setAmbientDuck: (d: boolean | number) => {
+      pendingDuck = d;
+      foley?.setAmbientDuck(d);
+    },
+    isMuted: () => audioMuted,
+  };
   const setAudioMuted = (muted: boolean) => {
     audioMuted = muted;
-    foley.setMuted(muted);
     audioToggleBtn.setAttribute('aria-pressed', String(!muted));
     audioToggleBtn.textContent = muted ? 'Audio: Off' : 'Audio: On';
+    if (foley) foley.setMuted(muted);
+    else if (!muted) void ensureFoley();
   };
   audioToggleBtn.addEventListener('click', () => setAudioMuted(!audioMuted));
 
@@ -292,7 +317,7 @@ async function bootPlayer(): Promise<void> {
     loreFlagNoteEl.textContent = note ?? '';
     loreFlagNoteEl.hidden = !note;
     loreCardEl.hidden = false;
-    foley.playInspectChime();
+    foley?.playInspectChime();
     narrationBarEl.textContent = `${title}: ${body}`;
     refreshInteractiveState();
   };
@@ -314,13 +339,13 @@ async function bootPlayer(): Promise<void> {
         mountParent: viewportFrameEl,
         topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,
-        audioBus: foley,
+        audioBus: audioBusHost,
         callbacks: {
           onStateChanged: (narration) => {
             if (narration) narrationBarEl.textContent = narration;
             refreshInteractiveState();
           },
-          onPlayChime: () => foley.playInspectChime(),
+          onPlayChime: () => foley?.playInspectChime(),
           onLockedNotice: announceLockedDoor,
           onShowLore: showLoreCard,
           onModalChange: syncModalInert,
@@ -528,7 +553,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function announceLockedDoor(label: string, lockedMessage?: string): void {
-    foley.playLockedLatch();
+    foley?.playLockedLatch();
     narrationBarEl.textContent = lockedMessage?.trim() || `${label} is locked.`;
   }
 
@@ -562,7 +587,7 @@ async function bootPlayer(): Promise<void> {
       announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
       return;
     }
-    foley.playThresholdLatch();
+    foley?.playThresholdLatch();
     void enterRoom(targetId, currentRoomId, exit.transitionNarration);
   }
 
@@ -658,7 +683,7 @@ async function bootPlayer(): Promise<void> {
       renderer?.setFovYDeg(fov);
     },
     onThresholdStep: () => {
-      foley.playThresholdLatch();
+      foley?.playThresholdLatch();
     },
   });
 
@@ -667,7 +692,8 @@ async function bootPlayer(): Promise<void> {
     bootOverlayEl.hidden = true;
     syncModalInert();
     setAudioMuted(false);
-    foley.playThresholdLatch();
+    if (foley) foley.playThresholdLatch();
+    else void ensureFoley().then((f) => f?.playThresholdLatch());
     window.focus();
     const deferred = pendingBootEntry;
     pendingBootEntry = null;
@@ -693,7 +719,7 @@ async function bootPlayer(): Promise<void> {
     closeLoreCard();
     closeMapDrawer();
     syncRoomHashSafe(null);
-    foley.playThresholdLatch();
+    foley?.playThresholdLatch();
     void enterRoom(project.startingRoomId, undefined, `Returned to ${project.name} start.`);
   });
 
@@ -967,7 +993,8 @@ async function bootPlayer(): Promise<void> {
 
     roomBadgeEl.textContent = `${room.name} (${room.scaleKind})`;
     narrationBarEl.textContent = narration?.trim() || room.povOpeningClause;
-    foley.setAcousticProfile(inferRoomAcousticProfile(room));
+    pendingRoom = room;
+    foley?.setRoom(room);
     syncRoomHashSafe(room.id);
     updateClueBadge();
     renderExitBar(room);
@@ -1178,7 +1205,7 @@ async function bootPlayer(): Promise<void> {
           stepAccum += dt;
           if (stepAccum > 0.45) {
             stepAccum = 0;
-            foley.playFootstep();
+            foley?.playFootstep();
           }
         }
 
