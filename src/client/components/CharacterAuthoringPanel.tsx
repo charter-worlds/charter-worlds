@@ -566,7 +566,11 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
     if (!focusedOccupantId || !focusNonce) return;
     const el = document.getElementById(`char-occ-card-${focusedOccupantId}`);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
       el.focus();
     }
   }, [focusedOccupantId, focusNonce]);

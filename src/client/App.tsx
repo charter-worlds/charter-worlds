@@ -166,6 +166,7 @@ function mergeVoiceFromServer(
 
 export const App: React.FC = () => {
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
+  const [bootstrapLoaded, setBootstrapLoaded] = useState(false);
   const [summaries, setSummaries] = useState<ProjectSummary[]>([]);
   const [project, setProject] = useState<WalkWorldProject | null>(null);
   const [compiledRooms, setCompiledRooms] = useState<Record<string, RoomCompiledDiagnostic>>({});
@@ -252,7 +253,8 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!toast) return;
-    const t = window.setTimeout(() => setToast(null), 4200);
+    const durationMs = toast.tone === 'error' ? 12_000 : 4_200;
+    const t = window.setTimeout(() => setToast(null), durationMs);
     return () => window.clearTimeout(t);
   }, [toast]);
 
@@ -331,6 +333,9 @@ export const App: React.FC = () => {
           setSelectedRoomId(bundle.project.startingRoomId);
           setFromRoomId(undefined);
           setDirty(false);
+        }
+        if (active) {
+          setBootstrapLoaded(true);
         }
       } catch (err) {
         if (active) {
@@ -1073,7 +1078,7 @@ export const App: React.FC = () => {
       setRpgError(null);
       showToast('Stopped @ai-rpg-engine/sidecar session. Returned to Author Mode.');
     } catch (err) {
-      showToast(`Stop RPG failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(`Stop RPG failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
       setRpgBusy(false);
     }
@@ -1101,7 +1106,7 @@ export const App: React.FC = () => {
         }
         return res.visualBeat;
       } catch (err) {
-        showToast(`RPG action failed: ${err instanceof Error ? err.message : String(err)}`);
+        showToast(`RPG action failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
         return null;
       } finally {
         setRpgBusy(false);
@@ -1123,7 +1128,7 @@ export const App: React.FC = () => {
         }
         return res.visualBeat;
       } catch (err) {
-        showToast(`Advance failed: ${err instanceof Error ? err.message : String(err)}`);
+        showToast(`Advance failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
         return null;
       } finally {
         setRpgBusy(false);
@@ -1138,7 +1143,10 @@ export const App: React.FC = () => {
     try {
       return await saveRpgCheckpoint(project.id);
     } catch (err) {
-      showToast(`Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
       return null;
     } finally {
       setRpgBusy(false);
@@ -1170,7 +1178,7 @@ export const App: React.FC = () => {
         return { ok: true, message: msg };
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        showToast(`Load checkpoint failed: ${msg}`);
+        showToast(`Load checkpoint failed: ${msg}`, 'error');
         return { ok: false, message: msg };
       } finally {
         setRpgBusy(false);
@@ -1193,7 +1201,10 @@ export const App: React.FC = () => {
       downloadJsonFile(`${project.id}-tick${checkpoint.tick}.cwsave.json`, parsed);
       showToast(`Saved deterministic checkpoint at Tick #${checkpoint.tick}.`);
     } catch (err) {
-      showToast(`Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`);
+      showToast(
+        `Save checkpoint failed: ${err instanceof Error ? err.message : String(err)}`,
+        'error',
+      );
     } finally {
       setRpgBusy(false);
     }
@@ -1245,6 +1256,102 @@ export const App: React.FC = () => {
     [],
   );
 
+  const createProjectModal = newModalKind ? (
+    <div
+      className="modal-backdrop"
+      onClick={() => {
+        if (!creatingProjectRef.current) setNewModalKind(null);
+      }}
+    >
+      <form
+        className="modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-world-modal-title"
+        onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => void handleCreateSubmit(e)}
+      >
+        <h2 id="create-world-modal-title" className="modal-title">
+          Create New Walkable {newModalKind === 'room' ? 'Room' : 'Town'} ($0 Offline)
+        </h2>
+        <div className="field-group">
+          <label className="field-label" htmlFor="create-world-title-input">
+            World Title
+          </label>
+          <input
+            id="create-world-title-input"
+            type="text"
+            placeholder={
+              newModalKind === 'room' ? 'e.g. Rainy Noir Office' : 'e.g. Redstone Outpost'
+            }
+            value={newTitle}
+            onChange={(e) => setNewTitle(e.target.value)}
+            disabled={creatingProject}
+            autoFocus
+          />
+        </div>
+        <div className="field-group">
+          <label className="field-label" htmlFor="create-world-genre-input">
+            Genre / Aesthetic
+          </label>
+          <input
+            id="create-world-genre-input"
+            type="text"
+            placeholder="e.g. sci-fi station, dark fantasy, frontier noir..."
+            value={newGenre}
+            onChange={(e) => setNewGenre(e.target.value)}
+            disabled={creatingProject}
+          />
+        </div>
+        <div className="modal-actions">
+          <button
+            type="button"
+            disabled={creatingProject}
+            onClick={() => setNewModalKind(null)}
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="primary"
+            disabled={creatingProject}
+            aria-busy={creatingProject}
+          >
+            {creatingProject
+              ? 'Creating…'
+              : `Create ${newModalKind === 'room' ? 'Room' : 'Town'}`}
+          </button>
+        </div>
+      </form>
+    </div>
+  ) : null;
+
+  const toastBanner = toast ? (
+    <div
+      className={`toast${toast.tone === 'error' ? ' toast-error' : ''}`}
+      role={toast.tone === 'error' ? 'alert' : 'status'}
+      aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
+    >
+      {toast.tone === 'error' && (
+        <span className="toast-badge" aria-hidden="true">
+          ⚠
+        </span>
+      )}
+      <div className="toast-message">
+        {toast.tone === 'error' && <strong className="toast-prefix">Error: </strong>}
+        {toast.message}
+      </div>
+      <button
+        type="button"
+        className="ghost sm toast-dismiss"
+        aria-label="Dismiss notification"
+        onClick={() => setToast(null)}
+      >
+        ✕
+      </button>
+    </div>
+  ) : null;
+
   if (loadError) {
     return (
       <main style={{ padding: 32 }}>
@@ -1260,10 +1367,89 @@ export const App: React.FC = () => {
   }
 
   if (!project) {
+    if (!bootstrapLoaded) {
+      return (
+        <main style={{ padding: 32, color: 'var(--text-secondary)' }} aria-live="polite">
+          <h1 className="sr-only">Charter Worlds Studio</h1>
+          Loading Charter Worlds Studio ($0 Offline Stub)…
+        </main>
+      );
+    }
+
     return (
-      <main style={{ padding: 32, color: 'var(--text-secondary)' }} aria-live="polite">
-        <h1 className="sr-only">Charter Worlds Studio</h1>
-        Loading Charter Worlds Studio ($0 Offline Stub)…
+      <main className="empty-studio-shell">
+        <div className="empty-studio-card">
+          <div className="empty-studio-brand">
+            <span className="brand-mark" aria-hidden="true">
+              C
+            </span>
+            <h1 className="empty-studio-title">Charter Worlds Studio</h1>
+          </div>
+          <p className="empty-studio-copy">
+            Your workspace currently has no world projects. Create your first walkable town or
+            single room offline at $0, or import an existing <code>world-forge</code> JSON or{' '}
+            <code>.cwbundle.tgz</code> archive.
+          </p>
+          <input
+            ref={wfFileInputRef}
+            type="file"
+            accept=".json,application/json"
+            aria-label="Import world-forge JSON file"
+            tabIndex={-1}
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              void handleImportWfFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={bundleFileInputRef}
+            type="file"
+            accept=".tgz,.gz,application/gzip"
+            aria-label="Import portable .cwbundle.tgz archive"
+            tabIndex={-1}
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              void handleImportBundleFile(e.target.files?.[0]);
+              e.target.value = '';
+            }}
+          />
+          <div className="empty-studio-actions">
+            <button
+              type="button"
+              className="primary"
+              onClick={() => {
+                setNewModalKind('town');
+                setNewTitle('');
+              }}
+            >
+              + New Town
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNewModalKind('room');
+                setNewTitle('');
+              }}
+            >
+              + New Room
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setReimportIntoCurrent(false);
+                wfFileInputRef.current?.click();
+              }}
+            >
+              Import world-forge
+            </button>
+            <button type="button" onClick={() => bundleFileInputRef.current?.click()}>
+              Import .cwbundle
+            </button>
+          </div>
+        </div>
+        {createProjectModal}
+        {toastBanner}
       </main>
     );
   }
@@ -1297,156 +1483,165 @@ export const App: React.FC = () => {
             ))}
           </select>
 
-          <button
-            type="button"
-            className="sm"
-            onClick={() => {
-              setNewModalKind('town');
-              setNewTitle('');
-            }}
-          >
-            + New Town
-          </button>
-          <button
-            type="button"
-            className="sm"
-            onClick={() => {
-              setNewModalKind('room');
-              setNewTitle('');
-            }}
-          >
-            + New Room
-          </button>
-
-          <input
-            ref={wfFileInputRef}
-            type="file"
-            accept=".json,application/json"
-            aria-label="Import world-forge JSON file"
-            tabIndex={-1}
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              void handleImportWfFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            className="sm"
-            onClick={() => {
-              setReimportIntoCurrent(false);
-              wfFileInputRef.current?.click();
-            }}
-            title="Import a world-forge@5.2.0 .wfproject.json as a new Charter World"
-          >
-            Import world-forge
-          </button>
-          {project.importedFrom?.format === 'world-forge' && (
+          <div className="topbar-group">
             <button
               type="button"
               className="sm"
               onClick={() => {
-                setReimportIntoCurrent(true);
+                setNewModalKind('town');
+                setNewTitle('');
+              }}
+            >
+              + New Town
+            </button>
+            <button
+              type="button"
+              className="sm"
+              onClick={() => {
+                setNewModalKind('room');
+                setNewTitle('');
+              }}
+            >
+              + New Room
+            </button>
+
+            <input
+              ref={wfFileInputRef}
+              type="file"
+              accept=".json,application/json"
+              aria-label="Import world-forge JSON file"
+              tabIndex={-1}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                void handleImportWfFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              className="sm"
+              onClick={() => {
+                setReimportIntoCurrent(false);
                 wfFileInputRef.current?.click();
               }}
-              title="Re-import updated world-forge JSON while preserving pinned anchors & locked prompts"
+              title="Import a world-forge@5.2.0 .wfproject.json as a new Charter World"
             >
-              Re-import (Keep Anchors)
+              Import world-forge
             </button>
-          )}
+            {project.importedFrom?.format === 'world-forge' && (
+              <button
+                type="button"
+                className="sm"
+                onClick={() => {
+                  setReimportIntoCurrent(true);
+                  wfFileInputRef.current?.click();
+                }}
+                title="Re-import updated world-forge JSON while preserving pinned anchors & locked prompts"
+              >
+                Re-import (Keep Anchors)
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="topbar-right">
-          <input
-            ref={bundleFileInputRef}
-            type="file"
-            accept=".tgz,.gz,application/gzip"
-            aria-label="Import portable .cwbundle.tgz archive"
-            tabIndex={-1}
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              void handleImportBundleFile(e.target.files?.[0]);
-              e.target.value = '';
-            }}
-          />
-          <button
-            type="button"
-            className="sm"
-            onClick={() => bundleFileInputRef.current?.click()}
-            title="Import a verified portable .cwbundle.tgz world archive"
-          >
-            Import .cwbundle
-          </button>
-          <button
-            type="button"
-            className="sm"
-            onClick={() => setAuditModalOpen(true)}
-            title="Inspect per-room 3DGS splat readiness, staleness, 3D portal coverage, and commercial license audit"
-          >
-            Town Audit
-          </button>
-          <button
-            type="button"
-            className="sm"
-            onClick={() => setBundleModalOpen(true)}
-            title="Export portable SHA-256 verified .cwbundle.tgz archive or standalone itch.io Web Player .zip"
-          >
-            Export .cwbundle
-          </button>
-          <button
-            type="button"
-            className="sm"
-            onClick={() => downloadJsonFile(`${project.id}.charter.json`, project)}
-            title="Download single durable .charter.json project file"
-          >
-            Export JSON
-          </button>
-          <button
-            type="button"
-            className="sm"
-            disabled={exportingSplit}
-            aria-busy={exportingSplit}
-            onClick={() => void handleExportSplit()}
-            title="Export signed Phase 2 @ai-rpg-engine/content-schema 4.5.0 pack + manifest.json + stage.neural.json"
-          >
-            {exportingSplit ? 'Exporting Split…' : 'Export Phase 2 Split'}
-          </button>
-          <button
-            type="button"
-            className={dirty ? 'primary sm' : 'sm'}
-            onClick={() => void handleSave()}
-            disabled={!dirty || saving}
-          >
-            {saving ? 'Saving…' : dirty ? 'Save Changes (Ctrl+S)' : 'Saved'}
-          </button>
-
-          <button
-            type="button"
-            className={`pill ${
-              workerProbe?.online ? (workerProbe.busy ? 'sky' : 'emerald') : ''
-            }`}
-            style={{ cursor: 'pointer' }}
-            onClick={() => setWorkerModalOpen(true)}
-            title="Inspect local open-source GPU worker status (ws://127.0.0.1:8090)"
-          >
-            <span className="dot" aria-hidden="true" />
-            {workerProbe?.online
-              ? workerProbe.busy
-                ? `Worker: Streaming (${workerProbe.worker?.modelId ?? 'GPU'})`
-                : `Worker: Ready (${workerProbe.worker?.modelId ?? 'GPU'})`
-              : 'Worker: Offline'}
-          </button>
-
-          {bootstrap && (
-            <span
-              className="pill"
-              title="Verified Phase 0 ledger spend"
+          <div className="topbar-group">
+            <input
+              ref={bundleFileInputRef}
+              type="file"
+              accept=".tgz,.gz,application/gzip"
+              aria-label="Import portable .cwbundle.tgz archive"
+              tabIndex={-1}
+              style={{ display: 'none' }}
+              onChange={(e) => {
+                void handleImportBundleFile(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <button
+              type="button"
+              className="sm"
+              onClick={() => bundleFileInputRef.current?.click()}
+              title="Import a verified portable .cwbundle.tgz world archive"
             >
-              Ledger ${bootstrap.spendSummary.cumulativeActualUsd.toFixed(2)} / $
-              {bootstrap.spendSummary.maxCumulativeSpendUsd.toFixed(0)} ·{' '}
-              {bootstrap.spendSummary.rpdToday}/{bootstrap.spendSummary.dailyRpdLimit} RPD
-            </span>
-          )}
+              Import .cwbundle
+            </button>
+            <button
+              type="button"
+              className="sm"
+              onClick={() => setAuditModalOpen(true)}
+              title="Inspect per-room 3DGS splat readiness, staleness, 3D portal coverage, and commercial license audit"
+            >
+              Town Audit
+            </button>
+            <button
+              type="button"
+              className="sm"
+              onClick={() => setBundleModalOpen(true)}
+              title="Export portable SHA-256 verified .cwbundle.tgz archive or standalone itch.io Web Player .zip"
+            >
+              Export .cwbundle
+            </button>
+            <button
+              type="button"
+              className="sm"
+              onClick={() => downloadJsonFile(`${project.id}.charter.json`, project)}
+              title="Download single durable .charter.json project file"
+            >
+              Export JSON
+            </button>
+            <button
+              type="button"
+              className="sm"
+              disabled={exportingSplit}
+              aria-busy={exportingSplit}
+              onClick={() => void handleExportSplit()}
+              title="Export signed Phase 2 @ai-rpg-engine/content-schema 4.5.0 pack + manifest.json + stage.neural.json"
+            >
+              {exportingSplit ? 'Exporting Split…' : 'Export Phase 2 Split'}
+            </button>
+            <button
+              type="button"
+              className={dirty ? 'primary sm' : 'sm'}
+              onClick={() => void handleSave()}
+              disabled={!dirty || saving}
+            >
+              {saving ? 'Saving…' : dirty ? 'Save Changes (Ctrl+S)' : 'Saved'}
+            </button>
+          </div>
+
+          <div className="topbar-group">
+            <button
+              type="button"
+              className={`pill ${
+                workerProbe?.online ? (workerProbe.busy ? 'sky' : 'emerald') : ''
+              }`}
+              style={{ cursor: 'pointer' }}
+              onClick={() => setWorkerModalOpen(true)}
+              title="Inspect local open-source GPU worker status (ws://127.0.0.1:8090)"
+            >
+              <span className="dot" aria-hidden="true" />
+              {workerProbe?.online
+                ? workerProbe.busy
+                  ? `Worker: Streaming (${workerProbe.worker?.modelId ?? 'GPU'})`
+                  : `Worker: Ready (${workerProbe.worker?.modelId ?? 'GPU'})`
+                : 'Worker: Offline'}
+            </button>
+
+            {bootstrap && (
+              <span
+                className="pill"
+                title={`Verified Phase 0 ledger spend: $${bootstrap.spendSummary.cumulativeActualUsd.toFixed(2)} / $${bootstrap.spendSummary.maxCumulativeSpendUsd.toFixed(0)} · ${bootstrap.spendSummary.rpdToday}/${bootstrap.spendSummary.dailyRpdLimit} RPD`}
+              >
+                Ledger ${bootstrap.spendSummary.cumulativeActualUsd.toFixed(2)} / $
+                {bootstrap.spendSummary.maxCumulativeSpendUsd.toFixed(0)}
+                <span className="ledger-detail">
+                  {' '}
+                  · {bootstrap.spendSummary.rpdToday}/{bootstrap.spendSummary.dailyRpdLimit} RPD
+                </span>
+              </span>
+            )}
+          </div>
         </div>
       </header>
 
@@ -1709,113 +1904,123 @@ export const App: React.FC = () => {
                 </span>
               </div>
 
-              <div
-                className="audit-scroll"
-                tabIndex={0}
-                role="region"
-                aria-label="Room readiness audit table"
-              >
-                <table className="audit-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Room</th>
-                      <th scope="col">3DGS Splat</th>
-                      <th scope="col">3D Portals</th>
-                      <th scope="col">License</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map(({ room, splat, anchor, staleSplat, connectedCount, placedPortals, ncReasons }) => (
-                      <tr key={room.id}>
-                        <td>
-                          <button
-                            type="button"
-                            className="audit-room-link"
-                            onClick={() => {
-                              setSelectedRoomId(room.id);
-                              setFromRoomId(undefined);
-                              setAuditModalOpen(false);
-                            }}
-                          >
-                            {room.name}
-                          </button>
-                        </td>
-                        <td>
-                          {splat ? (
-                            <span className={`pill ${staleSplat ? 'warn' : 'emerald'}`}>
-                              {staleSplat
-                                ? `Stale .${splat.format} (Anchor changed)`
-                                : `Baked .${splat.format} (${(splat.byteLength / 1024).toFixed(0)} KB)`}
-                            </span>
-                          ) : anchor ? (
-                            <span className="pill">2D Anchor Only</span>
-                          ) : (
-                            <span className="pill">Text Prompt Only</span>
-                          )}
-                        </td>
-                        <td>
-                          <span className="audit-mono">
-                            {placedPortals} / {connectedCount}
-                          </span>
-                        </td>
-                        <td>
-                          {ncReasons.length > 0 ? (
-                            <span className="pill warn">NC — {ncReasons.join(', ')}</span>
-                          ) : (
-                            <span className="pill emerald">Commercial OK</span>
-                          )}
-                        </td>
+              <div className="modal-body">
+                <div
+                  className="audit-scroll"
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Room readiness audit table"
+                >
+                  <table className="audit-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Room</th>
+                        <th scope="col">3DGS Splat</th>
+                        <th scope="col">3D Portals</th>
+                        <th scope="col">License</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {reachability.findings.length > 0 && (
-                <div style={{ marginTop: 10 }}>
-                  <div className="field-label" style={{ marginBottom: 4 }}>
-                    Reachability, Encounter &amp; Equipment Audit ({reachability.findings.length})
-                  </div>
-                  {reachability.findings.map((finding, idx) => {
-                    const navTarget = resolveAuditFindingFocusTarget(project, finding, idx + 1);
-                    return (
-                      <div
-                        key={`${finding.code}-${idx}`}
-                        className={`lint-item lint-item-row ${
-                          finding.severity === 'error'
-                            ? 'error'
-                            : finding.severity === 'warning'
-                              ? 'warning'
-                              : ''
-                        }`}
-                        style={
-                          finding.severity === 'info'
-                            ? {
-                                background: 'rgba(115, 184, 255, 0.1)',
-                                borderColor: 'rgba(115, 184, 255, 0.35)',
-                                color: '#b8dcff',
-                              }
-                            : undefined
-                        }
-                      >
-                        <span>
-                          <strong>{finding.code}:</strong> {finding.message}
-                        </span>
-                        {navTarget && (
-                          <button
-                            type="button"
-                            className="sm lint-item-focus-btn"
-                            aria-label={`${navTarget.buttonLabel} (${finding.code})`}
-                            onClick={() => handleFocusAuditFinding(finding)}
-                          >
-                            {navTarget.buttonLabel} →
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })}
+                    </thead>
+                    <tbody>
+                      {rows.map(({ room, splat, anchor, staleSplat, connectedCount, placedPortals, ncReasons }) => (
+                        <tr key={room.id}>
+                          <td>
+                            <button
+                              type="button"
+                              className="audit-room-link"
+                              onClick={() => {
+                                setSelectedRoomId(room.id);
+                                setFromRoomId(undefined);
+                                setAuditModalOpen(false);
+                              }}
+                            >
+                              {room.name}
+                            </button>
+                          </td>
+                          <td>
+                            {splat ? (
+                              <span className={`pill ${staleSplat ? 'warn' : 'emerald'}`}>
+                                {staleSplat
+                                  ? `Stale .${splat.format} (Anchor changed)`
+                                  : `Baked .${splat.format} (${(splat.byteLength / 1024).toFixed(0)} KB)`}
+                              </span>
+                            ) : anchor ? (
+                              <span className="pill">2D Anchor Only</span>
+                            ) : (
+                              <span className="pill">Text Prompt Only</span>
+                            )}
+                          </td>
+                          <td>
+                            <span className="audit-mono">
+                              {placedPortals} / {connectedCount}
+                            </span>
+                          </td>
+                          <td>
+                            {ncReasons.length > 0 ? (
+                              <span className="pill warn">NC — {ncReasons.join(', ')}</span>
+                            ) : (
+                              <span className="pill emerald">Commercial OK</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-              )}
+
+                {reachability.findings.length > 0 && (
+                  <div style={{ marginTop: 10 }}>
+                    <div className="field-label" style={{ marginBottom: 4 }}>
+                      Reachability, Encounter &amp; Equipment Audit ({reachability.findings.length})
+                    </div>
+                    {reachability.findings.map((finding, idx) => {
+                      const navTarget = resolveAuditFindingFocusTarget(project, finding, idx + 1);
+                      const auditFinding = finding as TownAuditFinding & {
+                        title?: string;
+                        remediation?: string;
+                      };
+                      const severityClass =
+                        finding.severity === 'error'
+                          ? 'error'
+                          : finding.severity === 'warning'
+                            ? 'warning'
+                            : 'info';
+                      return (
+                        <div
+                          key={`${finding.code}-${idx}`}
+                          className={`lint-item lint-item-row ${severityClass}`}
+                        >
+                          <div className="lint-item-content">
+                            <div>
+                              <strong>
+                                {auditFinding.title
+                                  ? `${auditFinding.title} (${finding.code})`
+                                  : finding.code}
+                                :
+                              </strong>{' '}
+                              {finding.message}
+                            </div>
+                            {auditFinding.remediation && (
+                              <div className="lint-item-remediation">
+                                {auditFinding.remediation}
+                              </div>
+                            )}
+                          </div>
+                          {navTarget && (
+                            <button
+                              type="button"
+                              className="sm lint-item-focus-btn"
+                              aria-label={`${navTarget.buttonLabel} (${finding.code})`}
+                              onClick={() => handleFocusAuditFinding(finding)}
+                            >
+                              {navTarget.buttonLabel} →
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               <div className="modal-actions">
                 <button
@@ -1926,83 +2131,9 @@ export const App: React.FC = () => {
       )}
 
       {/* Create New Room / Town Modal */}
-      {newModalKind && (
-        <div
-          className="modal-backdrop"
-          onClick={() => {
-            if (!creatingProjectRef.current) setNewModalKind(null);
-          }}
-        >
-          <form
-            className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="create-world-modal-title"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={(e) => void handleCreateSubmit(e)}
-          >
-            <h2 id="create-world-modal-title" className="modal-title">
-              Create New Walkable {newModalKind === 'room' ? 'Room' : 'Town'} ($0 Offline)
-            </h2>
-            <div className="field-group">
-              <label className="field-label" htmlFor="create-world-title-input">
-                World Title
-              </label>
-              <input
-                id="create-world-title-input"
-                type="text"
-                placeholder={newModalKind === 'room' ? 'e.g. Rainy Noir Office' : 'e.g. Redstone Outpost'}
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-                disabled={creatingProject}
-                autoFocus
-              />
-            </div>
-            <div className="field-group">
-              <label className="field-label" htmlFor="create-world-genre-input">
-                Genre / Aesthetic
-              </label>
-              <input
-                id="create-world-genre-input"
-                type="text"
-                placeholder="e.g. sci-fi station, dark fantasy, frontier noir..."
-                value={newGenre}
-                onChange={(e) => setNewGenre(e.target.value)}
-                disabled={creatingProject}
-              />
-            </div>
-            <div className="modal-actions">
-              <button
-                type="button"
-                disabled={creatingProject}
-                onClick={() => setNewModalKind(null)}
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="primary"
-                disabled={creatingProject}
-                aria-busy={creatingProject}
-              >
-                {creatingProject
-                  ? 'Creating…'
-                  : `Create ${newModalKind === 'room' ? 'Room' : 'Town'}`}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {createProjectModal}
 
-      {toast && (
-        <div
-          className={`toast${toast.tone === 'error' ? ' toast-error' : ''}`}
-          role={toast.tone === 'error' ? 'alert' : 'status'}
-          aria-live={toast.tone === 'error' ? 'assertive' : 'polite'}
-        >
-          {toast.message}
-        </div>
-      )}
+      {toastBanner}
     </div>
   );
 };
