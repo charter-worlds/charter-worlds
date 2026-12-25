@@ -351,43 +351,43 @@
         "path": "LICENSE"
       },
       {
-        "commits": 10,
-        "lines": 749,
+        "commits": 11,
+        "lines": 751,
         "path": "README.es.md"
       },
       {
-        "commits": 10,
-        "lines": 735,
+        "commits": 11,
+        "lines": 737,
         "path": "README.fr.md"
       },
       {
-        "commits": 10,
-        "lines": 721,
+        "commits": 11,
+        "lines": 723,
         "path": "README.hi.md"
       },
       {
-        "commits": 10,
-        "lines": 709,
+        "commits": 11,
+        "lines": 711,
         "path": "README.it.md"
       },
       {
-        "commits": 10,
-        "lines": 749,
+        "commits": 11,
+        "lines": 751,
         "path": "README.ja.md"
       },
       {
-        "commits": 19,
-        "lines": 795,
+        "commits": 20,
+        "lines": 797,
         "path": "README.md"
       },
       {
-        "commits": 10,
-        "lines": 749,
+        "commits": 11,
+        "lines": 751,
         "path": "README.pt-BR.md"
       },
       {
-        "commits": 10,
-        "lines": 715,
+        "commits": 11,
+        "lines": 717,
         "path": "README.zh.md"
       },
       {
@@ -416,8 +416,8 @@
         "path": "THIRD_PARTY_NOTICES.md"
       },
       {
-        "commits": 1,
-        "lines": 145,
+        "commits": 2,
+        "lines": 155,
         "path": "atlas/README.md"
       },
       {
@@ -426,18 +426,18 @@
         "path": "atlas/boundaries.yaml"
       },
       {
-        "commits": 1,
-        "lines": 1452,
+        "commits": 2,
+        "lines": 1482,
         "path": "atlas/page.json"
       },
       {
-        "commits": 1,
-        "lines": 3092,
+        "commits": 2,
+        "lines": 4109,
         "path": "atlas/statistics.json"
       },
       {
-        "commits": 1,
-        "lines": 23371,
+        "commits": 2,
+        "lines": 23393,
         "path": "atlas/structure.json"
       },
       {
@@ -586,13 +586,13 @@
         "path": "site/astro.config.mjs"
       },
       {
-        "commits": 2,
-        "lines": 6108,
+        "commits": 3,
+        "lines": 6210,
         "path": "site/package-lock.json"
       },
       {
-        "commits": 2,
-        "lines": 21,
+        "commits": 3,
+        "lines": 24,
         "path": "site/package.json"
       },
       {
@@ -1751,9 +1751,9 @@
     "level": "low",
     "reason": "fewer than 25 source files reach 10 revisions in the window"
   },
-  "generatedAt": "2026-12-25T21:02:03.606Z",
+  "generatedAt": "2026-12-25T21:32:36.849Z",
   "generatedFrom": {
-    "commit": "24ee6a219b6bc36368869d1344173e108d7281c8"
+    "commit": "5f6246931ca527c573aee96ced18144e26076685"
   },
   "packageImports": {
     "filesWithLeftOutImports": 0,
@@ -1767,58 +1767,58 @@
     {
       "a": "CHANGELOG.md",
       "b": "README.es.md",
-      "either": 16,
+      "either": 17,
       "shared": 9,
-      "strength": 0.5625
+      "strength": 0.529412
     },
     {
       "a": "CHANGELOG.md",
       "b": "README.fr.md",
-      "either": 16,
+      "either": 17,
       "shared": 9,
-      "strength": 0.5625
+      "strength": 0.529412
     },
     {
       "a": "CHANGELOG.md",
       "b": "README.hi.md",
-      "either": 16,
+      "either": 17,
       "shared": 9,
-      "strength": 0.5625
+      "strength": 0.529412
     },
     {
       "a": "CHANGELOG.md",
       "b": "README.it.md",
-      "either": 16,
+      "either": 17,
       "shared": 9,
-      "strength": 0.5625
+      "strength": 0.529412
     },
     {
       "a": "CHANGELOG.md",
       "b": "README.ja.md",
-      "either": 16,
+      "either": 17,
       "shared": 9,
-      "strength": 0.5625
+      "strength": 0.529412
     },
     {
       "a": "CHANGELOG.md",
       "b": "README.md",
-      "either": 21,
+      "either": 22,
       "shared": 13,
-      "strength": 0.619048
+      "strength": 0.590909
     },
     {
       "a": "CHANGELOG.md",
       "b": "README.pt-BR.md",
-      "either": 16,
+      "either": 17,
       "shared": 9,
-      "strength": 0.5625
+      "strength": 0.529412
     },
     {
       "a": "CHANGELOG.md",
       "b": "README.zh.md",
-      "either": 16,
+      "either": 17,
       "shared": 9,
-      "strength": 0.5625
+      "strength": 0.529412
     },
     {
       "a": "CHANGELOG.md",
@@ -1900,709 +1900,653 @@
     {
       "a": "README.es.md",
       "b": "README.fr.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.es.md",
       "b": "README.hi.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.es.md",
       "b": "README.it.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.es.md",
       "b": "README.ja.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.es.md",
       "b": "README.md",
-      "either": 19,
-      "shared": 10,
-      "strength": 0.526316
+      "either": 20,
+      "shared": 11,
+      "strength": 0.55
     },
     {
       "a": "README.es.md",
       "b": "README.pt-BR.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.es.md",
       "b": "README.zh.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.es.md",
       "b": "SECURITY.md",
-      "either": 15,
+      "either": 16,
       "shared": 9,
-      "strength": 0.6
+      "strength": 0.5625
     },
     {
       "a": "README.es.md",
       "b": "SHIP_GATE.md",
-      "either": 10,
+      "either": 11,
       "shared": 9,
-      "strength": 0.9
+      "strength": 0.818182
     },
     {
       "a": "README.es.md",
       "b": "site/src/content/docs/handbook/architecture.md",
-      "either": 14,
-      "shared": 8,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.es.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.es.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.es.md",
-      "b": "site/src/content/docs/handbook/reference.md",
       "either": 15,
       "shared": 8,
       "strength": 0.533333
     },
     {
       "a": "README.es.md",
-      "b": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
       "either": 15,
       "shared": 9,
       "strength": 0.6
     },
     {
       "a": "README.es.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 14,
-      "shared": 7,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 9,
+      "strength": 0.6
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 8,
       "strength": 0.5
     },
     {
       "a": "README.es.md",
-      "b": "site/src/site-config.ts",
-      "either": 17,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 16,
       "shared": 9,
-      "strength": 0.529412
+      "strength": 0.5625
+    },
+    {
+      "a": "README.es.md",
+      "b": "site/src/site-config.ts",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
     },
     {
       "a": "README.fr.md",
       "b": "README.hi.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.fr.md",
       "b": "README.it.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.fr.md",
       "b": "README.ja.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.fr.md",
       "b": "README.md",
-      "either": 19,
-      "shared": 10,
-      "strength": 0.526316
+      "either": 20,
+      "shared": 11,
+      "strength": 0.55
     },
     {
       "a": "README.fr.md",
       "b": "README.pt-BR.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.fr.md",
       "b": "README.zh.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.fr.md",
       "b": "SECURITY.md",
-      "either": 15,
+      "either": 16,
       "shared": 9,
-      "strength": 0.6
+      "strength": 0.5625
     },
     {
       "a": "README.fr.md",
       "b": "SHIP_GATE.md",
-      "either": 10,
+      "either": 11,
       "shared": 9,
-      "strength": 0.9
+      "strength": 0.818182
     },
     {
       "a": "README.fr.md",
       "b": "site/src/content/docs/handbook/architecture.md",
-      "either": 14,
-      "shared": 8,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.fr.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.fr.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.fr.md",
-      "b": "site/src/content/docs/handbook/reference.md",
       "either": 15,
       "shared": 8,
       "strength": 0.533333
     },
     {
       "a": "README.fr.md",
-      "b": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
       "either": 15,
       "shared": 9,
       "strength": 0.6
     },
     {
       "a": "README.fr.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 14,
-      "shared": 7,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 9,
+      "strength": 0.6
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 8,
       "strength": 0.5
     },
     {
       "a": "README.fr.md",
-      "b": "site/src/site-config.ts",
-      "either": 17,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 16,
       "shared": 9,
-      "strength": 0.529412
+      "strength": 0.5625
+    },
+    {
+      "a": "README.fr.md",
+      "b": "site/src/site-config.ts",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
     },
     {
       "a": "README.hi.md",
       "b": "README.it.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.hi.md",
       "b": "README.ja.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.hi.md",
       "b": "README.md",
-      "either": 19,
-      "shared": 10,
-      "strength": 0.526316
+      "either": 20,
+      "shared": 11,
+      "strength": 0.55
     },
     {
       "a": "README.hi.md",
       "b": "README.pt-BR.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.hi.md",
       "b": "README.zh.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.hi.md",
       "b": "SECURITY.md",
-      "either": 15,
+      "either": 16,
       "shared": 9,
-      "strength": 0.6
+      "strength": 0.5625
     },
     {
       "a": "README.hi.md",
       "b": "SHIP_GATE.md",
-      "either": 10,
+      "either": 11,
       "shared": 9,
-      "strength": 0.9
+      "strength": 0.818182
     },
     {
       "a": "README.hi.md",
       "b": "site/src/content/docs/handbook/architecture.md",
-      "either": 14,
-      "shared": 8,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.hi.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.hi.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.hi.md",
-      "b": "site/src/content/docs/handbook/reference.md",
       "either": 15,
       "shared": 8,
       "strength": 0.533333
     },
     {
       "a": "README.hi.md",
-      "b": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
       "either": 15,
       "shared": 9,
       "strength": 0.6
     },
     {
       "a": "README.hi.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 14,
-      "shared": 7,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 9,
+      "strength": 0.6
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 8,
       "strength": 0.5
     },
     {
       "a": "README.hi.md",
-      "b": "site/src/site-config.ts",
-      "either": 17,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 16,
       "shared": 9,
-      "strength": 0.529412
+      "strength": 0.5625
+    },
+    {
+      "a": "README.hi.md",
+      "b": "site/src/site-config.ts",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
     },
     {
       "a": "README.it.md",
       "b": "README.ja.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.it.md",
       "b": "README.md",
-      "either": 19,
-      "shared": 10,
-      "strength": 0.526316
+      "either": 20,
+      "shared": 11,
+      "strength": 0.55
     },
     {
       "a": "README.it.md",
       "b": "README.pt-BR.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.it.md",
       "b": "README.zh.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.it.md",
       "b": "SECURITY.md",
-      "either": 15,
+      "either": 16,
       "shared": 9,
-      "strength": 0.6
+      "strength": 0.5625
     },
     {
       "a": "README.it.md",
       "b": "SHIP_GATE.md",
-      "either": 10,
+      "either": 11,
       "shared": 9,
-      "strength": 0.9
+      "strength": 0.818182
     },
     {
       "a": "README.it.md",
       "b": "site/src/content/docs/handbook/architecture.md",
-      "either": 14,
-      "shared": 8,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.it.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.it.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.it.md",
-      "b": "site/src/content/docs/handbook/reference.md",
       "either": 15,
       "shared": 8,
       "strength": 0.533333
     },
     {
       "a": "README.it.md",
-      "b": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
       "either": 15,
       "shared": 9,
       "strength": 0.6
     },
     {
       "a": "README.it.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 14,
-      "shared": 7,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 9,
+      "strength": 0.6
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 8,
       "strength": 0.5
     },
     {
       "a": "README.it.md",
-      "b": "site/src/site-config.ts",
-      "either": 17,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 16,
       "shared": 9,
-      "strength": 0.529412
+      "strength": 0.5625
+    },
+    {
+      "a": "README.it.md",
+      "b": "site/src/site-config.ts",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
     },
     {
       "a": "README.ja.md",
       "b": "README.md",
-      "either": 19,
-      "shared": 10,
-      "strength": 0.526316
+      "either": 20,
+      "shared": 11,
+      "strength": 0.55
     },
     {
       "a": "README.ja.md",
       "b": "README.pt-BR.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.ja.md",
       "b": "README.zh.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.ja.md",
       "b": "SECURITY.md",
-      "either": 15,
+      "either": 16,
       "shared": 9,
-      "strength": 0.6
+      "strength": 0.5625
     },
     {
       "a": "README.ja.md",
       "b": "SHIP_GATE.md",
-      "either": 10,
+      "either": 11,
       "shared": 9,
-      "strength": 0.9
+      "strength": 0.818182
     },
     {
       "a": "README.ja.md",
       "b": "site/src/content/docs/handbook/architecture.md",
-      "either": 14,
-      "shared": 8,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.ja.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.ja.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.ja.md",
-      "b": "site/src/content/docs/handbook/reference.md",
       "either": 15,
       "shared": 8,
       "strength": 0.533333
     },
     {
       "a": "README.ja.md",
-      "b": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
       "either": 15,
       "shared": 9,
       "strength": 0.6
     },
     {
       "a": "README.ja.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 14,
-      "shared": 7,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 9,
+      "strength": 0.6
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 8,
       "strength": 0.5
     },
     {
       "a": "README.ja.md",
-      "b": "site/src/site-config.ts",
-      "either": 17,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 16,
       "shared": 9,
-      "strength": 0.529412
+      "strength": 0.5625
+    },
+    {
+      "a": "README.ja.md",
+      "b": "site/src/site-config.ts",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
     },
     {
       "a": "README.md",
       "b": "README.pt-BR.md",
-      "either": 19,
-      "shared": 10,
-      "strength": 0.526316
-    },
-    {
-      "a": "README.md",
-      "b": "README.zh.md",
-      "either": 19,
-      "shared": 10,
-      "strength": 0.526316
-    },
-    {
-      "a": "README.md",
-      "b": "SECURITY.md",
-      "either": 21,
-      "shared": 12,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.md",
-      "b": "package-lock.json",
-      "either": 25,
-      "shared": 16,
-      "strength": 0.64
-    },
-    {
-      "a": "README.md",
-      "b": "package.json",
-      "either": 28,
-      "shared": 17,
-      "strength": 0.607143
-    },
-    {
-      "a": "README.md",
-      "b": "site/src/content/docs/handbook/architecture.md",
       "either": 20,
       "shared": 11,
       "strength": 0.55
     },
     {
       "a": "README.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
+      "b": "README.zh.md",
       "either": 20,
-      "shared": 12,
-      "strength": 0.6
+      "shared": 11,
+      "strength": 0.55
     },
     {
       "a": "README.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 20,
+      "b": "SECURITY.md",
+      "either": 22,
       "shared": 12,
-      "strength": 0.6
+      "strength": 0.545455
     },
     {
       "a": "README.md",
-      "b": "site/src/content/docs/handbook/reference.md",
+      "b": "package-lock.json",
+      "either": 26,
+      "shared": 16,
+      "strength": 0.615385
+    },
+    {
+      "a": "README.md",
+      "b": "package.json",
+      "either": 29,
+      "shared": 17,
+      "strength": 0.586207
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/architecture.md",
       "either": 21,
       "shared": 11,
       "strength": 0.52381
     },
     {
       "a": "README.md",
-      "b": "site/src/content/docs/handbook/security.md",
-      "either": 20,
-      "shared": 13,
-      "strength": 0.65
+      "b": "site/src/content/docs/handbook/getting-started.md",
+      "either": 21,
+      "shared": 12,
+      "strength": 0.571429
     },
     {
       "a": "README.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 20,
-      "shared": 10,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 21,
+      "shared": 12,
+      "strength": 0.571429
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 22,
+      "shared": 11,
       "strength": 0.5
     },
     {
       "a": "README.md",
-      "b": "site/src/site-config.ts",
-      "either": 22,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 21,
       "shared": 13,
-      "strength": 0.590909
+      "strength": 0.619048
+    },
+    {
+      "a": "README.md",
+      "b": "site/src/site-config.ts",
+      "either": 23,
+      "shared": 13,
+      "strength": 0.565217
     },
     {
       "a": "README.pt-BR.md",
       "b": "README.zh.md",
-      "either": 10,
-      "shared": 10,
+      "either": 11,
+      "shared": 11,
       "strength": 1
     },
     {
       "a": "README.pt-BR.md",
       "b": "SECURITY.md",
-      "either": 15,
+      "either": 16,
       "shared": 9,
-      "strength": 0.6
+      "strength": 0.5625
     },
     {
       "a": "README.pt-BR.md",
       "b": "SHIP_GATE.md",
-      "either": 10,
+      "either": 11,
       "shared": 9,
-      "strength": 0.9
+      "strength": 0.818182
     },
     {
       "a": "README.pt-BR.md",
       "b": "site/src/content/docs/handbook/architecture.md",
-      "either": 14,
-      "shared": 8,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.pt-BR.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.pt-BR.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.pt-BR.md",
-      "b": "site/src/content/docs/handbook/reference.md",
       "either": 15,
       "shared": 8,
       "strength": 0.533333
     },
     {
       "a": "README.pt-BR.md",
-      "b": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
       "either": 15,
       "shared": 9,
       "strength": 0.6
     },
     {
       "a": "README.pt-BR.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 14,
-      "shared": 7,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 9,
+      "strength": 0.6
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 8,
       "strength": 0.5
     },
     {
       "a": "README.pt-BR.md",
-      "b": "site/src/site-config.ts",
-      "either": 17,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 16,
       "shared": 9,
-      "strength": 0.529412
+      "strength": 0.5625
+    },
+    {
+      "a": "README.pt-BR.md",
+      "b": "site/src/site-config.ts",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
     },
     {
       "a": "README.zh.md",
       "b": "SECURITY.md",
-      "either": 15,
+      "either": 16,
       "shared": 9,
-      "strength": 0.6
+      "strength": 0.5625
     },
     {
       "a": "README.zh.md",
       "b": "SHIP_GATE.md",
-      "either": 10,
+      "either": 11,
       "shared": 9,
-      "strength": 0.9
+      "strength": 0.818182
     },
     {
       "a": "README.zh.md",
       "b": "site/src/content/docs/handbook/architecture.md",
-      "either": 14,
-      "shared": 8,
-      "strength": 0.571429
-    },
-    {
-      "a": "README.zh.md",
-      "b": "site/src/content/docs/handbook/getting-started.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.zh.md",
-      "b": "site/src/content/docs/handbook/index.md",
-      "either": 14,
-      "shared": 9,
-      "strength": 0.642857
-    },
-    {
-      "a": "README.zh.md",
-      "b": "site/src/content/docs/handbook/reference.md",
       "either": 15,
       "shared": 8,
       "strength": 0.533333
     },
     {
       "a": "README.zh.md",
-      "b": "site/src/content/docs/handbook/security.md",
+      "b": "site/src/content/docs/handbook/getting-started.md",
       "either": 15,
       "shared": 9,
       "strength": 0.6
     },
     {
       "a": "README.zh.md",
-      "b": "site/src/content/docs/handbook/usage.md",
-      "either": 14,
-      "shared": 7,
+      "b": "site/src/content/docs/handbook/index.md",
+      "either": 15,
+      "shared": 9,
+      "strength": 0.6
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/content/docs/handbook/reference.md",
+      "either": 16,
+      "shared": 8,
       "strength": 0.5
     },
     {
       "a": "README.zh.md",
-      "b": "site/src/site-config.ts",
-      "either": 17,
+      "b": "site/src/content/docs/handbook/security.md",
+      "either": 16,
       "shared": 9,
-      "strength": 0.529412
+      "strength": 0.5625
+    },
+    {
+      "a": "README.zh.md",
+      "b": "site/src/site-config.ts",
+      "either": 18,
+      "shared": 9,
+      "strength": 0.5
     },
     {
       "a": "ROADMAP.md",
@@ -3084,16 +3028,16 @@
     "floor": "fallen",
     "floorHeld": false,
     "floorTrigger": "revision-depth",
-    "headDate": "2026-12-25T15:59:20-05:00",
-    "inScopeFiles": 284,
+    "headDate": "2026-12-25T16:02:04-05:00",
+    "inScopeFiles": 285,
     "pinnedStart": null,
     "priorFloor": "fallen",
-    "qualifyingCommits": 108,
+    "qualifyingCommits": 109,
     "qualifyingMinimum": 30,
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-06-28T20:59:20.000Z",
+    "since": "2026-06-28T21:02:04.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",

@@ -21,6 +21,10 @@ import {
   type StudioAuditFocusTarget,
 } from './audit-navigation.js';
 import {
+  captureStudioModalOpener,
+  installStudioFocusTracker,
+} from './modal-focus.js';
+import {
   ApiError,
   advanceRpgTurn,
   createProject,
@@ -441,10 +445,14 @@ export const App: React.FC = () => {
     bundleModalOpen || auditModalOpen || workerModalOpen || newModalKind !== null;
 
   useEffect(() => {
+    installStudioFocusTracker();
+  }, []);
+
+  useEffect(() => {
     if (anyAppModalOpen) {
       skipModalRestoreRef.current = false;
-      if (!modalReturnFocusRef.current && document.activeElement instanceof HTMLElement) {
-        modalReturnFocusRef.current = document.activeElement;
+      if (!modalReturnFocusRef.current) {
+        modalReturnFocusRef.current = captureStudioModalOpener(activeModalDialogRef.current);
       }
       return;
     }
@@ -1840,7 +1848,8 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="sm"
-              onClick={() => {
+              onClick={(e) => {
+                modalReturnFocusRef.current = e.currentTarget;
                 setAuditSeverityFilter('all');
                 setAuditModalOpen(true);
               }}
@@ -1851,7 +1860,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="sm"
-              onClick={() => setBundleModalOpen(true)}
+              onClick={(e) => {
+                modalReturnFocusRef.current = e.currentTarget;
+                setBundleModalOpen(true);
+              }}
               title="Export portable SHA-256 verified .cwbundle.tgz archive or standalone itch.io Web Player .zip"
             >
               Export .cwbundle
@@ -1933,7 +1945,10 @@ export const App: React.FC = () => {
                 workerProbe?.online ? (workerProbe.busy ? 'sky' : 'emerald') : ''
               }`}
               style={{ cursor: 'pointer' }}
-              onClick={() => setWorkerModalOpen(true)}
+              onClick={(e) => {
+                modalReturnFocusRef.current = e.currentTarget;
+                setWorkerModalOpen(true);
+              }}
               title="Inspect local open-source GPU worker status (ws://127.0.0.1:8090)"
             >
               <span className="dot" aria-hidden="true" />
@@ -2249,7 +2264,16 @@ export const App: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {rows.map(({ room, splat, anchor, staleSplat, connectedCount, placedPortals, ncReasons }) => (
+                      {rows.map(({ room, splat, anchor, staleSplat, connectedCount, placedPortals, ncReasons }) => {
+                        const splatCellLabel = splat
+                          ? staleSplat
+                            ? `Stale .${splat.format} (Anchor changed)`
+                            : `Baked .${splat.format} (${(splat.byteLength / 1024).toFixed(0)} KB)`
+                          : anchor
+                            ? '2D Anchor Only'
+                            : 'Text Prompt Only';
+                        const portalsCellLabel = `${placedPortals} / ${connectedCount}`;
+                        return (
                         <tr key={room.id}>
                           <td>
                             <button
@@ -2269,19 +2293,15 @@ export const App: React.FC = () => {
                             <button
                               type="button"
                               className="audit-cell-btn"
-                              aria-label={`Open Anchors tab for ${room.name} (3DGS Splat)`}
+                              aria-label={`${splatCellLabel} — Open Anchors tab for ${room.name}`}
                               onClick={() => handleJumpToRoomAnchors(room.id)}
                             >
                               {splat ? (
                                 <span className={`pill ${staleSplat ? 'warn' : 'emerald'}`}>
-                                  {staleSplat
-                                    ? `Stale .${splat.format} (Anchor changed)`
-                                    : `Baked .${splat.format} (${(splat.byteLength / 1024).toFixed(0)} KB)`}
+                                  {splatCellLabel}
                                 </span>
-                              ) : anchor ? (
-                                <span className="pill">2D Anchor Only</span>
                               ) : (
-                                <span className="pill">Text Prompt Only</span>
+                                <span className="pill">{splatCellLabel}</span>
                               )}
                             </button>
                           </td>
@@ -2289,11 +2309,11 @@ export const App: React.FC = () => {
                             <button
                               type="button"
                               className="audit-cell-btn"
-                              aria-label={`Open Anchors tab for ${room.name} (3D Portals)`}
+                              aria-label={`${portalsCellLabel} 3D Portals — Open Anchors tab for ${room.name}`}
                               onClick={() => handleJumpToRoomAnchors(room.id)}
                             >
                               <span className="audit-mono">
-                                {placedPortals} / {connectedCount}
+                                {portalsCellLabel}
                               </span>
                             </button>
                           </td>
@@ -2305,7 +2325,8 @@ export const App: React.FC = () => {
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

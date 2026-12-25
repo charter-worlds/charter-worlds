@@ -14,6 +14,7 @@ import type {
 } from '../../../shared/rpg-types.js';
 import { SNAPSHOT_MAX_JSON_BYTES } from '../../../shared/snapshot-codec.js';
 import type { StudioRpgLoadMismatch } from '../../api.js';
+import { captureStudioModalOpener } from '../../modal-focus.js';
 
 export type StudioRpgDrawerKind = 'none' | 'bag' | 'quests' | 'saves';
 
@@ -107,6 +108,32 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
   } | null>(null);
 
   const visibleKind: StudioRpgDrawerKind | 'prop' = activeHotspotPrompt ? 'prop' : activeDrawer;
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const prevVisibleKindRef = useRef<StudioRpgDrawerKind | 'prop'>('none');
+
+  useEffect(() => {
+    const prev = prevVisibleKindRef.current;
+    prevVisibleKindRef.current = visibleKind;
+    if (visibleKind !== 'none' && prev === 'none') {
+      returnFocusRef.current = captureStudioModalOpener(cardRef.current);
+      if (cardRef.current) {
+        const firstFocusable = cardRef.current.querySelector<HTMLElement>(
+          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)',
+        );
+        firstFocusable?.focus();
+      }
+    } else if (visibleKind === 'none' && prev !== 'none') {
+      const target = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (target && target.isConnected && !target.hidden && !target.closest('[hidden]')) {
+        try {
+          target.focus();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }, [visibleKind]);
 
   useEffect(() => {
     if (visibleKind === 'none') return;

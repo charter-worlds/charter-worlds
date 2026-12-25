@@ -44,6 +44,52 @@ export interface ModalDrawerShellOptions {
 const FOCUSABLE_SELECTOR =
   'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]';
 
+let lastPlayerTriggerEl: HTMLElement | null = null;
+const trackedPlayerDocs = new WeakSet<object>();
+
+export function installPlayerFocusTracker(): void {
+  if (typeof document === 'undefined' || !document || typeof document.addEventListener !== 'function') {
+    return;
+  }
+  if (trackedPlayerDocs.has(document)) return;
+  trackedPlayerDocs.add(document);
+  const record = (ev: Event) => {
+    const raw = ev.target;
+    if (!raw || typeof (raw as Element).closest !== 'function') return;
+    const hit = (raw as Element).closest<HTMLElement>(FOCUSABLE_SELECTOR);
+    if (!hit || (typeof hit.closest === 'function' && hit.closest('[role="dialog"]'))) return;
+    lastPlayerTriggerEl = hit;
+  };
+  document.addEventListener('pointerdown', record, true);
+  document.addEventListener('click', record, true);
+}
+
+function isUsablePlayerFocusEl(el: unknown, excludeEl?: HTMLElement | null): el is HTMLElement {
+  if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement)) return false;
+  if (typeof document !== 'undefined' && (el === document.body || el === document.documentElement)) {
+    return false;
+  }
+  if (el.isConnected === false) return false;
+  if (el.hidden || (typeof el.hasAttribute === 'function' && el.hasAttribute('hidden'))) return false;
+  if (typeof el.closest === 'function') {
+    if (el.closest('[hidden]') || el.closest('[role="dialog"]')) return false;
+  }
+  if (excludeEl && typeof excludeEl.contains === 'function' && excludeEl.contains(el)) return false;
+  return true;
+}
+
+export function capturePlayerDrawerOpener(excludeEl?: HTMLElement | null): HTMLElement | null {
+  installPlayerFocusTracker();
+  if (typeof document === 'undefined' || !document) return null;
+  if (isUsablePlayerFocusEl(document.activeElement, excludeEl)) {
+    return document.activeElement;
+  }
+  if (isUsablePlayerFocusEl(lastPlayerTriggerEl, excludeEl)) {
+    return lastPlayerTriggerEl;
+  }
+  return null;
+}
+
 export class ModalDrawerShell {
   readonly backdropEl: HTMLDivElement;
   readonly cardEl: HTMLDivElement;
@@ -59,6 +105,7 @@ export class ModalDrawerShell {
   constructor(options: ModalDrawerShellOptions) {
     this.onCloseCb = options.onClose;
     this.fallbackFocusEl = options.fallbackFocusEl ?? null;
+    installPlayerFocusTracker();
 
     this.backdropEl = document.createElement('div');
     this.backdropEl.id = options.id;
@@ -108,8 +155,7 @@ export class ModalDrawerShell {
 
   show(initialFocusEl?: HTMLElement | null): void {
     if (!this.open) {
-      const active = document.activeElement;
-      this.returnFocusEl = active instanceof HTMLElement ? active : null;
+      this.returnFocusEl = capturePlayerDrawerOpener(this.backdropEl);
       if (document.pointerLockElement) {
         try {
           document.exitPointerLock?.();
@@ -134,7 +180,12 @@ export class ModalDrawerShell {
     this.backdropEl.hidden = true;
 
     const target =
-      this.returnFocusEl && this.returnFocusEl.isConnected && !this.returnFocusEl.hasAttribute('hidden')
+      this.returnFocusEl &&
+      (typeof document === 'undefined' ||
+        (this.returnFocusEl !== document.body && this.returnFocusEl !== document.documentElement)) &&
+      this.returnFocusEl.isConnected !== false &&
+      !(typeof this.returnFocusEl.hasAttribute === 'function' && this.returnFocusEl.hasAttribute('hidden')) &&
+      !(typeof this.returnFocusEl.closest === 'function' && this.returnFocusEl.closest('[hidden]'))
         ? this.returnFocusEl
         : this.fallbackFocusEl;
     this.returnFocusEl = null;

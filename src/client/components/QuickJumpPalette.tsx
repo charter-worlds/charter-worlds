@@ -5,6 +5,7 @@
 // for rooms, inspector tabs, characters, dialogues, items, quests, and Studio commands.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { captureStudioModalOpener } from '../modal-focus.js';
 import type { WalkWorldProject } from '../../shared/schema.js';
 import type { InspectorTabKey, StudioAuditFocusTarget } from '../audit-navigation.js';
 
@@ -100,8 +101,7 @@ export const QuickJumpPalette: React.FC<QuickJumpPaletteProps> = ({
     if (open && !wasOpenRef.current) {
       wasOpenRef.current = true;
       shouldRestoreFocusRef.current = true;
-      returnFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocusRef.current = captureStudioModalOpener(dialogRef.current);
       setQuery('');
       setActiveIndex(0);
       window.requestAnimationFrame(() => {
@@ -395,7 +395,7 @@ export const QuickJumpPalette: React.FC<QuickJumpPaletteProps> = ({
           <button
             type="button"
             className="sm"
-            aria-label="Close Quick Jump palette"
+            aria-label="Close Quick Jump palette (Esc)"
             onClick={() => dismiss(true)}
           >
             Esc

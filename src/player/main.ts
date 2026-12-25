@@ -147,7 +147,17 @@ async function bootPlayer(): Promise<void> {
   titleEl.textContent = project.name;
   bootTitleEl.textContent = project.name;
   bootEnterBtn.textContent = `Enter ${project.name}`;
-  bootEnterBtn.focus();
+  let isEmbeddedFrame = window.origin === 'null';
+  if (!isEmbeddedFrame) {
+    try {
+      isEmbeddedFrame = window.self !== window.top;
+    } catch {
+      isEmbeddedFrame = true;
+    }
+  }
+  if (!isEmbeddedFrame) {
+    bootEnterBtn.focus();
+  }
 
   if (document.fullscreenEnabled) {
     fullscreenBtn.hidden = false;

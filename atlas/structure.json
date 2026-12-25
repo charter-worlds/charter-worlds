@@ -29,7 +29,7 @@
           "path": ".github/dependabot.yml"
         },
         {
-          "hash": "e0e9d81e356edb2bce22dc18f89ff40b439fbe9e8faada273d098d85c8c195f2",
+          "hash": "d8c51be17235dcaf4c95d9346daef101a53d4c64ad8cd21e5d887c2a67b10c88",
           "path": ".github/workflows/ci.yml"
         },
         {
@@ -1384,155 +1384,155 @@
             {
               "in": "App",
               "kind": "catch",
-              "line": 317
+              "line": 321
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 342
+              "line": 346
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 383
+              "line": 387
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 411
+              "line": 415
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 456
+              "line": 464
             },
             {
               "in": "handleCreateSubmit",
               "kind": "catch",
-              "line": 708
+              "line": 716
             },
             {
               "in": "handleImportWfFile",
               "kind": "catch",
-              "line": 749
+              "line": 757
             },
             {
               "in": "handleUploadAnchor",
               "kind": "catch",
-              "line": 787
+              "line": 795
             },
             {
               "in": "handleDeleteAnchor",
               "kind": "catch",
-              "line": 803
+              "line": 811
             },
             {
               "in": "handleUploadSplat",
               "kind": "catch",
-              "line": 847
+              "line": 855
             },
             {
               "in": "handleDeleteSplat",
               "kind": "catch",
-              "line": 863
+              "line": 871
             },
             {
               "in": "handleUploadOccupantSprite",
               "kind": "catch",
-              "line": 897
+              "line": 905
             },
             {
               "in": "handleUploadHotspotSprite",
               "kind": "catch",
-              "line": 939
+              "line": 947
             },
             {
               "in": "handleUploadHotspotSprite",
               "kind": "catch",
-              "line": 982
+              "line": 990
             },
             {
               "in": "handleUploadDialogueNodeVoice",
               "kind": "catch",
-              "line": 1021
+              "line": 1029
             },
             {
               "in": "handleImportPoses",
               "kind": "catch",
-              "line": 1048
+              "line": 1056
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1102
+              "line": 1110
             },
             {
               "in": "handleExportBundle",
               "kind": "catch",
-              "line": 1132
+              "line": 1140
             },
             {
               "in": "handleExportPlayerZip",
               "kind": "catch",
-              "line": 1159
+              "line": 1167
             },
             {
               "in": "handleExportEngineZip",
               "kind": "catch",
-              "line": 1193
+              "line": 1201
             },
             {
               "in": "handleImportBundleFile",
               "kind": "catch",
-              "line": 1218
+              "line": 1226
             },
             {
               "in": "handleExportSplit",
               "kind": "catch",
-              "line": 1240
+              "line": 1248
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1281
+              "line": 1289
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1302
+              "line": 1310
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1330
+              "line": 1338
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1352
+              "line": 1360
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1367
+              "line": 1375
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1401
+              "line": 1409
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1420
+              "line": 1428
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1425
+              "line": 1433
             }
           ],
-          "hash": "73e2b46222ea130a95d9ca666cae2762a50ba96c04defb4fc2135b3e3f864880",
+          "hash": "edcaa5bdcc4b711c8fbdc1e6e89bd82e2cf203272c1b4befbf2370b1e8d9a736",
           "importNames": [
             {
               "form": "import",
@@ -1568,6 +1568,7 @@
             "src/shared/town-audit.ts",
             "src/shared/walk-grid-runtime.ts",
             "src/client/audit-navigation.ts",
+            "src/client/modal-focus.ts",
             "src/client/api.ts",
             "src/client/components/CharacterAuthoringPanel.tsx",
             "src/client/components/QuickJumpPalette.tsx",
@@ -1585,6 +1586,7 @@
             "src/client/components/TownGraphPane.tsx",
             "src/client/components/WalkableStage.tsx",
             "src/client/hooks/useProjectHistory.ts",
+            "src/client/modal-focus.ts",
             "src/shared/art-presets.ts",
             "src/shared/rpg-types.ts",
             "src/shared/schema.ts",
@@ -2042,7 +2044,7 @@
               "line": 117
             }
           ],
-          "hash": "166dbe40a3e1e27c2330b30476bedfae3a89ac8cbdebae8f53ccb06c0b5db7ef",
+          "hash": "50e55c4b5c0b71ed2efdae2c08155228d909f55aa6c85d099e85955655cb4c81",
           "importNames": [
             {
               "form": "import",
@@ -2070,11 +2072,13 @@
             }
           ],
           "importOrder": [
+            "src/client/modal-focus.ts",
             "src/shared/schema.ts",
             "src/client/audit-navigation.ts"
           ],
           "importsFiles": [
             "src/client/audit-navigation.ts",
+            "src/client/modal-focus.ts",
             "src/shared/schema.ts"
           ],
           "packages": [
@@ -2187,7 +2191,7 @@
           "exports": [
             "StandeeTurntablePreview"
           ],
-          "hash": "f717cd8b0377c1eeecb31cbbe00d555639eefe5f7bec19602a7db314c931f9b5",
+          "hash": "005a74c37c3c4c3e786e9dec0b8fe550267e5eda695ac23a0130f1f0fd9d7b31",
           "importNames": [
             {
               "form": "import",
@@ -2783,7 +2787,7 @@
               "line": 60
             }
           ],
-          "hash": "ae995cdede0e2a4297702b5d114695046826ce68e931d959fe27c0da223986c9",
+          "hash": "35958208f5767166718fe737174cbcf29f64cabe2c7e336f856698478f780b9a",
           "importNames": [
             {
               "form": "import",
@@ -2806,9 +2810,11 @@
           ],
           "importOrder": [
             "src/shared/rpg-types.ts",
-            "src/player/dialogue-drawer.ts"
+            "src/player/dialogue-drawer.ts",
+            "src/client/modal-focus.ts"
           ],
           "importsFiles": [
+            "src/client/modal-focus.ts",
             "src/player/dialogue-drawer.ts",
             "src/shared/rpg-types.ts"
           ],
@@ -2873,17 +2879,22 @@
           ],
           "failurePaths": [
             {
+              "in": "StudioRpgDrawers",
+              "kind": "catch",
+              "line": 131
+            },
+            {
               "in": "handleCopyCode",
               "kind": "catch",
-              "line": 520
+              "line": 547
             },
             {
               "in": "handleImportSaveFile",
               "kind": "catch",
-              "line": 561
+              "line": 588
             }
           ],
-          "hash": "9fc511ae2df461d94d42a9e69e583f68def350c6e14fd549a40833e529fe0627",
+          "hash": "f406f4a79612c456c61ab9586ea5393d4541287c22abef0565652800098c8de7",
           "importNames": [
             {
               "form": "import",
@@ -2910,10 +2921,12 @@
           "importOrder": [
             "src/shared/rpg-types.ts",
             "src/shared/snapshot-codec.ts",
-            "src/client/api.ts"
+            "src/client/api.ts",
+            "src/client/modal-focus.ts"
           ],
           "importsFiles": [
             "src/client/api.ts",
+            "src/client/modal-focus.ts",
             "src/shared/rpg-types.ts",
             "src/shared/snapshot-codec.ts"
           ],
@@ -3163,6 +3176,15 @@
           "path": "src/client/main.tsx"
         },
         {
+          "exports": [
+            "captureStudioModalOpener",
+            "installStudioFocusTracker",
+            "isMeaningfulFocusTarget"
+          ],
+          "hash": "7925d7bde04af2a9505036ad544f23293e0749d5062b29657034d1fc37c2869d",
+          "path": "src/client/modal-focus.ts"
+        },
+        {
           "failurePaths": [
             {
               "in": "stepOut",
@@ -3389,7 +3411,7 @@
           "path": "src/client/standee-pass.ts"
         },
         {
-          "hash": "8bf81dea720e43e8ebb3a6a86d75d8267fba13f6f043cf8aa1a39e4037bf9c02",
+          "hash": "bda34d5e69db05301060e0bcd50a742c61e0403c1aed7c1e346a0c67da4dd9a6",
           "path": "src/client/styles.css"
         }
       ],
@@ -3484,22 +3506,29 @@
             {
               "in": "render",
               "kind": "catch",
-              "line": 202
+              "line": 203
             },
             {
               "in": "close",
               "kind": "catch",
-              "line": 368
+              "line": 369
             }
           ],
-          "hash": "abfed3eeb3478ed315c54b945b409a16e763a8e6ef911960bf847ad1d94cdcf8",
+          "hash": "4d2bc2b30bdfec0625412be204faa3279bcc5961b2c1ea141cc5518c5e98ec3c",
+          "importOrder": [
+            "src/shared/rpg-types.ts",
+            "src/player/drawer-a11y.ts"
+          ],
           "importsFiles": [
+            "src/player/drawer-a11y.ts",
             "src/shared/rpg-types.ts"
           ],
           "path": "src/player/dialogue-drawer.ts"
         },
         {
           "exports": [
+            "capturePlayerDrawerOpener",
+            "installPlayerFocusTracker",
             "mkBtn",
             "mkEl",
             "mkPill"
@@ -3508,20 +3537,20 @@
             {
               "in": "show",
               "kind": "catch",
-              "line": 116
+              "line": 162
             },
             {
               "in": "show",
               "kind": "catch",
-              "line": 126
+              "line": 172
             },
             {
               "in": "hide",
               "kind": "catch",
-              "line": 144
+              "line": 195
             }
           ],
-          "hash": "d186676e38214277a515a2301dd12eeb00f6e35ca3f604d0642b6d548fd14728",
+          "hash": "3aa20093ea0581ead6470a774c5e7d639f44a87d6810ef46e5ff3b64fcc9a485",
           "path": "src/player/drawer-a11y.ts"
         },
         {
@@ -3593,57 +3622,62 @@
               "line": 137
             },
             {
+              "in": "bootPlayer",
+              "kind": "catch",
+              "line": 154
+            },
+            {
               "in": "unlockPointer",
               "kind": "catch",
-              "line": 319
+              "line": 329
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 380
+              "line": 390
             },
             {
               "in": "openHelp",
               "kind": "catch",
-              "line": 447
+              "line": 457
             },
             {
               "in": "openMapDrawer",
               "kind": "catch",
-              "line": 461
+              "line": 471
             },
             {
               "in": "togglePointerLock",
               "kind": "catch",
-              "line": 495
+              "line": 505
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 811
+              "line": 821
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 862
+              "line": 872
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 894
+              "line": 904
             },
             {
               "in": "enterRoom",
               "kind": "catch",
-              "line": 1132
+              "line": 1142
             },
             {
               "in": "enterRoom",
               "kind": "catch",
-              "line": 1298
+              "line": 1308
             }
           ],
-          "hash": "8b9ae9b0606669aabce9044b9d6a5c29e6d904eb8c781ef0d22dc19d24426edf",
+          "hash": "a3bd850d5de2d0d1b855df6d1c9aa5d950d44b4457b6cef8ee6a81643938de52",
           "importOrder": [
             "src/shared/schema.ts",
             "src/shared/anchor-resolver.ts",
@@ -3688,19 +3722,19 @@
             {
               "in": "close",
               "kind": "catch",
-              "line": 91
+              "line": 99
             },
             {
               "in": "render",
               "kind": "catch",
-              "line": 111
+              "line": 119
             }
           ],
-          "hash": "59f061a0e78dd7f501572ce27104004b39e049af200dbf6b1e53fa055b1d4b98",
+          "hash": "dec2aadd396f539114fcaecfd733ae14b5da54dff0d939e60238e380e00799ca",
           "path": "src/player/player-help.ts"
         },
         {
-          "hash": "61b56ffadcf1cd52ff9418c9f307248a724c3c8d299e5e6b108e5f9e44752de9",
+          "hash": "fad3b631b0465c6701830e9ed0696f56fe76fc69e1cb67b597bfc4610cd95772",
           "path": "src/player/player.css"
         },
         {
@@ -4017,7 +4051,7 @@
             "executeFastTravel",
             "trapMapTab"
           ],
-          "hash": "e12246d92c26b0461524074ef3660344c014cd4f802f7136e8a055271444cc02",
+          "hash": "39d9b2981fb27e41fe2f99008051d30abb77925091f0a52cac3a37fae51984c2",
           "importsFiles": [
             "src/shared/schema.ts",
             "src/shared/town-audit.ts"
@@ -14865,7 +14899,7 @@
         {
           "entry": "run",
           "entryRule": 1,
-          "hash": "1591174365fda2b59bd034e7848f02643994bb6facef55dd8b3b32b9b0450969",
+          "hash": "60c8efdd9e2a7c3520a31f64706c91d635a981792e6bee910326f90e8e40c66d",
           "importNames": [
             {
               "form": "import",
@@ -15025,22 +15059,22 @@
             {
               "calls": [
                 {
-                  "line": 507,
+                  "line": 513,
                   "name": "waitFor",
                   "target": null
                 },
                 {
-                  "line": 510,
+                  "line": 516,
                   "name": "evaluate",
                   "target": null
                 },
                 {
-                  "line": 514,
+                  "line": 520,
                   "name": "locator",
                   "target": null
                 },
                 {
-                  "line": 519,
+                  "line": 525,
                   "name": "evaluate",
                   "target": null
                 }
@@ -15053,41 +15087,41 @@
             {
               "calls": [
                 {
-                  "line": 507,
+                  "line": 513,
                   "name": "waitFor",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 510,
+                  "line": 516,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 514,
+                  "line": 520,
                   "name": "locator",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 519,
+                  "line": 525,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 548,
+                  "line": 554,
                   "name": "waitFor",
                   "target": null
                 },
                 {
-                  "line": 550,
+                  "line": 556,
                   "name": "elementHandle",
                   "target": null
                 },
                 {
-                  "line": 551,
+                  "line": 557,
                   "name": "evaluate",
                   "target": null
                 }
@@ -15106,43 +15140,43 @@
                   "via": "assertNoHorizontalOverflow"
                 },
                 {
-                  "line": 507,
+                  "line": 513,
                   "name": "waitFor",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 510,
+                  "line": 516,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 514,
+                  "line": 520,
                   "name": "locator",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 519,
+                  "line": 525,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrap"
                 },
                 {
-                  "line": 548,
+                  "line": 554,
                   "name": "waitFor",
                   "target": null,
                   "via": "assertDialogFocusTrapAndRestore"
                 },
                 {
-                  "line": 550,
+                  "line": 556,
                   "name": "elementHandle",
                   "target": null,
                   "via": "assertDialogFocusTrapAndRestore"
                 },
                 {
-                  "line": 551,
+                  "line": 557,
                   "name": "evaluate",
                   "target": null,
                   "via": "assertDialogFocusTrapAndRestore"
@@ -15169,7 +15203,7 @@
                       }
                     }
                   ],
-                  "line": 900,
+                  "line": 906,
                   "name": "synthesizeDeterministicSpeechWav",
                   "target": {
                     "file": "src/server/voice-audio.ts"
@@ -15183,7 +15217,7 @@
                       "target": null
                     }
                   ],
-                  "line": 1068,
+                  "line": 1074,
                   "name": "decodeSafeUstar",
                   "target": {
                     "file": "src/server/tar-bundle.ts"
@@ -15229,14 +15263,14 @@
                       }
                     }
                   ],
-                  "line": 1705,
+                  "line": 1711,
                   "name": "synthesizeDeterministicSpeechWav",
                   "target": {
                     "file": "src/server/voice-audio.ts"
                   }
                 },
                 {
-                  "line": 1711,
+                  "line": 1717,
                   "name": "saveVoiceStem",
                   "receiver": "ProjectStore",
                   "target": {
@@ -15268,14 +15302,14 @@
                       "via": "safeSnapPose"
                     }
                   ],
-                  "line": 2909,
+                  "line": 2916,
                   "name": "decodeClipboardSaveCode",
                   "target": {
                     "file": "src/shared/snapshot-codec.ts"
                   }
                 },
                 {
-                  "line": 2918,
+                  "line": 2925,
                   "name": "create",
                   "target": {
                     "file": "src/shared/rpg-session.ts"
@@ -15300,14 +15334,14 @@
                       "via": "safeSnapPose"
                     }
                   ],
-                  "line": 3054,
+                  "line": 3061,
                   "name": "decodeClipboardSaveCode",
                   "target": {
                     "file": "src/shared/snapshot-codec.ts"
                   }
                 },
                 {
-                  "line": 3063,
+                  "line": 3070,
                   "name": "create",
                   "target": {
                     "file": "src/shared/rpg-session.ts"
@@ -18951,7 +18985,7 @@
         {
           "boundary": "client",
           "depth": 0,
-          "files": 39
+          "files": 40
         },
         {
           "boundary": "player",
@@ -20216,7 +20250,7 @@
         {
           "boundary": "client",
           "depth": 0,
-          "files": 39
+          "files": 40
         },
         {
           "boundary": "player",
@@ -20587,7 +20621,7 @@
         {
           "boundary": "client",
           "depth": 0,
-          "files": 39
+          "files": 40
         },
         {
           "boundary": "player",
@@ -21584,7 +21618,7 @@
         {
           "boundary": "client",
           "depth": 0,
-          "files": 39
+          "files": 40
         },
         {
           "boundary": "player",
@@ -22109,8 +22143,8 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "24ee6a219b6bc36368869d1344173e108d7281c8",
-    "tracked": 279
+    "commit": "5f6246931ca527c573aee96ced18144e26076685",
+    "tracked": 280
   },
   "landings": [
     {

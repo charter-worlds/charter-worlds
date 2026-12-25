@@ -6,6 +6,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { ActiveDialogueView, NpcAttitudeView } from '../../../shared/rpg-types.js';
 import { resolveDispositionPillLabel } from '../../../player/dialogue-drawer.js';
+import { captureStudioModalOpener } from '../../modal-focus.js';
 
 export interface StudioDialogueDrawerProps {
   dialogue: ActiveDialogueView | null;
@@ -41,8 +42,7 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
   useEffect(() => {
     if (dialogue && !wasOpenRef.current) {
       wasOpenRef.current = true;
-      returnFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      returnFocusRef.current = captureStudioModalOpener(cardRef.current);
       if (document.pointerLockElement) {
         try {
           document.exitPointerLock?.();

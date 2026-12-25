@@ -100,7 +100,13 @@ export function bindFastTravelNode(
   groupEl.setAttribute('role', 'button');
   groupEl.setAttribute('tabindex', '0');
   groupEl.setAttribute('data-room-id', node.id);
-  groupEl.setAttribute('aria-label', `Fast travel to ${node.label}`);
+  const visibleLabel = node.label.length > 14 ? `${node.label.slice(0, 13)}…` : node.label;
+  groupEl.setAttribute(
+    'aria-label',
+    visibleLabel !== node.label
+      ? `${visibleLabel} — Fast travel to ${node.label}`
+      : `Fast travel to ${node.label}`,
+  );
 
   if (typeof groupEl.addEventListener !== 'function') return;
 

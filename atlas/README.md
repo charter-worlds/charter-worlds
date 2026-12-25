@@ -1,23 +1,23 @@
 # charter-worlds: how it works
 
-Mapped at 2026-12-25 from commit 24ee6a2 by Atlas 1.29.0.
+Mapped at 2026-12-25 from commit 5f62469 by Atlas 1.29.0.
 
 ## What this is
 
 Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter (written by a person)
 
-13 parts, mostly TypeScript (181 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
+13 parts, mostly TypeScript (182 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2026-12-25 (ca1c7b9)
+## What changed since 2026-12-25 (24ee6a2)
 
-Nothing structural changed since 2026-12-25; 10 files changed content.
+Nothing structural changed since 2026-12-25; 1 file added and 14 changed content.
 
 ## What comes in
 
-1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 181 more; checks eslint.config.mjs, scripts/, test/ and 1 more.
-2. **Release.** When a tag matching `v*` is pushed; or by hand. Runs scripts/generate-prod-sbom.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 179 more; checks eslint.config.mjs, scripts/, test/ and 1 more.
-3. **Stabilization Soak.** On a schedule (`17 7 * * *`); or by hand. Runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 127 more.
-4. **Deploy site to GitHub Pages.** On a push to main touching 19 paths; or by hand. Runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 113 more.
+1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 182 more; checks eslint.config.mjs, scripts/, test/ and 1 more.
+2. **Release.** When a tag matching `v*` is pushed; or by hand. Runs scripts/generate-prod-sbom.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 180 more; checks eslint.config.mjs, scripts/, test/ and 1 more.
+3. **Stabilization Soak.** On a schedule (`17 7 * * *`); or by hand. Runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 128 more.
+4. **Deploy site to GitHub Pages.** On a push to main touching 19 paths; or by hand. Runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 114 more.
 5. **Fuzz.** On a schedule (`17 5 * * 0`), Sunday at 05:17 UTC; or by hand. Runs test/fuzz/importers-and-paths.fuzz.test.ts, test/fuzz/living-worlds.fuzz.test.ts, test/fuzz/portal-guard.fuzz.test.ts and 10 more.
 6. **CodeQL.** On a pull request to main; on a push to main; on a schedule (`37 6 * * 1`), Monday at 06:37 UTC; or by hand. Runs no file this map can see.
 7. **Dependency Review.** On a pull request. Runs no file this map can see.
@@ -27,7 +27,7 @@ Nothing structural changed since 2026-12-25; 10 files changed content.
 
 ## What happens through CI
 
-1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, scripts/verify-reproducible-build.mjs and scripts/verify-site-docs.mjs in scripts, src/server/cli.ts in server, 66 files in test, vite.config.ts and vite.player.config.ts in the repository root, and 111 files in 2 more places; it checks eslint.config.mjs and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
+1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, scripts/verify-reproducible-build.mjs and scripts/verify-site-docs.mjs in scripts, src/server/cli.ts in server, 66 files in test, vite.config.ts and vite.player.config.ts in the repository root, and 112 files in 2 more places; it checks eslint.config.mjs and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
    1. Inside src/server/cli.ts, `runCli` does, in order:
       1. `auditProjectWorkspace`
       2. `includes` (shared)
@@ -64,11 +64,11 @@ CI writes nothing this map can see.
 
 ## The other doors
 
-**Release** runs scripts/generate-prod-sbom.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 179 more, checks eslint.config.mjs, scripts/, test/ and 1 more, runs git, publishes a package to npm, chosen by the tag, creates a GitHub release, and uploads files to the release.
+**Release** runs scripts/generate-prod-sbom.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 180 more, checks eslint.config.mjs, scripts/, test/ and 1 more, runs git, publishes a package to npm, chosen by the tag, creates a GitHub release, and uploads files to the release.
 
-**Stabilization Soak** runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 127 more, and runs git.
+**Stabilization Soak** runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 128 more, and runs git.
 
-**Deploy site to GitHub Pages** runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 113 more, and deploys the site on main.
+**Deploy site to GitHub Pages** runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 114 more, and deploys the site on main.
 
 **Fuzz** runs test/fuzz/importers-and-paths.fuzz.test.ts, test/fuzz/living-worlds.fuzz.test.ts, test/fuzz/portal-guard.fuzz.test.ts and 10 more, and reaches adapters, server and shared.
 

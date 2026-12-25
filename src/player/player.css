@@ -255,6 +255,7 @@ button:focus-visible {
   top: 10px;
   left: 12px;
   z-index: var(--z-hud);
+  pointer-events: none;
   max-width: calc(100% - 24px);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -342,6 +343,7 @@ button:focus-visible {
   left: 14px;
   bottom: 14px;
   z-index: var(--z-hud);
+  pointer-events: none;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -354,9 +356,11 @@ button:focus-visible {
 .player-touch-row {
   display: flex;
   gap: 5px;
+  pointer-events: none;
 }
 
 .player-touch-btn {
+  pointer-events: auto;
   width: 44px;
   height: 44px;
   padding: 0;

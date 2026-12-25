@@ -83,7 +83,15 @@ export function createPlayerHelpController(
     bd.hidden = true;
     set(trigger, 'aria-expanded', 'false');
     onToggle();
-    const t = prev?.isConnected && !prev.hidden ? prev : trigger;
+    const t =
+      prev &&
+      prev !== document.body &&
+      prev !== document.documentElement &&
+      prev.isConnected &&
+      !prev.hidden &&
+      !prev.closest('[hidden]')
+        ? prev
+        : trigger;
     prev = null;
     if (restore) {
       try {

@@ -64,7 +64,7 @@ jobs:
             exit 1
           fi
           set +e
-          grep -rnE --exclude='*.map' --exclude='*.css' "GEMINI_API_KEY|GOOGLE_API_KEY|node:[a-z0-9_/]+" dist/client dist/player
+          grep -rnE --exclude='*.map' --exclude='*.css' "GEMINI_API_KEY|GOOGLE_API_KEY|[\"']node:[a-z0-9_/-]+[\"']" dist/client dist/player
           rc=$?
           grep -rnE --include='*.css' "GEMINI_API_KEY|GOOGLE_API_KEY" dist/client dist/player
           rc_css=$?

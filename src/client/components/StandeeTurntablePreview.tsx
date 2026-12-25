@@ -190,7 +190,7 @@ export const StandeeTurntablePreview: React.FC<StandeeTurntablePreviewProps> = (
               type="button"
               className="sm"
               aria-pressed={checkerboard}
-              aria-label={`Toggle alpha checkerboard backdrop for ${label}`}
+              aria-label={`${checkerboard ? 'Backdrop: Alpha' : 'Backdrop: Dark'} — toggle backdrop for ${label}`}
               onClick={() => setCheckerboard((v) => !v)}
             >
               {checkerboard ? 'Backdrop: Alpha' : 'Backdrop: Dark'}
@@ -200,7 +200,7 @@ export const StandeeTurntablePreview: React.FC<StandeeTurntablePreviewProps> = (
                 <button
                   type="button"
                   className="sm"
-                  aria-label={`Previous frame for ${label}`}
+                  aria-label={`Prev frame for ${label}`}
                   onClick={() => stepFrame(-1)}
                 >
                   ◀ Prev

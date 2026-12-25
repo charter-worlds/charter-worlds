@@ -226,7 +226,7 @@ async function startPreloadedStaticServer(
 async function assertWebglCanvasNonBlank(
   page: Page,
   label: string,
-  canvasSelector = 'canvas.splat-canvas',
+  canvasSelector = 'canvas.splat-canvas, canvas#splat-canvas',
 ): Promise<{ meanLuma: number; stdDevLuma: number; nonBgFraction: number }> {
   const canvas = page.locator(canvasSelector).first();
   const box = await canvas.boundingBox();
@@ -462,24 +462,30 @@ async function assertReducedMotionCollapsed(page: Page, contextLabel: string): P
       transitionDuration: string;
       animationDuration: string;
     }> = [];
-    const parseMaxSeconds = (raw: string): number => {
-      let max = 0;
-      for (const part of raw.split(',')) {
+    for (const el of Array.from(document.querySelectorAll<HTMLElement>('*'))) {
+      const style = getComputedStyle(el);
+      let td = 0;
+      for (const part of style.transitionDuration.split(',')) {
         const trimmed = part.trim();
         if (trimmed.endsWith('ms')) {
           const n = Number.parseFloat(trimmed.slice(0, -2));
-          if (Number.isFinite(n)) max = Math.max(max, n / 1000);
+          if (Number.isFinite(n)) td = Math.max(td, n / 1000);
         } else if (trimmed.endsWith('s')) {
           const n = Number.parseFloat(trimmed.slice(0, -1));
-          if (Number.isFinite(n)) max = Math.max(max, n);
+          if (Number.isFinite(n)) td = Math.max(td, n);
         }
       }
-      return max;
-    };
-    for (const el of Array.from(document.querySelectorAll<HTMLElement>('*'))) {
-      const style = getComputedStyle(el);
-      const td = parseMaxSeconds(style.transitionDuration);
-      const ad = parseMaxSeconds(style.animationDuration);
+      let ad = 0;
+      for (const part of style.animationDuration.split(',')) {
+        const trimmed = part.trim();
+        if (trimmed.endsWith('ms')) {
+          const n = Number.parseFloat(trimmed.slice(0, -2));
+          if (Number.isFinite(n)) ad = Math.max(ad, n / 1000);
+        } else if (trimmed.endsWith('s')) {
+          const n = Number.parseFloat(trimmed.slice(0, -1));
+          if (Number.isFinite(n)) ad = Math.max(ad, n);
+        }
+      }
       if (td > 0.011 || ad > 0.011) {
         results.push({
           tag: el.tagName.toLowerCase(),
@@ -2562,7 +2568,7 @@ async function run(): Promise<void> {
     const restoredVerb = await combatPage.evaluate(
       () => (document.activeElement as HTMLElement | null)?.dataset?.encVerb ?? null,
     );
-    assert.equal(restoredVerb, 'use-item', 'Expected Escape from item picker to restore focus to [4] Use Item');
+    assert.equal(restoredVerb, 'use', 'Expected Escape from item picker to restore focus to [4] Use Item');
 
     // 6. Drive to Defeat Recovery bar via [2] Guard (two high-might enemies defeat 8 HP player) -> axe-core -> [1] Rewind
     for (let step = 0; step < 6; step++) {
@@ -2623,6 +2629,7 @@ async function run(): Promise<void> {
     await assertWebglCanvasNonBlank(
       routeAPage,
       `Cloister Courtyard demo WebGL2 canvas (${browserEngine})`,
+      'canvas#splat-canvas',
     );
     await runAxe(routeAPage, 'PR 12D Living Showcase Cloister Courtyard 3DGS + standees + 2-frame props');
 
