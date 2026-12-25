@@ -3,7 +3,7 @@
 // src/client/components/PropMachineAuthoringPanel.tsx
 // Studio 3D Prop State Machine & multi-frame `prop-strip` (<= 128 KiB dilated WebP) authoring panel.
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type {
   PropStateDefinition,
   PropStateMachine,
@@ -17,6 +17,7 @@ import type {
   WalkWorldProject,
 } from '../../shared/schema.js';
 import { spriteAssetUrl } from '../api.js';
+import { StandeeTurntablePreview } from './StandeeTurntablePreview.js';
 
 export interface PropMachineAuthoringPanelProps {
   project: WalkWorldProject;
@@ -60,6 +61,17 @@ export const PropMachineAuthoringPanel: React.FC<PropMachineAuthoringPanelProps>
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const spriteUrl = vis ? spriteAssetUrl(project.id, vis.relativePath, vis.sha256) : null;
+
+  const stateLabelsByFrame = useMemo(() => {
+    const map: Record<number, string[]> = {};
+    for (const st of pm?.states ?? []) {
+      const idx = st.spriteLayerIndex ?? 0;
+      const list = map[idx] ?? [];
+      list.push(st.id);
+      map[idx] = list;
+    }
+    return map;
+  }, [pm?.states]);
 
   const enablePropMachine = () => {
     const initialMachine: PropStateMachine = {
@@ -189,20 +201,19 @@ export const PropMachineAuthoringPanel: React.FC<PropMachineAuthoringPanelProps>
       </div>
 
       {vis && spriteUrl && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-          <img
-            src={spriteUrl}
+        <div style={{ marginBottom: 6 }}>
+          <StandeeTurntablePreview
+            spriteUrl={spriteUrl}
             alt={`${interactable.name} prop standee strip`}
-            style={{
-              width: 56,
-              height: 40,
-              objectFit: 'contain',
-              borderRadius: 4,
-              background: 'rgba(255,255,255,0.06)',
-              border: '1px solid var(--border)',
-            }}
+            label={interactable.name}
+            frameCount={vis.frameCount}
+            widthPx={vis.widthPx}
+            heightPx={vis.heightPx}
+            mode="prop-strip"
+            stateLabelsByFrame={stateLabelsByFrame}
+            idPrefix={`prop-strip-${interactable.id}`}
           />
-          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 5 }}>
             <span className="pill emerald">{(vis.byteLength / 1024).toFixed(1)} KiB</span>
             <span className="pill">
               {vis.widthPx}×{vis.heightPx} · {vis.frameCount}f ({vis.kind})

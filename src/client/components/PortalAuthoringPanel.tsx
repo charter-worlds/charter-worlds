@@ -3,7 +3,7 @@
 // src/client/components/PortalAuthoringPanel.tsx
 // Strictly prop-driven in-world 3D doorway portal + exit discovery-flag lock authoring sub-panel.
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import type { ExitEdge, PortalAnchor3D, RoomNode } from '../../shared/schema.js';
 import {
   DEFAULT_SPLAT_SPAWN_POSE,
@@ -15,6 +15,8 @@ export interface PortalAuthoringPanelProps {
   room: RoomNode;
   rooms: readonly RoomNode[];
   roomExits: readonly ExitEdge[];
+  focusedExitId?: string;
+  focusNonce?: number;
   getCurrentSplatPose?: () => SplatSpawnPose | null;
   onPatchRoom: (updater: (room: RoomNode) => RoomNode) => void;
   onPatchExit: (exitId: string, updater: (exit: ExitEdge) => ExitEdge) => void;
@@ -24,11 +26,27 @@ export const PortalAuthoringPanel: React.FC<PortalAuthoringPanelProps> = ({
   room,
   rooms,
   roomExits,
+  focusedExitId,
+  focusNonce,
   getCurrentSplatPose,
   onPatchRoom,
   onPatchExit,
 }) => {
   const bakedSplat = room.neural.bakedSplat;
+
+  useEffect(() => {
+    if (!focusedExitId || !focusNonce || !bakedSplat) return;
+    const el = document.getElementById(`portal-card-${focusedExitId}`);
+    if (el) {
+      const reduceMotion =
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      el.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'center' });
+      el.focus();
+    }
+  }, [bakedSplat, focusedExitId, focusNonce]);
+
   if (!bakedSplat || roomExits.length === 0) return null;
 
   return (
@@ -76,9 +94,13 @@ export const PortalAuthoringPanel: React.FC<PortalAuthoringPanelProps> = ({
           });
         };
 
+        const isFocused = focusedExitId === ex.id;
         return (
           <div
             key={ex.id}
+            id={`portal-card-${ex.id}`}
+            tabIndex={-1}
+            className={isFocused ? 'audit-focus-highlight' : undefined}
             style={{
               padding: 6,
               marginBottom: 6,

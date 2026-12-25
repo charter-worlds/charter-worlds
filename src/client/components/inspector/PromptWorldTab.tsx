@@ -229,7 +229,7 @@ export const WorldTab: React.FC<WorldTabProps> = ({ project, onChangeProject }) 
         <span>Open-Weight “Constraint-Charm” Art Presets</span>
         <span style={{ color: 'var(--text-muted)' }}>480p–720p friendly</span>
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginBottom: 8 }}>
+      <div className="art-preset-list">
         {ART_STYLE_PRESETS.map((preset) => {
           const selected = project.artPresetId === preset.id;
           return (
@@ -237,8 +237,7 @@ export const WorldTab: React.FC<WorldTabProps> = ({ project, onChangeProject }) 
               key={preset.id}
               type="button"
               aria-pressed={selected}
-              className={`room-card ${selected ? 'active' : ''}`}
-              style={{ padding: '6px 8px' }}
+              className={`art-preset-card${selected ? ' active' : ''}`}
               onClick={() =>
                 onChangeProject({
                   ...project,
@@ -248,14 +247,33 @@ export const WorldTab: React.FC<WorldTabProps> = ({ project, onChangeProject }) 
                 })
               }
             >
-              <div>
-                <div className="room-card-name" style={{ fontSize: 12 }}>
+              <div className="art-preset-header">
+                <span className="art-preset-name">
                   {selected ? '✓ ' : ''}
                   {preset.name}
-                </div>
-                <div className="room-card-meta">{preset.tagline}</div>
+                </span>
+                <span className="art-preset-badges">
+                  {preset.badge && (
+                    <span className={`pill ${selected ? 'accent' : 'sky'}`}>{preset.badge}</span>
+                  )}
+                  <span className="pill">{preset.recommendedGrain}</span>
+                </span>
               </div>
-              <span className="pill">{preset.recommendedGrain}</span>
+              {preset.swatchHex && (
+                <div className="art-swatch-strip" aria-hidden="true">
+                  {preset.swatchHex.map((hex, idx) => (
+                    <span
+                      key={`${preset.id}-sw-${idx}`}
+                      className="art-swatch-cell"
+                      style={{ backgroundColor: hex }}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="art-preset-tagline">{preset.tagline}</div>
+              <div className="art-preset-bestfor">
+                <strong>Best for:</strong> {preset.bestFor}
+              </div>
             </button>
           );
         })}
