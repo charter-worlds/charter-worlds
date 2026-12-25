@@ -152,6 +152,7 @@ jobs:
       RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
       PKG_NAME: ${{ needs.build.outputs.name }}
       PKG_VERSION: ${{ needs.build.outputs.version }}
+      NPM_DIST_TAG: ${{ needs.build.outputs.npm_dist_tag }}
       TARBALL: ${{ needs.build.outputs.tarball }}
       SBOM: ${{ needs.build.outputs.sbom }}
     steps:
@@ -196,12 +197,15 @@ jobs:
           set -euo pipefail
           if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
             echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
+            echo "NPM_PUBLISH_STATUS=skipped (already published)" >> "$GITHUB_ENV"
           elif [[ "${PKG_VERSION}" == *-* ]]; then
             echo "Publishing SemVer pre-release ${PKG_NAME}@${PKG_VERSION} to npm dist-tag @next (preserving @latest)."
             npm publish "./${TARBALL}" --provenance --access public --tag next
+            echo "NPM_PUBLISH_STATUS=published" >> "$GITHUB_ENV"
           else
             echo "Publishing stable release ${PKG_NAME}@${PKG_VERSION} to npm dist-tag @latest."
             npm publish "./${TARBALL}" --provenance --access public
+            echo "NPM_PUBLISH_STATUS=published" >> "$GITHUB_ENV"
           fi
 
       - name: Create or update GitHub Release with attested assets
@@ -248,9 +252,67 @@ jobs:
             gh release upload "${RELEASE_TAG}" "${ASSETS[@]}" --clobber
             if [ "${IS_PRERELEASE}" = "true" ]; then
               gh release edit "${RELEASE_TAG}" --draft=false --prerelease=true
+              echo "GH_RELEASE_STATE=published (pre-release)" >> "$GITHUB_ENV"
             else
               gh release edit "${RELEASE_TAG}" --draft=false --latest
+              echo "GH_RELEASE_STATE=published (latest)" >> "$GITHUB_ENV"
             fi
           else
             echo "GitHub Release ${RELEASE_TAG} is already published/sealed; skipping asset upload."
+            echo "GH_RELEASE_STATE=already published/sealed (upload skipped)" >> "$GITHUB_ENV"
           fi
+          GH_RELEASE_URL=$(gh release view "${RELEASE_TAG}" --json url --jq '.url' 2>/dev/null || true)
+          echo "GH_RELEASE_URL=${GH_RELEASE_URL}" >> "$GITHUB_ENV"
+
+      - name: Write release receipt to step summary
+        if: ${{ !cancelled() }}
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const clean = (v) => String(v || "").replace(/[\r\n|`]/g, " ").trim();
+            const tag = clean(process.env.RELEASE_TAG) || "unknown";
+            const pkgName = clean(process.env.PKG_NAME) || "unknown";
+            const pkgVer = clean(process.env.PKG_VERSION) || "unknown";
+            const distTag = clean(process.env.NPM_DIST_TAG) || (pkgVer.includes("-") ? "next" : "latest");
+            const tarball = clean(process.env.TARBALL) || `${pkgName}-${pkgVer}.tgz`;
+            const sbom = clean(process.env.SBOM) || `${pkgName}-${pkgVer}.sbom.cdx.json`;
+            const sigstore = `charter-worlds-${pkgVer}.sigstore.json`;
+            const assets = [tarball, sbom, "SHA256SUMS", sigstore].map((a) => `\`${a}\``).join(", ");
+            const npmStatus = clean(process.env.NPM_PUBLISH_STATUS) || "not run";
+            const relState = clean(process.env.GH_RELEASE_STATE) || "unknown";
+            const relUrl = clean(process.env.GH_RELEASE_URL);
+            const relCell = /^https:\/\//i.test(relUrl)
+              ? `[${tag}](${relUrl}) (${relState})`
+              : `\`${tag}\` (${relState})`;
+            let digestCell = "unavailable";
+            if (fs.existsSync("SHA256SUMS")) {
+              const entries = fs.readFileSync("SHA256SUMS", "utf8")
+                .split(/\r?\n/)
+                .map((line) => line.trim())
+                .filter(Boolean)
+                .map((line) => {
+                  const m = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
+                  return m ? `\`${clean(m[2])}\`: \`${m[1]}\`` : `\`${clean(line)}\``;
+                });
+              if (entries.length > 0) digestCell = entries.join("<br>");
+            }
+            const jobStatus = clean(process.env.JOB_STATUS) || "unknown";
+            const lines = [
+              `### Release Receipt (${tag})`,
+              "",
+              "| Field | Value |",
+              "| :--- | :--- |",
+              `| Release Tag | \`${tag}\` |`,
+              `| Package | \`${pkgName}@${pkgVer}\` |`,
+              `| npm Dist-Tag | \`@${distTag}\` |`,
+              `| npm Publish Status | ${npmStatus} |`,
+              `| Attested Assets | ${assets} |`,
+              `| SHA-256 Digests | ${digestCell} |`,
+              `| GitHub Release | ${relCell} |`,
+              `| Publish Job Status | \`${jobStatus}\` |`,
+              "",
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '

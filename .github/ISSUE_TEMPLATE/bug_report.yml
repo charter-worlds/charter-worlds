@@ -29,3 +29,27 @@ body:
       placeholder: "Windows 11 / Ubuntu 22.04, Node 22.x, stub"
     validations:
       required: true
+  - type: input
+    id: version_surface
+    attributes:
+      label: Charter Worlds version & surface
+      description: Package/release version (from `charter-worlds --version`) and surface (`CLI`, `Studio`, or live Pages `/demo/`).
+      placeholder: "v1.0.0-rc.1 — Studio / CLI / live Pages /demo/"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console / log output
+      description: Optional terminal output, stack trace, or browser console errors.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots / screen recordings
+      description: Optional visual evidence for UI, layout, or WebGL2 regressions. You can drag and drop images or short recordings directly into this field.
+      placeholder: "Drag and drop screenshots or screen recordings here"
+    validations:
+      required: false
