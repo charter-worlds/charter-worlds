@@ -181,8 +181,15 @@ export class StageClient {
     this.pcmPlayer.setMuted(muted);
   }
 
+  resetNativeAudio(): void {
+    this.pcmPlayer.reset();
+  }
+
   send(msg: ClientStageMessage): boolean {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    if (msg.type === 'stage.freeze') {
+      this.pcmPlayer.reset();
+    }
     this.ws.send(JSON.stringify(msg));
     return true;
   }

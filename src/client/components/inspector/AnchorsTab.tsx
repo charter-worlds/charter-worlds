@@ -126,6 +126,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   const [uploadingSlot, setUploadingSlot] = useState<ClientAnchorSlot | null>(null);
   const [uploadingSplat, setUploadingSplat] = useState(false);
   const [importingPoses, setImportingPoses] = useState(false);
+  const [anchorError, setAnchorError] = useState<string | null>(null);
   const [aligningSplat, setAligningSplat] = useState(false);
   const [alignNotice, setAlignNotice] = useState<string | null>(null);
   const [computingWalkGrid, setComputingWalkGrid] = useState(false);
@@ -142,6 +143,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   const splatInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    setAnchorError(null);
     setAlignNotice(null);
     setWalkGridNotice(null);
     setSnappedSpawnPos(null);
@@ -153,6 +155,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   ) => {
     if (!file) return;
     setUploadingSlot(slot);
+    setAnchorError(null);
     try {
       const dataUrl = await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -161,14 +164,41 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         reader.readAsDataURL(file);
       });
       await onUploadAnchor(room.id, slot, dataUrl, slot === 'architectural');
+    } catch (err) {
+      setAnchorError(
+        `Anchor upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setUploadingSlot(null);
+    }
+  };
+
+  const handleDeleteAnchorClick = async (slot: ClientAnchorSlot) => {
+    setAnchorError(null);
+    try {
+      await onDeleteAnchor(room.id, slot);
+    } catch (err) {
+      setAnchorError(
+        `Anchor delete failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  };
+
+  const handleDeleteSplatClick = async () => {
+    setAnchorError(null);
+    try {
+      await onDeleteSplat(room.id);
+    } catch (err) {
+      setAnchorError(
+        `Splat delete failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
   };
 
   const handleSplatFileSelected = async (file: File | undefined) => {
     if (!file) return;
     setUploadingSplat(true);
+    setAnchorError(null);
     try {
       const lower = file.name.toLowerCase();
       const fmt: SplatFormat | undefined = lower.endsWith('.spz')
@@ -177,6 +207,10 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           ? 'ply'
           : undefined;
       await onUploadSplat(room.id, file, fmt, 'manual-upload');
+    } catch (err) {
+      setAnchorError(
+        `Splat upload failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setUploadingSplat(false);
     }
@@ -184,9 +218,14 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
 
   const handleLoadSampleSplat = async () => {
     setUploadingSplat(true);
+    setAnchorError(null);
     try {
       const bytes = generateSyntheticChapelSplatPly(42);
       await onUploadSplat(room.id, bytes, 'ply', 'synthetic-chapel-sample');
+    } catch (err) {
+      setAnchorError(
+        `Sample splat load failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setUploadingSplat(false);
     }
@@ -324,6 +363,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
     setAlignNotice(null);
     try {
       await onImportPoses(room.id, file);
+    } catch (err) {
+      setAlignNotice(`Pose import failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setImportingPoses(false);
     }
@@ -489,6 +530,11 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
 
   return (
     <>
+      {anchorError && (
+        <div className="lint-item error" role="alert" style={{ marginBottom: 8 }}>
+          {anchorError}
+        </div>
+      )}
       <div className="subcard">
         <div className="subcard-header">
           <span>Active Resolution Precedence</span>
@@ -515,7 +561,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
           {room.neural.canonicalAnchor && (
             <button
               className="danger sm"
-              onClick={() => void onDeleteAnchor(room.id, 'canonical')}
+              onClick={() => void handleDeleteAnchorClick('canonical')}
             >
               Remove
             </button>
@@ -585,7 +631,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             <button
               type="button"
               className="danger sm"
-              onClick={() => void onDeleteAnchor(room.id, 'architectural')}
+              onClick={() => void handleDeleteAnchorClick('architectural')}
             >
               Remove
             </button>
@@ -669,7 +715,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                 type="button"
                 className="danger sm"
                 aria-label={`Remove directional entry anchor from ${srcName}`}
-                onClick={() => void onDeleteAnchor(room.id, `entry:${srcRoomId}`)}
+                onClick={() => void handleDeleteAnchorClick(`entry:${srcRoomId}`)}
               >
                 ✕
               </button>
@@ -760,7 +806,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               type="button"
               className="danger sm"
               aria-label={`Remove state variant anchor ${vKey}`}
-              onClick={() => void onDeleteAnchor(room.id, `variant:${vKey}`)}
+              onClick={() => void handleDeleteAnchorClick(`variant:${vKey}`)}
             >
               ✕
             </button>
@@ -809,7 +855,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
                   type="button"
                   className="danger sm"
                   disabled={uploadingSplat}
-                  onClick={() => void onDeleteSplat(room.id)}
+                  onClick={() => void handleDeleteSplatClick()}
                 >
                   Remove
                 </button>
