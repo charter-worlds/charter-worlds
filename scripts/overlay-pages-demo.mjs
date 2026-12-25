@@ -489,7 +489,7 @@ export async function fetchBytesWithRetry(
       return Buffer.from(arr);
     } catch (err) {
       if (err instanceof NonRetryableFetchError) {
-        throw new Error(`Failed to fetch ${url}: ${err.message}`);
+        throw new Error(`Failed to fetch ${url}: ${err.message}`, { cause: err });
       }
       lastError = err instanceof Error ? err : new Error(String(err));
       if (attempt < totalAttempts) {

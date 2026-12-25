@@ -260,6 +260,7 @@ export class SpendGuard {
         if (Date.now() >= deadline) {
           throw new Error(
             `Timed out waiting for spend ledger lock "${lockPath}" after ${LEDGER_LOCK_TIMEOUT_MS}ms`,
+            { cause: err },
           );
         }
         sleepSync(LEDGER_LOCK_RETRY_MS);
