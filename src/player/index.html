@@ -12,7 +12,7 @@
   </head>
   <body>
     <div class="player-shell">
-      <header class="player-topbar">
+      <header class="player-topbar" inert>
         <div class="player-topbar-group">
           <h1 id="world-title" class="player-brand">Charter Worlds</h1>
           <span id="room-badge" class="player-pill">Loading…</span>
@@ -111,7 +111,7 @@
             <span id="reticle-hint" class="player-reticle-hint" hidden></span>
           </div>
 
-          <div id="stage-status" class="player-status" role="status" aria-live="polite">
+          <div id="stage-status" class="player-status">
             Loading world…
           </div>
 
@@ -185,7 +185,7 @@
         </div>
       </main>
 
-      <footer class="player-footer">
+      <footer class="player-footer" inert>
         <div id="inspect-bar" class="player-inspect-bar" role="group" aria-label="Room Clues and Props" hidden></div>
         <nav id="exit-bar" class="player-exit-bar" aria-label="Room Exits"></nav>
         <div id="narration-bar" class="player-narration" role="status" aria-live="polite"></div>

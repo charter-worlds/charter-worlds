@@ -116,6 +116,8 @@ async function bootPlayer(): Promise<void> {
   const fullscreenBtn = byId<HTMLButtonElement>('fullscreen-btn');
   const touchPadEl = byId('touch-pad');
   const viewportFrameEl = byId('viewport-frame');
+  const headerEl = titleEl.closest('header');
+  const footerEl = exitBarEl.parentElement;
 
   let project: WalkWorldProject;
   try {
@@ -228,6 +230,21 @@ async function bootPlayer(): Promise<void> {
   const dragState = { active: false, pointerId: -1, lastX: 0, lastY: 0 };
   const pendingLook = { yaw: 0, pitch: 0 };
 
+  const isModalOpen = (rpgOpen?: boolean): boolean =>
+    !bootOverlayEl.hidden || !mapDrawerEl.hidden || (rpgOpen ?? Boolean(rpg?.isAnyDrawerOpen()));
+
+  const syncModalInert = (rpgOpen?: boolean): void => {
+    const locked = isModalOpen(rpgOpen);
+    if (headerEl) headerEl.inert = locked;
+    if (footerEl) footerEl.inert = locked;
+  };
+
+  const clearHeldInput = (): void => {
+    keysHeld.clear();
+    touchHeld.forward = touchHeld.backward = touchHeld.left = touchHeld.right = false;
+    pendingLook.yaw = pendingLook.pitch = 0;
+  };
+
   const unlockPointer = (): void => {
     if (document.pointerLockElement === canvasEl) {
       try {
@@ -267,8 +284,9 @@ async function bootPlayer(): Promise<void> {
           onPlayChime: () => foley.playInspectChime(),
           onLockedNotice: announceLockedDoor,
           onShowLore: showLoreCard,
+          onModalChange: syncModalInert,
           onCloseOverlays: () => {
-            keysHeld.clear();
+            clearHeldInput();
             closeLoreCard();
             closeMapDrawer(false);
           },
@@ -306,14 +324,17 @@ async function bootPlayer(): Promise<void> {
   }
 
   function openMapDrawer(): void {
-    if (rpg?.isEncounterOpen()) return;
+    if (!bootOverlayEl.hidden || rpg?.isEncounterOpen()) return;
     rpg?.closeAllDrawers(false);
+    clearHeldInput();
+    unlockPointer();
     renderTownMapSvg(
       mapSvgHostEl,
       buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
     );
     mapDrawerEl.hidden = false;
     mapToggleBtn.setAttribute('aria-expanded', 'true');
+    syncModalInert();
     mapCloseBtn.focus();
   }
 
@@ -321,11 +342,12 @@ async function bootPlayer(): Promise<void> {
     if (mapDrawerEl.hidden) return;
     mapDrawerEl.hidden = true;
     mapToggleBtn.setAttribute('aria-expanded', 'false');
+    syncModalInert();
     if (restoreFocus) mapToggleBtn.focus();
   }
 
   function togglePointerLock(): void {
-    if (!pointerLockSupported || !activeRoomIs3D || !bootOverlayEl.hidden) return;
+    if (!pointerLockSupported || !activeRoomIs3D || isModalOpen()) return;
     if (document.pointerLockElement === canvasEl) {
       unlockPointer();
       return;
@@ -446,6 +468,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function talkToOccupant(room: RoomNode, occupantId: string): void {
+    if (isModalOpen()) return;
     const occ = room.occupants.find((o) => o.id === occupantId);
     if (!occ || rpg?.handleOccupantInteract(room.id, occupantId)) return;
     showLoreCard(
@@ -460,7 +483,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   function inspectInteractable(room: RoomNode, ia: RoomInteractable): void {
-    if (isInteractableLocked(ia, getActiveFlags())) return;
+    if (isModalOpen() || isInteractableLocked(ia, getActiveFlags())) return;
     const key = `${room.id}:${ia.id}`;
     if (rpg) {
       if (rpg.handleHotspotInteract(room.id, ia) && isDiscoverableInteractable(ia)) {
@@ -532,6 +555,7 @@ async function bootPlayer(): Promise<void> {
       const suffix = locked ? ' (Locked)' : ` → ${targetName}`;
       btn.appendChild(document.createTextNode(`${exit.transitionLabel}${suffix}`));
       btn.addEventListener('click', () => {
+        if (isModalOpen()) return;
         if (isExitLocked(exit, getActiveFlags())) {
           announceLockedDoor(exit.transitionLabel, exit.lockedMessage);
           return;
@@ -565,10 +589,11 @@ async function bootPlayer(): Promise<void> {
 
   const portalController = new PortalOverlayController(portalHostEl, {
     onActivatePortal: (portal) => {
-      if (rpg?.isEncounterOpen()) return;
+      if (isModalOpen()) return;
       void enterRoom(portal.targetRoomId, currentRoomId, portal.transitionNarration);
     },
     onLockedPortalAttempt: (portal) => {
+      if (isModalOpen()) return;
       announceLockedDoor(portal.label, portal.lockedMessage);
     },
     onActivateHotspot: (hotspot) => {
@@ -589,16 +614,19 @@ async function bootPlayer(): Promise<void> {
   // Boot plaque focuses cross-origin itch.io iframe for WASD and unlocks WebAudio cleanly
   bootEnterBtn.addEventListener('click', () => {
     bootOverlayEl.hidden = true;
+    syncModalInert();
     setAudioMuted(false);
     foley.playThresholdLatch();
     window.focus();
   });
 
   resetPoseBtn.addEventListener('click', () => {
+    if (isModalOpen()) return;
     renderer?.resetCameraToSpawn();
   });
 
   resetWorldBtn.addEventListener('click', () => {
+    if (isModalOpen()) return;
     localFlags.clear();
     inspectedInteractableIds.clear();
     visitedRoomIds.clear();
@@ -611,6 +639,7 @@ async function bootPlayer(): Promise<void> {
   });
 
   qualitySelectEl.addEventListener('change', () => {
+    if (isModalOpen()) return;
     const preset = resolveQualityPreset(qualitySelectEl.value);
     activeMaxSplats = preset.maxSplats;
     cache.clear();
@@ -620,7 +649,7 @@ async function bootPlayer(): Promise<void> {
 
   // Unified PointerEvent drag-to-look (mouse + touch) + Pointer-Lock mousemove delta
   canvasEl.addEventListener('pointerdown', (ev) => {
-    if (!bootOverlayEl.hidden || isPointerLocked) return;
+    if (isModalOpen() || isPointerLocked) return;
     dragState.active = true;
     dragState.pointerId = ev.pointerId;
     dragState.lastX = ev.clientX;
@@ -852,14 +881,19 @@ async function bootPlayer(): Promise<void> {
     renderExitBar(room);
     teardownRenderer();
 
-    const splat = room.neural.bakedSplat;
-    if (!splat) {
+    const fallback2D = (): void => {
+      teardownRenderer();
       showAnchorFallback(room, fromRoomId);
       rpg?.onRoomEntered(room.id, {
         fromRoomId,
         entryPose: opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
         skipEngageOnEntry: Boolean(opts?.skipRpgEnterZone),
       });
+    };
+
+    const splat = room.neural.bakedSplat;
+    if (!splat) {
+      fallback2D();
       return;
     }
 
@@ -1016,7 +1050,7 @@ async function bootPlayer(): Promise<void> {
         const dt = Math.min(0.08, Math.max(0.001, (ts - lastTs) / 1000));
         lastTs = ts;
 
-        const frozen = Boolean(rpg?.isAnyDrawerOpen());
+        const frozen = isModalOpen();
         const forward = frozen
           ? 0
           : (keysHeld.has('KeyW') || touchHeld.forward ? 1 : 0) -
@@ -1077,10 +1111,11 @@ async function bootPlayer(): Promise<void> {
       rafId = window.requestAnimationFrame(loop);
     } catch {
       if (mySeq !== loadSeq) return;
-      showAnchorFallback(room, fromRoomId);
+      fallback2D();
     }
   }
 
+  syncModalInert();
   await enterRoom(currentRoomId);
 }
 
