@@ -31,6 +31,41 @@ import ws_worker
 _HAS_NUMPY = importlib.util.find_spec("numpy") is not None
 _HAS_CV2 = importlib.util.find_spec("cv2") is not None
 _HAS_TORCH = importlib.util.find_spec("torch") is not None
+_HAS_PIL = importlib.util.find_spec("PIL") is not None
+
+
+def _parse_jpeg_markers(data: bytes) -> dict[str, object]:
+    """Minimal ISO/IEC 10918-1 marker walker verifying JPEG structure without external deps."""
+    if not data.startswith(b"\xff\xd8"):
+        raise AssertionError("Missing JPEG SOI (0xFF 0xD8)")
+    if not data.endswith(b"\xff\xd9"):
+        raise AssertionError("Missing JPEG EOI (0xFF 0xD9)")
+    pos = 2
+    markers: list[int] = []
+    comments: list[str] = []
+    dimensions: tuple[int, int] | None = None
+    while pos < len(data) - 2:
+        if data[pos] != 0xFF:
+            raise AssertionError(f"Expected marker prefix 0xFF at offset {pos}, got 0x{data[pos]:02X}")
+        while pos < len(data) and data[pos] == 0xFF:
+            pos += 1
+        marker = data[pos]
+        pos += 1
+        markers.append(marker)
+        if marker == 0xDA:  # SOS: start of entropy-coded scan until EOI
+            break
+        if marker == 0xD9:
+            break
+        seg_len = int.from_bytes(data[pos : pos + 2], "big")
+        seg_payload = data[pos + 2 : pos + seg_len]
+        if marker == 0xC0:  # SOF0
+            h = int.from_bytes(seg_payload[1:3], "big")
+            w = int.from_bytes(seg_payload[3:5], "big")
+            dimensions = (w, h)
+        elif marker == 0xFE:  # COM
+            comments.append(seg_payload.decode("utf-8", errors="replace"))
+        pos += seg_len
+    return {"markers": markers, "comments": comments, "dimensions": dimensions}
 
 
 class _FakeTensor:
@@ -181,6 +216,87 @@ class TestWsWorkerProtocol(unittest.TestCase):
         self.assertEqual(ws_worker._extract_impulse_text({}), "")
         self.assertEqual(ws_worker.KEY_TO_ZING_INDEX["key_w"], 0)
         self.assertEqual(ws_worker.KEY_TO_ZING_INDEX["arrow_right"], 7)
+
+    def test_mock_hud_no_seed_emits_valid_jpeg(self) -> None:
+        self.assertEqual(ws_worker.SUPPORTED_BACKENDS, ("mock", "zing-0.5"))
+        state = ws_worker.MockSessionState(target_fps=24)
+        self.assertIsNone(state.apply_event({"event_type": "world_setup", "world_prompt": {"text": "Moonlit chapel"}}))
+        frame1 = state.next_frame_jpeg()
+        frame2 = state.next_frame_jpeg()
+
+        info1 = _parse_jpeg_markers(frame1)
+        info2 = _parse_jpeg_markers(frame2)
+        self.assertEqual(info1["dimensions"], (832, 480))
+        self.assertIn(0xC0, info1["markers"])
+        self.assertIn(0xC4, info1["markers"])
+        self.assertIn(0xDB, info1["markers"])
+        self.assertIn(0xDA, info1["markers"])
+        self.assertNotEqual(frame1, frame2)
+        if not _HAS_PIL:
+            self.assertTrue(any("MOCK frame=1" in c and "Moonlit chapel" in c for c in info1["comments"]))
+            self.assertTrue(any("MOCK frame=2" in c for c in info2["comments"]))
+
+    def test_mock_hud_non_jpeg_seed_reencoded_as_jpeg(self) -> None:
+        fake_png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRfake-png-bytes"
+        b64 = base64.b64encode(fake_png).decode("ascii")
+        state = ws_worker.MockSessionState(target_fps=24)
+        # In pure-Python fallback mode _validate_image_bytes returns early; re-encoding must still produce valid JPEG.
+        with mock.patch.object(ws_worker, "_validate_image_bytes", return_value=None):
+            err = state.apply_event(
+                {
+                    "event_type": "world_setup",
+                    "prompt": "Lantern courtyard",
+                    "reference_image": {"data": f"data:image/png;base64,{b64}"},
+                }
+            )
+        self.assertIsNone(err)
+        if not _HAS_PIL:
+            frame = state.next_frame_jpeg()
+            self.assertFalse(frame.startswith(b"\x89PNG"))
+            info = _parse_jpeg_markers(frame)
+            self.assertEqual(info["dimensions"], (832, 480))
+            self.assertTrue(any("seed=yes" in c for c in info["comments"]))
+        else:
+            with self.assertRaises(ValueError):
+                state.next_frame_jpeg()
+
+    def test_mock_hud_tracks_keys_prompt_and_impulse(self) -> None:
+        state = ws_worker.MockSessionState(target_fps=24)
+        state.apply_event({"event_type": "world_setup", "prompt": "Stone nave"})
+        state.apply_event({"event_type": "user_action", "action": "key_down", "input": "key_w"})
+        state.apply_event({"event_type": "user_action", "action": "key_down", "input": "arrow_left"})
+        f_keys = state.next_frame_jpeg()
+        self.assertEqual(state.held_keys, {"key_w", "arrow_left"})
+
+        state.apply_event({"event_type": "input", "content": [{"text": "candles flare"}]})
+        f_imp = state.next_frame_jpeg()
+        self.assertEqual(state.latest_impulse, "candles flare")
+        self.assertNotEqual(f_keys, f_imp)
+
+        state.apply_event({"event_type": "user_action", "action": "key_up", "input": "key_w"})
+        f_up = state.next_frame_jpeg()
+        self.assertEqual(state.held_keys, {"arrow_left"})
+
+        # Compare identical frame_index with different key/impulse state to prove visual pixels vary
+        base_f = ws_worker.render_mock_hud_jpeg(frame_index=5, held_keys=frozenset(), prompt="Stone nave")
+        move_f = ws_worker.render_mock_hud_jpeg(frame_index=5, held_keys={"key_w", "key_d"}, prompt="Stone nave")
+        imp_f = ws_worker.render_mock_hud_jpeg(
+            frame_index=5,
+            held_keys={"key_w", "key_d"},
+            prompt="Stone nave",
+            latest_impulse="altar ignites",
+        )
+        self.assertNotEqual(base_f, move_f)
+        self.assertNotEqual(move_f, imp_f)
+        if not _HAS_PIL:
+            self.assertTrue(any("keys=W,J" in c for c in _parse_jpeg_markers(f_keys)["comments"]))
+            self.assertTrue(any("impulse=candles flare" in c for c in _parse_jpeg_markers(f_imp)["comments"]))
+            self.assertTrue(any("keys=J" in c for c in _parse_jpeg_markers(f_up)["comments"]))
+
+    def test_mock_hud_jpeg_is_deterministic_same_inputs(self) -> None:
+        a = ws_worker.render_mock_hud_jpeg(frame_index=3, fps=24.0, held_keys={"w"}, prompt="Vault", latest_impulse="fog")
+        b = ws_worker.render_mock_hud_jpeg(frame_index=3, fps=24.0, held_keys={"w"}, prompt="Vault", latest_impulse="fog")
+        self.assertEqual(a, b)
 
 
 class TestVitalsMonitor(unittest.TestCase):
@@ -488,6 +604,146 @@ class TestRunEvalHelpers(unittest.TestCase):
             bad_toml.write_text('[inputs]\nroot = "."\nfiles = [{ src = "missing.py", dst = "missing.py" }]\n', encoding="utf-8")
             with self.assertRaises(FileNotFoundError):
                 run_eval.validate_colab_window_inputs(bad_toml, Path(tmp), ("missing.py",))
+
+    def test_list_cells_filtering_and_zero_writes(self) -> None:
+        script = BENCH_DIR / "run_eval.py"
+        matrix = BENCH_DIR / "eval-matrix.json"
+        with tempfile.TemporaryDirectory() as empty_cwd:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--list-cells",
+                    "--matrix",
+                    str(matrix),
+                    "--phases",
+                    "zing",
+                    "--max-cells",
+                    "2",
+                ],
+                cwd=empty_cwd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            self.assertEqual(list(Path(empty_cwd).iterdir()), [])
+            rows = json.loads(proc.stdout)
+            self.assertIsInstance(rows, list)
+            self.assertEqual(len(rows), 2)
+            expected_keys = {
+                "cellId",
+                "modelId",
+                "paradigm",
+                "license",
+                "roomId",
+                "artPresetId",
+                "prompt_chars",
+                "githubCommit",
+            }
+            for row in rows:
+                self.assertEqual(set(row.keys()), expected_keys)
+                self.assertEqual(row["modelId"], "zing-0.5")
+                self.assertEqual(len(row["githubCommit"]), 40)
+
+            iris_proc = subprocess.run(
+                [sys.executable, str(script), "--list-cells", "--matrix", str(matrix), "--phases", "iris,flashworld"],
+                cwd=empty_cwd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(iris_proc.returncode, 0, msg=iris_proc.stderr)
+            self.assertEqual(list(Path(empty_cwd).iterdir()), [])
+            iris_rows = json.loads(iris_proc.stdout)
+            self.assertGreater(len(iris_rows), 0)
+            self.assertEqual({r["modelId"] for r in iris_rows}, {"abot-world-0.5-iris-5b", "flashworld"})
+
+    def test_out_dir_isolates_validate_setup_and_local_cpu(self) -> None:
+        script = BENCH_DIR / "run_eval.py"
+        matrix = BENCH_DIR / "eval-matrix.json"
+        with tempfile.TemporaryDirectory() as root_tmp:
+            empty_cwd = Path(root_tmp) / "cwd"
+            empty_cwd.mkdir()
+            setup_out = Path(root_tmp) / "setup_out"
+            cpu_out = Path(root_tmp) / "cpu_out"
+
+            p_setup = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--mode",
+                    "validate-setup",
+                    "--matrix",
+                    str(matrix),
+                    "--out-dir",
+                    str(setup_out),
+                    "--json-summary",
+                ],
+                cwd=empty_cwd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(p_setup.returncode, 0, msg=p_setup.stderr)
+            self.assertEqual(list(empty_cwd.iterdir()), [])
+            self.assertTrue((setup_out / "setup.log").exists())
+            self.assertTrue((setup_out / "bundle_out" / "setup.log").exists())
+            setup_json = json.loads(p_setup.stdout)
+            self.assertEqual(setup_json["output_dir"], str(setup_out.resolve()))
+            self.assertEqual(setup_json["exit_code"], 0)
+            self.assertIn("[validate-setup] OK:", p_setup.stderr)
+
+            p_cpu = subprocess.run(
+                [
+                    sys.executable,
+                    str(script),
+                    "--mode",
+                    "local-cpu",
+                    "--matrix",
+                    str(matrix),
+                    "--max-cells",
+                    "2",
+                    "--out-dir",
+                    str(cpu_out),
+                    "--json-summary",
+                ],
+                cwd=empty_cwd,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            self.assertEqual(p_cpu.returncode, 0, msg=p_cpu.stderr)
+            self.assertEqual(list(empty_cwd.iterdir()), [])
+            for rel in (
+                "progress",
+                "artifacts",
+                "cell_results.jsonl",
+                "phase_errors.json",
+                "eval_summary.json",
+                "report.md",
+                "bundle_out/eval_summary.json",
+                "bundle_out/cell_results.jsonl",
+                "bundle_out/report.md",
+                "bundle_out/phase_errors.json",
+            ):
+                self.assertTrue((cpu_out / rel).exists(), msg=f"Missing {rel} in out_dir")
+            cpu_json = json.loads(p_cpu.stdout)
+            self.assertEqual(cpu_json["output_dir"], str(cpu_out.resolve()))
+            self.assertEqual(cpu_json["exit_code"], 0)
+            self.assertEqual(cpu_json["total_cells"], 2)
+            self.assertIn("[run_eval] Complete (local-cpu):", p_cpu.stderr)
+
+    def test_missing_mode_still_errors(self) -> None:
+        script = BENCH_DIR / "run_eval.py"
+        proc = subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("--mode", proc.stderr)
 
 
 class TestGpuFlashworldHelpers(unittest.TestCase):
