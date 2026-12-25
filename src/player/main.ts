@@ -399,25 +399,28 @@ async function bootPlayer(): Promise<void> {
 
   function syncTownMap(): void {
     if (!townMapMod) return;
-    townMapMod.renderTownMapSvg(
+    const mod = townMapMod;
+    mod.renderTownMapSvg(
       mapSvgHostEl,
-      townMapMod.buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
+      mod.buildTownMapModel(project, visitedRoomIds, currentRoomId, getActiveFlags()),
       {
         onSelectRoom: (id, path) => {
           closeMapDrawer(false);
-          if (rpg?.isEncounterOpen() || id === currentRoomId) return;
-          let prev = currentRoomId;
-          for (const hop of path.slice(1, -1)) {
-            const res = rpg?.moveToRoom(hop, true);
-            if (res && !res.allowed) {
-              announceLockedDoor(hop, res.reason);
-              if (prev !== currentRoomId) void enterRoom(prev, undefined, res.reason, { skipRpgEnterZone: true });
-              return;
-            }
-            prev = hop;
-          }
-          foley?.playThresholdLatch();
-          void enterRoom(id, prev);
+          if (rpg?.isEncounterOpen()) return;
+          mod.executeFastTravel(
+            id,
+            path,
+            currentRoomId,
+            (hop) => rpg?.moveToRoom(hop, true),
+            (hop, prev, reason) => {
+              announceLockedDoor(hop, reason);
+              if (prev !== currentRoomId) void enterRoom(prev, undefined, reason, { skipRpgEnterZone: true });
+            },
+            (dest, prev) => {
+              foley?.playThresholdLatch();
+              void enterRoom(dest, prev);
+            },
+          );
         },
       },
     );

@@ -23,32 +23,41 @@ export const DESKTOP_MAX_CANVAS_PIXELS = 3_686_400; // 2560 x 1440 HiDPI framebu
 export const MOBILE_MAX_CANVAS_PIXELS = 1_500_000; // iOS Safari Jetsam-safe mobile ceiling
 
 export const SPLAT_QUALITY_PRESETS: Readonly<Record<SplatQualityPresetId, SplatQualityPreset>> =
-  Object.freeze({
-    low: {
-      id: 'low',
-      maxSplats: 64_000,
-      label: 'Low (64k)',
-      description: 'Fast load',
-      deviceGuidance: 'Mobile',
-      recommendedMaxCanvasPixels: MOBILE_MAX_CANVAS_PIXELS,
-    },
-    standard: {
-      id: 'standard',
-      maxSplats: 262_144,
-      label: 'Standard (262k)',
-      description: 'Balanced',
-      deviceGuidance: 'Desktop',
-      recommendedMaxCanvasPixels: DESKTOP_MAX_CANVAS_PIXELS,
-    },
-    high: {
-      id: 'high',
-      maxSplats: 524_288,
-      label: 'High (524k)',
-      description: 'Max detail',
-      deviceGuidance: 'Discrete GPU',
-      recommendedMaxCanvasPixels: DESKTOP_MAX_CANVAS_PIXELS,
-    },
+  /*#__PURE__*/ Object.freeze({
+    low: { id: 'low', maxSplats: 64_000, label: 'Low (64k)' },
+    standard: { id: 'standard', maxSplats: 262_144, label: 'Standard (262k)' },
+    high: { id: 'high', maxSplats: 524_288, label: 'High (524k)' },
   });
+
+export interface SplatQualityGuidance {
+  readonly description: string;
+  readonly deviceGuidance: string;
+  readonly recommendedMaxCanvasPixels: number;
+}
+
+export const SPLAT_QUALITY_PRESET_GUIDANCE: Readonly<
+  Record<SplatQualityPresetId, SplatQualityGuidance>
+> = /*#__PURE__*/ Object.freeze({
+  low: {
+    description: 'Fast load and reduced VRAM footprint',
+    deviceGuidance: 'Mobile phones, tablets, and integrated GPUs',
+    recommendedMaxCanvasPixels: MOBILE_MAX_CANVAS_PIXELS,
+  },
+  standard: {
+    description: 'Balanced 60 FPS sharpness and memory use',
+    deviceGuidance: 'Laptops and standard desktop browsers',
+    recommendedMaxCanvasPixels: DESKTOP_MAX_CANVAS_PIXELS,
+  },
+  high: {
+    description: 'Maximum Gaussian density for dense baked rooms',
+    deviceGuidance: 'Discrete desktop GPUs with strong fill rate',
+    recommendedMaxCanvasPixels: DESKTOP_MAX_CANVAS_PIXELS,
+  },
+});
+
+export function getSplatQualityGuidance(id: SplatQualityPresetId): SplatQualityGuidance {
+  return SPLAT_QUALITY_PRESET_GUIDANCE[id] ?? SPLAT_QUALITY_PRESET_GUIDANCE.standard;
+}
 
 export interface SplatCanvasBackingSize {
   readonly width: number;

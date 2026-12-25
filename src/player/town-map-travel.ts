@@ -120,3 +120,35 @@ export function bindFastTravelNode(
     }
   });
 }
+
+export function executeFastTravel(
+  targetId: string,
+  path: readonly string[],
+  currentRoomId: string,
+  stepHop: ((hopId: string) => { allowed: boolean; reason?: string } | undefined) | undefined,
+  onBlocked: (hopId: string, prevId: string, reason?: string) => void,
+  onArrive: (targetId: string, prevId: string) => void,
+): void {
+  if (targetId === currentRoomId) return;
+  let prev = currentRoomId;
+  for (const hop of path.slice(1, -1)) {
+    const res = stepHop?.(hop);
+    if (res && !res.allowed) {
+      onBlocked(hop, prev, res.reason);
+      return;
+    }
+    prev = hop;
+  }
+  onArrive(targetId, prev);
+}
+
+export function trapMapTab(el: HTMLElement, ev: KeyboardEvent): void {
+  if (ev.key !== 'Tab') return;
+  const f = Array.from(
+    el.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex]:not([tabindex="-1"])'),
+  ).filter((n) => !n.hidden && !n.closest('[hidden]'));
+  ev.preventDefault();
+  if (!f.length) return;
+  const i = f.indexOf(document.activeElement as HTMLElement);
+  f[ev.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : i < 0 || i >= f.length - 1 ? 0 : i + 1]!.focus();
+}

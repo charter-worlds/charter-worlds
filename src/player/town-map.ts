@@ -8,7 +8,7 @@ import { isExitLocked } from '../shared/town-audit.js';
 import { bindFastTravelNode, computeFastTravelPaths, type FastTravelSelectHandler, type InteractiveSvgNodeLike } from './town-map-travel.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
-export type { FastTravelSelectHandler } from './town-map-travel.js';
+export { executeFastTravel, trapMapTab, type FastTravelSelectHandler } from './town-map-travel.js';
 
 export interface TownMapModel {
   viewBox: string;
@@ -77,12 +77,4 @@ export function renderTownMapSvg<T extends SvgNodeLike<T> = SVGElement>(host: HT
     svg.appendChild(g);
   }
   (host as Pick<SvgNodeLike<T>, 'appendChild'>).appendChild(svg);
-}
-export function trapMapTab(el: HTMLElement, ev: KeyboardEvent): void {
-  if (ev.key !== 'Tab') return;
-  const f = Array.from(el.querySelectorAll<HTMLElement>('button:not(:disabled),[tabindex]:not([tabindex="-1"])')).filter((n) => !n.hidden && !n.closest('[hidden]'));
-  ev.preventDefault();
-  if (!f.length) return;
-  const i = f.indexOf(document.activeElement as HTMLElement);
-  f[ev.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : i < 0 || i >= f.length - 1 ? 0 : i + 1]!.focus();
 }
