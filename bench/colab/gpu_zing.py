@@ -38,6 +38,139 @@ def query_live_gpu_telemetry() -> tuple[float, float]:
     return -1.0, -1.0
 
 
+def evaluate_pilot_gate(
+    live_vram_mib: float,
+    live_temp_c: float,
+    max_vram_mib: float,
+    max_temp_c: float,
+    *,
+    allow_missing_telemetry: bool = False,
+) -> bool:
+    """Fail-closed pilot safety gate requiring valid non-negative nvidia-smi telemetry."""
+    vram_valid = live_vram_mib >= 0.0
+    temp_valid = live_temp_c >= 0.0
+    if not (vram_valid and temp_valid) and not allow_missing_telemetry:
+        return False
+    vram_ok = (not vram_valid) or (live_vram_mib <= max_vram_mib)
+    temp_ok = (not temp_valid) or (live_temp_c < max_temp_c)
+    return bool(vram_ok and temp_ok)
+
+
+def generate_with_ttff_probe(
+    processor: Any,
+    pipeline: Any,
+    sample: dict[str, Any],
+    *,
+    sync_fn: Any | None = None,
+) -> tuple[Any, float, float | None, float | None, str]:
+    """Run Zing request processing + generation while measuring real first-block wall-clock TTFF.
+
+    Returns `(video, gen_seconds, ttff_ms, first_block_latent_ms, ttff_measurement)`.
+    Never fabricates TTFF from steady-state amortized block latency: if the pipeline decodes
+    incrementally on the first block, measures wall-clock latency from `t0` to first decoded
+    block emission; if batch generation runs `_model_flow` then a single full-sequence VAE
+    decode, measures `first_block_latent_ms` + isolated first-block VAE decode latency (without
+    penalizing `gen_seconds`); otherwise returns `ttff_ms = None`.
+    """
+    if sync_fn is None:
+        try:
+            import torch
+
+            sync_fn = torch.cuda.synchronize if torch.cuda.is_available() else (lambda: None)
+        except Exception:
+            sync_fn = lambda: None
+
+    orig_model_flow = getattr(pipeline, "_model_flow", None)
+    vae = getattr(pipeline, "vae", None)
+    orig_vae_decode = getattr(vae, "decode", None) if vae is not None else None
+
+    t0 = time.perf_counter()
+    first_block_latent_ms: float | None = None
+    first_block_latents: int = 1
+    ttff_ms: float | None = None
+    ttff_measurement = "unavailable_batch_mode"
+    probe_overhead_s = 0.0
+    decode_calls = 0
+
+    def _infer_latent_count(arg: Any) -> int:
+        shape = getattr(arg, "shape", None)
+        if shape is not None and len(shape) >= 2:
+            return max(1, int(shape[1]))
+        return 1
+
+    def _is_final_flow_call(args_tuple: tuple[Any, ...], kwargs_dict: dict[str, Any]) -> bool:
+        mode = kwargs_dict.get("mode")
+        if mode is None and len(args_tuple) >= 5:
+            mode = args_tuple[4]
+        return mode == "final"
+
+    if callable(orig_model_flow):
+
+        def _wrapped_model_flow(*f_args: Any, **f_kwargs: Any) -> Any:
+            nonlocal first_block_latent_ms, first_block_latents
+            res = orig_model_flow(*f_args, **f_kwargs)
+            if first_block_latent_ms is None and _is_final_flow_call(f_args, f_kwargs):
+                sync_fn()
+                first_block_latent_ms = (time.perf_counter() - t0) * 1000.0
+                if f_args:
+                    first_block_latents = _infer_latent_count(f_args[0])
+            return res
+
+        pipeline._model_flow = _wrapped_model_flow
+
+    if vae is not None and callable(orig_vae_decode):
+
+        def _wrapped_vae_decode(latents: Any, *d_args: Any, **d_kwargs: Any) -> Any:
+            nonlocal decode_calls, ttff_ms, ttff_measurement, probe_overhead_s
+            decode_calls += 1
+            total_latents = _infer_latent_count(latents)
+            if decode_calls == 1:
+                if total_latents <= first_block_latents:
+                    res = orig_vae_decode(latents, *d_args, **d_kwargs)
+                    sync_fn()
+                    ttff_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+                    ttff_measurement = "wall_clock_first_decoded_block"
+                    return res
+                if first_block_latent_ms is not None:
+                    inner_vae = getattr(vae, "model", vae)
+                    probe_t0 = time.perf_counter()
+                    try:
+                        first_slice = latents[:, :first_block_latents]
+                        probe_out = orig_vae_decode(first_slice, *d_args, **d_kwargs)
+                        sync_fn()
+                        first_decode_ms = (time.perf_counter() - probe_t0) * 1000.0
+                        del probe_out
+                        if hasattr(inner_vae, "clear_cache"):
+                            inner_vae.clear_cache()
+                        ttff_ms = round(first_block_latent_ms + first_decode_ms, 1)
+                        ttff_measurement = "wall_clock_first_block_latent_plus_decode"
+                    except Exception:
+                        if hasattr(inner_vae, "clear_cache"):
+                            try:
+                                inner_vae.clear_cache()
+                            except Exception:
+                                pass
+                    finally:
+                        probe_overhead_s += time.perf_counter() - probe_t0
+            return orig_vae_decode(latents, *d_args, **d_kwargs)
+
+        vae.decode = _wrapped_vae_decode
+
+    try:
+        request = processor.process(sample)
+        video = pipeline.generate(request)
+        sync_fn()
+    finally:
+        if callable(orig_model_flow):
+            pipeline._model_flow = orig_model_flow
+        if vae is not None and callable(orig_vae_decode):
+            vae.decode = orig_vae_decode
+
+    gen_s = max(0.0, (time.perf_counter() - t0) - probe_overhead_s)
+    rounded_latent_ms = round(first_block_latent_ms, 1) if first_block_latent_ms is not None else None
+    return video, gen_s, ttff_ms, rounded_latent_ms, ttff_measurement
+
+
 def build_zing_actions_384() -> list[list[int]]:
     """Build exact 384-step [w,a,s,d,i,j,k,l] action array matching processor.py:
     - T2V (ref=0, output_frames=385): expected = output_frames - 1 = 384
@@ -81,6 +214,7 @@ def main() -> int:
     parser.add_argument("--pilot-only", action="store_true")
     parser.add_argument("--pilot-max-vram-mib", type=float, default=28500.0)
     parser.add_argument("--pilot-max-temp-c", type=float, default=80.0)
+    parser.add_argument("--pilot-allow-missing-telemetry", action="store_true")
     parser.add_argument("--soft-abort-file", default="")
     parser.add_argument("--bundle-keyframes-dir", default="")
     args = parser.parse_args()
@@ -225,11 +359,12 @@ def main() -> int:
                 ],
             }
 
-            t0 = time.perf_counter()
-            request = processor.process(sample)
-            video = pipeline.generate(request)
-            torch.cuda.synchronize()
-            gen_s = time.perf_counter() - t0
+            video, gen_s, ttff_ms, first_block_latent_ms, ttff_measurement = generate_with_ttff_probe(
+                processor,
+                pipeline,
+                sample,
+                sync_fn=torch.cuda.synchronize,
+            )
             peak_vram_gib = round(torch.cuda.max_memory_allocated() / (1024**3), 2)
             live_vram_mib, live_temp_c = query_live_gpu_telemetry()
 
@@ -249,6 +384,7 @@ def main() -> int:
                 shutil.copyfile(strip_jpg, bk / strip_jpg.name)
 
             effective_fps = round(cv_metrics["frames_evaluated"] / max(gen_s, 0.1), 2)
+            mean_block_ms = round((gen_s / max(1.0, cv_metrics["frames_evaluated"] / 4.0)) * 1000.0, 1)
             rec = {
                 "cellId": cid,
                 "modelId": "zing-0.5",
@@ -257,7 +393,10 @@ def main() -> int:
                 "metrics": {
                     **cv_metrics,
                     "generation_seconds": round(gen_s, 2),
-                    "ttff_ms": round((gen_s / max(1, cv_metrics["frames_evaluated"] / 4)) * 1000.0, 1),
+                    "ttff_ms": ttff_ms,
+                    "ttff_measurement": ttff_measurement,
+                    "first_block_latent_ms": first_block_latent_ms,
+                    "mean_block_ms": mean_block_ms,
                     "effective_fps": effective_fps,
                     "peak_vram_gib": peak_vram_gib,
                     "nvidia_smi_vram_mib": live_vram_mib,
@@ -271,11 +410,12 @@ def main() -> int:
             (artifacts_dir / f"{cid}.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
             (artifacts_dir / "zing_results.json").write_text(json.dumps(out_records, indent=2) + "\n", encoding="utf-8")
             (progress_dir / f"cell_zing_{idx:02d}_{cid}.json").write_text(
-                json.dumps({"model": "zing-0.5", "index": idx, "total": len(zing_cells), "cellId": cid, "fps": effective_fps, "vram_gib": peak_vram_gib, "nvidia_smi_vram_mib": live_vram_mib, "temp_c": live_temp_c}) + "\n",
+                json.dumps({"model": "zing-0.5", "index": idx, "total": len(zing_cells), "cellId": cid, "fps": effective_fps, "ttff_ms": ttff_ms, "vram_gib": peak_vram_gib, "nvidia_smi_vram_mib": live_vram_mib, "temp_c": live_temp_c}) + "\n",
                 encoding="utf-8",
             )
+            ttff_str = f"{ttff_ms:.0f}ms" if ttff_ms is not None else "n/a"
             print(
-                f"[gpu_zing] {idx}/{len(zing_cells)} {cid}: {effective_fps:.2f} fps, "
+                f"[gpu_zing] {idx}/{len(zing_cells)} {cid}: {effective_fps:.2f} fps, ttff={ttff_str}, "
                 f"vram={peak_vram_gib:.2f} GiB (smi={live_vram_mib:.0f} MiB, temp={live_temp_c:.1f}C), "
                 f"cos={cv_metrics['return_gaze_cosine']:.4f}, "
                 f"dirs={cv_metrics['action_directions_verified']}/4, sharp={cv_metrics['sharpness_retention_ratio']:.3f}",
@@ -283,8 +423,12 @@ def main() -> int:
             )
 
             if idx == 1 and (args.pilot_gate or args.pilot_only):
-                pilot_ok = (live_vram_mib < 0 or live_vram_mib <= args.pilot_max_vram_mib) and (
-                    live_temp_c < 0 or live_temp_c < args.pilot_max_temp_c
+                pilot_ok = evaluate_pilot_gate(
+                    live_vram_mib,
+                    live_temp_c,
+                    args.pilot_max_vram_mib,
+                    args.pilot_max_temp_c,
+                    allow_missing_telemetry=args.pilot_allow_missing_telemetry,
                 )
                 pilot_info = {
                     "model": "zing-0.5",
@@ -292,6 +436,7 @@ def main() -> int:
                     "peak_vram_gib": peak_vram_gib,
                     "nvidia_smi_vram_mib": live_vram_mib,
                     "nvidia_smi_temp_c": live_temp_c,
+                    "telemetry_available": bool(live_vram_mib >= 0.0 and live_temp_c >= 0.0),
                     "passed": pilot_ok,
                 }
                 (artifacts_dir / "pilot_zing.json").write_text(json.dumps(pilot_info, indent=2) + "\n", encoding="utf-8")

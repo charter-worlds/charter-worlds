@@ -20,6 +20,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -31,6 +32,14 @@ from typing import Any
 
 
 ROOT = Path(__file__).resolve().parent
+_FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+
+# Verified 40-char commit SHAs for reproducible, supply-chain-pinned eval checkouts.
+PINNED_REPO_COMMITS: dict[str, str] = {
+    "https://github.com/seedleap/zing-world-model.git": "cdbff586172a5493338812d62343673edbb8a9ba",
+    "https://github.com/amap-cvlab/ABot-World.git": "e24bcac801eba30f993829259faef749529049fe",
+    "https://github.com/imlixinyang/FlashWorld.git": "424db4487de308a39e5137afbe85e7568a96193f",
+}
 
 
 @dataclass
@@ -261,11 +270,79 @@ def has_native_flash_attn(vpy: Path) -> bool:
     return proc.returncode == 0
 
 
-def clone_repo(url: str, dest: Path) -> None:
+def _validate_commit_sha(commit: str) -> str:
+    normalized = commit.strip().lower()
+    if not _FULL_SHA_RE.fullmatch(normalized):
+        raise ValueError(f"Expected a 40-character lowercase hex commit SHA, got: {commit!r}")
+    return normalized
+
+
+def _git_rev_parse_head(repo_dir: Path) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return proc.stdout.strip().lower()
+
+
+def clone_repo(
+    url: str,
+    dest: Path,
+    *,
+    commit: str | None = None,
+    allow_unpinned: bool = False,
+) -> str:
+    """Checkout an upstream repo pinned to a verified 40-char commit SHA.
+
+    Refuses floating default-branch clones unless `allow_unpinned=True` is explicitly passed.
+    """
+    raw_commit = commit if commit is not None else PINNED_REPO_COMMITS.get(url)
+    expected_sha = _validate_commit_sha(raw_commit) if (raw_commit and raw_commit.strip()) else ""
+
+    if not expected_sha:
+        if not allow_unpinned:
+            raise ValueError(
+                f"Refusing unpinned clone of {url}: provide a 40-char commit SHA in "
+                "PINNED_REPO_COMMITS / eval-matrix.json or pass --allow-unpinned-repos."
+            )
+        if not dest.exists():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            run_cmd(["git", "clone", "--depth", "1", url, str(dest)], timeout=180)
+        return _git_rev_parse_head(dest) if (dest / ".git").exists() else ""
+
     if dest.exists():
-        return
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    run_cmd(["git", "clone", "--depth", "1", url, str(dest)], timeout=180)
+        if not (dest / ".git").exists():
+            raise RuntimeError(f"Destination exists but is not a git repository: {dest}")
+        actual_sha = _git_rev_parse_head(dest)
+        if actual_sha == expected_sha:
+            return actual_sha
+        run_cmd(["git", "-C", str(dest), "fetch", "--depth", "1", "origin", expected_sha], timeout=180)
+        run_cmd(["git", "-C", str(dest), "checkout", "--detach", "FETCH_HEAD"], timeout=60)
+        actual_sha = _git_rev_parse_head(dest)
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"Checked-out commit mismatch for {url} in {dest}: expected {expected_sha}, got {actual_sha}"
+            )
+        return actual_sha
+
+    dest.mkdir(parents=True, exist_ok=True)
+    try:
+        run_cmd(["git", "-C", str(dest), "init"], timeout=30)
+        run_cmd(["git", "-C", str(dest), "remote", "add", "origin", url], timeout=30)
+        run_cmd(["git", "-C", str(dest), "fetch", "--depth", "1", "origin", expected_sha], timeout=180)
+        run_cmd(["git", "-C", str(dest), "checkout", "--detach", "FETCH_HEAD"], timeout=60)
+        actual_sha = _git_rev_parse_head(dest)
+        if actual_sha != expected_sha:
+            raise RuntimeError(
+                f"Checked-out commit mismatch for {url} in {dest}: expected {expected_sha}, got {actual_sha}"
+            )
+        return actual_sha
+    except Exception:
+        shutil.rmtree(dest, ignore_errors=True)
+        raise
 
 
 def download_hf_repo(
@@ -424,7 +501,13 @@ def run_gpu_phases(
             p1_t0 = time.perf_counter()
             zing_repo = work_root / "repos" / "zing-world-model"
             zing_model = work_root / "models" / "Zing-0.5"
-            clone_repo("https://github.com/seedleap/zing-world-model.git", zing_repo)
+            zing_url = models_by_id["zing-0.5"].get("githubRepo", "https://github.com/seedleap/zing-world-model.git")
+            clone_repo(
+                zing_url,
+                zing_repo,
+                commit=models_by_id["zing-0.5"].get("githubCommit"),
+                allow_unpinned=args.allow_unpinned_repos,
+            )
             zing_pkgs = [
                 "huggingface_hub>=0.29.0,<1.0.0",
                 "diffusers==0.35.0",
@@ -513,7 +596,15 @@ def run_gpu_phases(
             p2_t0 = time.perf_counter()
             iris_repo = work_root / "repos" / "ABot-World"
             iris_ckpt = iris_repo / "checkpoints" / "ABot-World-0-5-5B-Iris"
-            clone_repo("https://github.com/amap-cvlab/ABot-World.git", iris_repo)
+            iris_url = models_by_id["abot-world-0.5-iris-5b"].get(
+                "githubRepo", "https://github.com/amap-cvlab/ABot-World.git"
+            )
+            clone_repo(
+                iris_url,
+                iris_repo,
+                commit=models_by_id["abot-world-0.5-iris-5b"].get("githubCommit"),
+                allow_unpinned=args.allow_unpinned_repos,
+            )
             if inherit_site is not None:
                 # Inherit torch 2.10+cu128, diffusers 0.37.x, transformers 5.x, accelerate 1.13.0, pydantic cleanly
                 iris_pkgs = [
@@ -606,7 +697,13 @@ def run_gpu_phases(
             verify_watchdog_preflight("phase3_flashworld", args.watchdog_script, args.watchdog_config, args.watchdog_tripped_file)
             p3_t0 = time.perf_counter()
             flash_repo = work_root / "repos" / "FlashWorld"
-            clone_repo("https://github.com/imlixinyang/FlashWorld.git", flash_repo)
+            flash_url = models_by_id["flashworld"].get("githubRepo", "https://github.com/imlixinyang/FlashWorld.git")
+            clone_repo(
+                flash_url,
+                flash_repo,
+                commit=models_by_id["flashworld"].get("githubCommit"),
+                allow_unpinned=args.allow_unpinned_repos,
+            )
 
             if os.name == "nt":
                 # Condition 4 wheel-only guard on Windows: probe prebuilt gsplat wheel only (never invoke nvcc/CUDA installers)
@@ -669,8 +766,12 @@ def run_gpu_phases(
                 "--bundle-keyframes-dir",
                 str(bundle_keyframes),
             ]
+            if args.pilot_gate:
+                flash_cmd.append("--pilot-gate")
             if args.pilot_only:
                 flash_cmd.append("--pilot-only")
+            if soft_abort_file_resolved:
+                flash_cmd.extend(["--soft-abort-file", soft_abort_file_resolved])
             run_cmd(flash_cmd, env=base_env, timeout=720)
             ingest_results_file(artifacts_dir / "flashworld_results.json")
         except Exception as exc:
@@ -769,6 +870,7 @@ def main() -> int:
     parser.add_argument("--watchdog-tripped-file", default="")
     parser.add_argument("--phase-file", default="")
     parser.add_argument("--soft-abort-file", default="")
+    parser.add_argument("--allow-unpinned-repos", action="store_true")
     args = parser.parse_args()
 
     setup_start = time.perf_counter()
@@ -798,6 +900,12 @@ def main() -> int:
                 raise FileNotFoundError(f"Missing required runner module: {p}")
             compile(p.read_text(encoding="utf-8"), str(p), "exec")
 
+        for repo_url, repo_sha in PINNED_REPO_COMMITS.items():
+            _validate_commit_sha(repo_sha)
+        for m in matrix["models"]:
+            if m.get("githubCommit"):
+                _validate_commit_sha(str(m["githubCommit"]))
+
         setup_info = {
             "validated_at": datetime.now(timezone.utc).isoformat(),
             "python": platform.python_version(),
@@ -808,6 +916,7 @@ def main() -> int:
             "precision_mode": hw.precision_mode,
             "skip_cutlass_source_compile": hw.skip_cutlass_source_compile,
             "zing_attn_flags": hw.zing_attn_flags,
+            "pinned_repo_commits": dict(PINNED_REPO_COMMITS),
             "matrix_cells": len(matrix["cells"]),
             "models": [
                 {"id": m["id"], "hfRepo": m["hfRepo"], "license": m["license"]}

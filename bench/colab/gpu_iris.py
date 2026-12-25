@@ -39,6 +39,24 @@ def query_live_gpu_telemetry() -> tuple[float, float]:
     return -1.0, -1.0
 
 
+def evaluate_pilot_gate(
+    live_vram_mib: float,
+    live_temp_c: float,
+    max_vram_mib: float,
+    max_temp_c: float,
+    *,
+    allow_missing_telemetry: bool = False,
+) -> bool:
+    """Fail-closed pilot safety gate requiring valid non-negative nvidia-smi telemetry."""
+    vram_valid = live_vram_mib >= 0.0
+    temp_valid = live_temp_c >= 0.0
+    if not (vram_valid and temp_valid) and not allow_missing_telemetry:
+        return False
+    vram_ok = (not vram_valid) or (live_vram_mib <= max_vram_mib)
+    temp_ok = (not temp_valid) or (live_temp_c < max_temp_c)
+    return bool(vram_ok and temp_ok)
+
+
 def build_iris_block_actions(num_blocks: int = 16) -> list[dict[str, bool]]:
     """16 blocks @ 12 frames/block (12 fps = 16.0 s) matching [W 0-4s, J 4-6s, L 6-8s, S 8-12s, idle 12-16s]."""
     out: list[dict[str, bool]] = []
@@ -243,6 +261,7 @@ def main() -> int:
     parser.add_argument("--pilot-only", action="store_true")
     parser.add_argument("--pilot-max-vram-mib", type=float, default=28500.0)
     parser.add_argument("--pilot-max-temp-c", type=float, default=80.0)
+    parser.add_argument("--pilot-allow-missing-telemetry", action="store_true")
     parser.add_argument("--soft-abort-file", default="")
     parser.add_argument("--bundle-keyframes-dir", default="")
     args = parser.parse_args()
@@ -402,8 +421,12 @@ def main() -> int:
             )
 
             if idx == 1 and (args.pilot_gate or args.pilot_only):
-                pilot_ok = (live_vram_mib < 0 or live_vram_mib <= args.pilot_max_vram_mib) and (
-                    live_temp_c < 0 or live_temp_c < args.pilot_max_temp_c
+                pilot_ok = evaluate_pilot_gate(
+                    live_vram_mib,
+                    live_temp_c,
+                    args.pilot_max_vram_mib,
+                    args.pilot_max_temp_c,
+                    allow_missing_telemetry=args.pilot_allow_missing_telemetry,
                 )
                 pilot_info = {
                     "model": "abot-world-0.5-iris-5b",
@@ -411,6 +434,7 @@ def main() -> int:
                     "peak_vram_gib": peak_vram_gib,
                     "nvidia_smi_vram_mib": live_vram_mib,
                     "nvidia_smi_temp_c": live_temp_c,
+                    "telemetry_available": bool(live_vram_mib >= 0.0 and live_temp_c >= 0.0),
                     "passed": pilot_ok,
                 }
                 (artifacts_dir / "pilot_iris.json").write_text(json.dumps(pilot_info, indent=2) + "\n", encoding="utf-8")

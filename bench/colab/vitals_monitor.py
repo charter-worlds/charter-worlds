@@ -39,9 +39,53 @@ class _MEMORYSTATUSEX(ctypes.Structure):
     ]
 
 
-def query_host_ram() -> dict[str, float]:
-    """Read Windows host physical RAM usage without spawning a subprocess."""
-    if os.name == "nt":
+_RAM_UNAVAILABLE_WARNED = False
+
+
+def parse_proc_meminfo(content: str) -> dict[str, float] | None:
+    """Parse Linux/WSL/Colab `/proc/meminfo` (kB) into MiB + used percentage."""
+    values_kb: dict[str, float] = {}
+    for line in content.splitlines():
+        if ":" not in line:
+            continue
+        key, rest = line.split(":", 1)
+        tokens = rest.strip().split()
+        if not tokens:
+            continue
+        try:
+            values_kb[key.strip()] = float(tokens[0])
+        except ValueError:
+            continue
+
+    total_kb = values_kb.get("MemTotal")
+    if total_kb is None or total_kb <= 0.0:
+        return None
+    avail_kb = values_kb.get("MemAvailable")
+    if avail_kb is None:
+        if "MemFree" not in values_kb:
+            return None
+        avail_kb = (
+            values_kb.get("MemFree", 0.0)
+            + values_kb.get("Buffers", 0.0)
+            + values_kb.get("Cached", 0.0)
+        )
+
+    total_mib = total_kb / 1024.0
+    avail_mib = max(0.0, min(total_mib, avail_kb / 1024.0))
+    used_mib = max(0.0, total_mib - avail_mib)
+    used_pct = (used_mib / total_mib) * 100.0 if total_mib > 0 else 0.0
+    return {
+        "ram_total_mib": round(total_mib, 1),
+        "ram_free_mib": round(avail_mib, 1),
+        "ram_used_mib": round(used_mib, 1),
+        "ram_used_pct": round(used_pct, 2),
+    }
+
+
+def query_host_ram(proc_meminfo_path: Path | None = None) -> dict[str, float | None]:
+    """Read host physical RAM usage on Windows (`GlobalMemoryStatusEx`) or Linux/WSL/Colab (`/proc/meminfo`)."""
+    global _RAM_UNAVAILABLE_WARNED
+    if proc_meminfo_path is None and os.name == "nt":
         stat = _MEMORYSTATUSEX()
         stat.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(stat)):
@@ -55,7 +99,32 @@ def query_host_ram() -> dict[str, float]:
                 "ram_used_mib": round(used_mib, 1),
                 "ram_used_pct": round(used_pct, 2),
             }
-    return {"ram_total_mib": 0.0, "ram_free_mib": 0.0, "ram_used_mib": 0.0, "ram_used_pct": 0.0}
+
+    meminfo_path = proc_meminfo_path if proc_meminfo_path is not None else Path("/proc/meminfo")
+    try:
+        parsed = parse_proc_meminfo(meminfo_path.read_text(encoding="utf-8"))
+        if parsed is not None:
+            return dict(parsed)
+    except OSError:
+        pass
+
+    if not _RAM_UNAVAILABLE_WARNED:
+        _RAM_UNAVAILABLE_WARNED = True
+        print(
+            f"[vitals_monitor] WARNING: host RAM telemetry unavailable (os.name={os.name!r}, path={meminfo_path})",
+            file=sys.stderr,
+            flush=True,
+        )
+    return {"ram_total_mib": None, "ram_free_mib": None, "ram_used_mib": None, "ram_used_pct": None}
+
+
+def update_breach_streak(breach_streak: int, *, gpu_ok: bool, reasons: list[str]) -> int:
+    """Update consecutive breach streak without resetting on transient GPU polling failures."""
+    if reasons:
+        return breach_streak + 1
+    if gpu_ok:
+        return 0
+    return breach_streak
 
 
 def query_nvidia_smi() -> dict[str, Any]:
@@ -114,8 +183,12 @@ def aggregate_metrics(rows: list[dict[str, Any]]) -> dict[str, Any]:
             "p95": _percentile(vals, 95.0),
         }
 
+    gpu_samples = sum(1 for r in rows if r.get("vram_used_mib") is not None)
+    ram_samples = sum(1 for r in rows if r.get("ram_used_pct") is not None)
     return {
         "samples": len(rows),
+        "gpu_samples": gpu_samples,
+        "ram_samples": ram_samples,
         "vram_used_mib": stats_for("vram_used_mib"),
         "gpu_temp_c": stats_for("gpu_temp_c"),
         "power_draw_w": stats_for("power_draw_w"),
@@ -245,18 +318,17 @@ def main() -> int:
                 ram = query_host_ram()
 
                 reasons: list[str] = []
-                if gpu.get("ok"):
+                gpu_ok = bool(gpu.get("ok"))
+                if gpu_ok:
                     if float(gpu["vram_used_mib"]) >= args.max_vram_mib:
                         reasons.append(f"vram={gpu['vram_used_mib']}MiB>={args.max_vram_mib}")
                     if float(gpu["gpu_temp_c"]) >= args.max_temp_c:
                         reasons.append(f"temp={gpu['gpu_temp_c']}C>={args.max_temp_c}")
-                if float(ram["ram_used_pct"]) >= args.max_ram_pct:
-                    reasons.append(f"ram={ram['ram_used_pct']}%>={args.max_ram_pct}")
+                ram_pct = ram.get("ram_used_pct")
+                if ram_pct is not None and float(ram_pct) >= args.max_ram_pct:
+                    reasons.append(f"ram={ram_pct}%>={args.max_ram_pct}")
 
-                if reasons:
-                    breach_streak += 1
-                else:
-                    breach_streak = 0
+                breach_streak = update_breach_streak(breach_streak, gpu_ok=gpu_ok, reasons=reasons)
 
                 row: dict[str, Any] = {
                     "timestamp_utc": now_utc,
@@ -326,10 +398,10 @@ def main() -> int:
         if p not in phase_names:
             phase_names.append(p)
     for p in phase_names:
-        sub = [r for r in samples if str(r.get("phase", "unknown")) == p and "vram_used_mib" in r]
+        sub = [r for r in samples if str(r.get("phase", "unknown")) == p]
         by_phase[p] = aggregate_metrics(sub)
 
-    valid_rows = [r for r in samples if "vram_used_mib" in r]
+    overall_metrics = aggregate_metrics(samples)
     summary = {
         "schema_version": "1.0.0",
         "grant_id": "CW-TRACKB-W1-004",
@@ -347,7 +419,7 @@ def main() -> int:
         },
         "soft_aborted": soft_aborted,
         "soft_abort_reason": soft_abort_reason,
-        "overall": aggregate_metrics(valid_rows),
+        "overall": overall_metrics,
         "by_phase": by_phase,
         "post_run_idle": {
             "vram_used_mib": post_idle_vram,
@@ -359,7 +431,8 @@ def main() -> int:
     }
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
     print(
-        f"[vitals_monitor] Done rc={summary['child_returncode']} samples={len(valid_rows)} "
+        f"[vitals_monitor] Done rc={summary['child_returncode']} samples={overall_metrics['samples']} "
+        f"(gpu={overall_metrics['gpu_samples']}, ram={overall_metrics['ram_samples']}) "
         f"peak_vram={summary['overall']['vram_used_mib']['peak']}MiB "
         f"peak_temp={summary['overall']['gpu_temp_c']['peak']}C "
         f"peak_power={summary['overall']['power_draw_w']['peak']}W "

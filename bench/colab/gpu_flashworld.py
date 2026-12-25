@@ -23,24 +23,75 @@ from typing import Any
 os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 
-def _query_gpu_vram_mib() -> tuple[float | None, str | None]:
-    """Query current GPU VRAM usage in MiB via nvidia-smi."""
+def _query_live_gpu_telemetry() -> tuple[float | None, float | None, str | None]:
+    """Query current GPU VRAM (MiB) and temperature (C) via nvidia-smi."""
     try:
         proc = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.used", "--format=csv,noheader,nounits"],
+            ["nvidia-smi", "--query-gpu=memory.used,temperature.gpu", "--format=csv,noheader,nounits"],
             capture_output=True,
             text=True,
             timeout=5,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as exc:
-        return None, f"{type(exc).__name__}: {exc}"
+        return None, None, f"{type(exc).__name__}: {exc}"
     if proc.returncode != 0 or not proc.stdout.strip():
-        return None, (proc.stderr or proc.stdout or f"nvidia-smi rc={proc.returncode}").strip()
+        return None, None, (proc.stderr or proc.stdout or f"nvidia-smi rc={proc.returncode}").strip()
     try:
         first_line = proc.stdout.strip().splitlines()[0].strip()
-        return float(first_line), None
+        parts = [p.strip() for p in first_line.split(",")]
+        return float(parts[0]), float(parts[1]), None
     except (IndexError, ValueError) as exc:
-        return None, f"nvidia-smi parse error: {exc}"
+        return None, None, f"nvidia-smi parse error: {exc}"
+
+
+def evaluate_pilot_gate(
+    live_vram_mib: float,
+    live_temp_c: float,
+    max_vram_mib: float,
+    max_temp_c: float,
+    *,
+    allow_missing_telemetry: bool = False,
+) -> bool:
+    """Fail-closed pilot safety gate requiring valid non-negative nvidia-smi telemetry."""
+    vram_valid = live_vram_mib >= 0.0
+    temp_valid = live_temp_c >= 0.0
+    if not (vram_valid and temp_valid) and not allow_missing_telemetry:
+        return False
+    vram_ok = (not vram_valid) or (live_vram_mib <= max_vram_mib)
+    temp_ok = (not temp_valid) or (live_temp_c < max_temp_c)
+    return bool(vram_ok and temp_ok)
+
+
+def _terminate_process_tree(proc: subprocess.Popen[Any], grace_s: float = 5.0) -> None:
+    if proc.poll() is not None:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                text=True,
+                timeout=max(5.0, grace_s),
+            )
+        except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        return
+    try:
+        proc.terminate()
+        proc.wait(timeout=grace_s)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
 
 def _run_with_vram_monitor(
@@ -49,20 +100,28 @@ def _run_with_vram_monitor(
     cwd: str,
     env: dict[str, str],
     poll_interval_s: float = 0.25,
-) -> tuple[int, float | None, str | None]:
-    """Run a subprocess while polling nvidia-smi for peak VRAM (in GiB)."""
+    timeout_s: float = 600.0,
+    soft_abort_file: Path | None = None,
+) -> tuple[int, float | None, float, float, str | None, bool]:
+    """Run a subprocess with bounded timeout, soft-abort watching, and nvidia-smi VRAM/temp polling.
+
+    Returns `(returncode, peak_vram_gib, peak_vram_mib, peak_temp_c, telemetry_error, soft_aborted)`.
+    """
     stop_event = threading.Event()
     peak_mib: float | None = None
+    peak_temp_c: float | None = None
     last_error: str | None = None
     sample_count = 0
 
     def _poll_once() -> None:
-        nonlocal peak_mib, last_error, sample_count
-        mib, err = _query_gpu_vram_mib()
-        if mib is not None:
+        nonlocal peak_mib, peak_temp_c, last_error, sample_count
+        mib, temp_c, err = _query_live_gpu_telemetry()
+        if mib is not None and temp_c is not None:
             sample_count += 1
             if peak_mib is None or mib > peak_mib:
                 peak_mib = mib
+            if peak_temp_c is None or temp_c > peak_temp_c:
+                peak_temp_c = temp_c
         elif err:
             last_error = err
 
@@ -71,19 +130,39 @@ def _run_with_vram_monitor(
             _poll_once()
             stop_event.wait(poll_interval_s)
 
-    proc = subprocess.Popen(cmd, cwd=cwd, env=env)
+    started = time.monotonic()
+    soft_aborted = False
+    timed_out = False
+    proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
     poller_thread = threading.Thread(target=_poller, daemon=True)
     poller_thread.start()
     try:
-        returncode = proc.wait()
+        while True:
+            rc = proc.poll()
+            if rc is not None:
+                returncode = rc
+                break
+            if soft_abort_file is not None and soft_abort_file.exists():
+                soft_aborted = True
+                _terminate_process_tree(proc)
+                returncode = proc.returncode if proc.returncode is not None else -1
+                break
+            if timeout_s > 0 and (time.monotonic() - started) >= timeout_s:
+                timed_out = True
+                _terminate_process_tree(proc)
+                break
+            time.sleep(min(poll_interval_s, 0.25))
     finally:
         _poll_once()
         stop_event.set()
         poller_thread.join(timeout=2.0)
 
-    if peak_mib is not None and sample_count > 0:
-        return returncode, round(peak_mib / 1024.0, 2), None
-    return returncode, None, last_error or "nvidia-smi VRAM telemetry unavailable"
+    if timed_out:
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout_s)
+
+    if peak_mib is not None and peak_temp_c is not None and sample_count > 0:
+        return returncode, round(peak_mib / 1024.0, 2), round(peak_mib, 1), round(peak_temp_c, 1), None, soft_aborted
+    return returncode, None, -1.0, -1.0, (last_error or "nvidia-smi VRAM/temp telemetry unavailable"), soft_aborted
 
 
 def build_orbit_cameras(n_frames: int = 24, width: int = 704, height: int = 480) -> list[dict[str, Any]]:
@@ -126,9 +205,17 @@ def main() -> int:
     parser.add_argument("--cells", default="", help="Optional comma-separated cellIds to bake")
     parser.add_argument("--offload-vae", action="store_true", help="Offload VAE/decoder to CPU (~9GB VRAM, slow)")
     parser.add_argument("--setup-seconds", type=float, default=0.0)
+    parser.add_argument("--timeout-s", type=float, default=600.0, help="Bounded per-scene subprocess timeout in seconds")
+    parser.add_argument("--pilot-gate", action="store_true")
     parser.add_argument("--pilot-only", action="store_true")
+    parser.add_argument("--pilot-max-vram-mib", type=float, default=28500.0)
+    parser.add_argument("--pilot-max-temp-c", type=float, default=80.0)
+    parser.add_argument("--pilot-allow-missing-telemetry", action="store_true")
+    parser.add_argument("--soft-abort-file", default="")
     parser.add_argument("--bundle-keyframes-dir", default="")
     args = parser.parse_args()
+    if args.timeout_s <= 0:
+        raise ValueError(f"--timeout-s must be > 0, got {args.timeout_s}")
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -141,19 +228,52 @@ def main() -> int:
         flash_cells = flash_cells[:1]
     artifacts_dir = Path(args.artifacts_dir).resolve()
     progress_dir = Path(args.progress_dir).resolve()
+    soft_abort_path = Path(args.soft_abort_file).resolve() if args.soft_abort_file else None
     seeds_dir = artifacts_dir / "seeds"
     strips_dir = artifacts_dir / "keyframes"
     in_dir = artifacts_dir / "flash_inputs"
     out_dir = artifacts_dir / "flash_outputs"
     for d in (artifacts_dir, progress_dir, seeds_dir, strips_dir, in_dir, out_dir):
         d.mkdir(parents=True, exist_ok=True)
-    # Remove stale input JSONs so cli.py only bakes the requested cells in this invocation
-    for old_json in in_dir.glob("*.json"):
-        old_json.unlink()
 
     cameras = build_orbit_cameras(24, 704, 480)
-    for cell in flash_cells:
+    env = os.environ.copy()
+    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    base_cmd = [
+        sys.executable,
+        str(Path(args.flash_repo) / "cli.py"),
+        "--input_dir",
+        str(in_dir),
+        "--output_dir",
+        str(out_dir),
+        "--video",
+        "--spz",
+        "--video_fps",
+        "15",
+        "--offload_t5",
+        "--offload_transformer_during_vae",
+    ]
+    if args.offload_vae:
+        base_cmd.append("--offload_vae")
+    if args.ckpt:
+        base_cmd.extend(["--ckpt", str(Path(args.ckpt).resolve())])
+
+    out_records: list[dict[str, Any]] = []
+    failed_cells: list[tuple[str, str]] = []
+
+    for idx, cell in enumerate(flash_cells, start=1):
+        if soft_abort_path is not None and soft_abort_path.exists():
+            print(
+                f"[gpu_flashworld] Soft-abort flag detected before cell {idx}; flushing {len(out_records)} cells.",
+                flush=True,
+            )
+            break
+
         cid = cell["cellId"]
+        # Remove stale input JSONs so cli.py bakes exactly one scene per invocation for true wall-clock timing
+        for old_json in in_dir.glob("*.json"):
+            old_json.unlink()
+
         seed_img = seeds_dir / f"{cell['roomId']}__{cell['artPresetId']}.png"
         if not seed_img.exists() and args.chapel_anchor and Path(args.chapel_anchor).exists():
             seed_img = Path(args.chapel_anchor).resolve()
@@ -169,43 +289,32 @@ def main() -> int:
             payload["image_prompt"] = f"data:image/{ext};base64,{b64}"
         (in_dir / f"{cid}.json").write_text(json.dumps(payload), encoding="utf-8")
 
-    t0 = time.perf_counter()
-    cmd = [
-        sys.executable,
-        str(Path(args.flash_repo) / "cli.py"),
-        "--input_dir",
-        str(in_dir),
-        "--output_dir",
-        str(out_dir),
-        "--video",
-        "--spz",
-        "--video_fps",
-        "15",
-        "--offload_t5",
-        "--offload_transformer_during_vae",
-    ]
-    if args.offload_vae:
-        cmd.append("--offload_vae")
-    if args.ckpt:
-        cmd.extend(["--ckpt", str(Path(args.ckpt).resolve())])
-    print(f"[gpu_flashworld] Running CLI over {len(flash_cells)} scenes: {' '.join(cmd)}", flush=True)
-    env = os.environ.copy()
-    env.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
-    returncode, peak_vram_gib, vram_telemetry_error = _run_with_vram_monitor(
-        cmd,
-        cwd=str(args.flash_repo),
-        env=env,
-    )
-    total_s = time.perf_counter() - t0
-    if returncode != 0:
-        raise RuntimeError(f"FlashWorld cli.py exited with code {returncode}")
+        print(
+            f"[gpu_flashworld] {idx}/{len(flash_cells)} {cid}: running CLI (timeout={args.timeout_s:.0f}s): "
+            f"{' '.join(base_cmd)}",
+            flush=True,
+        )
+        t0 = time.perf_counter()
+        returncode, peak_vram_gib, live_vram_mib, live_temp_c, vram_telemetry_error, soft_aborted = (
+            _run_with_vram_monitor(
+                base_cmd,
+                cwd=str(args.flash_repo),
+                env=env,
+                timeout_s=args.timeout_s,
+                soft_abort_file=soft_abort_path,
+            )
+        )
+        bake_s = time.perf_counter() - t0
+        if soft_aborted:
+            print(
+                f"[gpu_flashworld] Soft-abort flag triggered during cell {idx} ({cid}); "
+                f"flushing {len(out_records)} completed cells.",
+                flush=True,
+            )
+            break
+        if returncode != 0:
+            raise RuntimeError(f"FlashWorld cli.py exited with code {returncode} for cell {cid}")
 
-    out_records: list[dict[str, Any]] = []
-    failed_cells: list[tuple[str, str]] = []
-    per_scene_s = round(total_s / max(1, len(flash_cells)), 2)
-
-    for idx, cell in enumerate(flash_cells, start=1):
-        cid = cell["cellId"]
         scene_dir = out_dir / cid
         mp4 = scene_dir / "video.mp4"
         spz_files = sorted(scene_dir.glob("*.spz")) if scene_dir.exists() else []
@@ -222,9 +331,11 @@ def main() -> int:
             err_text = "; ".join(cell_errors)
             failed_cells.append((cid, err_text))
             metrics: dict[str, Any] = {
-                "bake_seconds_avg": per_scene_s,
+                "bake_seconds": round(bake_s, 2),
                 "spz_bytes": spz_bytes,
                 "peak_vram_gib": peak_vram_gib,
+                "nvidia_smi_vram_mib": live_vram_mib,
+                "nvidia_smi_temp_c": live_temp_c,
                 "setup_seconds": round(args.setup_seconds, 2),
                 "weights_license": "cc-by-nc-sa-4.0",
             }
@@ -241,6 +352,9 @@ def main() -> int:
             }
             out_records.append(rec)
             (artifacts_dir / f"{cid}.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+            (artifacts_dir / "flashworld_results.json").write_text(
+                json.dumps(out_records, indent=2) + "\n", encoding="utf-8"
+            )
             (progress_dir / f"cell_flash_{idx:02d}_{cid}.json").write_text(
                 json.dumps(
                     {
@@ -252,13 +366,16 @@ def main() -> int:
                         "error": err_text,
                         "spz_bytes": spz_bytes,
                         "peak_vram_gib": peak_vram_gib,
+                        "nvidia_smi_vram_mib": live_vram_mib,
+                        "temp_c": live_temp_c,
                     }
                 )
                 + "\n",
                 encoding="utf-8",
             )
             print(
-                f"[gpu_flashworld] {idx}/{len(flash_cells)} {cid}: FAILED ({err_text}), vram={peak_vram_gib} GiB",
+                f"[gpu_flashworld] {idx}/{len(flash_cells)} {cid}: FAILED ({err_text}), "
+                f"vram={peak_vram_gib} GiB (smi={live_vram_mib:.0f} MiB, temp={live_temp_c:.1f}C)",
                 flush=True,
             )
             continue
@@ -272,15 +389,20 @@ def main() -> int:
             bk.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(strip_jpg, bk / strip_jpg.name)
 
+        measured_effective_fps = round(cv_metrics["frames_evaluated"] / max(bake_s, 0.1), 2)
+        measured_ttff_ms = round(bake_s * 1000.0, 1)
         metrics = {
             **cv_metrics,
-            # Static 3DGS rendered locally in browser WebGPU has 1.00 return-gaze geometry permanence & 60+ FPS
+            # Distinguish static browser WebGPU playback target from measured bake throughput
             "return_gaze_cosine_3dgs_ceiling": 1.0,
-            "bake_seconds_avg": per_scene_s,
-            "ttff_ms": round(per_scene_s * 1000.0, 1),
-            "effective_fps": 60.0,
+            "bake_seconds": round(bake_s, 2),
+            "ttff_ms": measured_ttff_ms,
+            "effective_fps": measured_effective_fps,
+            "static_playback_target_fps": 60.0,
             "spz_bytes": spz_bytes,
             "peak_vram_gib": peak_vram_gib,
+            "nvidia_smi_vram_mib": live_vram_mib,
+            "nvidia_smi_temp_c": live_temp_c,
             "setup_seconds": round(args.setup_seconds, 2),
             "weights_license": "cc-by-nc-sa-4.0",
         }
@@ -297,6 +419,9 @@ def main() -> int:
         }
         out_records.append(rec)
         (artifacts_dir / f"{cid}.json").write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+        (artifacts_dir / "flashworld_results.json").write_text(
+            json.dumps(out_records, indent=2) + "\n", encoding="utf-8"
+        )
         (progress_dir / f"cell_flash_{idx:02d}_{cid}.json").write_text(
             json.dumps(
                 {
@@ -305,17 +430,49 @@ def main() -> int:
                     "total": len(flash_cells),
                     "cellId": cid,
                     "status": "ok",
+                    "fps": measured_effective_fps,
+                    "ttff_ms": measured_ttff_ms,
                     "spz_bytes": spz_bytes,
                     "peak_vram_gib": peak_vram_gib,
+                    "nvidia_smi_vram_mib": live_vram_mib,
+                    "temp_c": live_temp_c,
                 }
             )
             + "\n",
             encoding="utf-8",
         )
         print(
-            f"[gpu_flashworld] {idx}/{len(flash_cells)} {cid}: spz={spz_bytes} B, bake~{per_scene_s}s, vram={peak_vram_gib} GiB",
+            f"[gpu_flashworld] {idx}/{len(flash_cells)} {cid}: spz={spz_bytes} B, bake={bake_s:.2f}s, "
+            f"eff_fps={measured_effective_fps:.2f}, vram={peak_vram_gib} GiB "
+            f"(smi={live_vram_mib:.0f} MiB, temp={live_temp_c:.1f}C)",
             flush=True,
         )
+
+        if idx == 1 and (args.pilot_gate or args.pilot_only):
+            pilot_ok = evaluate_pilot_gate(
+                live_vram_mib,
+                live_temp_c,
+                args.pilot_max_vram_mib,
+                args.pilot_max_temp_c,
+                allow_missing_telemetry=args.pilot_allow_missing_telemetry,
+            )
+            pilot_info = {
+                "model": "flashworld",
+                "cellId": cid,
+                "peak_vram_gib": peak_vram_gib,
+                "nvidia_smi_vram_mib": live_vram_mib,
+                "nvidia_smi_temp_c": live_temp_c,
+                "telemetry_available": bool(live_vram_mib >= 0.0 and live_temp_c >= 0.0),
+                "passed": pilot_ok,
+            }
+            (artifacts_dir / "pilot_flashworld.json").write_text(
+                json.dumps(pilot_info, indent=2) + "\n", encoding="utf-8"
+            )
+            print(f"[gpu_flashworld] PILOT GATE cell 1: {json.dumps(pilot_info)}", flush=True)
+            if not pilot_ok:
+                raise RuntimeError(f"FlashWorld pilot gate failed: {pilot_info}")
+            if args.pilot_only:
+                break
 
     (artifacts_dir / "flashworld_results.json").write_text(json.dumps(out_records, indent=2) + "\n", encoding="utf-8")
     if failed_cells:

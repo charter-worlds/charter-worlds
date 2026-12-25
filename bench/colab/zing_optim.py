@@ -299,6 +299,27 @@ def patch_zing_zero_sync_attention(use_sage: bool = True) -> dict[str, Any]:
     }
 
 
+MIN_FP8_COMPUTE_CAPABILITY: tuple[int, int] = (8, 9)
+
+
+def _require_fp8_scaled_mm_capability(
+    min_capability: tuple[int, int] = MIN_FP8_COMPUTE_CAPABILITY,
+) -> tuple[int, int]:
+    """Fail fast unless the active CUDA device supports FP8 `torch._scaled_mm`."""
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            "apply_sm120_fp8_linear requires CUDA with FP8 _scaled_mm support "
+            f"(compute capability >= {min_capability[0]}.{min_capability[1]}), but CUDA is unavailable."
+        )
+    cc = tuple(int(v) for v in torch.cuda.get_device_capability(0))
+    if cc < min_capability:
+        raise RuntimeError(
+            f"apply_sm120_fp8_linear requires CUDA compute capability >= "
+            f"{min_capability[0]}.{min_capability[1]} for FP8 _scaled_mm, but found SM{cc[0]}{cc[1]} ({cc})."
+        )
+    return (cc[0], cc[1])
+
+
 class SM120FP8Linear(nn.Module):
     """Dynamic per-tensor float8_e4m3fn Linear wrapper via SM120 `torch._scaled_mm`."""
 
@@ -317,32 +338,62 @@ class SM120FP8Linear(nn.Module):
         else:
             self.bias = None
 
+    def _fallback_linear(self, x: torch.Tensor) -> torch.Tensor:
+        target_dtype = x.dtype
+        w = (self.weight_fp8.to(torch.float32) * self.weight_scale.to(torch.float32)).to(target_dtype)
+        bias = self.bias.to(target_dtype) if self.bias is not None else None
+        return F.linear(x, w, bias)
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         orig_shape = x.shape
         x2d = x.reshape(-1, self.in_features)
-        if not x2d.is_cuda:
-            w_bf16 = self.weight_fp8.to(torch.bfloat16) * self.weight_scale.to(torch.bfloat16)
-            return F.linear(x, w_bf16, self.bias)
+        m = int(x2d.shape[0])
+        if (
+            not x2d.is_cuda
+            or m == 0
+            or (m % 16 != 0)
+            or (self.in_features % 16 != 0)
+            or (self.out_features % 16 != 0)
+            or x.dtype not in (torch.bfloat16, torch.float16)
+        ):
+            return self._fallback_linear(x)
+
         x_amax = x2d.abs().amax().clamp(min=1e-12)
         x_scale = (x_amax / 448.0).to(torch.float32)
-        x_fp8 = (x2d / x_scale).clamp(-448.0, 448.0).to(torch.float8_e4m3fn)
+        x_fp8 = (x2d / x_scale).clamp(-448.0, 448.0).to(torch.float8_e4m3fn).contiguous()
+        if x_fp8.data_ptr() % 16 != 0 or self.weight_fp8.data_ptr() % 16 != 0:
+            return self._fallback_linear(x)
+
+        out_dtype = x.dtype
+        bias = (
+            self.bias.to(out_dtype)
+            if (self.bias is not None and self.bias.dtype != out_dtype)
+            else self.bias
+        )
         out = torch._scaled_mm(
             x_fp8,
             self.weight_fp8.t(),
             scale_a=x_scale,
             scale_b=self.weight_scale,
-            bias=self.bias,
-            out_dtype=torch.bfloat16,
+            bias=bias,
+            out_dtype=out_dtype,
             use_fast_accum=True,
         )
         return out.reshape(*orig_shape[:-1], self.out_features)
 
 
-def apply_sm120_fp8_linear(generator: nn.Module, *, ffn_only: bool = False) -> dict[str, int]:
-    """Quantize WanAttentionBlock nn.Linear layers (in/out % 16 == 0) to SM120 FP8 `_scaled_mm`.
+def apply_sm120_fp8_linear(
+    generator: nn.Module,
+    *,
+    ffn_only: bool = False,
+    min_capability: tuple[int, int] = MIN_FP8_COMPUTE_CAPABILITY,
+) -> dict[str, int]:
+    """Quantize WanAttentionBlock nn.Linear layers (in/out % 16 == 0) to FP8 `_scaled_mm`.
 
+    Fails fast on GPUs lacking FP8 `_scaled_mm` support (e.g. SM80 A100 or CPU-only hosts).
     Keeps norms, modulation, embeddings, action adapter, and output head in bfloat16.
     """
+    _require_fp8_scaled_mm_capability(min_capability)
     converted = 0
     skipped = 0
     blocks = getattr(generator, "blocks", None)
