@@ -141,6 +141,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
   const entryInputRef = useRef<HTMLInputElement | null>(null);
   const variantInputRef = useRef<HTMLInputElement | null>(null);
   const splatInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadingSlotRef = useRef<ClientAnchorSlot | null>(null);
   const mountedRef = useRef(true);
   const alignReqRef = useRef(0);
   const walkGridReqRef = useRef(0);
@@ -193,7 +194,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
     slot: ClientAnchorSlot,
     file: File | undefined,
   ) => {
-    if (!file) return;
+    if (!file || uploadingSlotRef.current !== null) return;
+    uploadingSlotRef.current = slot;
     setUploadingSlot(slot);
     setAnchorError(null);
     try {
@@ -209,6 +211,7 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         `Anchor upload failed: ${err instanceof Error ? err.message : String(err)}`,
       );
     } finally {
+      uploadingSlotRef.current = null;
       setUploadingSlot(null);
     }
   };
@@ -686,10 +689,13 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <button
           type="button"
           className="dropzone"
+          disabled={uploadingSlot !== null}
+          aria-busy={uploadingSlot === 'canonical'}
           onClick={() => canonicalInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
+            if (uploadingSlotRef.current !== null) return;
             void handleFileSelected('canonical', e.dataTransfer.files[0]);
           }}
         >
@@ -750,10 +756,13 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
         <button
           type="button"
           className="dropzone"
+          disabled={uploadingSlot !== null}
+          aria-busy={uploadingSlot === 'architectural'}
           onClick={() => archInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
+            if (uploadingSlotRef.current !== null) return;
             void handleFileSelected('architectural', e.dataTransfer.files[0]);
           }}
         >
@@ -830,7 +839,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
               type="button"
               className="sm"
               style={{ whiteSpace: 'nowrap' }}
-              disabled={uploadingSlot === `entry:${effectiveEntryFromId}`}
+              disabled={uploadingSlot !== null}
+              aria-busy={uploadingSlot === `entry:${effectiveEntryFromId}`}
               onClick={() => entryInputRef.current?.click()}
             >
               {uploadingSlot === `entry:${effectiveEntryFromId}` ? 'Uploading…' : '+ Upload Entry'}
@@ -911,7 +921,8 @@ export const AnchorsTab: React.FC<AnchorsTabProps> = ({
             type="button"
             className="sm"
             style={{ whiteSpace: 'nowrap' }}
-            disabled={uploadingSlot === `variant:${targetVariantKey}`}
+            disabled={uploadingSlot !== null}
+            aria-busy={uploadingSlot === `variant:${targetVariantKey}`}
             onClick={() => variantInputRef.current?.click()}
           >
             {uploadingSlot === `variant:${targetVariantKey}` ? 'Uploading…' : '+ Upload Variant'}

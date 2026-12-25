@@ -197,6 +197,10 @@ export const App: React.FC = () => {
   const [newModalKind, setNewModalKind] = useState<'room' | 'town' | null>(null);
   const [newTitle, setNewTitle] = useState('');
   const [newGenre, setNewGenre] = useState('low-fantasy frontier');
+  const [creatingProject, setCreatingProject] = useState(false);
+  const creatingProjectRef = useRef(false);
+  const [exportingSplit, setExportingSplit] = useState(false);
+  const exportingSplitRef = useRef(false);
   const [reimportIntoCurrent, setReimportIntoCurrent] = useState(false);
   const wfFileInputRef = useRef<HTMLInputElement | null>(null);
   const bundleFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -365,6 +369,17 @@ export const App: React.FC = () => {
     }
   }, [project, refreshSummaries, saving, showToast]);
 
+  // Warn before closing or refreshing the browser tab when unsaved edits exist
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
   // Ctrl+S / Cmd+S shortcut and Escape modal dismissal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -383,7 +398,7 @@ export const App: React.FC = () => {
         } else if (workerModalOpen) {
           e.preventDefault();
           setWorkerModalOpen(false);
-        } else if (newModalKind) {
+        } else if (newModalKind && !creatingProjectRef.current) {
           e.preventDefault();
           setNewModalKind(null);
         }
@@ -435,7 +450,9 @@ export const App: React.FC = () => {
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newModalKind) return;
+    if (!newModalKind || creatingProjectRef.current) return;
+    creatingProjectRef.current = true;
+    setCreatingProject(true);
     try {
       if (rpgState?.active && rpgState.projectId) {
         await stopRpgSession(rpgState.projectId).catch(() => {});
@@ -460,6 +477,9 @@ export const App: React.FC = () => {
       showToast(`Created ${newModalKind}: "${res.project.name}"`);
     } catch (err) {
       showToast(`Create failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    } finally {
+      creatingProjectRef.current = false;
+      setCreatingProject(false);
     }
   };
 
@@ -973,7 +993,9 @@ export const App: React.FC = () => {
   };
 
   const handleExportSplit = async () => {
-    if (!project) return;
+    if (!project || exportingSplitRef.current) return;
+    exportingSplitRef.current = true;
+    setExportingSplit(true);
     try {
       if (dirty && !(await handleSave())) return;
       const split = await fetchPhase2SplitExport(project.id);
@@ -992,6 +1014,9 @@ export const App: React.FC = () => {
         `Phase 2 split export failed: ${err instanceof Error ? err.message : String(err)}`,
         'error',
       );
+    } finally {
+      exportingSplitRef.current = false;
+      setExportingSplit(false);
     }
   };
 
@@ -1379,10 +1404,12 @@ export const App: React.FC = () => {
           <button
             type="button"
             className="sm"
+            disabled={exportingSplit}
+            aria-busy={exportingSplit}
             onClick={() => void handleExportSplit()}
             title="Export signed Phase 2 @ai-rpg-engine/content-schema 4.5.0 pack + manifest.json + stage.neural.json"
           >
-            Export Phase 2 Split
+            {exportingSplit ? 'Exporting Split…' : 'Export Phase 2 Split'}
           </button>
           <button
             type="button"
@@ -1900,7 +1927,12 @@ export const App: React.FC = () => {
 
       {/* Create New Room / Town Modal */}
       {newModalKind && (
-        <div className="modal-backdrop" onClick={() => setNewModalKind(null)}>
+        <div
+          className="modal-backdrop"
+          onClick={() => {
+            if (!creatingProjectRef.current) setNewModalKind(null);
+          }}
+        >
           <form
             className="modal-card"
             role="dialog"
@@ -1922,6 +1954,7 @@ export const App: React.FC = () => {
                 placeholder={newModalKind === 'room' ? 'e.g. Rainy Noir Office' : 'e.g. Redstone Outpost'}
                 value={newTitle}
                 onChange={(e) => setNewTitle(e.target.value)}
+                disabled={creatingProject}
                 autoFocus
               />
             </div>
@@ -1935,14 +1968,26 @@ export const App: React.FC = () => {
                 placeholder="e.g. sci-fi station, dark fantasy, frontier noir..."
                 value={newGenre}
                 onChange={(e) => setNewGenre(e.target.value)}
+                disabled={creatingProject}
               />
             </div>
             <div className="modal-actions">
-              <button type="button" onClick={() => setNewModalKind(null)}>
+              <button
+                type="button"
+                disabled={creatingProject}
+                onClick={() => setNewModalKind(null)}
+              >
                 Cancel
               </button>
-              <button type="submit" className="primary">
-                Create {newModalKind === 'room' ? 'Room' : 'Town'}
+              <button
+                type="submit"
+                className="primary"
+                disabled={creatingProject}
+                aria-busy={creatingProject}
+              >
+                {creatingProject
+                  ? 'Creating…'
+                  : `Create ${newModalKind === 'room' ? 'Room' : 'Town'}`}
               </button>
             </div>
           </form>

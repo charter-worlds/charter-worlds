@@ -101,9 +101,102 @@ export interface Phase2SplitExportResponse {
   stageManifest: Record<string, unknown>;
 }
 
+export interface ApiRequestOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+const DEFAULT_JSON_TIMEOUT_MS = 30_000;
+const DEFAULT_BINARY_TIMEOUT_MS = 120_000;
+
+interface ApiErrorBody {
+  error?: string;
+  message?: string;
+  expectedPath?: string;
+}
+
 let cachedCsrfToken = '';
 
-async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+async function withRequestTimeout<T>(
+  defaultTimeoutMs: number,
+  callerSignal: AbortSignal | null | undefined,
+  run: (signal: AbortSignal) => Promise<T>,
+  timeoutMsOverride?: number,
+): Promise<T> {
+  const timeoutMs = timeoutMsOverride ?? defaultTimeoutMs;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onCallerAbort = () => {
+    controller.abort(callerSignal?.reason);
+  };
+
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort(callerSignal.reason);
+    } else {
+      callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+    }
+  }
+
+  const timer =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
+  try {
+    return await run(controller.signal);
+  } catch (err) {
+    if (timedOut) {
+      const secs = Math.max(1, Math.round(timeoutMs / 1000));
+      throw new ApiError(
+        `Request timed out after ${secs}s — check that the local Charter Worlds server is responsive and try again.`,
+        408,
+        'REQUEST_TIMEOUT',
+      );
+    }
+    throw err;
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  }
+}
+
+async function parseJsonResponse<T>(resp: Response, fallbackContext?: string): Promise<T> {
+  if (!resp.ok) {
+    const errBody = (await resp.json().catch(() => ({}))) as ApiErrorBody;
+    throw new ApiError(
+      errBody.message ??
+        errBody.error ??
+        (fallbackContext ? `${fallbackContext} (HTTP ${resp.status})` : `HTTP ${resp.status}`),
+      resp.status,
+      errBody.error,
+      errBody.expectedPath,
+    );
+  }
+  try {
+    return (await resp.json()) as T;
+  } catch {
+    throw new ApiError(
+      `Server returned invalid JSON response (HTTP ${resp.status}).`,
+      resp.status,
+      'INVALID_JSON_RESPONSE',
+    );
+  }
+}
+
+async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  opts?: ApiRequestOptions,
+): Promise<T> {
   const headers = new Headers(init?.headers ?? {});
   const method = (init?.method ?? 'GET').toUpperCase();
   if (method !== 'GET' && method !== 'HEAD') {
@@ -112,90 +205,119 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
       headers.set('X-Charter-Token', cachedCsrfToken);
     }
   }
-  const resp = await fetch(url, { ...init, headers });
-  const data = (await resp.json()) as T & {
-    error?: string;
-    message?: string;
-    expectedPath?: string;
-  };
-  if (!resp.ok) {
-    throw new ApiError(
-      data.message ?? data.error ?? `HTTP ${resp.status}`,
-      resp.status,
-      data.error,
-      data.expectedPath,
-    );
-  }
-  return data;
+  const callerSignal = opts?.signal ?? init?.signal;
+  return withRequestTimeout(
+    DEFAULT_JSON_TIMEOUT_MS,
+    callerSignal,
+    async (signal) => {
+      const resp = await fetch(url, { ...init, headers, signal });
+      return parseJsonResponse<T>(resp);
+    },
+    opts?.timeoutMs,
+  );
 }
 
-export async function fetchBootstrap(): Promise<BootstrapResponse> {
-  const res = await requestJson<BootstrapResponse>('/api/bootstrap');
+export async function fetchBootstrap(opts?: ApiRequestOptions): Promise<BootstrapResponse> {
+  const res = await requestJson<BootstrapResponse>('/api/bootstrap', undefined, opts);
   cachedCsrfToken = res.csrfToken;
   return res;
 }
 
-export async function probeLocalWorker(workerUrl?: string): Promise<WorkerProbeResult> {
+export async function probeLocalWorker(
+  workerUrl?: string,
+  opts?: ApiRequestOptions,
+): Promise<WorkerProbeResult> {
   const query = workerUrl ? `?workerUrl=${encodeURIComponent(workerUrl)}` : '';
-  return requestJson<WorkerProbeResult>(`/api/worker/probe${query}`);
+  return requestJson<WorkerProbeResult>(`/api/worker/probe${query}`, undefined, opts);
 }
 
-export async function listProjects(): Promise<ProjectSummary[]> {
-  const res = await requestJson<{ projects: ProjectSummary[] }>('/api/projects');
+export async function listProjects(opts?: ApiRequestOptions): Promise<ProjectSummary[]> {
+  const res = await requestJson<{ projects: ProjectSummary[] }>('/api/projects', undefined, opts);
   return res.projects;
 }
 
-export async function loadProject(id: string): Promise<ProjectBundleResponse> {
-  return requestJson<ProjectBundleResponse>(`/api/projects/${encodeURIComponent(id)}`);
+export async function loadProject(
+  id: string,
+  opts?: ApiRequestOptions,
+): Promise<ProjectBundleResponse> {
+  return requestJson<ProjectBundleResponse>(
+    `/api/projects/${encodeURIComponent(id)}`,
+    undefined,
+    opts,
+  );
 }
 
-export async function createProject(params: {
-  kind: 'room' | 'town';
-  name: string;
-  genre: string;
-}): Promise<ProjectBundleResponse> {
-  return requestJson<ProjectBundleResponse>('/api/projects', {
-    method: 'POST',
-    body: JSON.stringify(params),
-  });
+export async function createProject(
+  params: {
+    kind: 'room' | 'town';
+    name: string;
+    genre: string;
+  },
+  opts?: ApiRequestOptions,
+): Promise<ProjectBundleResponse> {
+  return requestJson<ProjectBundleResponse>(
+    '/api/projects',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+    opts,
+  );
 }
 
-export async function saveProject(project: WalkWorldProject): Promise<ProjectBundleResponse> {
-  return requestJson<ProjectBundleResponse>(`/api/projects/${encodeURIComponent(project.id)}`, {
-    method: 'PUT',
-    body: JSON.stringify(project),
-  });
+export async function saveProject(
+  project: WalkWorldProject,
+  opts?: ApiRequestOptions,
+): Promise<ProjectBundleResponse> {
+  return requestJson<ProjectBundleResponse>(
+    `/api/projects/${encodeURIComponent(project.id)}`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(project),
+    },
+    opts,
+  );
 }
 
-export async function deleteProject(id: string): Promise<void> {
-  await requestJson(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export async function deleteProject(id: string, opts?: ApiRequestOptions): Promise<void> {
+  await requestJson(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' }, opts);
 }
 
-export async function importWorldForgeProject(params: {
-  wfJson: unknown;
-  targetProjectId?: string;
-}): Promise<
+export async function importWorldForgeProject(
+  params: {
+    wfJson: unknown;
+    targetProjectId?: string;
+  },
+  opts?: ApiRequestOptions,
+): Promise<
   ProjectBundleResponse & {
     report: FidelityReport;
     preservedAnchors: number;
     preservedOverrides: number;
   }
 > {
-  return requestJson('/api/projects/import-wf', {
-    method: 'POST',
-    body: JSON.stringify(params),
-  });
+  return requestJson(
+    '/api/projects/import-wf',
+    {
+      method: 'POST',
+      body: JSON.stringify(params),
+    },
+    opts,
+  );
 }
 
-export async function uploadRoomAnchor(params: {
-  projectId: string;
-  roomId: string;
-  slot: ClientAnchorSlot;
-  base64Data: string;
-  architecturalOnly?: boolean;
-  provenanceKind?: 'manual-upload' | 'still-pregen' | 'pinned-walk-frame';
-  providerId?: string;
-}): Promise<
+export async function uploadRoomAnchor(
+  params: {
+    projectId: string;
+    roomId: string;
+    slot: ClientAnchorSlot;
+    base64Data: string;
+    architecturalOnly?: boolean;
+    provenanceKind?: 'manual-upload' | 'still-pregen' | 'pinned-walk-frame';
+    providerId?: string;
+  },
+  opts?: ApiRequestOptions,
+): Promise<
   ProjectBundleResponse & {
     anchorRef: AnchorImageRef;
     qualityUsed: number;
@@ -213,23 +335,33 @@ export async function uploadRoomAnchor(params: {
         providerId: params.providerId,
       }),
     },
+    { ...opts, timeoutMs: opts?.timeoutMs ?? DEFAULT_BINARY_TIMEOUT_MS },
   );
 }
 
-export async function deleteRoomAnchor(params: {
-  projectId: string;
-  roomId: string;
-  slot: ClientAnchorSlot;
-}): Promise<ProjectBundleResponse> {
+export async function deleteRoomAnchor(
+  params: {
+    projectId: string;
+    roomId: string;
+    slot: ClientAnchorSlot;
+  },
+  opts?: ApiRequestOptions,
+): Promise<ProjectBundleResponse> {
   return requestJson(
     `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/anchor/${encodeURIComponent(params.slot)}`,
     { method: 'DELETE' },
+    opts,
   );
 }
 
-export async function fetchPhase2SplitExport(id: string): Promise<Phase2SplitExportResponse> {
+export async function fetchPhase2SplitExport(
+  id: string,
+  opts?: ApiRequestOptions,
+): Promise<Phase2SplitExportResponse> {
   return requestJson<Phase2SplitExportResponse>(
     `/api/projects/${encodeURIComponent(id)}/export/split`,
+    undefined,
+    opts,
   );
 }
 
@@ -242,16 +374,30 @@ export async function startRpgSession(
     seed?: number;
     startRoomId?: string;
     mode?: 'in-process' | 'sidecar' | 'auto';
+    signal?: AbortSignal;
+    timeoutMs?: number;
   },
 ): Promise<RpgSessionState> {
-  return requestJson<RpgSessionState>(`/api/projects/${encodeURIComponent(projectId)}/rpg/start`, {
-    method: 'POST',
-    body: JSON.stringify(opts ?? {}),
-  });
+  const { signal, timeoutMs, ...bodyOpts } = opts ?? {};
+  return requestJson<RpgSessionState>(
+    `/api/projects/${encodeURIComponent(projectId)}/rpg/start`,
+    {
+      method: 'POST',
+      body: JSON.stringify(bodyOpts),
+    },
+    { signal, timeoutMs },
+  );
 }
 
-export async function fetchRpgState(projectId: string): Promise<RpgSessionState> {
-  return requestJson<RpgSessionState>(`/api/projects/${encodeURIComponent(projectId)}/rpg/state`);
+export async function fetchRpgState(
+  projectId: string,
+  opts?: ApiRequestOptions,
+): Promise<RpgSessionState> {
+  return requestJson<RpgSessionState>(
+    `/api/projects/${encodeURIComponent(projectId)}/rpg/state`,
+    undefined,
+    opts,
+  );
 }
 
 export async function submitRpgAction(
@@ -264,6 +410,7 @@ export async function submitRpgAction(
     actorId?: string;
     nativeAudioOutput?: boolean;
   },
+  opts?: ApiRequestOptions,
 ): Promise<{ state: RpgSessionState; visualBeat: RpgVisualBeat }> {
   return requestJson<{ state: RpgSessionState; visualBeat: RpgVisualBeat }>(
     `/api/projects/${encodeURIComponent(projectId)}/rpg/action`,
@@ -271,12 +418,14 @@ export async function submitRpgAction(
       method: 'POST',
       body: JSON.stringify(body),
     },
+    opts,
   );
 }
 
 export async function advanceRpgTurn(
   projectId: string,
   body?: { rounds?: number; nativeAudioOutput?: boolean },
+  opts?: ApiRequestOptions,
 ): Promise<{ state: RpgSessionState; visualBeat: RpgVisualBeat }> {
   return requestJson<{ state: RpgSessionState; visualBeat: RpgVisualBeat }>(
     `/api/projects/${encodeURIComponent(projectId)}/rpg/advance`,
@@ -284,15 +433,18 @@ export async function advanceRpgTurn(
       method: 'POST',
       body: JSON.stringify(body ?? { rounds: 1 }),
     },
+    opts,
   );
 }
 
 export async function saveRpgCheckpoint(
   projectId: string,
+  opts?: ApiRequestOptions,
 ): Promise<{ serialized: string; clipboardCode?: string; tick: number }> {
   return requestJson<{ serialized: string; clipboardCode?: string; tick: number }>(
     `/api/projects/${encodeURIComponent(projectId)}/rpg/save`,
     { method: 'POST', body: '{}' },
+    opts,
   );
 }
 
@@ -321,49 +473,66 @@ export interface StudioRpgLoadMismatch {
 export async function loadRpgCheckpoint(
   projectId: string,
   body: { rawJson?: string; clipboardCode?: string; migrate?: boolean },
+  opts?: ApiRequestOptions,
 ): Promise<StudioRpgLoadResult | StudioRpgLoadMismatch> {
   const headers = new Headers({ 'Content-Type': 'application/json' });
   if (cachedCsrfToken) {
     headers.set('X-Charter-Token', cachedCsrfToken);
   }
-  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rpg/load`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-  });
-  const data = (await resp.json()) as {
-    state?: RpgSessionState;
-    visualBeat?: RpgVisualBeat;
-    migrated?: StudioRpgLoadResult['migrated'];
-    error?: string;
-    message?: string;
-    backupJson?: string;
-    savedPackHash?: string;
-  };
-  if (resp.status === 409 && data.error === 'SNAPSHOT_PACK_MISMATCH') {
-    return {
-      ok: false,
-      code: 'SNAPSHOT_PACK_MISMATCH',
-      message: data.message ?? 'Updated World Version',
-      backupJson: data.backupJson,
-      savedPackHash: data.savedPackHash,
-    };
-  }
-  if (!resp.ok || !data.state || !data.visualBeat) {
-    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
-  }
-  return {
-    ok: true,
-    state: data.state,
-    visualBeat: data.visualBeat,
-    migrated: data.migrated,
-  };
+  return withRequestTimeout(
+    DEFAULT_JSON_TIMEOUT_MS,
+    opts?.signal,
+    async (signal) => {
+      const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/rpg/load`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      });
+      const data = (await resp.json().catch(() => ({}))) as {
+        state?: RpgSessionState;
+        visualBeat?: RpgVisualBeat;
+        migrated?: StudioRpgLoadResult['migrated'];
+        error?: string;
+        message?: string;
+        backupJson?: string;
+        savedPackHash?: string;
+      };
+      if (resp.status === 409 && data.error === 'SNAPSHOT_PACK_MISMATCH') {
+        return {
+          ok: false,
+          code: 'SNAPSHOT_PACK_MISMATCH',
+          message: data.message ?? 'Updated World Version',
+          backupJson: data.backupJson,
+          savedPackHash: data.savedPackHash,
+        };
+      }
+      if (!resp.ok || !data.state || !data.visualBeat) {
+        throw new ApiError(
+          data.message ?? data.error ?? `HTTP ${resp.status}`,
+          resp.status,
+          data.error,
+        );
+      }
+      return {
+        ok: true,
+        state: data.state,
+        visualBeat: data.visualBeat,
+        migrated: data.migrated,
+      };
+    },
+    opts?.timeoutMs,
+  );
 }
 
-export async function stopRpgSession(projectId: string): Promise<{ stopped: boolean }> {
+export async function stopRpgSession(
+  projectId: string,
+  opts?: ApiRequestOptions,
+): Promise<{ stopped: boolean }> {
   return requestJson<{ stopped: boolean }>(
     `/api/projects/${encodeURIComponent(projectId)}/rpg/stop`,
     { method: 'POST', body: '{}' },
+    opts,
   );
 }
 
@@ -385,16 +554,20 @@ export function spriteAssetUrl(
   return `/api/projects/${encodeURIComponent(projectId)}/sprites/${encodeURIComponent(filename)}${suffix}`;
 }
 
-export async function uploadOccupantSprite(params: {
-  projectId: string;
-  roomId: string;
-  occupantId: string;
-  bytes: Uint8Array | Blob;
-  kind?: 'cutout-1dir' | 'turnaround-4dir' | 'turnaround-8dir';
-  license?: SpdxAssetLicense;
-  worldHeightMeters?: number;
-  worldWidthMeters?: number;
-}): Promise<ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }> {
+export async function uploadOccupantSprite(
+  params: {
+    projectId: string;
+    roomId: string;
+    occupantId: string;
+    bytes: Uint8Array | Blob;
+    kind?: 'cutout-1dir' | 'turnaround-4dir' | 'turnaround-8dir';
+    license?: SpdxAssetLicense;
+    worldHeightMeters?: number;
+    worldWidthMeters?: number;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
+): Promise<ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }> {
   const qs = new URLSearchParams();
   if (params.kind) qs.set('kind', params.kind);
   if (params.license) qs.set('license', params.license);
@@ -421,35 +594,38 @@ export async function uploadOccupantSprite(params: {
   } else {
     body = params.bytes.slice();
   }
-  const resp = await fetch(
-    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/occupants/${encodeURIComponent(params.occupantId)}/sprite${query}`,
-    { method: 'POST', headers, body },
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    params.signal,
+    async (signal) => {
+      const resp = await fetch(
+        `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/occupants/${encodeURIComponent(params.occupantId)}/sprite${query}`,
+        { method: 'POST', headers, body, signal },
+      );
+      return parseJsonResponse<
+        ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }
+      >(resp, 'Sprite upload failed');
+    },
+    params.timeoutMs,
   );
-  const data = (await resp.json()) as (ProjectBundleResponse & {
-    standeeVisual: StandeeVisual;
-    qualityUsed: number;
-  }) & {
-    error?: string;
-    message?: string;
-  };
-  if (!resp.ok) {
-    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
-  }
-  return data;
 }
 
-export async function uploadHotspotSprite(params: {
-  projectId: string;
-  roomId: string;
-  interactableId: string;
-  bytes: Uint8Array | Blob;
-  kind?: 'prop-strip' | 'cutout-1dir';
-  frameCount?: number;
-  stateId?: string;
-  license?: SpdxAssetLicense;
-  worldHeightMeters?: number;
-  worldWidthMeters?: number;
-}): Promise<ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }> {
+export async function uploadHotspotSprite(
+  params: {
+    projectId: string;
+    roomId: string;
+    interactableId: string;
+    bytes: Uint8Array | Blob;
+    kind?: 'prop-strip' | 'cutout-1dir';
+    frameCount?: number;
+    stateId?: string;
+    license?: SpdxAssetLicense;
+    worldHeightMeters?: number;
+    worldWidthMeters?: number;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
+): Promise<ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }> {
   const qs = new URLSearchParams();
   if (params.kind) qs.set('kind', params.kind);
   if (params.frameCount !== undefined) qs.set('frameCount', String(params.frameCount));
@@ -478,21 +654,20 @@ export async function uploadHotspotSprite(params: {
   } else {
     body = params.bytes.slice();
   }
-  const resp = await fetch(
-    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/hotspots/${encodeURIComponent(params.interactableId)}/sprite${query}`,
-    { method: 'POST', headers, body },
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    params.signal,
+    async (signal) => {
+      const resp = await fetch(
+        `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/hotspots/${encodeURIComponent(params.interactableId)}/sprite${query}`,
+        { method: 'POST', headers, body, signal },
+      );
+      return parseJsonResponse<
+        ProjectBundleResponse & { standeeVisual: StandeeVisual; qualityUsed: number }
+      >(resp, 'Prop sprite upload failed');
+    },
+    params.timeoutMs,
   );
-  const data = (await resp.json()) as (ProjectBundleResponse & {
-    standeeVisual: StandeeVisual;
-    qualityUsed: number;
-  }) & {
-    error?: string;
-    message?: string;
-  };
-  if (!resp.ok) {
-    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
-  }
-  return data;
 }
 
 export function voiceAssetUrl(
@@ -507,16 +682,20 @@ export function voiceAssetUrl(
   return `/api/projects/${encodeURIComponent(projectId)}/voices/${encodeURIComponent(filename)}${suffix}`;
 }
 
-export async function uploadDialogueNodeVoice(params: {
-  projectId: string;
-  dialogueId: string;
-  nodeId: string;
-  bytes: Uint8Array | Blob;
-  voiceId?: string;
-  speed?: number;
-  captionText?: string;
-  license?: SpdxAssetLicense;
-}): Promise<ProjectBundleResponse & { voiceStem: RpgVoiceStem }> {
+export async function uploadDialogueNodeVoice(
+  params: {
+    projectId: string;
+    dialogueId: string;
+    nodeId: string;
+    bytes: Uint8Array | Blob;
+    voiceId?: string;
+    speed?: number;
+    captionText?: string;
+    license?: SpdxAssetLicense;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
+): Promise<ProjectBundleResponse & { voiceStem: RpgVoiceStem }> {
   const qs = new URLSearchParams();
   if (params.voiceId) qs.set('voiceId', params.voiceId);
   if (params.speed !== undefined) qs.set('speed', String(params.speed));
@@ -541,20 +720,21 @@ export async function uploadDialogueNodeVoice(params: {
   } else {
     body = params.bytes.slice();
   }
-  const resp = await fetch(
-    `/api/projects/${encodeURIComponent(params.projectId)}/dialogues/${encodeURIComponent(params.dialogueId)}/nodes/${encodeURIComponent(params.nodeId)}/voice${query}`,
-    { method: 'POST', headers, body },
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    params.signal,
+    async (signal) => {
+      const resp = await fetch(
+        `/api/projects/${encodeURIComponent(params.projectId)}/dialogues/${encodeURIComponent(params.dialogueId)}/nodes/${encodeURIComponent(params.nodeId)}/voice${query}`,
+        { method: 'POST', headers, body, signal },
+      );
+      return parseJsonResponse<ProjectBundleResponse & { voiceStem: RpgVoiceStem }>(
+        resp,
+        'Voice upload failed',
+      );
+    },
+    params.timeoutMs,
   );
-  const data = (await resp.json()) as (ProjectBundleResponse & {
-    voiceStem: RpgVoiceStem;
-  }) & {
-    error?: string;
-    message?: string;
-  };
-  if (!resp.ok) {
-    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
-  }
-  return data;
 }
 
 export function roomSplatUrl(projectId: string, roomId: string, ref?: BakedSplatRef | null): string | null {
@@ -574,16 +754,20 @@ export interface ClientSplatIngestReport {
   axisNormalized: 'rdf-to-rub' | 'unchanged';
 }
 
-export async function uploadRoomSplat(params: {
-  projectId: string;
-  roomId: string;
-  bytes: Uint8Array | Blob;
-  format?: SplatFormat;
-  compact?: 'auto' | 'spz' | 'keep-ply';
-  generatorId?: string;
-  moveRadiusMeters?: number;
-  sourceAnchorSha256?: string;
-}): Promise<ProjectBundleResponse & { splatRef: BakedSplatRef; ingestReport?: ClientSplatIngestReport }> {
+export async function uploadRoomSplat(
+  params: {
+    projectId: string;
+    roomId: string;
+    bytes: Uint8Array | Blob;
+    format?: SplatFormat;
+    compact?: 'auto' | 'spz' | 'keep-ply';
+    generatorId?: string;
+    moveRadiusMeters?: number;
+    sourceAnchorSha256?: string;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
+): Promise<ProjectBundleResponse & { splatRef: BakedSplatRef; ingestReport?: ClientSplatIngestReport }> {
   const qs = new URLSearchParams();
   if (params.format) qs.set('format', params.format);
   if (params.compact) qs.set('compact', params.compact);
@@ -609,41 +793,48 @@ export async function uploadRoomSplat(params: {
   } else {
     body = params.bytes.slice();
   }
-  const resp = await fetch(
-    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/splat${query}`,
-    { method: 'POST', headers, body },
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    params.signal,
+    async (signal) => {
+      const resp = await fetch(
+        `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/splat${query}`,
+        { method: 'POST', headers, body, signal },
+      );
+      return parseJsonResponse<
+        ProjectBundleResponse & { splatRef: BakedSplatRef; ingestReport?: ClientSplatIngestReport }
+      >(resp, 'Splat upload failed');
+    },
+    params.timeoutMs,
   );
-  const data = (await resp.json()) as (ProjectBundleResponse & {
-    splatRef: BakedSplatRef;
-    ingestReport?: ClientSplatIngestReport;
-  }) & {
-    error?: string;
-    message?: string;
-  };
-  if (!resp.ok) {
-    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
-  }
-  return data;
 }
 
-export async function deleteRoomSplat(params: {
-  projectId: string;
-  roomId: string;
-}): Promise<ProjectBundleResponse> {
+export async function deleteRoomSplat(
+  params: {
+    projectId: string;
+    roomId: string;
+  },
+  opts?: ApiRequestOptions,
+): Promise<ProjectBundleResponse> {
   return requestJson<ProjectBundleResponse>(
     `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/splat`,
     { method: 'DELETE' },
+    opts,
   );
 }
 
-export async function importRoomPoses(params: {
-  projectId: string;
-  roomId: string;
-  bytes: Uint8Array;
-  filename?: string;
-  contentType?: string;
-  applyCamera0Spawn?: boolean;
-}): Promise<
+export async function importRoomPoses(
+  params: {
+    projectId: string;
+    roomId: string;
+    bytes: Uint8Array;
+    filename?: string;
+    contentType?: string;
+    applyCamera0Spawn?: boolean;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
+): Promise<
   ProjectBundleResponse & {
     captureEnvelope: CaptureEnvelope;
     importedCameraCount: number;
@@ -670,93 +861,119 @@ export async function importRoomPoses(params: {
   }
   const body = new Uint8Array(params.bytes.byteLength);
   body.set(params.bytes);
-  const resp = await fetch(
-    `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/import-poses${query}`,
-    { method: 'POST', headers, body },
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    params.signal,
+    async (signal) => {
+      const resp = await fetch(
+        `/api/projects/${encodeURIComponent(params.projectId)}/rooms/${encodeURIComponent(params.roomId)}/import-poses${query}`,
+        { method: 'POST', headers, body, signal },
+      );
+      return parseJsonResponse<
+        ProjectBundleResponse & {
+          captureEnvelope: CaptureEnvelope;
+          importedCameraCount: number;
+          camera0Name: string;
+          format: 'colmap-images-bin' | 'colmap-images-txt' | 'capture-json';
+          yawSpanDeg: number;
+        }
+      >(resp, 'Pose import failed');
+    },
+    params.timeoutMs,
   );
-  const data = (await resp.json()) as (ProjectBundleResponse & {
-    captureEnvelope: CaptureEnvelope;
-    importedCameraCount: number;
-    camera0Name: string;
-    format: 'colmap-images-bin' | 'colmap-images-txt' | 'capture-json';
-    yawSpanDeg: number;
-  }) & {
-    error?: string;
-    message?: string;
-  };
-  if (!resp.ok) {
-    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
-  }
-  return data;
 }
 
 export async function fetchRoomSplatBytes(
   projectId: string,
   roomId: string,
   ref: BakedSplatRef,
+  opts?: ApiRequestOptions,
 ): Promise<Uint8Array> {
   const url = roomSplatUrl(projectId, roomId, ref);
   if (!url) throw new Error('Missing baked splat reference');
-  const resp = await fetch(url);
-  if (!resp.ok) {
-    throw new ApiError(`Failed to load splat (HTTP ${resp.status})`, resp.status);
-  }
-  return new Uint8Array(await resp.arrayBuffer());
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    opts?.signal,
+    async (signal) => {
+      const resp = await fetch(url, { signal });
+      if (!resp.ok) {
+        const errBody = (await resp.json().catch(() => ({}))) as ApiErrorBody;
+        throw new ApiError(
+          errBody.message ?? errBody.error ?? `Failed to load splat (HTTP ${resp.status})`,
+          resp.status,
+          errBody.error,
+        );
+      }
+      return new Uint8Array(await resp.arrayBuffer());
+    },
+    opts?.timeoutMs,
+  );
 }
 
 export async function downloadProjectBundle(
   projectId: string,
-  opts?: { commercialOnly?: boolean; stripNc?: boolean },
+  opts?: { commercialOnly?: boolean; stripNc?: boolean; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<{ blob: Blob; sha256: string; omittedCount: number }> {
   const qs = new URLSearchParams();
   if (opts?.commercialOnly) qs.set('commercialOnly', '1');
   if (opts?.stripNc) qs.set('stripNc', '1');
   const query = qs.toString() ? `?${qs.toString()}` : '';
-  const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/bundle${query}`);
-  if (!resp.ok) {
-    const errBody = (await resp.json().catch(() => ({}))) as {
-      error?: string;
-      message?: string;
-    };
-    throw new ApiError(
-      errBody.message ?? errBody.error ?? `Bundle export failed (HTTP ${resp.status})`,
-      resp.status,
-      errBody.error,
-    );
-  }
-  const blob = await resp.blob();
-  const sha256 = resp.headers.get('x-bundle-sha256') ?? '';
-  const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
-  return { blob, sha256, omittedCount };
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    opts?.signal,
+    async (signal) => {
+      const resp = await fetch(`/api/projects/${encodeURIComponent(projectId)}/bundle${query}`, {
+        signal,
+      });
+      if (!resp.ok) {
+        const errBody = (await resp.json().catch(() => ({}))) as ApiErrorBody;
+        throw new ApiError(
+          errBody.message ?? errBody.error ?? `Bundle export failed (HTTP ${resp.status})`,
+          resp.status,
+          errBody.error,
+        );
+      }
+      const blob = await resp.blob();
+      const sha256 = resp.headers.get('x-bundle-sha256') ?? '';
+      const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
+      return { blob, sha256, omittedCount };
+    },
+    opts?.timeoutMs,
+  );
 }
 
 export async function downloadPlayerZip(
   projectId: string,
-  opts?: { commercialOnly?: boolean; stripNc?: boolean },
+  opts?: { commercialOnly?: boolean; stripNc?: boolean; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<{ blob: Blob; sha256: string; fileCount: number; omittedCount: number }> {
   const qs = new URLSearchParams();
   if (opts?.commercialOnly) qs.set('commercialOnly', '1');
   if (opts?.stripNc) qs.set('stripNc', '1');
   const query = qs.toString() ? `?${qs.toString()}` : '';
-  const resp = await fetch(
-    `/api/projects/${encodeURIComponent(projectId)}/export/player.zip${query}`,
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    opts?.signal,
+    async (signal) => {
+      const resp = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/export/player.zip${query}`,
+        { signal },
+      );
+      if (!resp.ok) {
+        const errBody = (await resp.json().catch(() => ({}))) as ApiErrorBody;
+        throw new ApiError(
+          errBody.message ?? errBody.error ?? `Web Player export failed (HTTP ${resp.status})`,
+          resp.status,
+          errBody.error,
+        );
+      }
+      const blob = await resp.blob();
+      const sha256 = resp.headers.get('x-player-sha256') ?? '';
+      const fileCount = Number(resp.headers.get('x-player-files') ?? '0');
+      const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
+      return { blob, sha256, fileCount, omittedCount };
+    },
+    opts?.timeoutMs,
   );
-  if (!resp.ok) {
-    const errBody = (await resp.json().catch(() => ({}))) as {
-      error?: string;
-      message?: string;
-    };
-    throw new ApiError(
-      errBody.message ?? errBody.error ?? `Web Player export failed (HTTP ${resp.status})`,
-      resp.status,
-      errBody.error,
-    );
-  }
-  const blob = await resp.blob();
-  const sha256 = resp.headers.get('x-player-sha256') ?? '';
-  const fileCount = Number(resp.headers.get('x-player-files') ?? '0');
-  const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
-  return { blob, sha256, fileCount, omittedCount };
 }
 
 export type ClientEngineExportTarget = 'godot' | 'unity' | 'ue5' | 'gltf';
@@ -764,35 +981,40 @@ export type ClientEngineExportTarget = 'godot' | 'unity' | 'ue5' | 'gltf';
 export async function downloadEngineZip(
   projectId: string,
   target: ClientEngineExportTarget,
-  opts?: { commercialOnly?: boolean; stripNc?: boolean },
+  opts?: { commercialOnly?: boolean; stripNc?: boolean; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<{ blob: Blob; sha256: string; fileCount: number; omittedCount: number }> {
   const qs = new URLSearchParams({ target });
   if (opts?.commercialOnly) qs.set('commercialOnly', '1');
   if (opts?.stripNc) qs.set('stripNc', '1');
-  const resp = await fetch(
-    `/api/projects/${encodeURIComponent(projectId)}/export/engine.zip?${qs.toString()}`,
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    opts?.signal,
+    async (signal) => {
+      const resp = await fetch(
+        `/api/projects/${encodeURIComponent(projectId)}/export/engine.zip?${qs.toString()}`,
+        { signal },
+      );
+      if (!resp.ok) {
+        const errBody = (await resp.json().catch(() => ({}))) as ApiErrorBody;
+        throw new ApiError(
+          errBody.message ?? errBody.error ?? `Engine pack export failed (HTTP ${resp.status})`,
+          resp.status,
+          errBody.error,
+        );
+      }
+      const blob = await resp.blob();
+      const sha256 = resp.headers.get('x-engine-sha256') ?? '';
+      const fileCount = Number(resp.headers.get('x-engine-files') ?? '0');
+      const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
+      return { blob, sha256, fileCount, omittedCount };
+    },
+    opts?.timeoutMs,
   );
-  if (!resp.ok) {
-    const errBody = (await resp.json().catch(() => ({}))) as {
-      error?: string;
-      message?: string;
-    };
-    throw new ApiError(
-      errBody.message ?? errBody.error ?? `Engine pack export failed (HTTP ${resp.status})`,
-      resp.status,
-      errBody.error,
-    );
-  }
-  const blob = await resp.blob();
-  const sha256 = resp.headers.get('x-engine-sha256') ?? '';
-  const fileCount = Number(resp.headers.get('x-engine-files') ?? '0');
-  const omittedCount = Number(resp.headers.get('x-bundle-omitted-count') ?? '0');
-  return { blob, sha256, fileCount, omittedCount };
 }
 
 export async function importProjectBundleBytes(
   bytes: Uint8Array,
-  opts?: { projectId?: string },
+  opts?: { projectId?: string; signal?: AbortSignal; timeoutMs?: number },
 ): Promise<
   ProjectBundleResponse & {
     manifest: BundleManifest;
@@ -808,20 +1030,23 @@ export async function importProjectBundleBytes(
   }
   const body = new Uint8Array(bytes.byteLength);
   body.set(bytes);
-  const resp = await fetch(`/api/projects/import-bundle${query}`, {
-    method: 'POST',
-    headers,
-    body,
-  });
-  const data = (await resp.json()) as (ProjectBundleResponse & {
-    manifest: BundleManifest;
-    omittedAssets: BundleOmittedAsset[];
-  }) & {
-    error?: string;
-    message?: string;
-  };
-  if (!resp.ok) {
-    throw new ApiError(data.message ?? data.error ?? `HTTP ${resp.status}`, resp.status, data.error);
-  }
-  return data;
+  return withRequestTimeout(
+    DEFAULT_BINARY_TIMEOUT_MS,
+    opts?.signal,
+    async (signal) => {
+      const resp = await fetch(`/api/projects/import-bundle${query}`, {
+        method: 'POST',
+        headers,
+        body,
+        signal,
+      });
+      return parseJsonResponse<
+        ProjectBundleResponse & {
+          manifest: BundleManifest;
+          omittedAssets: BundleOmittedAsset[];
+        }
+      >(resp, 'Bundle import failed');
+    },
+    opts?.timeoutMs,
+  );
 }
