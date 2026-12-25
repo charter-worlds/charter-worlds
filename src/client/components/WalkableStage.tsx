@@ -514,6 +514,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
       if (wsSession.confirmGenieModal || document.querySelector('[role="dialog"]')) return;
       if (isTyping(e.target)) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
 
       if (e.code === 'Space') {
         if (isBakedSplatActive || isInteractiveElement(e.target)) return;
@@ -529,7 +530,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         return;
       }
 
-      if (e.key >= '1' && e.key <= '9') {
+      if (!rpgActive && e.key >= '1' && e.key <= '9') {
         const choice = connectedExits[Number(e.key) - 1];
         if (choice) {
           e.preventDefault();
@@ -538,8 +539,8 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         }
       }
 
-      if (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'KeyR') {
-        const ia = room.interactables.find((i) => i.actionKey === e.code) ?? room.interactables[0];
+      if (!rpgActive && (e.code === 'KeyE' || e.code === 'KeyQ' || e.code === 'KeyR')) {
+        const ia = room.interactables.find((i) => i.actionKey === e.code);
         if (ia) {
           e.preventDefault();
           wsSession.triggerImpulse(
@@ -586,6 +587,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     handleExitClick,
     isBakedSplatActive,
     room.interactables,
+    rpgActive,
     splatViewport.resetCameraToSpawn,
     wsSession,
   ]);

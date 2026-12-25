@@ -47,10 +47,14 @@ export const HotspotAuthoringPanel: React.FC<HotspotAuthoringPanelProps> = ({
   const bakedSplat = room.neural.bakedSplat;
   const hotspotAnchors = bakedSplat?.hotspotAnchors ?? {};
   const pinnedCount = room.interactables.filter((ia) => Boolean(hotspotAnchors[ia.id])).length;
-  const decodedWalkGrid = useMemo(
-    () => (bakedSplat?.walkGrid ? decodeWalkGrid(bakedSplat.walkGrid) : null),
-    [bakedSplat?.walkGrid],
-  );
+  const decodedWalkGrid = useMemo(() => {
+    if (!bakedSplat?.walkGrid) return null;
+    try {
+      return decodeWalkGrid(bakedSplat.walkGrid);
+    } catch {
+      return null;
+    }
+  }, [bakedSplat?.walkGrid]);
   const sampleFloorY = (x: number, z: number): number => {
     const sampled = decodedWalkGrid ? sampleWalkGridFloorY(decodedWalkGrid, x, z) : null;
     return sampled !== null ? Math.round(sampled * 100) / 100 : 0;

@@ -132,6 +132,11 @@ export function useStageWsSession({
   } | null>(null);
 
   const [mode, setMode] = useState<StageMode>('STILL_FREEZE');
+  const modeRef = useRef<StageMode>('STILL_FREEZE');
+  const setStageMode = useCallback((next: StageMode) => {
+    modeRef.current = next;
+    setMode(next);
+  }, []);
   const [liveInfo, setLiveInfo] = useState<LiveStreamInfo | null>(null);
   const [burstDurationSec, setBurstDurationSec] = useState<number>(30);
   const [burstRemainingSec, setBurstRemainingSec] = useState<number>(30);
@@ -166,7 +171,7 @@ export function useStageWsSession({
         setWsConnected(connected);
         if (!connected) {
           clearWarmupTimer();
-          setMode('STILL_FREEZE');
+          setStageMode('STILL_FREEZE');
           setLiveInfo(null);
         }
       },
@@ -188,7 +193,7 @@ export function useStageWsSession({
         } else if (msg.type === 'stage.warming_up') {
           setTransitionNarration(msg.narration);
           setWarmupProgress(6);
-          setMode('WARMING_UP');
+          setStageMode('WARMING_UP');
           clearWarmupTimer();
           const startTs = performance.now();
           const est = Math.max(200, msg.estimatedTtffMs);
@@ -213,7 +218,7 @@ export function useStageWsSession({
           });
           setBurstRemainingSec(msg.maxBurstSec);
           lastActivityRef.current = Date.now();
-          setMode('LIVE_BURST');
+          setStageMode('LIVE_BURST');
           // Mute local Foley synth automatically if stream delivers native 48 kHz audio (Genie 4)
           if (msg.capabilities.nativeAudioOutput) {
             foleyRef.current?.setMuted(true);
@@ -239,7 +244,7 @@ export function useStageWsSession({
         } else if (msg.type === 'stage.frozen') {
           clearWarmupTimer();
           keysHeldRef.current.clear();
-          setMode('STILL_FREEZE');
+          setStageMode('STILL_FREEZE');
           setIdleCountdownSec(null);
           latestCallbacksRef.current.onSpendSummaryUpdate(msg.spendSummary);
           if (msg.receipt.estimatedCostUsd > 0) {
@@ -257,7 +262,7 @@ export function useStageWsSession({
         } else if (msg.type === 'stage.error') {
           clearWarmupTimer();
           setPinning(false);
-          setMode('STILL_FREEZE');
+          setStageMode('STILL_FREEZE');
           latestCallbacksRef.current.onToast(`Stage error [${msg.code}]: ${msg.message}`);
         }
       },
@@ -280,7 +285,7 @@ export function useStageWsSession({
       liveBitmapRef.current?.close();
       liveBitmapRef.current = null;
     };
-  }, [clearWarmupTimer, csrfToken, foleyRef, keysHeldRef]);
+  }, [clearWarmupTimer, csrfToken, foleyRef, keysHeldRef, setStageMode]);
 
   // Single-slot 2.0s trailing cooldown gate for Play Mode visual impulses
   useEffect(() => {
@@ -299,28 +304,41 @@ export function useStageWsSession({
     };
   }, []);
 
-  // Reset live bitmap & transient HUD state on room switch
+  const freezeStage = useCallback(
+    (reason: 'user_freeze' | 'room_exit' | 'idle_timeout' = 'user_freeze') => {
+      clearWarmupTimer();
+      keysHeldRef.current.clear();
+      impulseGateRef.current?.clear();
+      stageClientRef.current?.resetNativeAudio();
+      stageClientRef.current?.send({ type: 'stage.freeze', reason });
+      setStageMode('STILL_FREEZE');
+      setIdleCountdownSec(null);
+    },
+    [clearWarmupTimer, keysHeldRef, setStageMode],
+  );
+
+  // Stop any active/warming stream and reset live bitmap & transient HUD state on room/project switch
   useEffect(() => {
+    if (modeRef.current !== 'STILL_FREEZE') {
+      freezeStage('room_exit');
+    } else {
+      clearWarmupTimer();
+      keysHeldRef.current.clear();
+      impulseGateRef.current?.clear();
+    }
     camRef.current = { x: 0, z: 0, yaw: 0, pitch: 0, phase: 0, stepAccum: 0 };
-    keysHeldRef.current.clear();
     liveBitmapRef.current?.close();
     liveBitmapRef.current = null;
+    setLiveInfo(null);
     setHasServerFrame(false);
+    setWarmupProgress(0);
+    setTransitionNarration('');
+    setConfirmGenieModal(null);
     setResumeHops(0);
     setActiveVisualEffect(null);
     setSubtitle(null);
     setIdleCountdownSec(null);
-  }, [camRef, keysHeldRef, roomId]);
-
-  const freezeStage = useCallback(
-    (reason: 'user_freeze' | 'room_exit' | 'idle_timeout' = 'user_freeze') => {
-      keysHeldRef.current.clear();
-      stageClientRef.current?.send({ type: 'stage.freeze', reason });
-      setMode('STILL_FREEZE');
-      setIdleCountdownSec(null);
-    },
-    [keysHeldRef],
-  );
+  }, [camRef, clearWarmupTimer, freezeStage, keysHeldRef, projectId, roomId]);
 
   // Burst countdown + idle auto-freeze while LIVE_BURST
   useEffect(() => {
