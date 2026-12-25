@@ -377,6 +377,7 @@ export class DialogueDrawerController {
    */
   handleKeyDown(ev: KeyboardEvent): boolean {
     if (!this.open || !this.currentView) return false;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
 
     if (ev.key === 'Escape') {
       ev.preventDefault();

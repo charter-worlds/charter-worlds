@@ -55,6 +55,7 @@ interface EnterRoomOptions {
   inspectedHotspots?: readonly string[];
   skipRpgEnterZone?: boolean;
   skipAutosave?: boolean;
+  keepSession?: boolean;
 }
 
 async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
@@ -290,6 +291,13 @@ async function bootPlayer(): Promise<void> {
     refreshInteractiveState();
   };
 
+  const captureCurrentPose = (): CharterRpgSnapshotPose | undefined => {
+    const p = renderer?.getCurrentPose();
+    return p
+      ? { position: p.position, yawDeg: p.yawDeg, pitchDeg: renderer?.getPitchDeg() ?? 0 }
+      : undefined;
+  };
+
   if (project.rpg && project.rpg.enabled !== false) {
     try {
       const rpgMod = await import('./rpg-engine.js');
@@ -319,12 +327,8 @@ async function bootPlayer(): Promise<void> {
             renderer?.setCameraPose(pose.position, pose.yawDeg, pose.pitchDeg);
           },
           onNavigateRoom: (roomId, narration) => enterRoom(roomId, currentRoomId, narration),
-          getCurrentPose: () => {
-            const p = renderer?.getCurrentPose();
-            return p
-              ? { position: p.position, yawDeg: p.yawDeg, pitchDeg: renderer?.getPitchDeg() ?? 0 }
-              : { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 };
-          },
+          getCurrentPose: () =>
+            captureCurrentPose() ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
           getInspectedHotspots: () => Array.from(inspectedInteractableIds),
           onApplySnapshot: (req) => enterRoom(req.roomId, undefined, req.narration, req),
         },
@@ -685,12 +689,16 @@ async function bootPlayer(): Promise<void> {
   });
 
   qualitySelectEl.addEventListener('change', () => {
-    if (isModalOpen()) return;
+    if (isModalOpen() || rpg?.isEncounterOpen()) return;
     const preset = resolveQualityPreset(qualitySelectEl.value);
     activeMaxSplats = preset.maxSplats;
     cache.clear();
-    narrationBarEl.textContent = `Switched 3D splat quality to ${preset.label}.`;
-    void enterRoom(currentRoomId);
+    void enterRoom(currentRoomId, undefined, `Switched 3D splat quality to ${preset.label}.`, {
+      overridePose: captureCurrentPose(),
+      skipRpgEnterZone: true,
+      skipAutosave: true,
+      keepSession: true,
+    });
   });
 
   // Unified PointerEvent drag-to-look (mouse + touch) + Pointer-Lock mousemove delta
@@ -760,6 +768,7 @@ async function bootPlayer(): Promise<void> {
   }
 
   window.addEventListener('keydown', (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     if (!bootOverlayEl.hidden) {
       if (ev.key === 'Enter') {
         ev.preventDefault();
@@ -916,8 +925,10 @@ async function bootPlayer(): Promise<void> {
     currentRoomId = room.id;
     activeRoomObj = room;
     visitedRoomIds.add(room.id);
-    closeLoreCard();
-    rpg?.stopVoice();
+    if (!opts?.keepSession) {
+      closeLoreCard();
+      rpg?.stopVoice();
+    }
 
     roomBadgeEl.textContent = `${room.name} (${room.scaleKind})`;
     narrationBarEl.textContent = narration?.trim() || room.povOpeningClause;
@@ -930,12 +941,14 @@ async function bootPlayer(): Promise<void> {
     const fallback2D = (): void => {
       teardownRenderer();
       showAnchorFallback(room, fromRoomId);
-      notifyRoomEntered(
-        room.id,
-        fromRoomId,
-        opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
-        opts?.skipRpgEnterZone,
-      );
+      if (!opts?.keepSession) {
+        notifyRoomEntered(
+          room.id,
+          fromRoomId,
+          opts?.overridePose ?? { position: [0, 1.65, 0], yawDeg: 0, pitchDeg: 0 },
+          opts?.skipRpgEnterZone,
+        );
+      }
     };
 
     const splat = room.neural.bakedSplat;
@@ -1150,7 +1163,9 @@ async function bootPlayer(): Promise<void> {
 
       activeRenderer.render();
       statusEl.textContent = fmtStatus(60);
-      notifyRoomEntered(room.id, fromRoomId, entryPose, opts?.skipRpgEnterZone);
+      if (!opts?.keepSession) {
+        notifyRoomEntered(room.id, fromRoomId, entryPose, opts?.skipRpgEnterZone);
+      }
       rafId = window.requestAnimationFrame(loop);
     } catch {
       if (mySeq !== loadSeq) return;

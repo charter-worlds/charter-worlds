@@ -355,11 +355,11 @@ export async function createLazyPlayerRpgController(params: {
     });
   };
 
-  const flushPreEncounterAutosave = (): void => {
+  const flushPreEncounterAutosave = (preSerializedJson?: string): void => {
     saveManager.cancelPendingAutosave();
     if (session.compiled.savePersistence !== 'opt-in-browser') return;
     try {
-      const { json } = session.exportSnapshot(getPose(), getHotspots());
+      const json = preSerializedJson ?? session.exportSnapshot(getPose(), getHotspots()).json;
       void saveManager.writeSlotRaw('autosave', json).then((res) => {
         if (res.ok) hasSavedSlotsFlag = true;
       });
@@ -615,17 +615,28 @@ export async function createLazyPlayerRpgController(params: {
       onRewind: () => {
         const roomId = session.locationId;
         const res = session.rewindBeforeEncounter();
+        if (!res.ok) {
+          const reason = res.reason ?? 'Could not rewind.';
+          const enc = session.getEncounterState();
+          if (enc) {
+            encounterHud.render({
+              encounter: enc,
+              loadout: session.getEquipmentLoadout(),
+              consumables: getUsableEncounterConsumables(),
+              summaryText: reason,
+              hasSavedSlots: hasSavedSlotsFlag,
+            });
+          }
+          params.callbacks.onStateChanged(reason);
+          return;
+        }
         audioController.reset();
         lastQuestSignature = computeQuestSignature();
         finishClose(() => encounterHud.close(true));
-        if (res.ok) {
-          applyRetreatOrWoundedExit(
-            roomId,
-            'Rewound to moments before the encounter with your supplies intact.',
-          );
-        } else {
-          params.callbacks.onStateChanged(res.reason ?? 'Could not rewind.');
-        }
+        applyRetreatOrWoundedExit(
+          roomId,
+          'Rewound to moments before the encounter with your supplies intact.',
+        );
       },
       onPressOnWounded: () => {
         const roomId = session.locationId;
@@ -638,6 +649,21 @@ export async function createLazyPlayerRpgController(params: {
         scheduleAutosaveNow();
       },
       onOpenLoadSave: () => {
+        if (session.hasActiveEncounter()) {
+          const msg = 'Finish or disengage from the encounter to save.';
+          const enc = session.getEncounterState();
+          if (enc) {
+            encounterHud.render({
+              encounter: enc,
+              loadout: session.getEquipmentLoadout(),
+              consumables: getUsableEncounterConsumables(),
+              summaryText: msg,
+              hasSavedSlots: hasSavedSlotsFlag,
+            });
+          }
+          params.callbacks.onStateChanged(msg);
+          return;
+        }
         encounterHud.close(false);
         updateTopbarBadges();
         void controller.openSavesDrawer('Choose a save slot to restore.', 'info');
@@ -673,6 +699,14 @@ export async function createLazyPlayerRpgController(params: {
     params.mountParent,
     {
       onChoose: (choiceId) => {
+        let preChoiceJson: string | undefined;
+        if (session.compiled.savePersistence === 'opt-in-browser') {
+          try {
+            preChoiceJson = session.exportSnapshot(getPose(), getHotspots()).json;
+          } catch {
+            // ignore
+          }
+        }
         const res = session.chooseDialogueOption(choiceId);
         params.callbacks.onPlayChime();
         const parts: string[] = [];
@@ -681,6 +715,8 @@ export async function createLazyPlayerRpgController(params: {
           parts.push(`${res.dialogue.speakerName}: ${res.dialogue.lines[0]}`);
         }
         if (res.startEncounterTriggered) {
+          checkQuestProgressChanged();
+          flushPreEncounterAutosave(preChoiceJson);
           voicePlayer.stop();
           dialogueDrawer.close();
           openActiveEncounterHud({
@@ -1017,6 +1053,9 @@ export async function createLazyPlayerRpgController(params: {
       },
       onImportFile: (rawJson: string, filename: string) => {
         void handleLoadRawJson(rawJson, filename);
+      },
+      onImportFileError: (message: string) => {
+        void renderSavesDrawer(false, message, 'error');
       },
       onCopyClipboardCode: () => {
         void (async () => {
@@ -1433,6 +1472,7 @@ export async function createLazyPlayerRpgController(params: {
       return res;
     },
     handleKeyDown: (ev) => {
+      if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
       if (encounterHud.isOpen()) return encounterHud.handleKeyDown(ev);
       if (dialogueDrawer.isOpen()) return dialogueDrawer.handleKeyDown(ev);
       if (propDrawer.isOpen()) return propDrawer.handleKeyDown(ev);
