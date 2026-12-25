@@ -670,7 +670,7 @@ export function normalizeQuestForEngine(q: RpgQuestDefinition): {
     triggers: dedupeQuestTriggers(rawOfferTriggers),
     ...(compiledRewards.length > 0 ? { rewards: compiledRewards } : {}),
     ...(q.failConditions && q.failConditions.length > 0
-      ? { failConditions: q.failConditions.map(normalizeConditionForEngine) }
+      ? { failConditions: q.failConditions.map(normalizeQuestConditionForEngine) }
       : {}),
   };
 
@@ -823,7 +823,8 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
 
     const hotspotAnchors = room.neural.bakedSplat?.hotspotAnchors;
     for (const ia of room.interactables) {
-      const anchor = hotspotAnchors?.[ia.id];
+      const anchor =
+        hotspotAnchors && Object.hasOwn(hotspotAnchors, ia.id) ? hotspotAnchors[ia.id] : undefined;
       if (ia.requiresFlag || ia.setsFlag || ia.inspectText || anchor?.rpgTrigger || anchor?.propMachine) {
         interactableBindings[`${room.id}:${ia.id}`] = {
           roomId: room.id,
@@ -1191,7 +1192,7 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
   const questCatalog: Record<string, CompiledCharterQuestMeta> = {};
   const quests: CompiledQuestDefinition[] = [];
   for (const q of rpg.quests) {
-    if (questCatalog[q.id]) continue;
+    if (Object.hasOwn(questCatalog, q.id)) continue;
     const { compiled, meta } = normalizeQuestForEngine(q);
     questCatalog[q.id] = meta;
     quests.push(compiled);
@@ -1204,7 +1205,7 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     const zoneIds = project.rooms.filter((r) => r.districtId === d.id).map((r) => r.id);
     if (zoneIds.length === 0) continue;
     const controllingFaction = d.controllingFaction?.trim() || undefined;
-    if (controllingFaction && !factions[controllingFaction]) {
+    if (controllingFaction && !Object.hasOwn(factions, controllingFaction)) {
       const label = controllingFaction
         .split(/[-_]+/)
         .filter(Boolean)

@@ -1125,13 +1125,22 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
         editedInStudio: false,
       };
     }
+    const occIdCounts = new Map<string, number>();
+    for (const room of rooms) {
+      for (const occ of room.occupants) {
+        occIdCounts.set(occ.id, (occIdCounts.get(occ.id) ?? 0) + 1);
+      }
+    }
     const occupantProvenance: Record<string, RpgRecordProvenance> = {};
-    for (const occ of allImportedOccupants) {
-      occupantProvenance[occ.id] = {
-        source: 'world-forge',
-        baseSha256: computeRpgRecordSha256(occ),
-        editedInStudio: false,
-      };
+    for (const room of rooms) {
+      for (const occ of room.occupants) {
+        const provKey = (occIdCounts.get(occ.id) ?? 0) > 1 ? `${room.id}::${occ.id}` : occ.id;
+        occupantProvenance[provKey] = {
+          source: 'world-forge',
+          baseSha256: computeRpgRecordSha256(occ),
+          editedInStudio: false,
+        };
+      }
     }
     const playerStats = sanitizeNumberRecord(wf.playerTemplate?.baseStats);
     const playerRes = sanitizeNumberRecord(wf.playerTemplate?.baseResources);
@@ -1325,12 +1334,21 @@ export interface RpgReimportConflict {
   incomingSha256: string;
 }
 
+export interface DroppedRoomAssetCaveat {
+  roomId: string;
+  roomName: string;
+  hasAnchors: boolean;
+  hasBakedSplat: boolean;
+  studioOccupantIds: string[];
+}
+
 export interface WfMergeResult extends WfImportResult {
   preservedAnchors: number;
   preservedOverrides: number;
   preservedRpgRecords: number;
   fastForwardedRpgRecords: number;
   mergeConflicts: RpgReimportConflict[];
+  droppedRoomsWithAssets: DroppedRoomAssetCaveat[];
 }
 
 function mergeRpgRecordCollection<T extends { id: string }>(
@@ -1461,27 +1479,201 @@ export function mergeWorldForgeReimport(
 ): WfMergeResult {
   const { project: fresh, report } = importFromWorldForge(wfRaw);
   const existingById = new Map(existing.rooms.map((r) => [r.id, r]));
+  const freshRoomIds = new Set(fresh.rooms.map((r) => r.id));
   let preservedAnchors = 0;
   let preservedOverrides = 0;
 
-  // 3-way baseSha256 merge for RoomOccupant records + project.rpg (dialogues, items, quests)
+  // Global 3-way baseSha256 merge for RoomOccupant records across all rooms (tracks moves without
+  // duplicating occupants across old/new rooms and avoids cross-room provenance key collisions).
   const mergeConflicts: RpgReimportConflict[] = [];
-  const mergedOccupantProvenance: Record<string, RpgRecordProvenance> = {};
   let preservedOccupantRecords = 0;
   let fastForwardedOccupantRecords = 0;
 
+  const existingOccProv = existing.rpg?.provenance?.occupants;
+  const getExistingOccProv = (roomId: string, occId: string): RpgRecordProvenance | undefined => {
+    if (!existingOccProv) return undefined;
+    const scopedKey = `${roomId}::${occId}`;
+    if (Object.hasOwn(existingOccProv, scopedKey)) return existingOccProv[scopedKey];
+    if (Object.hasOwn(existingOccProv, occId)) return existingOccProv[occId];
+    return undefined;
+  };
+
+  interface ExistingOccSlot {
+    slotKey: string;
+    roomId: string;
+    occupant: RoomOccupant;
+  }
+  const existingOccSlots: ExistingOccSlot[] = [];
+  for (const room of existing.rooms) {
+    room.occupants.forEach((occupant, idx) => {
+      existingOccSlots.push({
+        slotKey: `${room.id}::${occupant.id}::${idx}`,
+        roomId: room.id,
+        occupant,
+      });
+    });
+  }
+
+  const matchedExistingSlots = new Set<string>();
+  const incomingMatchByKey = new Map<string, ExistingOccSlot>();
+
+  // Pass 1: Match same-room occupants first so in-place occupants pair with their own room.
+  for (const freshRoom of fresh.rooms) {
+    freshRoom.occupants.forEach((incomingOcc, idx) => {
+      const incKey = `${freshRoom.id}::${incomingOcc.id}::${idx}`;
+      const sameRoom = existingOccSlots.find(
+        (e) =>
+          !matchedExistingSlots.has(e.slotKey) &&
+          e.roomId === freshRoom.id &&
+          e.occupant.id === incomingOcc.id,
+      );
+      if (sameRoom) {
+        matchedExistingSlots.add(sameRoom.slotKey);
+        incomingMatchByKey.set(incKey, sameRoom);
+      }
+    });
+  }
+
+  // Pass 2: Match cross-room moved occupants so moving an occupant in world-forge migrates Studio
+  // edits cleanly without duplicating the occupant in the old room.
+  for (const freshRoom of fresh.rooms) {
+    freshRoom.occupants.forEach((incomingOcc, idx) => {
+      const incKey = `${freshRoom.id}::${incomingOcc.id}::${idx}`;
+      if (incomingMatchByKey.has(incKey)) return;
+      const movedFrom = existingOccSlots.find(
+        (e) => !matchedExistingSlots.has(e.slotKey) && e.occupant.id === incomingOcc.id,
+      );
+      if (movedFrom) {
+        matchedExistingSlots.add(movedFrom.slotKey);
+        incomingMatchByKey.set(incKey, movedFrom);
+      }
+    });
+  }
+
+  const pendingOccProvenance: Array<{
+    roomId: string;
+    occId: string;
+    prov: RpgRecordProvenance;
+  }> = [];
+
   const mergedRooms = fresh.rooms.map((freshRoom) => {
     const prev = existingById.get(freshRoom.id);
-    if (!prev) {
-      for (const occ of freshRoom.occupants) {
-        mergedOccupantProvenance[occ.id] = {
-          source: 'world-forge',
-          baseSha256: computeRpgRecordSha256(occ),
+    const mergedOccupants: RoomOccupant[] = [];
+
+    // 1. Merge incoming occupants (in-place, moved from another room, or brand new)
+    freshRoom.occupants.forEach((incomingOcc, idx) => {
+      const incKey = `${freshRoom.id}::${incomingOcc.id}::${idx}`;
+      const incomingHash = computeRpgRecordSha256(incomingOcc);
+      const matchedPrev = incomingMatchByKey.get(incKey);
+      if (!matchedPrev) {
+        mergedOccupants.push(incomingOcc);
+        pendingOccProvenance.push({
+          roomId: freshRoom.id,
+          occId: incomingOcc.id,
+          prov: {
+            source: 'world-forge',
+            baseSha256: incomingHash,
+            editedInStudio: false,
+          },
+        });
+        return;
+      }
+
+      const prevRec = matchedPrev.occupant;
+      const prevHash = computeRpgRecordSha256(prevRec);
+      const prov = getExistingOccProv(matchedPrev.roomId, prevRec.id);
+      let chosen: RoomOccupant;
+      let nextProv: RpgRecordProvenance;
+
+      if (prevHash === incomingHash) {
+        chosen = incomingOcc;
+        nextProv = {
+          source: prov?.source ?? 'world-forge',
+          baseSha256: incomingHash,
           editedInStudio: false,
         };
+      } else {
+        const studioEdited = prov
+          ? prov.source === 'studio' || prov.editedInStudio || prevHash !== prov.baseSha256
+          : true;
+        const upstreamChanged = prov ? incomingHash !== prov.baseSha256 : true;
+
+        if (!studioEdited) {
+          chosen = incomingOcc;
+          nextProv = {
+            source: 'world-forge',
+            baseSha256: incomingHash,
+            editedInStudio: false,
+          };
+          if (upstreamChanged) fastForwardedOccupantRecords += 1;
+        } else if (!upstreamChanged) {
+          chosen = prevRec;
+          nextProv = {
+            source: prov?.source ?? 'world-forge',
+            baseSha256: prov?.baseSha256 ?? incomingHash,
+            editedInStudio: true,
+          };
+          preservedOccupantRecords += 1;
+        } else {
+          chosen = prevRec;
+          const baseSha256 = prov?.baseSha256 ?? incomingHash;
+          nextProv = {
+            source: prov?.source ?? 'world-forge',
+            baseSha256,
+            editedInStudio: true,
+          };
+          preservedOccupantRecords += 1;
+          mergeConflicts.push({
+            kind: 'occupant',
+            id: incomingOcc.id,
+            reason: 'modified-in-both-studio-and-world-forge',
+            resolution: 'kept-studio',
+            baseSha256,
+            studioSha256: prevHash,
+            incomingSha256: incomingHash,
+          });
+        }
       }
-      return freshRoom;
+
+      if (!chosen.dialogueId && prevRec.dialogueId) {
+        chosen = { ...chosen, dialogueId: prevRec.dialogueId };
+      }
+      mergedOccupants.push(chosen);
+      pendingOccProvenance.push({
+        roomId: freshRoom.id,
+        occId: chosen.id,
+        prov: nextProv,
+      });
+    });
+
+    if (!prev) {
+      return {
+        ...freshRoom,
+        occupants: mergedOccupants,
+      };
     }
+
+    // 2. Retain unmatched Studio-authored / Studio-edited occupants still owned by this surviving room
+    prev.occupants.forEach((prevOcc, idx) => {
+      const slotKey = `${prev.id}::${prevOcc.id}::${idx}`;
+      if (matchedExistingSlots.has(slotKey)) return;
+      const prevHash = computeRpgRecordSha256(prevOcc);
+      const prov = getExistingOccProv(prev.id, prevOcc.id);
+      const isUnmodifiedWf =
+        prov?.source === 'world-forge' && !prov.editedInStudio && prevHash === prov.baseSha256;
+      if (isUnmodifiedWf) {
+        return;
+      }
+      mergedOccupants.push(prevOcc);
+      pendingOccProvenance.push({
+        roomId: freshRoom.id,
+        occId: prevOcc.id,
+        prov: prov
+          ? { ...prov, editedInStudio: prov.source === 'world-forge' ? true : prov.editedInStudio }
+          : { source: 'studio', baseSha256: prevHash, editedInStudio: true },
+      });
+      preservedOccupantRecords += 1;
+    });
 
     const hasAnchors = Boolean(
       prev.neural.canonicalAnchor ||
@@ -1493,26 +1685,6 @@ export function mergeWorldForgeReimport(
 
     const keepOverride = Boolean(prev.neural.lockOverride && prev.neural.manualPromptOverride?.trim());
     if (keepOverride) preservedOverrides += 1;
-
-    const occRes = mergeRpgRecordCollection<RoomOccupant>(
-      'occupant',
-      prev.occupants,
-      freshRoom.occupants,
-      existing.rpg?.provenance?.occupants,
-      mergeConflicts,
-    );
-    Object.assign(mergedOccupantProvenance, occRes.provenance);
-    preservedOccupantRecords += occRes.preservedCount;
-    fastForwardedOccupantRecords += occRes.fastForwardedCount;
-
-    const prevOccById = new Map(prev.occupants.map((o) => [o.id, o]));
-    const mergedOccupants = occRes.merged.map((occ) => {
-      const prevOcc = prevOccById.get(occ.id);
-      if (!occ.dialogueId && prevOcc?.dialogueId) {
-        return { ...occ, dialogueId: prevOcc.dialogueId };
-      }
-      return occ;
-    });
 
     return {
       ...freshRoom,
@@ -1535,6 +1707,61 @@ export function mergeWorldForgeReimport(
       },
     };
   });
+
+  // Key occupant provenance as `occId` when unique across rooms (1.x schema/test compatibility)
+  // and `${roomId}::${occId}` when the same occupant ID appears in multiple rooms (no overwrite).
+  const mergedOccIdCounts = new Map<string, number>();
+  for (const item of pendingOccProvenance) {
+    mergedOccIdCounts.set(item.occId, (mergedOccIdCounts.get(item.occId) ?? 0) + 1);
+  }
+  const mergedOccupantProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const item of pendingOccProvenance) {
+    const provKey =
+      (mergedOccIdCounts.get(item.occId) ?? 0) > 1 ? `${item.roomId}::${item.occId}` : item.occId;
+    mergedOccupantProvenance[provKey] = item.prov;
+  }
+
+  // Record explicit caveats for removed/renamed rooms that held pinned anchors, baked splats,
+  // or unmoved Studio-edited occupants instead of silently dropping them without a trace.
+  const droppedRoomsWithAssets: DroppedRoomAssetCaveat[] = [];
+  for (const prevRoom of existing.rooms) {
+    if (freshRoomIds.has(prevRoom.id)) continue;
+    const hasAnchors = Boolean(
+      prevRoom.neural.canonicalAnchor ||
+        prevRoom.neural.architecturalAnchor ||
+        (prevRoom.neural.entryAnchors && Object.keys(prevRoom.neural.entryAnchors).length > 0) ||
+        (prevRoom.neural.variantAnchors && Object.keys(prevRoom.neural.variantAnchors).length > 0),
+    );
+    const hasBakedSplat = Boolean(prevRoom.neural.bakedSplat);
+    const studioOccupantIds: string[] = [];
+    prevRoom.occupants.forEach((prevOcc, idx) => {
+      const slotKey = `${prevRoom.id}::${prevOcc.id}::${idx}`;
+      if (matchedExistingSlots.has(slotKey)) return; // occupant moved to a surviving room
+      const prevHash = computeRpgRecordSha256(prevOcc);
+      const prov = getExistingOccProv(prevRoom.id, prevOcc.id);
+      const isUnmodifiedWf =
+        prov?.source === 'world-forge' && !prov.editedInStudio && prevHash === prov.baseSha256;
+      if (!isUnmodifiedWf) {
+        studioOccupantIds.push(prevOcc.id);
+      }
+    });
+    if (hasAnchors || hasBakedSplat || studioOccupantIds.length > 0) {
+      droppedRoomsWithAssets.push({
+        roomId: prevRoom.id,
+        roomName: prevRoom.name,
+        hasAnchors,
+        hasBakedSplat,
+        studioOccupantIds,
+      });
+      const details: string[] = [];
+      if (hasAnchors) details.push('pinned anchors');
+      if (hasBakedSplat) details.push('baked splat');
+      if (studioOccupantIds.length > 0) {
+        details.push(`Studio-edited occupant(s): ${studioOccupantIds.join(', ')}`);
+      }
+      report.dropped.push(`removed/renamed room "${prevRoom.id}" (${details.join(', ')})`);
+    }
+  }
 
   let preservedRpgRecords = preservedOccupantRecords;
   let fastForwardedRpgRecords = fastForwardedOccupantRecords;
@@ -1619,5 +1846,6 @@ export function mergeWorldForgeReimport(
     preservedRpgRecords,
     fastForwardedRpgRecords,
     mergeConflicts,
+    droppedRoomsWithAssets,
   };
 }

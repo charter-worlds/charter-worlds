@@ -2348,6 +2348,16 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
         globalItemSupply.set(g.itemId, addSupplyValue(globalItemSupply.get(g.itemId), g.amount));
       }
     }
+    for (const fc of quest.failConditions ?? []) {
+      if (!KNOWN_QUEST_COND_TYPES.has(fc.type.trim().toLowerCase())) {
+        findings.push({
+          code: 'QUEST_INVALID_REF',
+          severity: 'error',
+          questId: quest.id,
+          message: `Quest "${quest.name}" (${quest.id}) failCondition uses unsupported condition type "${fc.type}".`,
+        });
+      }
+    }
   }
 
   // Phase 12 Check 3: Equipment requiredTags reachability against player tag pool
@@ -2848,6 +2858,45 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
+  // Per-room reachability when missing-producer flag locks are relaxed: prevents an unrelated
+  // MISSING_FLAG_PRODUCER from suppressing a genuine CIRCULAR_FLAG_SOFTLOCK on another room, and
+  // prevents an unrelated circular lock from misclassifying a room blocked solely by a missing flag.
+  const reachableRelaxingMissingFlags = new Set<string>(pass1.reachableRooms);
+  {
+    const queue: string[] = [...pass1.reachableRooms];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const ex of project.exits) {
+        const reqFlag = ex.requiresFlag?.trim();
+        const flagOk =
+          !reqFlag || pass1.obtainableFlags.has(reqFlag) || !allProducedFlags.has(reqFlag);
+        if (!flagOk) continue;
+        if (
+          ex.fromRoomId === cur &&
+          roomById.has(ex.toRoomId) &&
+          !reachableRelaxingMissingFlags.has(ex.toRoomId)
+        ) {
+          const forwardClauses = hostileChokepoints.exitClauses.get(`${ex.fromRoomId}:${ex.id}`);
+          if (areFlagClausesSatisfied(forwardClauses, pass1.obtainableFlags)) {
+            reachableRelaxingMissingFlags.add(ex.toRoomId);
+            queue.push(ex.toRoomId);
+          }
+        } else if (
+          ex.bidirectional &&
+          ex.toRoomId === cur &&
+          roomById.has(ex.fromRoomId) &&
+          !reachableRelaxingMissingFlags.has(ex.fromRoomId)
+        ) {
+          const reverseClauses = hostileChokepoints.exitClauses.get(`${ex.toRoomId}:${ex.id}`);
+          if (areFlagClausesSatisfied(reverseClauses, pass1.obtainableFlags)) {
+            reachableRelaxingMissingFlags.add(ex.fromRoomId);
+            queue.push(ex.fromRoomId);
+          }
+        }
+      }
+    }
+  }
+
   // Classify unreachable rooms (disconnected vs. soft-locked behind a circular lock)
   for (const room of project.rooms) {
     if (pass1.reachableRooms.has(room.id)) continue;
@@ -2859,9 +2908,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
         message: `Room "${room.name}" (${room.id}) is not reachable by any exit from starting room "${project.startingRoomId}".`,
       });
     } else {
-      const blockedByMissingOnly =
-        findings.some((f) => f.code === 'MISSING_FLAG_PRODUCER') &&
-        !findings.some((f) => f.code === 'CIRCULAR_FLAG_SOFTLOCK');
+      const blockedByMissingOnly = reachableRelaxingMissingFlags.has(room.id);
       if (!blockedByMissingOnly && !chokepointBlockedRoomIds.has(room.id)) {
         findings.push({
           code: 'CIRCULAR_FLAG_SOFTLOCK',

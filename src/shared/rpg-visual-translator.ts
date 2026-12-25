@@ -49,14 +49,14 @@ function extractEventText(ev: SidecarWireEventLike): string | null {
   const pres = ev.presentation;
   if (pres) {
     for (const key of ['text', 'narrative', 'description', 'message', 'line']) {
-      if (typeof pres[key] === 'string' && pres[key].trim().length > 0) {
+      if (Object.hasOwn(pres, key) && typeof pres[key] === 'string' && pres[key].trim().length > 0) {
         return pres[key].trim();
       }
     }
   }
   const p = ev.payload ?? {};
   for (const key of ['text', 'message', 'description', 'dialogue', 'line', 'reason']) {
-    if (typeof p[key] === 'string' && p[key].trim().length > 0) {
+    if (Object.hasOwn(p, key) && typeof p[key] === 'string' && p[key].trim().length > 0) {
       return p[key].trim();
     }
   }
@@ -87,7 +87,9 @@ export function translateRpgEventsToVisualBeat(params: {
   let hadSucceededOutcome = false;
 
   if (felt?.speaker?.text && felt.speaker.text.trim().length > 0) {
-    const speakerName = entityNamesById[felt.speaker.entityId] ?? felt.speaker.entityId;
+    const speakerName = Object.hasOwn(entityNamesById, felt.speaker.entityId)
+      ? entityNamesById[felt.speaker.entityId]!
+      : felt.speaker.entityId;
     const spoken = felt.speaker.text.trim();
     seenDialogueKeys.add(normalizeDialogueKey(spoken));
     subtitle = { speaker: speakerName, text: spoken };
@@ -125,12 +127,16 @@ export function translateRpgEventsToVisualBeat(params: {
 
     const firstTarget = ev.targetIds?.[0];
     if (firstTarget && !targetDisplay) {
-      targetDisplay = entityNamesById[firstTarget] ?? firstTarget;
+      targetDisplay = Object.hasOwn(entityNamesById, firstTarget)
+        ? entityNamesById[firstTarget]!
+        : firstTarget;
     }
 
     if (evType.includes('dialogue') || evType.includes('speak')) {
       const speakerId = String(ev.payload?.speakerId ?? ev.actorId ?? firstTarget ?? 'Speaker');
-      const speakerName = entityNamesById[speakerId] ?? speakerId;
+      const speakerName = Object.hasOwn(entityNamesById, speakerId)
+        ? entityNamesById[speakerId]!
+        : speakerId;
       const line = (explicitText ?? String(ev.payload?.text ?? '')).trim();
       if (line) {
         hadSucceededOutcome = true;
