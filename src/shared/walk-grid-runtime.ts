@@ -104,11 +104,22 @@ export function decodeWalkGrid(data: WalkGridData): DecodedWalkGrid {
 
 /** Returns world floor elevation (meters) at (x, z), or null when blocked / out of bounds. */
 export function sampleWalkGridFloorY(grid: DecodedWalkGrid, x: number, z: number): number | null {
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return null;
   const gx = Math.floor((x - grid.originX) / grid.cellSizeMeters);
   const gz = Math.floor((z - grid.originZ) / grid.cellSizeMeters);
-  if (gx < 0 || gz < 0 || gx >= grid.width || gz >= grid.height) return null;
-  const v = grid.cells[gz * grid.width + gx]!;
-  return v === WALK_CELL_BLOCKED ? null : grid.originY + v * grid.heightStepMeters;
+  if (
+    !Number.isInteger(gx) ||
+    !Number.isInteger(gz) ||
+    gx < 0 ||
+    gz < 0 ||
+    gx >= grid.width ||
+    gz >= grid.height
+  ) {
+    return null;
+  }
+  const v = grid.cells[gz * grid.width + gx];
+  if (v === undefined || v === WALK_CELL_BLOCKED) return null;
+  return grid.originY + v * grid.heightStepMeters;
 }
 
 function findNearestWalkableCenter(
