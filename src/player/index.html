@@ -3,11 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#090c12" />
+    <meta
+      name="description"
+      content="Charter Worlds standalone walkable 3D Gaussian Splat player."
+    />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; worker-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'"
     />
     <title>Charter Worlds — Walkable Player</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23090c12'/%3E%3Ccircle cx='16' cy='16' r='10' fill='none' stroke='%23eab054' stroke-width='2.5'/%3E%3Cpath d='M16 9l2.4 7-2.4 7-2.4-7z' fill='%234fd9a2'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./player.css" />
   </head>
   <body>
@@ -111,7 +122,7 @@
             <span id="reticle-hint" class="player-reticle-hint" hidden></span>
           </div>
 
-          <div id="stage-status" class="player-status">
+          <div id="stage-status" class="player-status" data-state="loading">
             Loading world…
           </div>
 
@@ -157,10 +168,10 @@
               </div>
               <div id="map-svg-host" class="player-map-host"></div>
               <div class="player-map-legend">
-                <span class="player-pill">Ring: Current</span>
-                <span class="player-pill">Solid: Visited</span>
-                <span class="player-pill">? Unexplored</span>
-                <span class="player-pill">Dashed Line: Locked</span>
+                <span class="player-pill map-legend-current">Gold Border: Current</span>
+                <span class="player-pill map-legend-visited">Solid Box: Visited</span>
+                <span class="player-pill map-legend-neighbor">Dashed ?: Unexplored</span>
+                <span class="player-pill map-legend-locked">Dashed Gold Line: Locked</span>
               </div>
             </div>
           </div>
@@ -175,7 +186,7 @@
             <div class="player-boot-card">
               <h2 id="boot-title" class="player-boot-title">Charter Worlds</h2>
               <p id="boot-subtitle" class="player-boot-subtitle">
-                Drag to look · WASD to walk · Click hotspots &amp; doorways, press 1–9 for exits, or M for Map.
+                Drag to look · Use touch pad or WASD to walk · Tap doorways &amp; clues, or press 1–9 for exits and M for Map.
               </p>
               <button id="boot-enter-btn" type="button" class="player-enter-btn">
                 Enter World

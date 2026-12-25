@@ -232,7 +232,7 @@ export class EncounterHudController {
     const wasClosed = !this.open;
     const prevFocusAction =
       document.activeElement instanceof HTMLElement
-        ? (document.activeElement.dataset.encVerb ?? document.activeElement.dataset.targetId ?? null)
+        ? (document.activeElement.dataset.encVerb ?? null)
         : null;
 
     if (wasClosed) {
@@ -502,8 +502,8 @@ export class EncounterHudController {
       return guardBtn;
     }
     if (prevFocusAction) {
-      const sameBtn = this.actionsEl.querySelector<HTMLButtonElement>(
-        `[data-enc-verb="${prevFocusAction}"]`,
+      const sameBtn = Array.from(this.actionsEl.querySelectorAll<HTMLButtonElement>('button')).find(
+        (b) => b.dataset.encVerb === prevFocusAction,
       );
       if (sameBtn) return sameBtn;
     }

@@ -718,6 +718,7 @@ export async function createLazyPlayerRpgController(params: {
           checkQuestProgressChanged();
           flushPreEncounterAutosave(preChoiceJson);
           voicePlayer.stop();
+          session.closeDialogue();
           dialogueDrawer.close();
           openActiveEncounterHud({
             roomId: res.startEncounterTriggered.roomId,
