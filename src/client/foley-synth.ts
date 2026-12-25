@@ -105,7 +105,7 @@ export class LocalFoleySynth {
   }
 
   /** Infers and applies the room's broadband acoustic filter profile. */
-  setRoom(room: Pick<RoomNode, 'scaleKind' | 'ambient'>): void {
+  setRoom(room: Pick<RoomNode, 'name' | 'scaleKind' | 'ambient'>): void {
     this.setAcousticProfile(inferRoomAcousticProfile(room));
   }
 
