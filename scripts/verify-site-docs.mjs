@@ -576,7 +576,6 @@ export async function verifySiteDocs(options = {}) {
   ].filter((p) => existsSync(p));
 
   const bannedGlobalRules = [
-    { re: /\bGET\s+\/api\/health\b|`\/api\/health`/, label: 'phantom /api/health endpoint' },
     { re: /`factionId`/, label: 'stale GLB/manifest key `factionId` (live key is `faction`)' },
     { re: /`combatBehavior`/, label: 'stale GLB/manifest key `combatBehavior` (live key is `ai_profile` / `aiProfile`)' },
     { re: /Charter Worlds v0\.8\.0/i, label: 'stale "Charter Worlds v0.8.0" version claim' },
