@@ -3,7 +3,18 @@
 // src/server/spend-guard.ts
 // Persistent spend ledger, Tier 1 RPD guard, and hard dollar caps for Genie 4 sessions.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeSync,
+} from 'node:fs';
 import { dirname } from 'node:path';
 import type { TerminationReason } from '../adapters/world-model-adapter.js';
 
@@ -80,13 +91,43 @@ export function computeActualGenie4CostUsd(
   totalOutputTokens: number,
   totalInputTokens: number = 0,
 ): number {
+  if (!Number.isFinite(totalOutputTokens) || totalOutputTokens < 0) {
+    throw new RangeError(
+      `Invalid totalOutputTokens (${String(totalOutputTokens)}): expected a finite non-negative number`,
+    );
+  }
+  if (!Number.isFinite(totalInputTokens) || totalInputTokens < 0) {
+    throw new RangeError(
+      `Invalid totalInputTokens (${String(totalInputTokens)}): expected a finite non-negative number`,
+    );
+  }
   const outUsd = (totalOutputTokens * GENIE4_OUTPUT_USD_PER_MILLION_TOKENS) / 1_000_000;
   const inUsd = (totalInputTokens * GENIE4_INPUT_USD_PER_MILLION_TOKENS) / 1_000_000;
   return Number((outUsd + inUsd).toFixed(6));
 }
 
 export function estimateBurstCostUsd(durationSec: number, costPerSecUsd: number): number {
-  if (costPerSecUsd <= 0) return 0;
+  if (!Number.isFinite(costPerSecUsd) || costPerSecUsd < 0) {
+    throw new BudgetCapError(
+      'BURST_CAP',
+      `Invalid costPerSecUsd (${String(costPerSecUsd)}): expected a finite non-negative number`,
+    );
+  }
+  if (costPerSecUsd === 0) {
+    if (!Number.isFinite(durationSec) || durationSec < 0) {
+      throw new BudgetCapError(
+        'BURST_CAP',
+        `Invalid durationSec (${String(durationSec)}): expected a finite non-negative number`,
+      );
+    }
+    return 0;
+  }
+  if (!Number.isFinite(durationSec) || durationSec <= 0) {
+    throw new BudgetCapError(
+      'BURST_CAP',
+      `Invalid durationSec (${String(durationSec)}): expected a finite positive number`,
+    );
+  }
   // Include empirical +8 frame (1,920 token = $0.0336) Genie 4 completion flush-tail reserve
   const flushTail = Math.abs(costPerSecUsd - GENIE4_ESTIMATED_USD_PER_SEC) < 1e-6 ? GENIE4_FLUSH_TAIL_USD : 0;
   return Number((durationSec * costPerSecUsd + flushTail).toFixed(6));
@@ -125,20 +166,63 @@ export class SpendGuard {
     };
   }
 
+  private reloadLedger(): void {
+    this.ledger = this.loadLedger();
+  }
+
   private persist(): void {
     mkdirSync(dirname(this.config.ledgerPath), { recursive: true });
-    writeFileSync(this.config.ledgerPath, JSON.stringify(this.ledger, null, 2) + '\n', 'utf8');
+    const tmpPath = `${this.config.ledgerPath}.${process.pid}.${randomUUID()}.tmp`;
+    const payload = JSON.stringify(this.ledger, null, 2) + '\n';
+    try {
+      const fd = openSync(tmpPath, 'wx');
+      try {
+        writeSync(fd, payload, undefined, 'utf8');
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      let lastRenameErr: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          renameSync(tmpPath, this.config.ledgerPath);
+          lastRenameErr = null;
+          break;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException | null)?.code;
+          if ((code === 'EPERM' || code === 'EBUSY') && attempt < 2) {
+            lastRenameErr = err;
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (lastRenameErr) throw lastRenameErr;
+    } catch (err) {
+      try {
+        rmSync(tmpPath, { force: true });
+      } catch {
+        // ignore cleanup failure
+      }
+      throw err;
+    }
   }
 
   getSnapshot(): SpendLedgerData {
+    this.reloadLedger();
     return structuredClone(this.ledger);
   }
 
-  getActiveCommittedSpendUsd(): number {
+  private computeActiveCommittedSpendUsd(): number {
     return this.ledger.sessions.reduce((sum, s) => {
       if (typeof s.actualCostUsd === 'number') return sum + s.actualCostUsd;
       return sum + s.reservedUsd;
     }, 0);
+  }
+
+  getActiveCommittedSpendUsd(): number {
+    this.reloadLedger();
+    return this.computeActiveCommittedSpendUsd();
   }
 
   /**
@@ -154,6 +238,20 @@ export class SpendGuard {
     now?: Date;
   }): { reservedUsd: number; rpdCountToday: number; rpdWarning: boolean } {
     const { sessionId, providerId, roomId, plannedBurstSec, costPerSecUsd, now = new Date() } = params;
+
+    if (!Number.isFinite(costPerSecUsd) || costPerSecUsd < 0) {
+      throw new BudgetCapError(
+        'BURST_CAP',
+        `Invalid costPerSecUsd (${String(costPerSecUsd)}): expected a finite non-negative number`,
+      );
+    }
+    if (!Number.isFinite(plannedBurstSec) || plannedBurstSec <= 0) {
+      throw new BudgetCapError(
+        'BURST_CAP',
+        `Invalid plannedBurstSec (${String(plannedBurstSec)}): expected a finite positive number`,
+      );
+    }
+
     const isPaid = costPerSecUsd > 0;
 
     if (isPaid && plannedBurstSec > this.config.maxBurstSeconds) {
@@ -162,6 +260,10 @@ export class SpendGuard {
         `Planned burst ${plannedBurstSec}s exceeds hard maxBurstSeconds (${this.config.maxBurstSeconds}s)`,
       );
     }
+
+    // Reload on-disk ledger immediately before checking caps and mutating so separate
+    // SpendGuard instances sharing ledgerPath cannot overwrite each other's reservations.
+    this.reloadLedger();
 
     const reservedUsd = isPaid ? estimateBurstCostUsd(plannedBurstSec, costPerSecUsd) : 0;
 
@@ -172,7 +274,7 @@ export class SpendGuard {
       );
     }
 
-    const committed = this.getActiveCommittedSpendUsd();
+    const committed = this.computeActiveCommittedSpendUsd();
     if (isPaid && committed + reservedUsd > this.config.maxCumulativeSpendUsd + 1e-9) {
       throw new BudgetCapError(
         'CUMULATIVE_CAP',
@@ -214,6 +316,7 @@ export class SpendGuard {
   }
 
   attachInteractionId(sessionId: string, interactionId: string): void {
+    this.reloadLedger();
     const rec = this.ledger.sessions.find((s) => s.sessionId === sessionId);
     if (!rec) return;
     rec.interactionId = interactionId;
@@ -231,6 +334,37 @@ export class SpendGuard {
     status: 'completed' | 'cancelled' | 'failed';
     now?: Date;
   }): LedgerSessionRecord {
+    if (!Number.isFinite(params.framesEmitted) || params.framesEmitted < 0) {
+      throw new RangeError(
+        `Invalid framesEmitted (${String(params.framesEmitted)}): expected a finite non-negative number`,
+      );
+    }
+    if (
+      params.totalOutputTokens !== undefined &&
+      (!Number.isFinite(params.totalOutputTokens) || params.totalOutputTokens < 0)
+    ) {
+      throw new RangeError(
+        `Invalid totalOutputTokens (${String(params.totalOutputTokens)}): expected a finite non-negative number`,
+      );
+    }
+    if (
+      params.totalInputTokens !== undefined &&
+      (!Number.isFinite(params.totalInputTokens) || params.totalInputTokens < 0)
+    ) {
+      throw new RangeError(
+        `Invalid totalInputTokens (${String(params.totalInputTokens)}): expected a finite non-negative number`,
+      );
+    }
+    if (
+      params.actualCostUsd !== undefined &&
+      (!Number.isFinite(params.actualCostUsd) || params.actualCostUsd < 0)
+    ) {
+      throw new RangeError(
+        `Invalid actualCostUsd (${String(params.actualCostUsd)}): expected a finite non-negative number`,
+      );
+    }
+
+    this.reloadLedger();
     const rec = this.ledger.sessions.find((s) => s.sessionId === params.sessionId);
     if (!rec) {
       throw new Error(`Unknown sessionId "${params.sessionId}" in SpendGuard.settleSession`);

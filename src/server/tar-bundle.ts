@@ -884,6 +884,8 @@ export function importProjectBundle(
   const stageName = `.bundle-stage-${randomUUID().slice(0, 8)}`;
   const stageDir = resolveContainedPath(worldsDirReal, stageName);
   const targetDir = resolveContainedPath(worldsDirReal, targetProjectId);
+  let backupDir: string | null = null;
+  let swappedIntoPlace = false;
 
   try {
     mkdirSync(stageDir, { recursive: true });
@@ -903,12 +905,26 @@ export function importProjectBundle(
     );
 
     if (existsSync(targetDir) && options?.overwrite) {
-      rmSync(targetDir, { recursive: true, force: true });
+      backupDir = resolveContainedPath(worldsDirReal, `${targetProjectId}.bak-${randomUUID()}`);
+      renameSync(targetDir, backupDir);
     }
     renameSync(stageDir, targetDir);
+    swappedIntoPlace = true;
   } catch (err) {
+    if (backupDir && existsSync(backupDir) && !existsSync(targetDir)) {
+      try {
+        renameSync(backupDir, targetDir);
+        backupDir = null;
+      } catch {
+        // Keep backupDir intact on disk if rollback rename also fails.
+      }
+    }
     rmSync(stageDir, { recursive: true, force: true });
     throw err;
+  }
+
+  if (swappedIntoPlace && backupDir && existsSync(backupDir)) {
+    rmSync(backupDir, { recursive: true, force: true });
   }
 
   const persisted = store.getProject(targetProjectId);

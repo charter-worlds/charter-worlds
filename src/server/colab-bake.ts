@@ -433,16 +433,19 @@ const REMOTE_COLAB_BAKE_PYTHON = [
   'import os, shutil, subprocess, sys, tarfile',
   'work = PAYLOAD["workDir"]',
   'os.makedirs(work, exist_ok=True)',
-  'frames_dir = os.path.join(work, "images")',
+  'frames_dir = PAYLOAD.get("remoteFramesDir") or os.path.join(work, "images")',
   'os.makedirs(frames_dir, exist_ok=True)',
-  'tar_path = PAYLOAD["remoteFramesTar"]',
-  'with tarfile.open(tar_path, "r") as tf:',
-  '    for m in tf.getmembers():',
-  '        if not m.isfile(): continue',
-  '        base = os.path.basename(m.name)',
-  '        if not base or base.startswith("."): continue',
-  '        with tf.extractfile(m) as src, open(os.path.join(frames_dir, base), "wb") as dst:',
-  '            shutil.copyfileobj(src, dst)',
+  'tar_path = PAYLOAD.get("remoteFramesTar")',
+  'if tar_path and os.path.isfile(tar_path):',
+  '    with tarfile.open(tar_path, "r") as tf:',
+  '        for m in tf.getmembers():',
+  '            if not m.isfile(): continue',
+  '            base = os.path.basename(m.name)',
+  '            if not base or base.startswith("."): continue',
+  '            with tf.extractfile(m) as src, open(os.path.join(frames_dir, base), "wb") as dst:',
+  '                shutil.copyfileobj(src, dst)',
+  'elif not os.path.isdir(frames_dir) or not any(os.path.isfile(os.path.join(frames_dir, fn)) for fn in os.listdir(frames_dir)):',
+  '    raise RuntimeError(f"No uploaded frames found in {frames_dir} and remoteFramesTar is absent")',
   'driver_path = os.path.join(work, "mapanything_driver.py")',
   'with open(driver_path, "w", encoding="utf-8") as f:',
   '    f.write(PAYLOAD["driverSource"])',
@@ -545,6 +548,7 @@ async function executeRemoteBakeInSession(params: {
       REMOTE_COLAB_BAKE_PYTHON,
       {
         workDir: remoteBase,
+        remoteFramesDir,
         remoteFramesTar: `${remoteBase}/frames.tar`,
         remoteOutTar: `${remoteBase}/out.tar`,
         driverSource: MAPANYTHING_APACHE_DRIVER_PY,
@@ -555,17 +559,37 @@ async function executeRemoteBakeInSession(params: {
     );
 
     // Download baked room.ply + COLMAP sparse/0 files back for local verification & SH0 .spz ingest.
+    // Prefer binary .bin files emitted by MAPANYTHING_APACHE_DRIVER_PY, falling back to .txt when absent.
     params.onProgress?.(`Downloading baked room.ply & COLMAP poses from ${params.sessionName}...`);
     await params.manager.downloadFile(params.sessionName, `${remoteBase}/brush-out/room.ply`, localOutPly);
-    for (const sparseFile of ['cameras.txt', 'images.txt', 'points3D.txt']) {
+    for (const baseName of ['cameras', 'images', 'points3D'] as const) {
+      const binFile = `${baseName}.bin`;
+      const localBin = join(localSparseDir, binFile);
+      let hasBin = false;
       try {
         await params.manager.downloadFile(
           params.sessionName,
-          `${remoteBase}/sparse/0/${sparseFile}`,
-          join(localSparseDir, sparseFile),
+          `${remoteBase}/sparse/0/${binFile}`,
+          localBin,
         );
+        if (existsSync(localBin)) {
+          const st = lstatSync(localBin);
+          hasBin = !st.isSymbolicLink() && st.isFile() && st.size > 0;
+        }
       } catch {
-        // Optional text mirror when binary COLMAP files are used instead.
+        // Binary COLMAP file absent on VM; fall back to text format below.
+      }
+      if (!hasBin) {
+        const txtFile = `${baseName}.txt`;
+        try {
+          await params.manager.downloadFile(
+            params.sessionName,
+            `${remoteBase}/sparse/0/${txtFile}`,
+            join(localSparseDir, txtFile),
+          );
+        } catch {
+          // Optional sparse file when absent.
+        }
       }
     }
 
