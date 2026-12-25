@@ -134,14 +134,21 @@ export function printHelp(version: string): void {
 Usage:
   charter-worlds [options]
   charter-worlds init <dir> [--demo] [--living] [--force] [--json]
-  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>]
+  charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>]
+    [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
-  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--json]
-  charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
-  charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
-  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
-  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
-  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
+  charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>]
+    [--colab-shape <standard|high-mem>] [--json]
+  charter-worlds bake <framesDir|video> --room <id> [bake-options] [colab-options]
+    [--dry-run] [--force-collapse] [--json]
+  charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>]
+    [voice-bake-options] [--json]
+  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>]
+    [--commercial-only] [--strip-nc]
+  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf>
+    [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
+  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz>
+    [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
 
@@ -152,6 +159,9 @@ Options:
   --data-dir <dir>         Directory for worlds and spend ledger (default: ./data or $CHARTER_DATA_DIR)
   --log-level <level>      Log verbosity: silent|normal|verbose|debug (default: normal)
   --debug                  Include redacted stack traces on fatal errors
+  --json                   Emit machine-readable JSON output for inspect colmap, doctor --bake,
+                           bake (also silences stderr progress), bake-voices, and bundle inspect;
+                           init, bundle export/import, and export player/engine always emit JSON
   -V, --version            Show version and exit
   -h, --help               Show this help message and exit
 
@@ -159,9 +169,8 @@ Init Options:
   --demo                   Scaffold the 3-room MIT interactive demo (cloister-chapel-demo; default: 1-room starter)
   --living                 With --demo, scaffold The Chapel Threshold Living RPG Showcase (standees, 2-frame props, combat, parley, quests, equipment)
   --force                  Overwrite an existing project JSON inside <dir>
-  --json                   Emit machine-readable JSON init summary (default output format)
 
-Local Apache-2.0 Bake & COLMAP Inspection Options:
+Local Apache-2.0 Bake & COLMAP Inspection Options ([bake-options], [colab-options]):
   --room <id>              Target room ID to attach the baked SH0 .spz v3 splat + WalkGrid
   --project <id>           Target project ID inside --data-dir (auto-detected if unique)
   --preset <name>          Local Brush preset: fast-5k (default, ~50s) | balanced-10k (~90s)
@@ -179,6 +188,16 @@ Local Apache-2.0 Bake & COLMAP Inspection Options:
   --colab-session <name>   Colab session name / prefix (default: cw-bake)
   --batch <room=dir>       Repeatable room=framesDir pair for sharded 2x T4 Colab town baking
 
+Voice Bake Options ([voice-bake-options], ITU-R BS.1770-4 -18.0 LUFS / -1.0 dBTP, <= 512 KiB/stem):
+  --backend <mode>         Synthesis backend: python (default, Kokoro) | http (loopback) | synthetic (offline PCM)
+  --url <loopback-url>     Loopback http:// endpoint required for --backend http (redirects blocked)
+  --voice <id>             Approved Kokoro voice ID (default: node voiceId or soundboard default)
+  --speed <0.5..2.0>       Speech rate multiplier between 0.5 and 2.0 (default: 1.0)
+  --voice-license <SPDX>   SPDX license for baked stems (default: Apache-2.0 for python/synthetic; NOASSERTION for http)
+  --format <fmt>           Output format: auto (default: 80k 24kHz .mp3 via ffmpeg, else 16kHz .wav) | mp3 | wav
+  --force                  Re-bake all dialogue nodes instead of reusing cached stems
+  --dry-run                Validate inputs and print planned voice stems without synthesizing or writing
+
 Bundle, Player & Engine Export Options:
   --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
   --out <path>             Output file for bundle export or folder for export player/engine
@@ -187,7 +206,12 @@ Bundle, Player & Engine Export Options:
   --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
   --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
   --overwrite              Allow bundle import to replace an existing project with --project-id
-  --json                   Emit machine-readable JSON for bundle inspect
+
+Examples:
+  charter-worlds init ./my-world --demo --living
+  charter-worlds play cloister-chapel-demo --data-dir ./my-world
+  charter-worlds --data-dir ./my-world
+  charter-worlds export player cloister-chapel-demo --data-dir ./my-world --out ./dist-player
 
 Environment:
   CHARTER_STUDIO_PORT      Override default Studio port (4310)
