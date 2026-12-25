@@ -39,7 +39,7 @@ export function sanitizeImpulseForDiT(text: string): string {
   const cleaned = text
     .replace(STAT_NOISE_RE, '')
     .replace(/\bblood(?:y|ied|shed)?\b/gi, 'crimson sparks')
-    .replace(/\bcorpse|gore|viscera\b/gi, 'fallen armor')
+    .replace(/\b(?:corpses?|gore|viscera)\b/gi, 'fallen armor')
     .replace(/\s+/g, ' ')
     .trim();
   return cleaned.slice(0, 220);

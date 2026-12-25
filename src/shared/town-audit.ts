@@ -2145,6 +2145,13 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
 
   for (const dlg of project.rpg?.dialogues ?? []) {
     for (const node of Object.values(dlg.nodes)) {
+      if (Array.isArray(node.text)) {
+        for (const block of node.text) {
+          const tr = extractConditionRequirements(block.condition);
+          for (const f of tr.flags) allConsumedFlags.add(f);
+          for (const itemId of tr.items.keys()) allConsumedItems.add(itemId);
+        }
+      }
       const nd = extractEffectsDelta(node.effects);
       for (const f of nd.setsFlags) allProducedFlags.add(f);
       for (const g of nd.grantsItems) {
@@ -2349,6 +2356,9 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       }
     }
     for (const fc of quest.failConditions ?? []) {
+      const fcr = extractConditionRequirements(fc);
+      for (const f of fcr.flags) allConsumedFlags.add(f);
+      for (const itemId of fcr.items.keys()) allConsumedItems.add(itemId);
       if (!KNOWN_QUEST_COND_TYPES.has(fc.type.trim().toLowerCase())) {
         findings.push({
           code: 'QUEST_INVALID_REF',
@@ -2400,7 +2410,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     will: number;
     healPool: number;
     companionEhp: number;
-    companionDpr: number;
+    companions: Array<{ might: number; agility: number }>;
     companionMaxSingleHit: number;
   } => {
     const base = project.rpg?.playerCombatStats;
@@ -2461,7 +2471,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     const optWill = baseWill + addWill;
 
     let companionEhp = 0;
-    let companionDpr = 0;
+    const companions: Array<{ might: number; agility: number }> = [];
     let companionMaxSingleHit = 0;
     for (const rId of state.reachableRooms) {
       const r = roomById.get(rId);
@@ -2474,8 +2484,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           const cAgil = occ.combatStats?.agility ?? 3;
           companionEhp += Math.max(0, cHp);
           companionMaxSingleHit += Math.max(0, cMight);
-          const hitPct = Math.min(95, Math.max(5, 50 + cAgil * 5 - 3 * 3)) / 100;
-          companionDpr += hitPct * Math.max(0, cMight);
+          companions.push({ might: Math.max(0, cMight), agility: cAgil });
         }
       }
     }
@@ -2488,7 +2497,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       will: optWill,
       healPool: Math.min(healPool, Math.max(0, optMaxHp) * 2),
       companionEhp,
-      companionDpr,
+      companions,
       companionMaxSingleHit,
     };
   };
@@ -3125,7 +3134,12 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
             const hMight = h.combatStats?.might ?? 4;
             const hAgil = h.combatStats?.agility ?? 3;
             const playerHitPct = Math.min(95, Math.max(5, 50 + optParty.agility * 5 - hAgil * 3)) / 100;
-            const partyDpr = Math.max(0.1, playerHitPct * Math.max(1, optParty.might) + optParty.companionDpr);
+            let companionDpr = 0;
+            for (const comp of optParty.companions) {
+              const compHitPct = Math.min(95, Math.max(5, 50 + comp.agility * 5 - hAgil * 3)) / 100;
+              companionDpr += compHitPct * comp.might;
+            }
+            const partyDpr = Math.max(0.1, playerHitPct * Math.max(1, optParty.might) + companionDpr);
             const enemyHitPct = Math.min(95, Math.max(5, 50 + hAgil * 5 - optParty.agility * 3)) / 100;
             const enemyDpr = enemyHitPct * Math.max(1, hMight);
             const roundsToKill = Math.max(1, Math.ceil(hHp / partyDpr));

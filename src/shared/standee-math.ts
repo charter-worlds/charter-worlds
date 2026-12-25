@@ -218,7 +218,23 @@ export function premultiplyAndDilateRgba(
   width: number,
   height: number,
 ): Uint8Array {
-  const out = new Uint8Array(width * height * 4);
+  if (
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    width < 0 ||
+    height < 0
+  ) {
+    throw new RangeError(
+      `Invalid standee RGBA dimensions: width=${width}, height=${height} (expected non-negative safe integers)`,
+    );
+  }
+  const requiredLength = width * height * 4;
+  if (!Number.isSafeInteger(requiredLength) || src.length < requiredLength) {
+    throw new RangeError(
+      `Standee RGBA buffer too short: got ${src.length} bytes, need at least ${requiredLength} for ${width}x${height}`,
+    );
+  }
+  const out = new Uint8Array(requiredLength);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = (y * width + x) * 4;
