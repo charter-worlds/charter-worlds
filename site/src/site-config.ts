@@ -12,7 +12,7 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v1.0.0-rc.2 (@next) · v0.12.0 (@latest) · MIT',
+    badge: 'v1.0.0 · MIT',
     headline: 'Living 3DGS worlds,',
     headlineAccent: 'baked, populated & shipped anywhere.',
     description:
@@ -20,14 +20,14 @@ export const config: SiteConfig = {
     primaryCta: { href: './demo/', label: 'Play Live Living Showcase →' },
     secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
     previews: [
-      { label: 'Living Demo', code: 'npx charter-worlds@next init ./my-world --demo --living' },
-      { label: 'Genre Town', code: 'npx charter-worlds@next init ./frontier --genre frontier --town --pretty' },
+      { label: 'Living Demo', code: 'npx charter-worlds init ./my-world --demo --living' },
+      { label: 'Genre Town', code: 'npx charter-worlds init ./frontier --genre frontier --town --pretty' },
       { label: 'CI Audit', code: 'charter-worlds audit ./my-world --commercial-only --strict' },
       { label: 'Import Sprite', code: 'charter-worlds import-sprite ./my-world --room chapel-nave --occupant warden --frames-dir ./warden-8dir --license MIT' },
       { label: 'Bake Capped', code: 'charter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --max-splats 150000' },
       { label: 'Web Player', code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only' },
       { label: 'Export glTF', code: 'charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only' },
-      { label: 'Verify', code: 'gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds' },
+      { label: 'Verify', code: 'gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -35,7 +35,7 @@ export const config: SiteConfig = {
     {
       kind: 'features',
       id: 'features',
-      title: 'Why Charter Worlds v1.0 (RC2 Stabilization)',
+      title: 'Why Charter Worlds v1.0',
       subtitle: 'One cohesive capture-to-RPG-to-engine loop: bake commercial-safe 3DGS rooms, author standees, multi-state props, tactical encounters, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier saves, and -18 LUFS voices, walk HiDPI WebGL2 worlds at 60 FPS, and ship frozen schema 1.0 packs anywhere.',
       features: [
         {
@@ -63,7 +63,7 @@ export const config: SiteConfig = {
       cards: [
         {
           title: 'Scaffold Multi-Genre Worlds, Audit & Bake Locally ($0)',
-          code: 'npx charter-worlds@next init ./my-world --demo --living\ncharter-worlds audit ./my-world --commercial-only\ncharter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000',
+          code: 'npx charter-worlds init ./my-world --demo --living\ncharter-worlds audit ./my-world --commercial-only\ncharter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000',
         },
         {
           title: 'Export Static Web Player or Playable Engine Packs',

@@ -9,7 +9,7 @@
       "externals": 0,
       "files": [
         {
-          "hash": "26f49eb0ae1f6a15a72ac7303e59a1a592259f3d5b5677cb15cae14a0850cd50",
+          "hash": "eb4e12abea718de99b848f28cb95cf290903e9e623606d41e42463910f49fe5b",
           "path": ".github/ISSUE_TEMPLATE/bug_report.yml"
         },
         {
@@ -3610,7 +3610,7 @@
           "path": "src/player/gamepad-input.ts"
         },
         {
-          "hash": "79b092da0248fc74195d71732723b662e17f1301d820ebd8a42d0e9f00fd6bd3",
+          "hash": "8d2af46ddc9b5695ed17b39fe6aaf81f1e1fe7589aab6d9003683da1f9843ce2",
           "path": "src/player/index.html"
         },
         {
@@ -3638,60 +3638,60 @@
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 154
+              "line": 153
             },
             {
               "in": "unlockPointer",
               "kind": "catch",
-              "line": 329
+              "line": 325
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 390
+              "line": 386
             },
             {
               "in": "openHelp",
               "kind": "catch",
-              "line": 457
+              "line": 453
             },
             {
               "in": "openMapDrawer",
               "kind": "catch",
-              "line": 471
+              "line": 467
             },
             {
               "in": "togglePointerLock",
               "kind": "catch",
-              "line": 505
+              "line": 501
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 821
+              "line": 824
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 872
+              "line": 875
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 904
+              "line": 907
             },
             {
               "in": "enterRoom",
               "kind": "catch",
-              "line": 1142
+              "line": 1145
             },
             {
               "in": "enterRoom",
               "kind": "catch",
-              "line": 1308
+              "line": 1311
             }
           ],
-          "hash": "a3bd850d5de2d0d1b855df6d1c9aa5d950d44b4457b6cef8ee6a81643938de52",
+          "hash": "65f1ebb87c7faf09a4e33856e66a0bcf4d3931728ebbb158e5954255e548819f",
           "importOrder": [
             "src/shared/schema.ts",
             "src/shared/anchor-resolver.ts",
@@ -4176,7 +4176,7 @@
           "path": ".gitignore"
         },
         {
-          "hash": "4a55af9cc922104002e0d5db68fbd676ef1fae77f9c8ad63a44212c3ee30f10c",
+          "hash": "d2c55ebd5f462aa89136c04ea8bf6cf1708dd63d266921d4abdfbc6bf97385ce",
           "path": "CHANGELOG.md"
         },
         {
@@ -4216,7 +4216,7 @@
           "path": "README.ja.md"
         },
         {
-          "hash": "174bf245b163e3966972c99a02f401da80d57591181a216beeffac32da895544",
+          "hash": "4ea7e0f2996b70ada415fe180a4234940891e64b8fb507455fca9857338cd2f4",
           "path": "README.md"
         },
         {
@@ -4228,19 +4228,19 @@
           "path": "README.zh.md"
         },
         {
-          "hash": "aab85437e8e0b4b3fd042c44101bed52e4c47b0e40d70773acbec5724ea0f394",
+          "hash": "fcc5dd1fa0f3de253d14df7003e110e354729db7587140cf837f7504376a98b1",
           "path": "ROADMAP.md"
         },
         {
-          "hash": "37156fae85fef610a8de80ec50084736cb4e81fd7daead2aec05e2d8a4104ff2",
+          "hash": "27ece79f2b072ec175410f7fca5ab533ec16dc5d1ef077f048a00e9c3b96e232",
           "path": "SCORECARD.md"
         },
         {
-          "hash": "97a2093455877e2c255de7f9b0a9601ce8ec12a507242b0e99390251806285fe",
+          "hash": "bb7480db8be3a9ddeee62fac8288d9496a4ebdfaba12007f47ff4261c068fb2e",
           "path": "SECURITY.md"
         },
         {
-          "hash": "97f5a4db04e4d3ee989b9b023843993dbeb2aad36ece7e5f91efdad6bf76c585",
+          "hash": "81c2dd7c6fe1d9b390f192b40acd720a25fdaf4f5f4b98786f884c48f76beafd",
           "path": "SHIP_GATE.md"
         },
         {
@@ -4288,11 +4288,11 @@
           "path": "eslint.config.mjs"
         },
         {
-          "hash": "c959b2fbbbc4e326890fe829cbde2ac64807fd98226ff2d5fb8daf194a0cd7b0",
+          "hash": "d049d04a7eb85aa3b272b21035bf264966474957984e3addcb17e48fa08cbcd2",
           "path": "package-lock.json"
         },
         {
-          "hash": "76ffcf4d353b704bb236e7057a114d71cb4e685e1aa04fba13f5bd2d8b990683",
+          "hash": "1071819c4fe44b75da6e1f9bc5bb3ef3e1a5b2610dd153421d8afcea6009feb9",
           "path": "package.json"
         },
         {
@@ -14289,7 +14289,7 @@
           "path": "site/src/content/docs/handbook/engine-exports.md"
         },
         {
-          "hash": "99b04c5d7a95b6bd1f53f24e87b8fa21c61767e8a09bbecdcfd342d16023c019",
+          "hash": "24b1760b4f2fac0b14bbd8ce123f582640ad133c48ef49d395897b5c0eedde68",
           "path": "site/src/content/docs/handbook/getting-started.md"
         },
         {
@@ -14309,7 +14309,7 @@
           "path": "site/src/content/docs/handbook/reference.md"
         },
         {
-          "hash": "2f3fbd35c073bb6c553d9b02b7e776bd2c7d42f2d54dd35c4a722e242aee01a1",
+          "hash": "c7625963e5af9b1bd6fd53bc22dbddb3c4f2c387dcb95c5ec96355d28f6e05d8",
           "path": "site/src/content/docs/handbook/security.md"
         },
         {
@@ -14438,7 +14438,7 @@
         },
         {
           "constantOnly": true,
-          "hash": "69dc69c76c037f849d33adf15bbbefa38d29452a0038286226938f2afd2638b8",
+          "hash": "9d9a47a0acfdfcb2b2f3103cb6c4b48d0fb2cc7e3d4c22444eb04f4695213f36",
           "importNames": [
             {
               "form": "import",
@@ -14955,7 +14955,7 @@
         {
           "entry": "run",
           "entryRule": 1,
-          "hash": "15d9bd9efe426f9121002b9a30841e881fdba51d36556edb5686c31d5f148b85",
+          "hash": "40c1d67e0ad1d1002ed13f47ac0924d864f15b1d2770a78506b7218dd507fef6",
           "importNames": [
             {
               "form": "import",
@@ -15365,14 +15365,14 @@
                       "via": "safeSnapPose"
                     }
                   ],
-                  "line": 3007,
+                  "line": 3011,
                   "name": "decodeClipboardSaveCode",
                   "target": {
                     "file": "src/shared/snapshot-codec.ts"
                   }
                 },
                 {
-                  "line": 3016,
+                  "line": 3020,
                   "name": "create",
                   "target": {
                     "file": "src/shared/rpg-session.ts"
@@ -15397,14 +15397,14 @@
                       "via": "safeSnapPose"
                     }
                   ],
-                  "line": 3152,
+                  "line": 3156,
                   "name": "decodeClipboardSaveCode",
                   "target": {
                     "file": "src/shared/snapshot-codec.ts"
                   }
                 },
                 {
-                  "line": 3161,
+                  "line": 3165,
                   "name": "create",
                   "target": {
                     "file": "src/shared/rpg-session.ts"
@@ -22217,7 +22217,7 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "b26bda97da7e64e8ab7a4fab35bdad31555150ed",
+    "commit": "63bd5e65570605d0d149a15afdce63b2a34cf6a2",
     "tracked": 281
   },
   "landings": [
@@ -22595,11 +22595,6 @@
     },
     {
       "readers": [
-        {
-          "by": "ROADMAP.md",
-          "call": "--",
-          "confidence": "text"
-        },
         {
           "by": "bench/colab/run_eval.py",
           "call": "get",
@@ -23056,7 +23051,7 @@
       "path": "package.json",
       "role": "root",
       "roleFrom": "the root manifest",
-      "version": "1.0.0-rc.2"
+      "version": "1.0.0"
     },
     {
       "name": "site",

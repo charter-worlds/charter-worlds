@@ -29,13 +29,11 @@
 
 *ライブのデュアル 360° Apache-2.0/MIT 形式の **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** を WebGL2（`huggingface.co/datasets/charter-worlds/demo-showcase` @ 不変の SHA `f2b1fdbc`）で再生したり、オフラインの Living RPG Showcase を `npx charter-worlds init ./my-world --demo --living` で作成したり、厳選されたマルチジャンルのスタータータウンを `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town` で作成したり、純粋なゼロ RPG ウォークスルーを `npx charter-worlds init ./my-world --demo` で作成したりできます。*
 
-**リリースチャンネル:** npm 上の安定版 `@latest` は `0.12.0`（`npx charter-worlds`）です。**`v1.0.0-rc.2`** リリース候補（`v1.0.0` の正式リリースに向けて自動的な安定化テストを実施中）は、**`npx charter-worlds@next`** から入手できます。
-
 ---
 
 ## 主な機能
 
-- **生きている世界（`v1.0.0-rc.2` / `v0.12.0`）—遭遇、ターン制バトル、NPCの認知、5つの装備スロット、および『礼拝堂の入り口』の紹介：** ターン制バトル、`pacify-hostile`平和的な交渉、派閥に配慮したNPCの認知、および限定された範囲での記憶（`attitudeDelta`、`minAttitude`）、5つの装備スロット（`effectiveStat()`スキルチェックボーナス）、敗北時の巻き戻し、消耗品、商人`barter-swap`、多段階クエスト、1/4/8方向の回転可能なスタンド、1〜8フレームの`prop-strip`3Dオブジェクト（`import-sprite`）、および`-18 LUFS`オフラインでレンダリングされたKokoroボイス（オプションのピア`@mcptoolshop/voice-soundboard-core`経由で`bake-voices`）。ブラウザで動作する純粋な`CharterRpgSession`（`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`）は、WCAG 2.1 AAに準拠した遭遇HUD + バトルログを備え、遅延ロード（`123.20 KiB` gz9、純粋なウォークスルーでは`0 B`）で動作し、`Bag (I)`の装備、`Quests (J)`、`Prop Choice`、`Dialogue`、`Saves`、ディスポジション・ピル、WebAudioの特殊効果/回避、および4段階のサンドボックス化されたセーブ（`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.`コード、ウォークスルー/`ephemeral`の世界ではストレージへのアクセスなし）。
+- **生きている世界（`v1.0.0`）—遭遇、ターン制バトル、NPCの認知、5つの装備スロット、および『礼拝堂の入り口』の紹介：** ターン制バトル、`pacify-hostile`平和的な交渉、派閥に配慮したNPCの認知、および限定された範囲での記憶（`attitudeDelta`、`minAttitude`）、5つの装備スロット（`effectiveStat()`スキルチェックボーナス）、敗北時の巻き戻し、消耗品、商人`barter-swap`、多段階クエスト、1/4/8方向の回転可能なスタンド、1〜8フレームの`prop-strip`3Dオブジェクト（`import-sprite`）、および`-18 LUFS`オフラインでレンダリングされたKokoroボイス（オプションのピア`@mcptoolshop/voice-soundboard-core`経由で`bake-voices`）。ブラウザで動作する純粋な`CharterRpgSession`（`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`）は、WCAG 2.1 AAに準拠した遭遇HUD + バトルログを備え、遅延ロード（`123.20 KiB` gz9、純粋なウォークスルーでは`0 B`）で動作し、`Bag (I)`の装備、`Quests (J)`、`Prop Choice`、`Dialogue`、`Saves`、ディスポジション・ピル、WebAudioの特殊効果/回避、および4段階のサンドボックス化されたセーブ（`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.`コード、ウォークスルー/`ephemeral`の世界ではストレージへのアクセスなし）。
 - **ローカルおよびColab環境でのApache-2.0ライセンスのルームおよびタウンのレンダリング（`--max-splats`、`pycolmap` BA、`--batch`および`--colab`）：** CLIのみで動作する`charter-worlds doctor --bake [--colab]`、`charter-worlds inspect colmap <dir>`、および`charter-worlds bake`（単一のルームまたは`--batch <room=dir>`）をローカルまたは`@mcptoolshop/colab-compute`（`T4` / `2x T4`シャーディング）経由で実行し、`facebook/map-anything-apache`、オプションのBSD-3 `pycolmap`グローバルバンドル調整（`1.74–2.56 cm` 360° ATE）、`OPPOSITE_VIEW_COLLAPSE`ゲーティング、および3段階のスプラットキャッピング（`Brush v0.3.0`）を使用。
 - **256 MiBストリーミング `.ply`圧縮およびキャプチャ対応 `WalkGrid`：** プログレッシブスラブストリーミングインジェストは、動的に`f_rest_*`を処理し、標準的なRUB `.spz` v3（`~14x`より小さい）に変換します。COLMAP `images.{bin,txt}`または`capture.json`のポーズをインポートして`captureEnvelope`の境界を導き出し、指向性のある半球状のフラストゥムファン`WalkGrid`衝突を、`0.55 m`のスポーンクリアランスディスクと組み合わせて使用し、スタジオのソフトなヨー角ロック、およびフリーズされた`cw_schema_version: "1.0"`バイナリglTF 2.0 `room.collision.glb`（`CW_Floor_Nav`、`CW_Wall_Collider`、`CW_Spawn`、`CW_Entry_*`、`CW_Portal_*`、`CW_Hotspot_*`、`CW_Occupant_*`）を適用します。
 - **HiDPI `26.39 KiB`スタンドアロンWebプレイヤーおよびライブデュアル360°の生きている世界の紹介：** `ResizeObserver`によって駆動されるHiDPI WebGL2プレイヤー（`27,026 B` gz9 `<= 27.5 KiB`コア；遅延ロードのチャンク：`foley-synth`、`town-map`、`player-help`、`gamepad-input`、`standee-pass`、および`rpg-engine`；`preserveDrawingBuffer: false`）を、GitHub Pagesまたはitch.ioの`.zip`（書き込み専用のPKZIP）にエクスポートし、`WalkGrid`の壁と固体NPC/オブジェクトの封じ込め、不透明なサンドボックス化されたiframe互換性、モバイルの`44x44`pxタッチパッド、標準ゲームパッドのサポート、`?`コントロールヘルプオーバーレイ、ルームの奥行きフォグ、XSSセーフなLore & RPGドロワー、`Clues X/Y`カウンター、訪問済みのルームへの高速移動機能を備えたフォグ・オブ・ウォーSVGタウンマップ（`M`）、オプションのFPSポインターロック（`L`）、品質プリセット、許可リストに登録された`#room=<id>`ディープリンク、アコースティックルームの Foley効果とWebAudioのボイスダッキングおよびRPGの特殊効果、ウォークスルー/`ephemeral`の世界でのWebストレージへのアクセスなし、および2Dアンカーフォールバックを使用します。
@@ -50,19 +48,19 @@
 
 ```bash
 # Scaffold The Chapel Threshold Living RPG Showcase ($0, 7 MIT WebP standees & 2-frame props, combat + parley)
-npx charter-worlds@next init ./my-world --demo --living
+npx charter-worlds init ./my-world --demo --living
 
 # Or scaffold a curated multi-genre 3-room starter town (gothic | frontier | scifi | noir)
-npx charter-worlds@next init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
+npx charter-worlds init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
 
 # Audit reachability, quests, combat & commercial-safe SPDX provenance headlessly
-npx charter-worlds@next audit ./my-world --commercial-only
+npx charter-worlds audit ./my-world --commercial-only
 
 # Play the demo immediately in zero-chrome read-only Player Mode
-npx charter-worlds@next play cloister-chapel-demo --data-dir ./my-world
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 
 # Start the local authoring Studio (http://127.0.0.1:4310)
-npx charter-worlds@next --data-dir ./my-world
+npx charter-worlds --data-dir ./my-world
 
 # Optional: import 1/4/8-direction turnaround standees or prop-strip sheets from CLI
 charter-worlds import-sprite ./my-world --room chapel-nave --occupant oathbound-sentinel --frames-dir ./sentinel-8dir --license MIT
@@ -152,7 +150,7 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 - **ランタイムサンドボックスによる隔離と CLI のみを使用するベーカーの分離:** 厳密に `127.0.0.1` にバインドされ、`--allow-non-loopback` が指定された場合にのみ例外 (`PERM_NON_LOOPBACK_HOST`、終了 `1`)。`bake-runner.ts`、`colab-bake.ts`、`sprite-importer.ts`、および `voice-baker.ts` は、排他的に `src/server/cli.ts` によってインポートされます (`studio-server.ts` からのトランジティブなインポートはゼロ)。先頭の `-` フラグとシンボリックリンクを拒否し、`realpathSync` + 実行可能ファイル名の許可リストを適用し、`shell: false` で実行し、`PYTHONNOUSERSITE=1` を設定し、子環境からすべての環境変数を削除します。Studio は `resolveContainedPath()` (`path.relative` + `fs.realpathSync`) を適用し、`/export/engine.zip` で列挙型許可リストによる読み取り専用 RAM ストリーミング、秘密情報を含まない `GET /api/health`、許可リストによるサイドカー環境 + `__proto__` ブロッキング + LSP フレームキャップ、タイミングセーフな SHA-256 CSRF + 厳密な CSP (`z.config({ jitless: true })`)、および Zod で制限された `WalkGrid` RLE ペイロードを使用します。`play` サーバーは、起動時にプリロードされた許可リストと宣言されたプロジェクトアンカーからのみ `dist/player/` を提供します (`0` CodeQL アラート、`405` 変更時)。
 - **ネットワークからのデータ送信、サプライチェーンの衛生管理、および消費制限:** アウトバウンド呼び出しはデフォルトで無効になっています。オプトインによる `genie-4` クラウドバーストには、`GEMINI_API_KEY`、オプションの `@google/genai` ピア、および永続的な `SpendGuard` 制限が必要です。認証情報のローテーション (`OSPS-BR-07.02`) と SCA/ライセンス管理 (`OSPS-VM-05`) は、[SECURITY.md](SECURITY.md) および [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) に記載されています。
 
-| 信頼と検証の制御 | v1.0.0-rc.2 の状態 | 検証 |
+| 信頼と検証の制御 | v1.0.0 の状態 | 検証 |
 |---|---|---|
 | OpenSSF のベストプラクティスと OSPS ベースライン | #17933: 100% 達成 · シルバー 98% | OSPS ベースライン L1 100% および L2 100%。スコアカードは、ピン留めされた依存関係、ファジング、脆弱性、SAST、CI テスト、パッケージング、および連続的な不変リリースを対象としています。 |
 | 静的分析と境界マップ | 0 CodeQL アラート · 13 個の Atlas パーツ | サーバー、クライアント、プレイヤー、コーデック、RPG ランタイム、ベーカー、およびエクスポートにわたって、オープンされた CodeQL アラートはゼロ。@dogfood-lab/atlas 1.29.0 チェック (未割り当て 0)。 |
@@ -168,7 +166,7 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 

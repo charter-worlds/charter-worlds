@@ -5,6 +5,16 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-25
+
+### Changed
+- **`v1.0.0` General Availability (`@latest` on npm & `Latest` GitHub Release):**
+  - Graduated `charter-worlds` to **`v1.0.0` GA** following completion of the stabilization soak, the 12-wave dogfood swarm (`210` items resolved across Stages A–D + `28` `1.x`-compatible features), and full World Forge `5.3.0` `ProjectBundle` v1 re-import hardening (`431/431` Vitest tests across `65` suites + `26/26` Python bench tests, `86` dual-theme WCAG 2.1 AA audits across Chromium, Firefox, and WebKit).
+
+### Fixed
+- **Deterministic Standalone Web Player Boot-Plaque Readiness (`src/player/index.html`, `src/player/main.ts`, `test/e2e/studio-smoke.pw.ts`):**
+  - Kept `#boot-enter-btn` disabled until `bootPlayer()` finishes registering its `'click'` listener and optional lazy `CharterRpgSession` controller before enabling, labeling (`Enter <World>`), and focusing the button, eliminating early-click races on boot and activating secondary Playwright browser contexts deterministically across headless Chromium 159, Firefox, and WebKit.
+
 ## [1.0.0-rc.2] - 2026-12-25
 
 ### Added

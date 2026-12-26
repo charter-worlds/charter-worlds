@@ -29,13 +29,11 @@ Hornea localmente entornos 3D Gaussian Splatting seguros para uso comercial y co
 
 *Juega la demostración interactiva dual de 360° Apache-2.0/MIT **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** en WebGL2 (`huggingface.co/datasets/charter-worlds/demo-showcase` @ SHA inmutable `f2b1fdbc`), crea una demostración de RPG interactivo sin conexión con `npx charter-worlds init ./my-world --demo --living`, crea un entorno inicial curado con múltiples géneros con `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town` o crea una demostración pura sin elementos de RPG con `npx charter-worlds init ./my-world --demo`.*
 
-> **Canales de lanzamiento:** La versión estable `@latest` en npm es `0.12.0` (`npx charter-worlds`). La versión candidata **`v1.0.0-rc.2`** (en proceso de estabilización automatizada antes de la versión GA `v1.0.0`) está disponible a través de **`npx charter-worlds@next`**.
-
 ---
 
 ## Capacidades clave
 
-- **Mundos Vivos (`v1.0.0-rc.2` / `v0.12.0`) — Encuentros, combate por turnos, cognición de PNJ, equipo de 5 ranuras y demostración *The Chapel Threshold*:** Crea encuentros de combate por turnos, parlamento pacífico `pacify-hostile`, cognición de PNJ segura por facciones y memoria acotada de testigos (`attitudeDelta`, `minAttitude`), configuraciones de equipo de 5 ranuras (bonificaciones de prueba de habilidad con `effectiveStat()`), recuperación por rebobinado tras derrota, consumibles, trueque con mercaderes `barter-swap`, misiones de múltiples etapas, figuras 3D giratorias de 1/4/8 direcciones y accesorios 3D `prop-strip` de 1–8 fotogramas (`import-sprite`), además de voces Kokoro preprocesadas sin conexión a `-18 LUFS` (`bake-voices` mediante el par opcional `@mcptoolshop/voice-soundboard-core`). `CharterRpgSession` puro para navegador (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) se carga de forma diferida (`123.20 KiB` gz9, `0 B` en recorridos puros) con HUD de encuentros WCAG 2.1 AA + registro de combate, inventario `Bag (I)`, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, indicador de disposición, efectos y atenuación WebAudio, y guardados en sandbox de 4 niveles (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> códigos `CW1.`, sin accesos a almacenamiento en recorridos o mundos `ephemeral`).
+- **Mundos Vivos (`v1.0.0`) — Encuentros, combate por turnos, cognición de PNJ, equipo de 5 ranuras y demostración *The Chapel Threshold*:** Crea encuentros de combate por turnos, parlamento pacífico `pacify-hostile`, cognición de PNJ segura por facciones y memoria acotada de testigos (`attitudeDelta`, `minAttitude`), configuraciones de equipo de 5 ranuras (bonificaciones de prueba de habilidad con `effectiveStat()`), recuperación por rebobinado tras derrota, consumibles, trueque con mercaderes `barter-swap`, misiones de múltiples etapas, figuras 3D giratorias de 1/4/8 direcciones y accesorios 3D `prop-strip` de 1–8 fotogramas (`import-sprite`), además de voces Kokoro preprocesadas sin conexión a `-18 LUFS` (`bake-voices` mediante el par opcional `@mcptoolshop/voice-soundboard-core`). `CharterRpgSession` puro para navegador (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) se carga de forma diferida (`123.20 KiB` gz9, `0 B` en recorridos puros) con HUD de encuentros WCAG 2.1 AA + registro de combate, inventario `Bag (I)`, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, indicador de disposición, efectos y atenuación WebAudio, y guardados en sandbox de 4 niveles (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> códigos `CW1.`, sin accesos a almacenamiento en recorridos o mundos `ephemeral`).
 - **Horneado local y en Colab de salas y pueblos Apache-2.0 (`--max-splats`, BA con `pycolmap`, `--batch` y `--colab`):** Ejecuta exclusivamente por CLI `charter-worlds doctor --bake [--colab]`, `charter-worlds inspect colmap <dir>` y `charter-worlds bake` (sala individual o `--batch <room=dir>`) en local o mediante `@mcptoolshop/colab-compute` (fragmentación `T4` / `2x T4`) con `facebook/map-anything-apache`, ajuste global de haces BSD-3 opcional con `pycolmap` (`1.74–2.56 cm` ATE 360°), control `OPPOSITE_VIEW_COLLAPSE` y límite de splats en 3 pasos (`Brush v0.3.0`).
 - **Compactación en streaming de `.ply` de 256 MiB y `WalkGrid` consciente de la captura:** La ingesta progresiva por bloques elimina `f_rest_*` al vuelo hacia `.spz` v3 RUB canónico (`~14x` más pequeño). Importa poses COLMAP `images.{bin,txt}` o `capture.json` para derivar límites `captureEnvelope`, colisión `WalkGrid` en abanico de frustum del hemisferio frontal con disco de despeje inicial de `0.55 m`, bloqueo suave de cono de guiñada en Studio y `room.collision.glb` glTF 2.0 binario congelado con `cw_schema_version: "1.0"` (`CW_Floor_Nav`, `CW_Wall_Collider`, `CW_Spawn`, `CW_Entry_*`, `CW_Portal_*`, `CW_Hotspot_*`, `CW_Occupant_*`).
 - **Reproductor Web independiente HiDPI de `26.39 KiB` y demostración viva dual de 360°:** El reproductor WebGL2 HiDPI guiado por `ResizeObserver` (núcleo de `27,026 B` gz9 `<= 27.5 KiB`; fragmentos diferidos `foley-synth`, `town-map`, `player-help`, `gamepad-input`, `standee-pass` y `rpg-engine`; `preserveDrawingBuffer: false`) exporta a GitHub Pages o a un `.zip` para itch.io (PKZIP de solo escritura) con contención de muros `WalkGrid` y PNJ/objetos sólidos, compatibilidad con iframes aislados opacos, panel táctil móvil de `44x44` px, soporte para mando estándar (Gamepad), superposición de ayuda de controles `?`, niebla de profundidad por sala, paneles de historia y RPG seguros frente a XSS, contador `Clues X/Y`, mapa SVG con niebla de guerra (`M`) y viaje rápido a salas visitadas, bloqueo opcional de puntero FPS (`L`), ajustes de calidad, enlaces profundos `#room=<id>` permitidos, Foley acústico con atenuación de voz WebAudio y efectos RPG, cero almacenamiento web en mundos de recorrido/`ephemeral`, y respaldo de anclaje 2D.
@@ -50,19 +48,19 @@ Requiere **Node.js `>= 22.0.0`** (probado en Linux, macOS y Windows).
 
 ```bash
 # Scaffold The Chapel Threshold Living RPG Showcase ($0, 7 MIT WebP standees & 2-frame props, combat + parley)
-npx charter-worlds@next init ./my-world --demo --living
+npx charter-worlds init ./my-world --demo --living
 
 # Or scaffold a curated multi-genre 3-room starter town (gothic | frontier | scifi | noir)
-npx charter-worlds@next init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
+npx charter-worlds init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
 
 # Audit reachability, quests, combat & commercial-safe SPDX provenance headlessly
-npx charter-worlds@next audit ./my-world --commercial-only
+npx charter-worlds audit ./my-world --commercial-only
 
 # Play the demo immediately in zero-chrome read-only Player Mode
-npx charter-worlds@next play cloister-chapel-demo --data-dir ./my-world
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 
 # Start the local authoring Studio (http://127.0.0.1:4310)
-npx charter-worlds@next --data-dir ./my-world
+npx charter-worlds --data-dir ./my-world
 
 # Optional: import 1/4/8-direction turnaround standees or prop-strip sheets from CLI
 charter-worlds import-sprite ./my-world --room chapel-nave --occupant oathbound-sentinel --frames-dir ./sentinel-8dir --license MIT
@@ -152,7 +150,7 @@ Utiliza la **sonda del trabajador** en la barra superior (`GET /api/worker/probe
 - **Contención en un entorno aislado en tiempo de ejecución y aislamiento del proceso de compilación mediante solo la interfaz de línea de comandos:** Se limita estrictamente a `127.0.0.1` a menos que se proporcione `--allow-non-loopback` (`PERM_NON_LOOPBACK_HOST`, salida `1`). `bake-runner.ts`, `colab-bake.ts`, `sprite-importer.ts` y `voice-baker.ts` se importan exclusivamente mediante `src/server/cli.ts` (cero importaciones transitivas desde `studio-server.ts`), se rechazan las opciones `-` iniciales y los enlaces simbólicos, se aplican las listas de permisos de `realpathSync` + nombres de archivo ejecutables, se ejecuta con `shell: false`, se establece `PYTHONNOUSERSITE=1` y se eliminan todos los tokens ambientales de los entornos secundarios. Studio aplica `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), transmisión de RAM de solo lectura con una lista de permisos enumerada en `/export/engine.zip`, `GET /api/health` sin secretos, lista de permisos del entorno secundario + bloqueo `__proto__` + límites del marco LSP, SHA-256 seguro contra manipulaciones CSRF + CSP estricto (`z.config({ jitless: true })`) y cargas útiles RLE limitadas por Zod `WalkGrid`. El servidor `play` sirve `dist/player/` desde una lista de permisos precargada al inicio y solo desde los puntos de anclaje del proyecto declarados (`0` CodeQL alertas, `405` en las modificaciones).
 - **Salida de red, medidas de seguridad en la cadena de suministro y límites de gasto:** Las llamadas salientes están desactivadas por defecto; para habilitar las ráfagas de tráfico en la nube `genie-4`, se requiere `GEMINI_API_KEY`, el par opcional `@google/genai` y límites persistentes `SpendGuard`. La rotación de credenciales (`OSPS-BR-07.02`) y la gestión de SCA/licencias (`OSPS-VM-05`) se documentan en [SECURITY.md](SECURITY.md) y [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-| Control de confianza y verificación | v1.0.0-rc.2 Estado | Verificación |
+| Control de confianza y verificación | v1.0.0 Estado | Verificación |
 |---|---|---|
 | OpenSSF Mejores prácticas y línea de base de OSPS | #17933: Aprobado al 100 % · Plata 98 % | Línea de base de OSPS L1 100 % y L2 100 %; Puntuación: dependencias fijas, pruebas de fuzzing, vulnerabilidades, SAST, pruebas de CI, empaquetado y lanzamientos inmutables consecutivos |
 | Análisis estático y mapa de límites | 0 CodeQL alertas · 13 partes de Atlas | Cero alertas abiertas de CodeQL en el servidor, el cliente, el reproductor, los códecs, el entorno de ejecución de RPG, los compiladores y los exportadores; comprobación de @dogfood-lab/atlas 1.29.0 (0 sin asignar) |
@@ -168,7 +166,7 @@ Verifique cualquier versión de forma independiente:
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 

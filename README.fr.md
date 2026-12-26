@@ -29,13 +29,11 @@ Créez localement des scènes 3D Gaussian Splatting compatibles avec les environ
 
 *Découvrez la démonstration interactive en direct en 360° Apache-2.0/MIT **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** dans WebGL2 (`huggingface.co/datasets/charter-worlds/demo-showcase` @ SHA immuable `f2b1fdbc`), créez une démonstration RPG interactive hors ligne avec `npx charter-worlds init ./my-world --demo --living`, créez une ville de départ multigenre personnalisée avec `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town`, ou créez une simple démonstration sans éléments RPG avec `npx charter-worlds init ./my-world --demo`.*
 
-> **Canaux de publication :** La version stable `@latest` sur npm est la `0.12.0` (`npx charter-worlds`). La version candidate **`v1.0.0-rc.2`** (en cours de stabilisation automatisée avant la sortie finale `v1.0.0`) est disponible via **`npx charter-worlds@next`**.
-
 ---
 
 ## Fonctionnalités clés
 
-- **Living Worlds (`v1.0.0-rc.2` / `v0.12.0`) — Rencontres, combats au tour par tour, cognition des PNJ, équipement à 5 emplacements et présentation de *The Chapel Threshold* :** Créez des rencontres de combat au tour par tour, `pacify-hostile` des échanges pacifiques, une cognition des PNJ respectant les factions et une mémoire limitée des témoins (`attitudeDelta`, `minAttitude`), des configurations d’équipement à 5 emplacements (`effectiveStat()` bonus de vérification des compétences), une récupération par retour en arrière en cas de défaite, des consommables, un marchand `barter-swap`, des quêtes à plusieurs étapes, des figurines tournantes dans 4/8 directions et des éléments 3D à 1 à 8 images (`prop-strip`) (`import-sprite`), et `-18 LUFS` des voix Kokoro préenregistrées pour une utilisation hors ligne (`bake-voices` via un pair optionnel `@mcptoolshop/voice-soundboard-core`). Le navigateur pur `CharterRpgSession` (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) charge les éléments de manière paresseuse (`123.20 KiB` gz9, `0 B` lors des séquences de jeu) avec l’interface utilisateur WCAG 2.1 AA pour les rencontres et le journal de combat, `Bag (I)` configuration, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, la pilule de disposition, WebAudio les attaques surprises/esquives et 4 niveaux de sauvegardes isolées (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` codes, aucun accès au stockage lors des séquences de jeu/dans les mondes `ephemeral`).
+- **Living Worlds (`v1.0.0`) — Rencontres, combats au tour par tour, cognition des PNJ, équipement à 5 emplacements et présentation de *The Chapel Threshold* :** Créez des rencontres de combat au tour par tour, `pacify-hostile` des échanges pacifiques, une cognition des PNJ respectant les factions et une mémoire limitée des témoins (`attitudeDelta`, `minAttitude`), des configurations d’équipement à 5 emplacements (`effectiveStat()` bonus de vérification des compétences), une récupération par retour en arrière en cas de défaite, des consommables, un marchand `barter-swap`, des quêtes à plusieurs étapes, des figurines tournantes dans 4/8 directions et des éléments 3D à 1 à 8 images (`prop-strip`) (`import-sprite`), et `-18 LUFS` des voix Kokoro préenregistrées pour une utilisation hors ligne (`bake-voices` via un pair optionnel `@mcptoolshop/voice-soundboard-core`). Le navigateur pur `CharterRpgSession` (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) charge les éléments de manière paresseuse (`123.20 KiB` gz9, `0 B` lors des séquences de jeu) avec l’interface utilisateur WCAG 2.1 AA pour les rencontres et le journal de combat, `Bag (I)` configuration, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, la pilule de disposition, WebAudio les attaques surprises/esquives et 4 niveaux de sauvegardes isolées (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` codes, aucun accès au stockage lors des séquences de jeu/dans les mondes `ephemeral`).
 - **Environnement local et Colab pour la modélisation 3D de pièces et de villes avec licence Apache-2.0 (`--max-splats`, `pycolmap` BA, `--batch` et `--colab`) :** Exécutez en mode ligne de commande uniquement les programmes `charter-worlds doctor --bake [--colab]`, `charter-worlds inspect colmap <dir>` et `charter-worlds bake` (modèle d’une seule pièce ou `--batch <room=dir>`) localement ou via `@mcptoolshop/colab-compute` (partitionnement `T4` / `2x T4`) avec `facebook/map-anything-apache`, un ajustement global optionnel du modèle BSD-3 `pycolmap` (ATE à `1.74–2.56 cm` 360°), un filtrage `OPPOSITE_VIEW_COLLAPSE` et une limitation en trois étapes de la dispersion (`Brush v0.3.0`).
 - **256 MiB Streaming `.ply` Compaction et capture consciente `WalkGrid` :** L’ingestion progressive de trames en continu crée des tranches `f_rest_*` à la volée dans le format RUB canonique `.spz` v3 (`~14x` plus petit). Importez les poses COLMAP `images.{bin,txt}` ou `capture.json` pour dériver les `captureEnvelope` limites, créez un frustum-ventilateur d’hémisphère frontal orienté `WalkGrid` qui entre en collision avec un disque de dégagement `0.55 m`, activez le verrouillage souple du cône de lacet du Studio et figez le fichier binaire `cw_schema_version: "1.0"` glTF 2.0 `room.collision.glb` (`CW_Floor_Nav`, `CW_Wall_Collider`, `CW_Spawn`, `CW_Entry_*`, `CW_Portal_*`, `CW_Hotspot_*`, `CW_Occupant_*`).
 - **Lecteur Web autonome HiDPI `26.39 KiB` et présentation interactive en direct à 360°:** Lecteur `ResizeObserver` basé sur HiDPI WebGL2 (noyau `27,026 B` gz9 `<= 27.5 KiB` ; chargement paresseux des blocs `foley-synth`, `town-map`, `player-help`, `gamepad-input`, `standee-pass` et `rpg-engine` ; `preserveDrawingBuffer: false`) qui peut être exporté vers GitHub Pages ou vers une page itch.io `.zip` (écriture uniquement au format PKZIP) avec `WalkGrid` murs et confinement d’éléments solides (PNJ/objets), compatibilité avec une iframe opaque et sécurisée, pavé tactile mobile `44x44` px, prise en charge de la manette de jeu standard, superposition d’aide pour les commandes `?`, brouillard pour la profondeur de la pièce, éléments de narration et tiroirs RPG sécurisés contre les attaques XSS, `Clues X/Y` compteur, carte SVG de la ville avec brouillard de guerre (`M`) et accès rapide aux pièces visitées, verrouillage du pointeur FPS en option (`L`), préréglages de qualité, liens profonds autorisés `#room=<id>`, effets sonores ambiants dans la pièce avec WebAudio atténuation de la voix et effets sonores RPG, absence de stockage web pour les séquences/mondes `ephemeral`, et repli vers un ancrage 2D.
@@ -50,19 +48,19 @@ Nécessite **Node.js `>= 22.0.0`** (testé sur Linux, macOS et Windows).
 
 ```bash
 # Scaffold The Chapel Threshold Living RPG Showcase ($0, 7 MIT WebP standees & 2-frame props, combat + parley)
-npx charter-worlds@next init ./my-world --demo --living
+npx charter-worlds init ./my-world --demo --living
 
 # Or scaffold a curated multi-genre 3-room starter town (gothic | frontier | scifi | noir)
-npx charter-worlds@next init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
+npx charter-worlds init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
 
 # Audit reachability, quests, combat & commercial-safe SPDX provenance headlessly
-npx charter-worlds@next audit ./my-world --commercial-only
+npx charter-worlds audit ./my-world --commercial-only
 
 # Play the demo immediately in zero-chrome read-only Player Mode
-npx charter-worlds@next play cloister-chapel-demo --data-dir ./my-world
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 
 # Start the local authoring Studio (http://127.0.0.1:4310)
-npx charter-worlds@next --data-dir ./my-world
+npx charter-worlds --data-dir ./my-world
 
 # Optional: import 1/4/8-direction turnaround standees or prop-strip sheets from CLI
 charter-worlds import-sprite ./my-world --room chapel-nave --occupant oathbound-sentinel --frames-dir ./sentinel-8dir --license MIT
@@ -152,7 +150,7 @@ Utilisez la **sonde du travailleur** dans la barre supérieure (`GET /api/worker
 - **Confinement du bac à sable d’exécution et isolation des générateurs réservés à la CLI :** Se lie strictement à `127.0.0.1` sauf si `--allow-non-loopback` est fourni (`PERM_NON_LOOPBACK_HOST`, sortie `1`). `bake-runner.ts`, `colab-bake.ts`, `sprite-importer.ts` et `voice-baker.ts` sont importés exclusivement par `src/server/cli.ts` (zéro import transitif depuis `studio-server.ts`), rejettent les options commençant par `-` et les liens symboliques, appliquent `realpathSync` + listes blanches de noms d’exécutables, s’exécutent avec `shell: false`, définissent `PYTHONNOUSERSITE=1` et suppriment tous les jetons ambiants des environnements enfants. Studio applique `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), le flux RAM en lecture seule sur liste blanche d’énumération pour `/export/engine.zip`, `GET /api/health` sans secrets, l’environnement sidecar sur liste blanche + blocage de `__proto__` + plafonds de trames LSP, la protection CSRF SHA-256 à temps constant + une CSP stricte (`z.config({ jitless: true })`), ainsi que des charges utiles RLE `WalkGrid` bornées par Zod. Le serveur `play` sert `dist/player/` uniquement depuis une liste blanche préchargée au démarrage et les ancres déclarées du projet (`0` alerte CodeQL, `405` sur les mutations).
 - **Sortie réseau, hygiène de la chaîne logistique et plafonds de dépenses :** Les appels sortants sont désactivés par défaut ; les sessions cloud `genie-4` sur activation explicite exigent `GEMINI_API_KEY`, le pair optionnel `@google/genai` et les limites persistantes `SpendGuard`. La rotation des identifiants (`OSPS-BR-07.02`) et la gouvernance SCA/licences (`OSPS-VM-05`) sont documentées dans [SECURITY.md](SECURITY.md) et [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-| Contrôle de la confiance et de la vérification | v1.0.0-rc.2 Statut | Vérification |
+| Contrôle de la confiance et de la vérification | v1.0.0 Statut | Vérification |
 |---|---|---|
 | OpenSSF Meilleures pratiques et base de référence OSPS | #17933 : 100 % de réussite · Argent 98 % | Base de référence OSPS L1 100 % et L2 100 % : Scorecard, dépendances épinglées, fuzzing, vulnérabilités, SAST, tests CI, empaquetage et versions consécutives immuables |
 | Analyse statique et carte des limites | 0 CodeQL alertes · 13 parties Atlas | Zéro alerte ouverte CodeQL sur le serveur, le client, le lecteur, les codecs, l’environnement d’exécution RPG, les générateurs et les exportateurs ; vérification @dogfood-lab/atlas 1.29.0 (0 non attribuées) |
@@ -168,7 +166,7 @@ Vérifiez indépendamment toute version :
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 

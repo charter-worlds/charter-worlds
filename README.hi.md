@@ -29,13 +29,11 @@
 
 *लाइव डुअल-360° Apache-2.0/MIT **[द चैपल थ्रेसहोल्ड लिविंग शोकेस](https://charter-worlds.github.io/charter-worlds/demo/)** को WebGL2 में (`huggingface.co/datasets/charter-worlds/demo-showcase` @ अपरिवर्तनीय SHA `f2b1fdbc`) चलाएं, ऑफ़लाइन लिविंग RPG शोकेस को `npx charter-worlds init ./my-world --demo --living` के साथ बनाएं, `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town` के साथ एक क्यूरेटेड मल्टी-शैली स्टार्टर टाउन बनाएं, या `npx charter-worlds init ./my-world --demo` के साथ एक शुद्ध शून्य-RPG वॉकथ्रू बनाएं।*
 
-> **रिलीज़ चैनल:** npm पर स्थिर `@latest`, `0.12.0` है (`npx charter-worlds`)। **`v1.0.0-rc.2`** रिलीज़ उम्मीदवार (`v1.0.0` GA से पहले स्वचालित स्थिरीकरण परीक्षण के अधीन) **`npx charter-worlds@next`** के माध्यम से उपलब्ध है।
-
 ---
 
 ## मुख्य क्षमताएं
 
-- **लिविंग वर्ल्ड्स (`v1.0.0-rc.2` / `v0.12.0`) — मुठभेड़, टर्न-आधारित मुकाबला, NPC अनुभूति, 5-स्लॉट उपकरण और *द चैपल थ्रेसहोल्ड* शोकेस:** टर्न-आधारित मुकाबला मुठभेड़, `pacify-hostile` शांतिपूर्ण बातचीत, गुट-सुरक्षित NPC अनुभूति और सीमित साक्षी स्मृति (`attitudeDelta`, `minAttitude`), 5-स्लॉट उपकरण लोडआउट (`effectiveStat()` कौशल-जांच बोनस), हार-पुनर्प्राप्ति, उपभोग्य वस्तुएं, व्यापारी `barter-swap`, बहु-चरणीय खोज, 1/4/8-दिशात्मक टर्नअराउंड स्टैंडी और 1–8 फ्रेम `prop-strip` 3D प्रॉप्स (`import-sprite`), और `-18 LUFS` ऑफ़लाइन-बेक्ड कोकोरो आवाजें (`bake-voices` वैकल्पिक सहकर्मी `@mcptoolshop/voice-soundboard-core` के माध्यम से) बनाएं। ब्राउज़र-शुद्ध `CharterRpgSession` (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) आलसी रूप से लोड होता है (`123.20 KiB` gz9, `0 B` शुद्ध वॉकथ्रू पर) WCAG 2.1 AA मुठभेड़ HUD + मुकाबला लॉग, `Bag (I)` लोडआउट, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, स्वभाव पिल, WebAudio स्टिंगर्स/डकिंग, और 4-स्तरीय सैंडबॉक्स्ड सेव (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` कोड, वॉकथ्रू/`ephemeral` दुनिया पर शून्य भंडारण स्पर्श)।
+- **लिविंग वर्ल्ड्स (`v1.0.0`) — मुठभेड़, टर्न-आधारित मुकाबला, NPC अनुभूति, 5-स्लॉट उपकरण और *द चैपल थ्रेसहोल्ड* शोकेस:** टर्न-आधारित मुकाबला मुठभेड़, `pacify-hostile` शांतिपूर्ण बातचीत, गुट-सुरक्षित NPC अनुभूति और सीमित साक्षी स्मृति (`attitudeDelta`, `minAttitude`), 5-स्लॉट उपकरण लोडआउट (`effectiveStat()` कौशल-जांच बोनस), हार-पुनर्प्राप्ति, उपभोग्य वस्तुएं, व्यापारी `barter-swap`, बहु-चरणीय खोज, 1/4/8-दिशात्मक टर्नअराउंड स्टैंडी और 1–8 फ्रेम `prop-strip` 3D प्रॉप्स (`import-sprite`), और `-18 LUFS` ऑफ़लाइन-बेक्ड कोकोरो आवाजें (`bake-voices` वैकल्पिक सहकर्मी `@mcptoolshop/voice-soundboard-core` के माध्यम से) बनाएं। ब्राउज़र-शुद्ध `CharterRpgSession` (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) आलसी रूप से लोड होता है (`123.20 KiB` gz9, `0 B` शुद्ध वॉकथ्रू पर) WCAG 2.1 AA मुठभेड़ HUD + मुकाबला लॉग, `Bag (I)` लोडआउट, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, स्वभाव पिल, WebAudio स्टिंगर्स/डकिंग, और 4-स्तरीय सैंडबॉक्स्ड सेव (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` कोड, वॉकथ्रू/`ephemeral` दुनिया पर शून्य भंडारण स्पर्श)।
 - **स्थानीय और कोलाब Apache-2.0 कमरा और टाउन बेकिंग (`--max-splats`, `pycolmap` BA, `--batch` और `--colab`):** CLI-केवल `charter-worlds doctor --bake [--colab]`, `charter-worlds inspect colmap <dir>`, और `charter-worlds bake` (एकल-कमरा या `--batch <room=dir>`) को स्थानीय रूप से या `@mcptoolshop/colab-compute` (`T4` / `2x T4` शार्डिंग) के माध्यम से `facebook/map-anything-apache`, वैकल्पिक BSD-3 `pycolmap` वैश्विक बंडल समायोजन (`1.74–2.56 cm` 360° ATE), `OPPOSITE_VIEW_COLLAPSE` गेटिंग, और 3-चरण स्प्लेट कैपिंग (`Brush v0.3.0`) के साथ चलाएं।
 - **256 MiB स्ट्रीमिंग `.ply` संपीड़न और कैप्चर-जागरूक `WalkGrid`:** प्रगतिशील-स्लैब स्ट्रीमिंग इनजेस्ट स्ट्रिप्स `f_rest_*` को फ्लाई पर कैनोनिकल RUB `.spz` v3 (`~14x` छोटा) में बदल देता है। COLMAP `images.{bin,txt}` या `capture.json` पोज़ आयात करें ताकि `captureEnvelope` सीमाओं, उन्मुख फ्रंट-हेमिसफ़ेयर फ्रस्टम-फ़ैन `WalkGrid` टकराव और `0.55 m` स्पॉन क्लीयरेंस डिस्क, स्टूडियो सॉफ्ट यॉ कोन लॉक और जमे हुए `cw_schema_version: "1.0"` बाइनरी glTF 2.0 `room.collision.glb` (`CW_Floor_Nav`, `CW_Wall_Collider`, `CW_Spawn`, `CW_Entry_*`, `CW_Portal_*`, `CW_Hotspot_*`, `CW_Occupant_*`) प्राप्त की जा सके।
 - **HiDPI `26.39 KiB` स्टैंडअलोन वेब प्लेयर और लाइव डुअल-360° लिविंग शोकेस:** `ResizeObserver`-संचालित HiDPI WebGL2 प्लेयर (`27,026 B` gz9 `<= 27.5 KiB` कोर; आलसी `foley-synth`, `town-map`, `player-help`, `gamepad-input`, `standee-pass`, और `rpg-engine` चंक्स; `preserveDrawingBuffer: false`) को GitHub पेजों या एक itch.io `.zip` (केवल-लेखन PKZIP) में निर्यात करें जिसमें `WalkGrid` दीवार + ठोस-NPC/प्रोप रोकथाम, अपारदर्शी सैंडबॉक्स्ड iframe संगतता, मोबाइल `44x44` px टच पैड, स्टैंडर्ड गेमपैड समर्थन, `?` नियंत्रण सहायता ओवरले, कमरे की गहराई का कोहरा, XSS-सुरक्षित विद्या और RPG ड्रॉअर, `Clues X/Y` काउंटर, कोहरे-की-युद्ध SVG टाउन मैप (`M`) जिसमें देखी गई-कमरा फास्ट-ट्रैवल, वैकल्पिक FPS पॉइंटर-लॉक (`L`), गुणवत्ता प्रीसेट, अनुमत `#room=<id>` डीप-लिंक, ध्वनिक कमरे की फोली WebAudio आवाज डकिंग और RPG स्टिंगर्स, वॉकथ्रू/`ephemeral` दुनिया पर शून्य वेब स्टोरेज, और 2D एंकर फॉलबैक शामिल हैं।
@@ -50,19 +48,19 @@
 
 ```bash
 # Scaffold The Chapel Threshold Living RPG Showcase ($0, 7 MIT WebP standees & 2-frame props, combat + parley)
-npx charter-worlds@next init ./my-world --demo --living
+npx charter-worlds init ./my-world --demo --living
 
 # Or scaffold a curated multi-genre 3-room starter town (gothic | frontier | scifi | noir)
-npx charter-worlds@next init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
+npx charter-worlds init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
 
 # Audit reachability, quests, combat & commercial-safe SPDX provenance headlessly
-npx charter-worlds@next audit ./my-world --commercial-only
+npx charter-worlds audit ./my-world --commercial-only
 
 # Play the demo immediately in zero-chrome read-only Player Mode
-npx charter-worlds@next play cloister-chapel-demo --data-dir ./my-world
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 
 # Start the local authoring Studio (http://127.0.0.1:4310)
-npx charter-worlds@next --data-dir ./my-world
+npx charter-worlds --data-dir ./my-world
 
 # Optional: import 1/4/8-direction turnaround standees or prop-strip sheets from CLI
 charter-worlds import-sprite ./my-world --room chapel-nave --occupant oathbound-sentinel --frames-dir ./sentinel-8dir --license MIT
@@ -152,7 +150,7 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 - **रनटाइम-सैंडबॉक्स रोकथाम और केवल-CLI बेकर अलगाव:** सख्ती से `127.0.0.1` से बंधा है जब तक कि `--allow-non-loopback` प्रदान नहीं किया जाता है (`PERM_NON_LOOPBACK_HOST`, बाहर निकलें `1`)। `bake-runner.ts`, `colab-bake.ts`, `sprite-importer.ts`, और `voice-baker.ts` को विशेष रूप से `src/server/cli.ts` द्वारा आयात किया जाता है (`studio-server.ts` से शून्य पारगमन आयात), प्रमुख `-` फ़्लैग और प्रतीकात्मक लिंक को अस्वीकार करें, `realpathSync` + निष्पादन योग्य बेसनेम अनुमत सूचियों को लागू करें, `shell: false` के साथ चलाएं, `PYTHONNOUSERSITE=1` सेट करें, और चाइल्ड वातावरण से सभी परिवेशीय टोकन को हटा दें। स्टूडियो `resolveContainedPath()` (`path.relative` + `fs.realpathSync`) को लागू करता है, `/export/engine.zip` पर एनम-अनुमत सूची वाली केवल-पढ़ने योग्य RAM स्ट्रीमिंग, गुप्त-मुक्त `GET /api/health`, अनुमत सूची वाली साइडकार पर्यावरण + `__proto__` अवरोधन + एलएसपी फ्रेम सीमाएं, समय-सुरक्षित SHA-256 CSRF + सख्त CSP (`z.config({ jitless: true })`), और ज़ोड-बाउंड `WalkGrid` RLE पेलोड। `play` सर्वर स्टार्टअप-प्रीलोडेड अनुमत सूची और घोषित प्रोजेक्ट एंकर से `dist/player/` प्रदान करता है (`0` CodeQL अलर्ट, `405` परिवर्तनों पर)।
 - **नेटवर्क आउटगोइंग, आपूर्ति-श्रृंखला स्वच्छता और व्यय सीमाएं:** डिफ़ॉल्ट रूप से आउटबाउंड कॉल अक्षम हैं; `genie-4` क्लाउड बर्स्ट में ऑप्ट-इन करने के लिए `GEMINI_API_KEY`, वैकल्पिक `@google/genai` सहकर्मी और स्थायी `SpendGuard` सीमाएं आवश्यक हैं। क्रेडेंशियल रोटेशन (`OSPS-BR-07.02`) और SCA/लाइसेंस शासन (`OSPS-VM-05`) को [SECURITY.md](SECURITY.md) और [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) में प्रलेखित किया गया है।
 
-| विश्वास और सत्यापन नियंत्रण | v1.0.0-rc.2 स्थिति | सत्यापन |
+| विश्वास और सत्यापन नियंत्रण | v1.0.0 स्थिति | सत्यापन |
 |---|---|---|
 | OpenSSF सर्वोत्तम अभ्यास और OSPS बेसलाइन | #17933: 100% उत्तीर्ण · सिल्वर 98% | OSPS बेसलाइन L1 100% और L2 100%; स्कोरकार्ड पिन किए गए-निर्भरताएं, फज़िंग, कमजोरियां, SAST, CI-परीक्षण, पैकेजिंग और लगातार अपरिवर्तनीय रिलीज़ |
 | स्थैतिक विश्लेषण और सीमा मानचित्र | 0 CodeQL अलर्ट · 13 एटलस भाग | सर्वर, क्लाइंट, प्लेयर, कोडेक, RPG रनटाइम, बेकर और निर्यातकर्ता में शून्य खुले CodeQL अलर्ट; @dogfood-lab/atlas 1.29.0 जांच (0 असाइन नहीं)। |
@@ -168,7 +166,7 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 

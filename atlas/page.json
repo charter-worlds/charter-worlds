@@ -125,40 +125,26 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 1,
+      "added": 0,
       "assigned": 0,
-      "changed": 13,
+      "changed": 15,
       "moved": 0,
-      "parts": 7,
+      "parts": 5,
       "removed": 0,
       "unassigned": 0
     },
     "items": [
       {
-        "kind": "sequence",
-        "sentence": "In test/e2e/studio-smoke.pw.ts, `run` gained a step, `locator`, after `create`.",
-        "subjects": [
-          "test/e2e/studio-smoke.pw.ts"
-        ]
-      },
-      {
-        "kind": "sequence",
-        "sentence": "In test/e2e/studio-smoke.pw.ts, `run` lost a step, `evaluate`.",
-        "subjects": [
-          "test/e2e/studio-smoke.pw.ts"
-        ]
-      },
-      {
         "kind": "counts",
-        "sentence": "1 file added and 13 changed content, across 7 parts.",
+        "sentence": "Nothing structural changed since 2026-12-25; 15 files changed content.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "5f6246931ca527c573aee96ced18144e26076685",
-      "generatedAt": "2026-12-25T21:32:36.849Z"
+      "commit": "b26bda97da7e64e8ab7a4fab35bdad31555150ed",
+      "generatedAt": "2026-12-25T22:26:08.712Z"
     },
-    "unchanged": false
+    "unchanged": true
   },
   "changesTogether": [
     {
@@ -224,7 +210,7 @@
     {
       "a": "src/client/api.ts",
       "b": "src/server/studio-server.ts",
-      "either": 22,
+      "either": 23,
       "partLabels": [
         "client",
         "server"
@@ -234,7 +220,7 @@
         "server"
       ],
       "relation": "none",
-      "shared": 13
+      "shared": 14
     }
   ],
   "changesTogetherNote": [
@@ -242,7 +228,7 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 16 source files reach 10 revisions; the floor rises to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "b26bda97da7e64e8ab7a4fab35bdad31555150ed",
+  "commit": "63bd5e65570605d0d149a15afdce63b2a34cf6a2",
   "defaultBranch": "main",
   "derived": "13 parts, mostly TypeScript (182 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
@@ -988,7 +974,7 @@
       ]
     }
   ],
-  "generatedAt": "2026-12-25T22:26:08.712Z",
+  "generatedAt": "2026-12-26T00:42:22.470Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
     "21 writes and 41 reads use paths built at run time and are not named here.",
