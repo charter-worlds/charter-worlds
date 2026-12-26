@@ -2,7 +2,7 @@
 
 **Repo:** `charter-worlds/charter-worlds`
 **Date:** `2026-12-25`
-**Version:** `1.0.0-rc.2` (`@next` pre-release; `@latest` `0.12.0`)
+**Version:** `1.0.0` (`@latest`)
 **Type tags:** `[all]` `[npm]` `[cli]`
 
 ## Pre-Remediation Assessment (v0.1.0 Baseline)
@@ -16,7 +16,7 @@
 | E. Identity (soft) | 2/10 | Basic GitHub description; no brand logo, no translations, and no landing page/handbook |
 | **Overall** | **23/50** | Strong core engine/tests (`34/34`), unhardened packaging & OpenSSF posture |
 
-## Key Milestones & `v1.0.0-rc.2` Dogfood Swarm Closeout
+## Key Milestones & `v1.0.0` GA Closeout
 
 1. **Zero Advisories & Verifiable Supply Chain:** `0` vulnerabilities across root and `site/`, `13` strictly permissive runtime dependencies (`0` React, optional `@google/genai` & `@mcptoolshop/voice-soundboard-core` peers), offline `45`-component CycloneDX SBOM, `THIRD_PARTY_NOTICES.md`, `OSPS-BR-07.02` / `OSPS-VM-05` policies, and pre-release-safe Node 24 OIDC Immutable Releases (`--tag next` for `-rc.*`).
 2. **12-Wave Dogfood Swarm (`swarm-1798222617-1f6d`, `210` Items Resolved, `0` CRIT / `0` HIGH Open):** Completed Health Pass Stages A–D (`160` security, humanization, WCAG 2.1 AA contrast/motion/focus-trap, and code-splitting fixes) plus the 28-feature `1.x`-compatible Feature Pass (`init --genre --town`, headless `audit`, `import-sprite` turnaround/prop-strip stitcher, local sequential `bake --batch`, `GET /api/health`, Studio `Ctrl+K` quick-jump + `25`-step undo/redo + live `StandeeTurntablePreview`, Web Player lazy `?` Help + Town Map Fast-Travel + Standard Gamepad + Combat Log, and `38` SPDX commercial/NC generator checks).

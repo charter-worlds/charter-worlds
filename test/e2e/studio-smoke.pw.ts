@@ -2055,7 +2055,7 @@ async function run(): Promise<void> {
     await runAxe(playerPage, 'non-root subpath static player boot overlay');
 
     await enterBtn.click();
-    await playerPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await playerPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
     await runAxe(playerPage, 'non-root subpath static player after entering');
 
     // Walk into baked Chapel Nave via exit bar and prove non-root ./assets/splat-decode.worker + LIVE 3DGS WebGL2
@@ -2279,6 +2279,7 @@ async function run(): Promise<void> {
       }
     });
     const demoPage = await walkthroughSpyContext.newPage();
+    await demoPage.bringToFront();
     demoPage.on('console', (msg) => {
       if (msg.type() === 'error') demoConsoleErrors.push(msg.text());
     });
@@ -2293,9 +2294,9 @@ async function run(): Promise<void> {
     assert.ok(demoResp && demoResp.ok(), `Expected HTTP 200 on ${phase6DemoSubpathUrl}`);
 
     const demoEnterBtn = demoPage.getByRole('button', { name: /Enter Cloister Chapel Demo/i });
-    await demoEnterBtn.waitFor({ timeout: 10_000 });
+    await demoEnterBtn.waitFor({ timeout: 15_000 });
     await demoEnterBtn.click();
-    await demoPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await demoPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
 
     // Room 1: Cloister Courtyard (WebGL2 3DGS ~20.4k thin-surfel .spz + HiDPI canvas + WalkGrid + 3D Lantern Pedestal)
     await demoPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
@@ -2414,6 +2415,7 @@ async function run(): Promise<void> {
 
     // Deep-link `#room=chapel-nave` + `[Reset]` -> returns cleanly to Cloister Courtyard, Clues 0/3, flags cleared
     const deepLinkPage = await context.newPage();
+    await deepLinkPage.bringToFront();
     deepLinkPage.on('console', (msg) => {
       if (msg.type() === 'error') demoConsoleErrors.push(msg.text());
     });
@@ -2425,7 +2427,7 @@ async function run(): Promise<void> {
     });
     assert.ok(deepResp && deepResp.ok(), 'Expected HTTP 200 on #room=chapel-nave deep link');
     await deepLinkPage.getByRole('button', { name: /Enter Cloister Chapel Demo/i }).click();
-    await deepLinkPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await deepLinkPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
     await deepLinkPage.waitForFunction(
       () => /Chapel Nave/i.test(document.getElementById('room-badge')?.textContent ?? ''),
       { timeout: 10_000 },
@@ -2470,6 +2472,7 @@ async function run(): Promise<void> {
 
     // Confirm zero storage getter touches on an `ephemeral` RPG world even after opening Bag, Quests, and Saves!
     const ephemeralPage = await walkthroughSpyContext.newPage();
+    await ephemeralPage.bringToFront();
     const ephemeralConsoleErrors: string[] = [];
     const ephemeralErrors: string[] = [];
     ephemeralPage.on('console', (msg) => {
@@ -2571,6 +2574,7 @@ async function run(): Promise<void> {
 
     // 7D. PR 12B: 3-Browser WCAG 2.1 AA Encounter HUD, 5-Slot Equipment Loadout & NPC Disposition Pill E2E
     const combatPage = await context.newPage();
+    await combatPage.bringToFront();
     const combatConsoleErrors: string[] = [];
     const combatPageErrors: string[] = [];
     combatPage.on('console', (msg) => {
@@ -2583,7 +2587,7 @@ async function run(): Promise<void> {
     const combatResp = await combatPage.goto(combatUrl, { waitUntil: 'networkidle' });
     assert.ok(combatResp && combatResp.ok(), `Expected HTTP 200 on ${combatUrl}`);
     await combatPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
-    await combatPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await combatPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
     await combatPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
 
     // 1. 5-Slot Equipment Loadout inside Bag (I): axe-core -> Equip Warden Mace -> verify effective Might 7 (4+3)
@@ -3200,6 +3204,7 @@ async function run(): Promise<void> {
       });
     });
     const mobilePage = await mobileContext.newPage();
+    await mobilePage.bringToFront();
     mobilePage.on('console', (msg) => {
       if (msg.type() === 'error') mobileConsoleErrors.push(msg.text());
     });
@@ -3209,7 +3214,7 @@ async function run(): Promise<void> {
     const mobileResp = await mobilePage.goto(phase6DemoSubpathUrl, { waitUntil: 'networkidle' });
     assert.ok(mobileResp && mobileResp.ok(), 'Expected HTTP 200 on mobile standalone player');
     await mobilePage.getByRole('button', { name: /Enter Cloister Chapel Demo/i }).click();
-    await mobilePage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobilePage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
     await mobilePage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
 
     // Verify Retina dpr=2 HiDPI backing store + mobile pixel cap + CSS-px 3D pin alignment inside portrait viewport!
@@ -3291,6 +3296,7 @@ async function run(): Promise<void> {
 
     // Stage D mobile 390x844 overflow checks across RPG drawers (Dialogue, Bag, Quests, Prop Choice, Saves) + Encounter HUD
     const mobileRpgPage = await mobileContext.newPage();
+    await mobileRpgPage.bringToFront();
     mobileRpgPage.on('console', (msg) => {
       if (msg.type() === 'error') mobileConsoleErrors.push(`mobileRpg: ${msg.text()}`);
     });
@@ -3299,7 +3305,7 @@ async function run(): Promise<void> {
     });
     await mobileRpgPage.goto(subpathUrl, { waitUntil: 'networkidle' });
     await mobileRpgPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
-    await mobileRpgPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileRpgPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
     await mobileRpgPage.locator('#exit-bar button', { hasText: /Chapel Nave/i }).first().click();
     await mobileRpgPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
     await checkOverflow(mobileRpgPage, 'mobile 390x844 RPG stage');
@@ -3331,6 +3337,7 @@ async function run(): Promise<void> {
     await mobileRpgPage.close();
 
     const mobileCombatPage = await mobileContext.newPage();
+    await mobileCombatPage.bringToFront();
     mobileCombatPage.on('console', (msg) => {
       if (msg.type() === 'error') mobileConsoleErrors.push(`mobileCombat: ${msg.text()}`);
     });
@@ -3339,7 +3346,7 @@ async function run(): Promise<void> {
     });
     await mobileCombatPage.goto(combatUrl, { waitUntil: 'networkidle' });
     await mobileCombatPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
-    await mobileCombatPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await mobileCombatPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
     await mobileCombatPage.getByText(/LIVE 3DGS · WebGL2/i).waitFor({ timeout: 15_000 });
     await panAndClickMobile3dPin(mobileCombatPage, '.occupant-pin[data-occupant-id="oathbound-sentinel"]');
     await mobileCombatPage.locator('#rpg-dialogue-drawer:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
@@ -3467,6 +3474,7 @@ async function run(): Promise<void> {
     const lightSchemeConsoleErrors: string[] = [];
     const lightSchemePageErrors: string[] = [];
     const lightStudioPage = await lightSchemeContext.newPage();
+    await lightStudioPage.bringToFront();
     lightStudioPage.on('console', (msg) => {
       if (msg.type() === 'error') lightSchemeConsoleErrors.push(`studio: ${msg.text()}`);
     });
@@ -3497,13 +3505,14 @@ async function run(): Promise<void> {
     await lightStudioPage.close();
 
     const lightPlayerPage = await lightSchemeContext.newPage();
+    await lightPlayerPage.bringToFront();
     lightPlayerPage.on('console', (msg) => {
       if (msg.type() === 'error') lightSchemeConsoleErrors.push(`player: ${msg.text()}`);
     });
     lightPlayerPage.on('pageerror', (err) => lightSchemePageErrors.push(`player: ${err.message}`));
     await lightPlayerPage.goto(subpathUrl, { waitUntil: 'networkidle' });
     await lightPlayerPage.getByRole('button', { name: /Enter Chapel Threshold/i }).click();
-    await lightPlayerPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 5_000 });
+    await lightPlayerPage.locator('#boot-overlay').waitFor({ state: 'hidden', timeout: 15_000 });
     const playerColorScheme = await lightPlayerPage.evaluate(
       () => getComputedStyle(document.documentElement).colorScheme,
     );

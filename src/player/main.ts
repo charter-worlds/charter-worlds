@@ -146,7 +146,6 @@ async function bootPlayer(): Promise<void> {
   document.title = `${project.name} — Charter Worlds`;
   titleEl.textContent = project.name;
   bootTitleEl.textContent = project.name;
-  bootEnterBtn.textContent = `Enter ${project.name}`;
   let isEmbeddedFrame = window.origin === 'null';
   if (!isEmbeddedFrame) {
     try {
@@ -154,9 +153,6 @@ async function bootPlayer(): Promise<void> {
     } catch {
       isEmbeddedFrame = true;
     }
-  }
-  if (!isEmbeddedFrame) {
-    bootEnterBtn.focus();
   }
 
   if (document.fullscreenEnabled) {
@@ -757,7 +753,9 @@ async function bootPlayer(): Promise<void> {
     },
   });
 
-  // Boot plaque focuses cross-origin itch.io iframe for WASD and unlocks WebAudio cleanly
+  // Boot plaque focuses cross-origin itch.io iframe for WASD and unlocks WebAudio cleanly.
+  // Enable and label `#boot-enter-btn` only AFTER the click listener (and optional lazy RPG
+  // controller) are registered so early user/Playwright clicks can never race listener setup.
   bootEnterBtn.addEventListener('click', () => {
     bootOverlayEl.hidden = true;
     syncModalInert();
@@ -774,6 +772,11 @@ async function bootPlayer(): Promise<void> {
       });
     }
   });
+  bootEnterBtn.textContent = `Enter ${project.name}`;
+  bootEnterBtn.disabled = false;
+  if (!isEmbeddedFrame) {
+    bootEnterBtn.focus();
+  }
 
   resetPoseBtn.addEventListener('click', () => {
     if (!isModalOpen()) renderer?.resetCameraToSpawn();

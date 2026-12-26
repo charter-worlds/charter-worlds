@@ -48,9 +48,9 @@ Charter Worlds is designed as a **single-user, local-first authoring studio, CLI
 # 1. Verify npm registry signatures & OIDC provenance
 npm audit signatures
 
-# 2. Verify GitHub Release Sigstore SLSA build provenance (replace version for @latest 0.12.0 or @next 1.0.0-rc.2)
-gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds
-gh attestation verify charter-worlds-1.0.0-rc.2.sbom.cdx.json --repo charter-worlds/charter-worlds
+# 2. Verify GitHub Release Sigstore SLSA build provenance
+gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0.sbom.cdx.json --repo charter-worlds/charter-worlds
 
 # 3. Verify SHA-256 release checksums
 sha256sum -c SHA256SUMS

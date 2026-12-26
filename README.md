@@ -29,13 +29,11 @@ Bake commercial-safe Apache-2.0 3D Gaussian Splatting rooms locally from handhel
 
 *Play the live dual-360° Apache-2.0/MIT **[The Chapel Threshold Living Showcase](https://charter-worlds.github.io/charter-worlds/demo/)** in WebGL2 (`huggingface.co/datasets/charter-worlds/demo-showcase` @ immutable SHA `f2b1fdbc`), scaffold the offline Living RPG Showcase with `npx charter-worlds init ./my-world --demo --living`, scaffold a curated multi-genre starter town with `npx charter-worlds init ./my-town --genre <gothic|frontier|scifi|noir> --town`, or scaffold a pure zero-RPG walkthrough with `npx charter-worlds init ./my-world --demo`.*
 
-> **Release Channels:** Stable `@latest` on npm is `0.12.0` (`npx charter-worlds`). The **`v1.0.0-rc.2`** release candidate (undergoing automated stabilization soak ahead of `v1.0.0` GA) is available via **`npx charter-worlds@next`**.
-
 ---
 
 ## Key Capabilities
 
-- **Living Worlds (`v1.0.0-rc.2` / `v0.12.0`) — Encounters, Turn-Based Combat, NPC Cognition, 5-Slot Equipment & *The Chapel Threshold* Showcase:** Author turn-based combat encounters, `pacify-hostile` peaceful parley, faction-safe NPC cognition & bounded witness memory (`attitudeDelta`, `minAttitude`), 5-slot equipment loadouts (`effectiveStat()` skill-check bonuses), defeat-rewind recovery, consumables, merchant `barter-swap`, multi-stage quests, 1/4/8-direction turnaround standees & 1–8 frame `prop-strip` 3D props (`import-sprite`), and `-18 LUFS` offline-baked Kokoro voices (`bake-voices` via optional peer `@mcptoolshop/voice-soundboard-core`). Browser-pure `CharterRpgSession` (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) loads lazily (`123.20 KiB` gz9, `0 B` on pure walkthroughs) with WCAG 2.1 AA Encounter HUD + Combat Log, `Bag (I)` loadout, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, Disposition Pill, WebAudio stingers/ducking, and 4-tier sandboxed saves (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` codes, zero storage touches on walkthrough/`ephemeral` worlds).
+- **Living Worlds (`v1.0.0`) — Encounters, Turn-Based Combat, NPC Cognition, 5-Slot Equipment & *The Chapel Threshold* Showcase:** Author turn-based combat encounters, `pacify-hostile` peaceful parley, faction-safe NPC cognition & bounded witness memory (`attitudeDelta`, `minAttitude`), 5-slot equipment loadouts (`effectiveStat()` skill-check bonuses), defeat-rewind recovery, consumables, merchant `barter-swap`, multi-stage quests, 1/4/8-direction turnaround standees & 1–8 frame `prop-strip` 3D props (`import-sprite`), and `-18 LUFS` offline-baked Kokoro voices (`bake-voices` via optional peer `@mcptoolshop/voice-soundboard-core`). Browser-pure `CharterRpgSession` (`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`) loads lazily (`123.20 KiB` gz9, `0 B` on pure walkthroughs) with WCAG 2.1 AA Encounter HUD + Combat Log, `Bag (I)` loadout, `Quests (J)`, `Prop Choice`, `Dialogue`, `Saves`, Disposition Pill, WebAudio stingers/ducking, and 4-tier sandboxed saves (`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` codes, zero storage touches on walkthrough/`ephemeral` worlds).
 - **Local & Colab Apache-2.0 Room & Town Baking (`--max-splats`, `pycolmap` BA, `--batch` & `--colab`):** Run CLI-only `charter-worlds doctor --bake [--colab]`, `charter-worlds inspect colmap <dir>`, and `charter-worlds bake` (single-room or `--batch <room=dir>`) locally or via `@mcptoolshop/colab-compute` (`T4` / `2x T4` sharding) with `facebook/map-anything-apache`, optional BSD-3 `pycolmap` global bundle adjustment (`1.74–2.56 cm` 360° ATE), `OPPOSITE_VIEW_COLLAPSE` gating, and 3-step splat capping (`Brush v0.3.0`).
 - **256 MiB Streaming `.ply` Compaction & Capture-Aware `WalkGrid`:** Progressive-slab streaming ingest strips `f_rest_*` on the fly into canonical RUB `.spz` v3 (`~14x` smaller). Import COLMAP `images.{bin,txt}` or `capture.json` poses to derive `captureEnvelope` bounds, oriented front-hemisphere frustum-fan `WalkGrid` collision with a `0.55 m` spawn clearance disc, Studio soft yaw cone lock, and frozen `cw_schema_version: "1.0"` binary glTF 2.0 `room.collision.glb` (`CW_Floor_Nav`, `CW_Wall_Collider`, `CW_Spawn`, `CW_Entry_*`, `CW_Portal_*`, `CW_Hotspot_*`, `CW_Occupant_*`).
 - **HiDPI `26.39 KiB` Standalone Web Player & Live Dual-360° Living Showcase:** `ResizeObserver`-driven HiDPI WebGL2 Player (`27,026 B` gz9 `<= 27.5 KiB` core; lazy `foley-synth`, `town-map`, `player-help`, `gamepad-input`, `standee-pass`, and `rpg-engine` chunks; `preserveDrawingBuffer: false`) exports to GitHub Pages or an itch.io `.zip` (write-only PKZIP) with `WalkGrid` wall + solid-NPC/prop containment, opaque sandboxed iframe compatibility, mobile `44x44` px touch pad, Standard Gamepad support, `?` Controls Help overlay, room depth fog, XSS-safe Lore & RPG Drawers, `Clues X/Y` counter, fog-of-war SVG Town Map (`M`) with visited-room Fast-Travel, opt-in FPS Pointer-Lock (`L`), quality presets, allowlisted `#room=<id>` deep-links, acoustic room Foley with WebAudio voice ducking & RPG stingers, zero web storage on walkthrough/`ephemeral` worlds, and 2D anchor fallback.
@@ -50,19 +48,19 @@ Requires **Node.js `>= 22.0.0`** (tested on Linux, macOS, and Windows).
 
 ```bash
 # Scaffold The Chapel Threshold Living RPG Showcase ($0, 7 MIT WebP standees & 2-frame props, combat + parley)
-npx charter-worlds@next init ./my-world --demo --living
+npx charter-worlds init ./my-world --demo --living
 
 # Or scaffold a curated multi-genre 3-room starter town (gothic | frontier | scifi | noir)
-npx charter-worlds@next init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
+npx charter-worlds init ./frontier-town --genre frontier --town --name "Redrock Crossing" --pretty
 
 # Audit reachability, quests, combat & commercial-safe SPDX provenance headlessly
-npx charter-worlds@next audit ./my-world --commercial-only
+npx charter-worlds audit ./my-world --commercial-only
 
 # Play the demo immediately in zero-chrome read-only Player Mode
-npx charter-worlds@next play cloister-chapel-demo --data-dir ./my-world
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
 
 # Start the local authoring Studio (http://127.0.0.1:4310)
-npx charter-worlds@next --data-dir ./my-world
+npx charter-worlds --data-dir ./my-world
 
 # Optional: import 1/4/8-direction turnaround standees or prop-strip sheets from CLI
 charter-worlds import-sprite ./my-world --room chapel-nave --occupant oathbound-sentinel --frames-dir ./sentinel-8dir --license MIT
@@ -152,7 +150,7 @@ Use the topbar **Worker Probe** (`GET /api/worker/probe`) inside Studio to inspe
 - **Runtime-sandbox containment & CLI-only baker isolation:** Binds strictly to `127.0.0.1` unless `--allow-non-loopback` is supplied (`PERM_NON_LOOPBACK_HOST`, exit `1`). `bake-runner.ts`, `colab-bake.ts`, `sprite-importer.ts`, and `voice-baker.ts` are imported exclusively by `src/server/cli.ts` (zero transitive import from `studio-server.ts`), reject leading `-` flags and symlinks, enforce `realpathSync` + executable basename allowlists, run with `shell: false`, set `PYTHONNOUSERSITE=1`, and strip all ambient tokens from child environments. Studio enforces `resolveContainedPath()` (`path.relative` + `fs.realpathSync`), enum-allowlisted read-only RAM streaming on `/export/engine.zip`, secret-free `GET /api/health`, allowlisted sidecar env + `__proto__` blocking + LSP frame caps, timing-safe SHA-256 CSRF + strict CSP (`z.config({ jitless: true })`), and Zod-bounded `WalkGrid` RLE payloads. The `play` server serves `dist/player/` from a startup-preloaded allowlist and declared project anchors only (`0` CodeQL alerts, `405` on mutations).
 - **Network egress, supply-chain hygiene & spend caps:** Outbound calls are disabled by default; opt-in `genie-4` cloud bursts require `GEMINI_API_KEY`, the optional `@google/genai` peer, and persistent `SpendGuard` limits. Credential rotation (`OSPS-BR-07.02`) and SCA/license governance (`OSPS-VM-05`) are documented in [SECURITY.md](SECURITY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-| Trust & Verification Control | v1.0.0-rc.2 Status | Verification |
+| Trust & Verification Control | v1.0.0 Status | Verification |
 |---|---|---|
 | OpenSSF Best Practices & OSPS Baseline | #17933: Passing 100% · Silver 98% | OSPS Baseline L1 100% & L2 100%; Scorecard pinned-deps, fuzzing, vulnerabilities, SAST, CI-tests, packaging, and consecutive Immutable Releases |
 | Static analysis & boundary map | 0 CodeQL alerts · 13 Atlas parts | Zero open CodeQL alerts across server, client, player, codecs, RPG runtime, bakers, and exporters; @dogfood-lab/atlas 1.29.0 check (0 unassigned) |
@@ -168,7 +166,7 @@ Verify any release independently:
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-1.0.0-rc.2.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 

@@ -63,12 +63,12 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 
 ---
 
-## Active Roadmap — Path to `v1.0.0`
+## Shipped `v1.0.0` GA Milestone
 
-- **Phase 13 (`v1.0.0-rc.1` → `v1.0.0`) — Active 7-Day Stabilization Soak & Zero-`src/`-Diff `v1.0.0` GA Freeze:**
+- **Phase 13 (`v1.0.0-rc.1` → `v1.0.0`) — Completed Stabilization Soak, 12-Wave Dogfood Swarm & `v1.0.0` GA Release:**
   - `PR 13A` ([#51](https://github.com/charter-worlds/charter-worlds/pull/51)) froze all 5 `1.x` contracts, locked `v0.9.0`–`v0.12.0` golden compatibility fixtures & 4-runtime `stateHash` / `CW1.` parity, and added Phase 12 metamorphic & soundness fuzzing.
   - `PR 13B` ([#52](https://github.com/charter-worlds/charter-worlds/pull/52)) shipped the 14-page Starlight Handbook, automated `verify:docs` zero-drift CI gate, `80` dual-theme `dark`+`light` WCAG 2.1 AA audits, and floor-grounded `/demo/` 3D props.
-  - `PR 13C` (`v1.0.0-rc.1` on npm `@next` + Immutable GitHub Pre-Release, preserving `0.12.0` on `@latest`) runs a 7-day automated daily stabilization soak (`.github/workflows/soak.yml`: `CHARTER_FUZZ_RUNS=600`, `1,000`-payload adversarial parser DoS soak, `500`-session `--expose-gc` memory-leak & determinism soak `< 32 MiB`, 3-browser 4-runtime E2E, clean-room npm tarball smoke, and live Pages `HTTP 200` verification) ahead of the zero-`src/`-diff `v1.0.0` GA promotion (`git diff v1.0.0-rc.1 -- src/` = 0 lines).
+  - `PR 13C` (`v1.0.0-rc.1` → `v1.0.0-rc.2` → `v1.0.0` GA) completed the automated stabilization soak (`.github/workflows/soak.yml`: `CHARTER_FUZZ_RUNS=600`, `1,000`-payload adversarial parser DoS soak, `500`-session `--expose-gc` memory-leak & determinism soak `< 32 MiB`), 12-wave dogfood swarm (`210` items resolved + `28` `1.x` features), and World Forge `5.3.0` `ProjectBundle` v1 re-import hardening, graduating `charter-worlds@1.0.0` to `@latest`.
 
 ---
 

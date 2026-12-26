@@ -34,7 +34,7 @@ body:
     attributes:
       label: Charter Worlds version & surface
       description: Package/release version (from `charter-worlds --version`) and surface (`CLI`, `Studio`, or live Pages `/demo/`).
-      placeholder: "v1.0.0-rc.1 — Studio / CLI / live Pages /demo/"
+      placeholder: "v1.0.0 — Studio / CLI / live Pages /demo/"
     validations:
       required: true
   - type: textarea

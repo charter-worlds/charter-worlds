@@ -1,6 +1,6 @@
 # charter-worlds: how it works
 
-Mapped at 2026-12-25 from commit b26bda9 by Atlas 1.29.0.
+Mapped at 2026-12-26 from commit 63bd5e6 by Atlas 1.29.0.
 
 ## What this is
 
@@ -8,11 +8,9 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 13 parts, mostly TypeScript (182 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2026-12-25 (5f62469)
+## What changed since 2026-12-25 (b26bda9)
 
-- In test/e2e/studio-smoke.pw.ts, `run` gained a step, `locator`, after `create`.
-- In test/e2e/studio-smoke.pw.ts, `run` lost a step, `evaluate`.
-- 1 file added and 13 changed content, across 7 parts.
+Nothing structural changed since 2026-12-25; 15 files changed content.
 
 ## What comes in
 
@@ -101,7 +99,7 @@ CI writes nothing this map can see.
 - **bench/colab/gpu_iris.py** and **bench/colab/gpu_zing.py** changed together in 5 of 7 commits, inside the bench part.
 - **src/client/components/inspector/AnchorsTab.tsx** and **src/client/components/inspector/CastRulesTab.tsx** changed together in 6 of 9 commits, inside the client part.
 - **src/shared/standee-math.ts** and **src/shared/walk-grid-runtime.ts** changed together in 4 of 6 commits, inside the shared part.
-- **src/client/api.ts** and **src/server/studio-server.ts** changed together in 13 of 22 commits, though neither part imports the other.
+- **src/client/api.ts** and **src/server/studio-server.ts** changed together in 14 of 23 commits, though neither part imports the other.
 
 Confidence is low: fewer than 25 source files reach 10 revisions in the window.
 

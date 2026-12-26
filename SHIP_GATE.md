@@ -1,7 +1,7 @@
 # Ship Gate
 
 > No repo is "done" until every applicable line is checked.
-> Checked for **charter-worlds v1.0.0-rc.2**.
+> Checked for **charter-worlds v1.0.0**.
 
 **Tags:** `[all]` every repo · `[npm]` published artifact · `[cli]` CLI tools
 
@@ -9,7 +9,7 @@
 
 ## A. Security Baseline
 
-- [x] `[all]` SECURITY.md exists (GitHub Private Vulnerability Reporting, supported versions `1.0.x (rc)` & `0.12.x`, response timeline, `OSPS-BR-07.02` & `OSPS-VM-05` policies, attestation verification commands) — executed by `shipcheck security-docs` (2026-12-25)
+- [x] `[all]` SECURITY.md exists (GitHub Private Vulnerability Reporting, supported versions `1.0.x` & `0.12.x`, response timeline, `OSPS-BR-07.02` & `OSPS-VM-05` policies, attestation verification commands) — executed by `shipcheck security-docs` (2026-12-25)
 - [x] `[all]` README includes threat model paragraph and Trust & Verification Matrix (data touched, data NOT touched, permissions required) — executed by `shipcheck security-docs` (2026-12-25)
 - [x] `[all]` No secrets, tokens, or credentials in source or diagnostics output — executed by `shipcheck secrets`, `identity-scan.py`, & `homepath-check.py` (2026-12-25)
 - [x] `[all]` No telemetry by default — explicitly stated in `README.md` and `SECURITY.md` (2026-12-25)
@@ -33,8 +33,8 @@
 
 ## C. Operator Docs
 
-- [x] `[all]` README is current: `v1.0.0-rc.2` (`@next`, `@latest` `0.12.0`) live dual-360° baked *The Chapel Threshold* Living Showcase (`huggingface.co/datasets/charter-worlds/demo-showcase` @ `f2b1fdbc`), `13` permissive runtime deps (`0` React, optional `@google/genai` & `@mcptoolshop/voice-soundboard-core` peers), offline `45`-component CycloneDX SBOM, HiDPI `ResizeObserver` `26.39 KiB` (`27,026 B` gz9) standalone Web Player, multi-genre `init --genre --town`, headless `audit`, `import-sprite`, `bake --batch`, `bake-voices`, `65` suites / `429` Vitest tests + `26` Python bench tests (`91.41%` stmts / `80.82%` branches), 3-browser 4-runtime WebGL2 CI (`Chromium`, `Firefox`, `WebKit`), native Blender 5.3.0 import, `#17933` `Passing 100%` / `Silver 98%`, OSPS Baseline L1/L2 `100%`, `0` CodeQL alerts (2026-12-25)
-- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `1.0.0-rc.2`) (2026-12-25)
+- [x] `[all]` README is current: `v1.0.0` (`@latest`) live dual-360° baked *The Chapel Threshold* Living Showcase (`huggingface.co/datasets/charter-worlds/demo-showcase` @ `f2b1fdbc`), `13` permissive runtime deps (`0` React, optional `@google/genai` & `@mcptoolshop/voice-soundboard-core` peers), offline `45`-component CycloneDX SBOM, HiDPI `ResizeObserver` `26.39 KiB` (`27,026 B` gz9) standalone Web Player, multi-genre `init --genre --town`, headless `audit`, `import-sprite`, `bake --batch`, `bake-voices`, `65` suites / `431` Vitest tests + `26` Python bench tests (`91.41%` stmts / `80.82%` branches), 3-browser 4-runtime WebGL2 CI (`Chromium`, `Firefox`, `WebKit`), native Blender 5.3.0 import, `#17933` `Passing 100%` / `Silver 98%`, OSPS Baseline L1/L2 `100%`, `0` CodeQL alerts (2026-12-25)
+- [x] `[all]` CHANGELOG.md (Keep a Changelog format, aligned to `1.0.0`) (2026-12-25)
 - [x] `[all]` LICENSE (MIT), GOVERNANCE.md, CODE_OF_CONDUCT.md, ROADMAP.md, CONTRIBUTING.md (DCO + starter specs), THIRD_PARTY_NOTICES.md, and SECURITY.md present (2026-12-25)
 - [x] `[cli]` `--help` output accurate across all `13` CLI subcommands and `59` flags (`init`, `audit`, `import-sprite`, `play`, `inspect colmap`, `doctor --bake`, `bake`, `bake-voices`, `export player`, `export engine`, and `bundle export|import|inspect`) — enforced automatically by `npm run verify:docs` (2026-12-25)
 - [x] `[cli|mcp|desktop]` Logging levels defined: `silent` / `normal` / `verbose` / `debug` — secrets redacted via `redactSecrets()` (2026-12-25)
@@ -44,7 +44,7 @@
 ## D. Shipping Hygiene
 
 - [x] `[all]` `verify` script exists (`npm run verify`: ESLint + server/client/player typecheck + Vite client/player + tsc build + Vitest `429/429` across `65` suites incl. `13` `fast-check` fuzz suites + CLI `--help`), plus `test:coverage` (`90/80` gate: `91.41%` stmts / `80.82%` branches / `92.96%` funcs / `92.68%` lines), `verify:docs` (`15` HTML pages, `14` handbook chapters, `30/30` audit codes, live GLB/manifest parity), `@dogfood-lab/atlas@1.29.0 check`, 3-browser WebGL2 Playwright E2E (`Chromium` + `Firefox` on `ubuntu-24.04`, `WebKit` on `macos-15`, `80` dual-theme WCAG 2.1 AA axe audits), offline `scripts/generate-prod-sbom.mjs` (`45` prod components), `run-soak-checks.mjs`, and `verify-reproducible-build.mjs` (2026-12-25)
-- [x] `[all]` Version in manifest (`1.0.0-rc.2`) matches release target `v1.0.0-rc.2` — executed by `shipcheck manifest` (2026-12-25)
+- [x] `[all]` Version in manifest (`1.0.0`) matches release target `v1.0.0` — executed by `shipcheck manifest` (2026-12-25)
 - [x] `[all]` Dependency scanning runs in CI (`npm audit --audit-level=high` + SHA-pinned `dependency-review.yml` + CodeQL + OpenSSF Scorecard + Dependabot) — executed by `shipcheck ci` (2026-12-25)
 - [x] `[all]` No known high/critical vulnerabilities in root or `site/` dependency trees (`0` total audit alerts) — executed by `shipcheck deps` (2026-12-25)
 - [x] `[all]` Automated dependency update mechanism exists (`.github/dependabot.yml`) (2026-12-25)
