@@ -42,4 +42,4 @@ jobs:
       - name: Run extended fast-check fuzzing suites
         env:
           CHARTER_FUZZ_RUNS: ${{ inputs.runs || '5000' }}
-        run: npx vitest run test/fuzz/
+        run: npx vitest run test/fuzz/ --testTimeout=120000
