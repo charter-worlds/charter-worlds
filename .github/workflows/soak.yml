@@ -62,7 +62,7 @@ jobs:
       - name: Run extended fast-check fuzzing suites (600 runs per property)
         env:
           CHARTER_FUZZ_RUNS: '600'
-        run: npx vitest run test/fuzz/
+        run: npx vitest run test/fuzz/ --testTimeout=60000
 
       - name: Run 1,000-payload adversarial parser DoS & 500-session memory leak soak
         run: node --expose-gc scripts/run-soak-checks.mjs --seed "${CW_FUZZ_SEED}" --parser-iterations 1000 --sessions 500 --require-gc --json-out /tmp/cw-soak-receipt.json

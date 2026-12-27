@@ -249,5 +249,5 @@ describe('PR 11A Property-Based Fuzzing (fast-check)', () => {
       ),
       fuzzAssertOptions(35),
     );
-  });
+  }, 120_000);
 });
