@@ -6,8 +6,11 @@ export const config: SiteConfig = {
     'Walkable 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, populate scenes with floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves & -18 LUFS baked voices, publish a HiDPI 26.39 KiB standalone Web Player, and export frozen cw_schema_version 1.0 packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
   logoBadge: 'CW',
   brandName: 'charter-worlds',
+  handbookUrl: 'handbook/',
+  handbookLabel: 'Handbook',
   repoUrl: 'https://github.com/charter-worlds/charter-worlds',
-  npmUrl: 'https://www.npmjs.com/package/charter-worlds',
+  packageUrl: 'https://www.npmjs.com/package/charter-worlds',
+  packageLabel: 'npm',
   footerText:
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
@@ -16,18 +19,13 @@ export const config: SiteConfig = {
     headline: 'Living 3DGS worlds,',
     headlineAccent: 'baked, populated & shipped anywhere.',
     description:
-      'Play The Chapel Threshold live dual-360° Living RPG Showcase at 60 FPS in WebGL2, author or CLI-import floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves, and -18 LUFS baked Kokoro voices with 5-pass reachability auditing, publish a HiDPI 26.39 KiB standalone Web Player, or export frozen cw_schema_version: "1.0" packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
+      'Walk dual-360° photogrammetric rooms at 60 FPS in WebGL2, author standees, props, combat, parley, quests & offline voices, and export a 26.39 KiB Web Player or frozen schema 1.0 packs for Godot 4, Unity 6, UE5, and Blender 5.3.',
     primaryCta: { href: './demo/', label: 'Play Live Living Showcase →' },
     secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
     previews: [
       { label: 'Living Demo', code: 'npx charter-worlds init ./my-world --demo --living' },
       { label: 'Genre Town', code: 'npx charter-worlds init ./frontier --genre frontier --town --pretty' },
-      { label: 'CI Audit', code: 'charter-worlds audit ./my-world --commercial-only --strict' },
-      { label: 'Import Sprite', code: 'charter-worlds import-sprite ./my-world --room chapel-nave --occupant warden --frames-dir ./warden-8dir --license MIT' },
-      { label: 'Bake Capped', code: 'charter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --max-splats 150000' },
       { label: 'Web Player', code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only' },
-      { label: 'Export glTF', code: 'charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only' },
-      { label: 'Verify', code: 'gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds' },
     ],
   },
 
@@ -36,38 +34,41 @@ export const config: SiteConfig = {
       kind: 'features',
       id: 'features',
       title: 'Why Charter Worlds v1.0',
-      subtitle: 'One cohesive capture-to-RPG-to-engine loop: bake commercial-safe 3DGS rooms, author standees, multi-state props, tactical encounters, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier saves, and -18 LUFS voices, walk HiDPI WebGL2 worlds at 60 FPS, and ship frozen schema 1.0 packs anywhere.',
+      subtitle:
+        'One local-first pipeline from handheld scan to playable 3DGS RPG and multi-engine asset pack.',
       features: [
         {
-          title: 'Combat, Parley, 5-Slot Equipment & NPC Memory',
-          desc: 'Author tactical encounters with defeat rewind, pacify-hostile parley, faction-safe cognition & witness attitudes, 5-slot equipment (effectiveStat() skill bonuses), quests, 1/4/8-dir standees & prop-strips (import-sprite), and -18 LUFS Kokoro voices backed by lazy @ai-rpg-engine/* + @mcptoolshop/roll (0 B on pure walkthroughs).',
+          title: 'Living RPG Mechanics & Offline Voices',
+          desc: 'Author floor-snapped 1/4/8-dir standees, multi-state props, tactical combat with defeat rewind, peaceful parley, 5-slot equipment, NPC memory, quests, and -18 LUFS Kokoro voices—with 0 B RPG payload on pure walkthroughs.',
         },
         {
-          title: 'Multi-Genre Scaffolds, CI Audit & Local / Colab Baking',
-          desc: 'Scaffold offline with init --demo --living or init --genre <gothic|frontier|scifi|noir> --town, verify headlessly with charter-worlds audit --commercial-only, and bake single rooms or --batch towns locally or on Colab via Apache-2.0 MapAnything + pycolmap BA + Brush v0.3.0.',
+          title: 'Multi-Genre Scaffolds, Audit & Local / Colab Baking',
+          desc: 'Scaffold offline with --demo --living or --genre <gothic|frontier|scifi|noir> --town, run 5-pass reachability + SPDX audits headlessly, and bake Apache-2.0 rooms locally or on Colab via MapAnything + pycolmap + Brush.',
         },
         {
           title: 'Frozen `cw_schema_version: "1.0"` Multi-Engine Packs',
-          desc: 'Co-registered SH0 splats + binary room.collision.glb (CW_Occupant_* combat/faction extras, multi-state CW_Hotspot_* propMachine & prop-strip), sprites/*, voices/*, additive equipmentSummary & questsSummary, and rpg/content-pack.json with zero-plugin triggers for Godot 4, Unity 6, UE5, and Blender 5.3.',
+          desc: 'Ship co-registered SH0 splats, binary room.collision.glb with CW_Occupant_* and CW_Hotspot_* extras, sprites, voices, and rpg/content-pack.json with zero-plugin templates for Godot 4, Unity 6, UE5, and Blender 5.3.',
         },
         {
-          title: 'HiDPI `26.39 KiB` Web Player, OSPS L1/L2 100% & 3-Browser CI',
-          desc: 'ResizeObserver Retina WebGL2 Player (27,026 B <= 27,500 B core gz9 with lazy ? Help, Town Map Fast-Travel, Standard Gamepad, and Combat Log; 80 dual-theme WCAG 2.1 AA axe audits across Chromium/Firefox/WebKit + 4-runtime stateHash parity), 0 CodeQL alerts, 429 Vitest + 26 Python tests across 65 suites (91.41% / 80.82% V8), 13 fast-check fuzz suites, and 45-component offline CycloneDX SBOM.',
+          title: 'HiDPI `26.39 KiB` Web Player & Verified Determinism',
+          desc: 'Retina WebGL2 Player (27,026 B core gz9) with lazy Town Map, Gamepad, Help, and portable CW1. saves verified for 4-runtime stateHash parity, 3-browser WCAG 2.1 AA compliance, OSPS L1/L2 100%, and offline CycloneDX SBOM.',
         },
       ],
     },
     {
       kind: 'code-cards',
       id: 'usage',
-      title: 'Capture, Bake, Audit & Export Anywhere',
+      title: 'CLI & Exports',
+      subtitle:
+        'Copy-ready commands for scaffolding, sprite import, SPDX reachability audits, capped local baking, engine packs, and release attestation.',
       cards: [
         {
-          title: 'Scaffold Multi-Genre Worlds, Audit & Bake Locally ($0)',
-          code: 'npx charter-worlds init ./my-world --demo --living\ncharter-worlds audit ./my-world --commercial-only\ncharter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000',
+          title: 'Scaffold, Audit, Import Sprites & Bake Locally ($0)',
+          code: 'npx charter-worlds init ./my-world --demo --living\ncharter-worlds audit ./my-world --commercial-only --strict\ncharter-worlds import-sprite ./my-world --room chapel-nave --occupant warden --frames-dir ./warden-8dir --license MIT\ncharter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000',
         },
         {
-          title: 'Export Static Web Player or Playable Engine Packs',
-          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only',
+          title: 'Export Web Player, Game Engines & Verify Provenance',
+          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only\ngh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds',
         },
       ],
     },
