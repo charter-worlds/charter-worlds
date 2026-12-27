@@ -2,8 +2,26 @@
 @import "@mcptoolshop/site-theme/styles/theme.css";
 @source "../../node_modules/@mcptoolshop/site-theme";
 
-/* Wrap long CLI code cards cleanly so zero unfocusable horizontal scroll regions exist (WCAG 2.1 AA) */
-pre {
+@theme {
+  /* Harmonize landing accent with Charter Worlds Lantern Amber (WCAG 2.1 AA >= 4.5:1 on #09090b / #18181b) */
+  --color-accent: #fbbf24;
+}
+
+/* Wrap long CLI preview & code cards cleanly so zero unfocusable horizontal scroll regions exist (WCAG 2.1 AA) */
+pre,
+[data-copy-card] p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  overflow-x: visible;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

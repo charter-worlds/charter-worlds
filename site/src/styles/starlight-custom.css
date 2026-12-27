@@ -1,29 +1,244 @@
-/* Dark theme warm amber accents (WCAG 2.1 AA >= 4.5:1) */
+/* Dark theme warm Lantern Amber accents + Carbon Raised Expressive Code parity (WCAG 2.1 AA >= 4.5:1) */
 :root,
 :root[data-theme='dark'] {
   --sl-color-accent-low: #451a03;
   --sl-color-accent: #d97706;
   --sl-color-accent-high: #fbbf24;
+  --cw-surface-raised: #18181b;
+  --cw-border-subtle: #27272a;
+  --cw-border-interactive: #71717a;
+  --cw-action-bg: #fafafa;
+  --cw-action-text: #09090b;
+  --cw-action-hover: #e4e4e7;
+  --cw-heading: #fafafa;
+  --cw-muted: #d4d4d8;
+  --ec-codeBg: #18181b;
+  --ec-brdCol: #27272a;
+  --ec-brdRad: 12px;
+  --ec-frm-edBg: #18181b;
+  --ec-frm-edActTabBg: #18181b;
+  --ec-frm-edTabBarBg: #111113;
+  --ec-frm-edTabBarBrdBtmCol: #27272a;
+  --ec-frm-trmBg: #18181b;
+  --ec-frm-trmTtbBg: #111113;
+  --ec-frm-trmTtbBrdBtmCol: #27272a;
+  --ec-frm-frameBoxShdCssVal: none;
 }
 
-/* Light theme deep amber accents (WCAG 2.1 AA >= 7.0:1 on white and #fef3c7) */
+/* Light theme deep Burnished Umber accents + crisp neutral Expressive Code parity (WCAG 2.1 AA >= 7.0:1) */
 :root[data-theme='light'] {
   --sl-color-accent-low: #fef3c7;
   --sl-color-accent: #9a3412;
   --sl-color-accent-high: #78350f;
+  --cw-surface-raised: #f4f4f5;
+  --cw-border-subtle: #d4d4d8;
+  --cw-border-interactive: #52525b;
+  --cw-action-bg: #18181b;
+  --cw-action-text: #fafafa;
+  --cw-action-hover: #27272a;
+  --cw-heading: #09090b;
+  --cw-muted: #3f3f46;
+  --ec-codeBg: #f4f4f5;
+  --ec-brdCol: #d4d4d8;
+  --ec-brdRad: 12px;
+  --ec-frm-edBg: #f4f4f5;
+  --ec-frm-edActTabBg: #f4f4f5;
+  --ec-frm-edTabBarBg: #e4e4e7;
+  --ec-frm-edTabBarBrdBtmCol: #d4d4d8;
+  --ec-frm-trmBg: #f4f4f5;
+  --ec-frm-trmTtbBg: #e4e4e7;
+  --ec-frm-trmTtbBrdBtmCol: #d4d4d8;
+  --ec-frm-frameBoxShdCssVal: none;
 }
 
-/* Keep dense technical tables readable inside the content column with zero unfocusable scrollbars */
+/* WCAG 1.4.11 >= 3.0:1 non-text border contrast on Starlight Search trigger and Expressive Code Copy controls */
+site-search button[data-open-modal],
+.expressive-code .copy button {
+  border-color: var(--cw-border-interactive) !important;
+}
+
+/* Keep dense technical tables readable inside the content column with zero unfocusable scrollbars.
+   Keep table headers unbroken at normal word boundaries (never split "Requirement" into "Requireme/nt"). */
 .sl-markdown-content table {
   display: table;
   width: 100%;
   overflow-x: visible;
 }
 
-.sl-markdown-content th,
+.sl-markdown-content th {
+  word-break: normal;
+  overflow-wrap: normal;
+}
+
 .sl-markdown-content td {
   overflow-wrap: anywhere;
   word-break: break-word;
+}
+
+@media (max-width: 640px) {
+  .sl-markdown-content th {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+/* Handbook above-the-fold CTA action bar */
+.cw-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 1.25rem 0 1.75rem;
+}
+
+.sl-markdown-content a.cw-btn-primary,
+.sl-markdown-content a.cw-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.5rem;
+  padding: 0.625rem 1.15rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+  margin: 0;
+}
+
+.sl-markdown-content a.cw-btn-primary {
+  background: var(--cw-action-bg);
+  color: var(--cw-action-text);
+  border: 1px solid var(--cw-action-bg);
+}
+
+.sl-markdown-content a.cw-btn-primary:hover {
+  background: var(--cw-action-hover);
+  color: var(--cw-action-text);
+}
+
+.sl-markdown-content a.cw-btn-secondary {
+  background: transparent;
+  color: var(--cw-heading);
+  border: 1px solid var(--cw-border-interactive);
+}
+
+.sl-markdown-content a.cw-btn-secondary:hover {
+  background: var(--cw-surface-raised);
+  color: var(--cw-heading);
+}
+
+.sl-markdown-content a.cw-home-link {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--sl-color-accent-high);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  margin-left: 0.25rem;
+}
+
+/* Responsive 2x2 4-stage pipeline grid (replaces dense ASCII pre box in Handbook Overview) */
+.cw-pipeline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.9rem;
+  margin: 1.25rem 0 1.5rem;
+}
+
+@media (max-width: 640px) {
+  .cw-pipeline-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cw-pipeline-card {
+  margin: 0 !important;
+  padding: 1rem 1.1rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--cw-border-subtle);
+  background: var(--cw-surface-raised);
+}
+
+.cw-pipeline-step {
+  display: inline-block;
+  padding: 0.15rem 0.55rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: var(--sl-color-accent-low);
+  color: var(--sl-color-accent-high);
+  border: 1px solid var(--sl-color-accent);
+}
+
+.cw-pipeline-card h3 {
+  margin: 0.6rem 0 0.5rem !important;
+  font-size: 1rem !important;
+  color: var(--cw-heading);
+}
+
+.cw-pipeline-card ul {
+  margin: 0 !important;
+  padding-left: 1.1rem;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--cw-muted);
+}
+
+.cw-pipeline-card li + li {
+  margin-top: 0.25rem;
+}
+
+/* Side-by-side Route A / Route B walkthrough cards (Getting Started) */
+.cw-route-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+  margin: 1.25rem 0 1.5rem;
+}
+
+.cw-route-card {
+  margin: 0 !important;
+  padding: 1.1rem 1.2rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--cw-border-subtle);
+  background: var(--cw-surface-raised);
+}
+
+.cw-route-card h4 {
+  margin: 0.5rem 0 0.65rem !important;
+  font-size: 1.02rem !important;
+  color: var(--cw-heading);
+}
+
+.cw-route-card p {
+  margin: 0 0 0.75rem !important;
+  font-size: 0.875rem;
+  color: var(--cw-muted);
+}
+
+.cw-route-card ol {
+  margin: 0 !important;
+  padding-left: 1.2rem;
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.cw-route-card li + li {
+  margin-top: 0.45rem;
+}
+
+.cw-kbd {
+  display: inline-block;
+  padding: 0.05rem 0.4rem;
+  border-radius: 0.3rem;
+  border: 1px solid var(--cw-border-interactive);
+  background: var(--sl-color-bg);
+  color: var(--cw-heading);
+  font-family: var(--sl-font-mono);
+  font-size: 0.78em;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,0 +1,199 @@
+---
+title: Getting Started & Guided Tutorial
+description: Install Charter Worlds, scaffold The Chapel Threshold Living RPG Showcase or pure 3DGS walkthrough, play both deterministic completion routes, tour Studio, and export your first playable world.
+---
+
+import { Aside, Tabs, TabItem } from '@astrojs/starlight/components';
+
+This guide takes you from zero to walking, editing, and exporting a multi-room 3D Gaussian Splatting RPG in under five minutes — completely offline (`$0.00`, zero API keys, zero external model downloads required).
+
+---
+
+## Prerequisites
+
+| Requirement | Version / Details | When Needed |
+| :--- | :--- | :--- |
+| **Node.js** | `>= 22.0.0` (tested on Node 22 LTS & Node 24 LTS) | Always (CLI, Studio, exports) |
+| **WebGL2 Browser** | Chromium, Firefox, or Safari / WebKit | Walking rooms in Studio or standalone Web Player |
+| **Local Baking** *(optional)* | Python `>= 3.10`, `map-anything-apache`, `brush v0.3.0`, optional `pycolmap` & `ffmpeg` | Only when baking your own scans locally; see [Local RTX & Colab Baking](../local-baking/) |
+| **Voice Baking** *(optional)* | `@mcptoolshop/voice-soundboard-core@^1.2.0` + Python Kokoro or loopback HTTP TTS | Only when generating `-18 LUFS` offline voice stems; see [Voices & Audio](../voices-and-audio/) |
+
+---
+
+## Step 1: Choose Your Starter Scaffold
+
+`charter-worlds init <dir>` scaffolds a self-contained workspace under `<dir>/worlds/` in under a second. Pick the starter that fits your project — add `--force` to overwrite an existing project JSON, or `--json` for machine-readable receipts:
+
+<Tabs>
+  <TabItem label="Living RPG Demo">
+    Scaffolds ***The Chapel Threshold*** (`cloister-chapel-demo`): 3 rooms (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor), 4 NPCs, 7 MIT WebP standees &amp; 2-frame props, 7 items (4 equippable + 1 consumable), 1 multi-stage quest, combat, and peaceful parley.
+
+```bash
+npx charter-worlds init ./my-world --demo --living
+```
+  </TabItem>
+  <TabItem label="Pure 3DGS Walkthrough">
+    Scaffolds a 3-room pure architectural walkthrough (`20.4k–21.8k` thin-surfel `.spz` v3 rooms, 3D doorway portals, clues, and `0 B` RPG JS payload).
+
+```bash
+npx charter-worlds init ./my-walkthrough --demo
+```
+  </TabItem>
+  <TabItem label="Genre Town">
+    Bootstraps a solvable 3-room starter town tailored to `gothic`, `frontier`, `scifi`, or `noir` lighting, Foley, and exits.
+
+```bash
+npx charter-worlds init ./my-town --genre gothic --town --pretty
+```
+  </TabItem>
+  <TabItem label="Blank Project">
+    Creates a clean 1-room starter workspace ready for your own `.spz`/`.ply` scan or `charter-worlds bake` output.
+
+```bash
+npx charter-worlds init ./my-blank
+```
+  </TabItem>
+</Tabs>
+
+---
+
+## Step 2: Play *The Chapel Threshold* Locally
+
+<Aside type="tip" title="Try it in your browser first">
+  Want to walk the full 113k–128k dual-360° photogrammetric rooms right now with zero local setup? Launch **[The Chapel Threshold Live Showcase →](../../demo/)** straight in WebGL2 — it runs the exact same world logic overlaid with Apache-2.0 baked `.spz` v3 rooms.
+</Aside>
+
+Scaffold the Living Showcase and boot the read-only local Player server on `http://127.0.0.1:4315`:
+
+```bash
+npx charter-worlds init ./my-world --demo --living
+npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
+```
+
+Click **Enter The Chapel Threshold** once the browser loads. Move with <span class="cw-kbd">W</span> <span class="cw-kbd">A</span> <span class="cw-kbd">S</span> <span class="cw-kbd">D</span>, look with arrows or mouse drag (<span class="cw-kbd">L</span> toggles FPS pointer-lock), interact with <span class="cw-kbd">E</span>, open Bag &amp; 5-Slot Equipment with <span class="cw-kbd">I</span>, Quest Journal with <span class="cw-kbd">J</span>, and Town Map with <span class="cw-kbd">M</span>.
+
+### Walkthrough of Both Deterministic Completion Routes
+
+*The Chapel Threshold* proves two distinct, deterministic ways to complete **`Cross the Crypt Threshold`**:
+
+#### Shared Opening (Cloister Courtyard)
+
+1. Claim the **Sanctified Lantern** (`+2 Will`) from the 2-frame **Lantern Pedestal** (<span class="cw-kbd">E</span>) — watch the pedestal swap to its empty frame.
+2. Press <span class="cw-kbd">I</span>, click **Equip** on **Sanctified Lantern**, and close the Bag (<span class="cw-kbd">Esc</span>).
+3. Inspect the **Courtyard Brazier** to claim the **Votive Seal** and ignite the lit frame.
+4. Talk to **Brother Anselm** and pick **Present Votive Seal** (<span class="cw-kbd">1</span>) to unlock the **Chapel Nave** archway (`nave_key`).
+5. Speak with **Sister Mara** about the **Oathbound Sentinel**, then walk through the **Chapel Nave** doorway portal.
+
+<div class="cw-route-grid">
+  <div class="cw-route-card">
+    <span class="cw-pipeline-step">Route A</span>
+    <h4>Tactical Combat + Defeat Rewind</h4>
+    <p>Test turn-based combat, gear bonuses, and non-bricking defeat recovery.</p>
+    <ol>
+      <li>In <strong>Chapel Nave</strong>, click <code>[Confront]</code> on the <strong>Hollow Acolyte</strong> (<code>9 HP</code>) to open the Encounter HUD.</li>
+      <li>Fight with <span class="cw-kbd">1</span> Strike, <span class="cw-kbd">2</span> Guard, <span class="cw-kbd">3</span> Brace, <span class="cw-kbd">4</span> Tonic (<code>+6 HP</code>), or <span class="cw-kbd">5</span> Disengage.</li>
+      <li>At <code>0 HP</code>, test the Defeat Overlay: pick <span class="cw-kbd">1</span> <strong>Rewind Before Encounter</strong> (identical pre-fight <code>stateHash</code>) or <span class="cw-kbd">2</span> <strong>Press On Wounded</strong>.</li>
+      <li>Equip <strong>Warden's Mace</strong>, <strong>Cloister Hauberk</strong>, or <strong>Vesper Charm</strong>, defeat the <strong>Oathbound Sentinel</strong> (<code>14 HP</code>), descend to <strong>Crypt Threshold</strong>, and inspect the <strong>Sealed Reliquary</strong>.</li>
+    </ol>
+  </div>
+  <div class="cw-route-card">
+    <span class="cw-pipeline-step">Route B</span>
+    <h4>+2 Will Parley + Branching Epilogue</h4>
+    <p>Resolve the whole quest peacefully and trigger NPC attitude shifts.</p>
+    <ol>
+      <li>With <strong>Sanctified Lantern</strong> equipped (<code>+2 Will</code>), click the <strong>Vesper Altar</strong> and select <strong>Decipher</strong> (<span class="cw-kbd">1</span>) to pass the seeded roll check and earn the <strong>Abbot's Charter</strong>.</li>
+      <li>Talk to the <strong>Oathbound Sentinel</strong> (<span class="cw-kbd">E</span>) and choose <strong>Present Abbot's Charter</strong> (<span class="cw-kbd">1</span>) → <strong>Invoke</strong> (<span class="cw-kbd">1</span>) to trigger <code>pacify-hostile</code>.</li>
+      <li>Descend to <strong>Crypt Threshold</strong> and inspect the <strong>Sealed Reliquary</strong>, then return to <strong>Sister Mara</strong> for the <em>mercy above iron</em> epilogue.</li>
+      <li>Open <strong>Saves</strong> and click <strong>Copy CW1. Code</strong> to export a portable save string verified byte-identically across Chromium, Firefox, WebKit, and Node.</li>
+    </ol>
+  </div>
+</div>
+
+---
+
+## Step 3: Open and Edit in Authoring Studio
+
+Stop `play` (<span class="cw-kbd">Ctrl+C</span>) and boot the full authoring Studio on `http://127.0.0.1:4310`:
+
+```bash
+npx charter-worlds --data-dir ./my-world
+```
+
+- **Left Rail (`Town & Room Graph`):** Switch between rooms, wire exits, or import/re-import a `world-forge` `.wfproject.json`.
+- **Center Stage (`WalkableStage`):** Walk the 60 FPS WebGL2 room (<span class="cw-kbd">R</span> resets pose), click projected 3D pins, or toggle **Play Mode** to live-test RPG rules in-process.
+- **Right Inspector (`RoomInspector`):** Five focused tabs — **Space** (lighting & Foley), **Cast & Rules** (NPCs, combat, dialogues, items, quests, voices), **Anchors** (`.spz`/`.ply`, `SplatTransform`, AABB crop, `WalkGrid`, portals, standees & props), **Prompt** (neural prompt compiler), and **World** (town RPG & save settings).
+- **Topbar `Town Audit` & Quick-Jump (<span class="cw-kbd">Ctrl+K</span>):** Runs all 5 polynomial verification passes (`< 5 ms`, identical to `charter-worlds audit`), pairs with 25-step <span class="cw-kbd">Ctrl+Z</span> Undo/Redo, and clicks straight to any flagged room, occupant, item, or quest stage.
+
+---
+
+## Step 4: One-Command Export to Web or Game Engines
+
+Ship your world directly from the workspace folder — enforcing commercial-safe SPDX license checks via `--commercial-only`:
+
+<Tabs>
+  <TabItem label="Web Player">
+    Exports a static GitHub Pages folder plus a root-`index.html` `.zip` ready for itch.io upload.
+
+```bash
+npx charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
+```
+  </TabItem>
+  <TabItem label="Godot 4">
+    Exports SH0 splats, co-registered `room.collision.glb`, `world.cw.json`, and zero-plugin GDScript templates.
+
+```bash
+npx charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only
+```
+  </TabItem>
+  <TabItem label="Unity 6">
+    Exports a zipped Unity 6 package with co-registered collision meshes and C# trigger scripts.
+
+```bash
+npx charter-worlds export engine ./my-world --target unity --zip ./unity-pack.zip --commercial-only
+```
+  </TabItem>
+  <TabItem label="Unreal Engine 5">
+    Exports co-registered UE5 assets, `CW_*` extras metadata, and starter Blueprint/actor import guides.
+
+```bash
+npx charter-worlds export engine ./my-world --target ue5 --out ./ue5-pack --commercial-only
+```
+  </TabItem>
+  <TabItem label="glTF / Blender 5.3">
+    Exports standards-compliant glTF 2.0 + SH0 splat bundles ready for Blender 5.3 inspection.
+
+```bash
+npx charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only
+```
+  </TabItem>
+</Tabs>
+
+---
+
+## Building and Verifying from Source
+
+Contributors developing Charter Worlds itself can run the full verification suite locally:
+
+```bash
+git clone https://github.com/charter-worlds/charter-worlds.git
+cd charter-worlds
+npm ci
+npm run verify
+npm run test:coverage
+node scripts/verify-reproducible-build.mjs
+```
+
+Run the headless Playwright + `@axe-core/playwright` E2E suite (Studio, 3DGS + `WalkGrid`, engine exports, two-route Living Showcase with 4-runtime `stateHash` parity, and dual-theme Handbook WCAG 2.1 AA audits):
+
+```bash
+./node_modules/.bin/playwright install chromium
+npm run test:e2e
+```
+
+---
+
+## Next Steps
+
+- Capture and bake your own real-world rooms in **[Local RTX & Colab Baking](../local-baking/)**.
+- Align scans, carve `WalkGrid` collision, and link doorways in **[Spatial Studio, 3DGS Alignment & WalkGrid](../usage/)**.
+- Author NPCs, multi-state props, quests, and combat in **[Standees, Props, Dialogues & Quests](../living-worlds/)**.

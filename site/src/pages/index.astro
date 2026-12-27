@@ -15,6 +15,8 @@ import { config } from '../site-config';
   description={config.description}
   logoBadge={config.logoBadge}
   brandName={config.brandName}
+  handbookUrl={config.handbookUrl}
+  handbookLabel={config.handbookLabel}
   repoUrl={config.repoUrl}
   packageUrl={config.packageUrl}
   packageLabel={config.packageLabel}
@@ -22,7 +24,8 @@ import { config } from '../site-config';
   footerText={config.footerText}
   nav={[
     { href: '#showcase', label: 'Live Showcase' },
-    ...config.sections.map(s => ({ href: `#${s.id}`, label: s.title })),
+    { href: '#features', label: 'Features' },
+    { href: '#usage', label: 'CLI & Exports' },
   ]}
 >
   <Hero {...config.hero} />
@@ -30,7 +33,7 @@ import { config } from '../site-config';
   <Section
     id="showcase"
     title="Live Dual-360° Living RPG Showcase"
-    subtitle="Play The Chapel Threshold live across two full 360° Apache-2.0/MIT photogrammetric rooms (113k–128k cropped Gaussians @ 60 FPS) in WebGL2 with 10 cm WalkGrid collision, floor-snapped standees, multi-state props, tactical combat + defeat rewind, 5-slot equipment, peaceful parley, and portable CW1. saves."
+    subtitle="Explore The Chapel Threshold live across two Apache-2.0 photogrammetric rooms (113k–128k Gaussians @ 60 FPS) with 10 cm WalkGrid collision, standees, multi-state props, combat, parley, and portable CW1. saves."
   >
     <div class="cw-showcase-grid">
       <a class="cw-showcase-card" href="./demo/">
@@ -42,7 +45,7 @@ import { config } from '../site-config';
           loading="lazy"
         />
         <div class="cw-showcase-caption">
-          <strong>Cloister Courtyard</strong>
+          <h3>Cloister Courtyard</h3>
           <span>113.0k cropped splats · 60 FPS · Enter Demo →</span>
         </div>
       </a>
@@ -55,7 +58,7 @@ import { config } from '../site-config';
           loading="lazy"
         />
         <div class="cw-showcase-caption">
-          <strong>Chapel Nave</strong>
+          <h3>Chapel Nave</h3>
           <span>128.4k cropped splats · 60 FPS · Jump to Room →</span>
         </div>
       </a>
@@ -75,7 +78,7 @@ import { config } from '../site-config';
 <style>
   .cw-showcase-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
     gap: 1.25rem;
   }
 
@@ -83,17 +86,22 @@ import { config } from '../site-config';
     display: block;
     overflow: hidden;
     border-radius: 0.75rem;
-    border: 1px solid var(--color-border, rgba(255, 255, 255, 0.12));
-    background: var(--color-surface, rgba(15, 23, 42, 0.65));
+    border: 1px solid var(--color-edge, #27272a);
+    background: var(--color-surface-raised, #18181b);
     text-decoration: none;
     color: inherit;
     transition: transform 140ms ease, border-color 140ms ease;
   }
 
-  .cw-showcase-card:hover,
-  .cw-showcase-card:focus-visible {
+  .cw-showcase-card:hover {
     transform: translateY(-2px);
-    border-color: var(--color-accent, #f59e0b);
+    border-color: var(--color-accent, #fbbf24);
+  }
+
+  .cw-showcase-card:focus-visible {
+    outline: 2px solid var(--color-accent, #fbbf24);
+    outline-offset: 2px;
+    border-color: var(--color-accent, #fbbf24);
   }
 
   .cw-showcase-card img {
@@ -110,12 +118,18 @@ import { config } from '../site-config';
     justify-content: space-between;
     align-items: baseline;
     gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    font-size: 0.9rem;
+    padding: 0.85rem 1rem;
+  }
+
+  .cw-showcase-caption h3 {
+    margin: 0;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--color-heading, #fafafa);
   }
 
   .cw-showcase-caption span {
-    color: var(--color-muted, #94a3b8);
+    color: var(--color-muted, #d4d4d8);
     font-size: 0.82rem;
   }
 </style>
