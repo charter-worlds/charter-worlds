@@ -13,6 +13,7 @@ import {
   WalkWorldProjectSchema,
   parseWalkWorldProject,
   type AnchorImageRef,
+  type BundleAuditSummary,
   type BundleManifest,
   type BundleManifestFileEntry,
   type BundleOmittedAsset,
@@ -39,6 +40,8 @@ const ALLOWED_BUNDLE_ASSET_RE =
 export type TarBundleErrorCode =
   | 'PROJECT_NOT_FOUND'
   | 'NON_COMMERCIAL_ASSET'
+  | 'MISSING_ASSET'
+  | 'UNSOLVABLE_WORLD'
   | 'PAYLOAD_TOO_LARGE'
   | 'INVALID_GZIP'
   | 'GZIP_BOMB'
@@ -56,16 +59,19 @@ export type TarBundleErrorCode =
 export class TarBundleError extends Error {
   readonly code: TarBundleErrorCode;
   readonly offendingAssets?: readonly BundleOmittedAsset[];
+  readonly auditFindings?: readonly TownAuditFinding[];
 
   constructor(
     code: TarBundleErrorCode,
     message: string,
     offendingAssets?: readonly BundleOmittedAsset[],
+    auditFindings?: readonly TownAuditFinding[],
   ) {
     super(message);
     this.name = 'TarBundleError';
     this.code = code;
     this.offendingAssets = offendingAssets;
+    this.auditFindings = auditFindings;
   }
 }
 
@@ -77,7 +83,17 @@ export interface TarEntryInput {
 export interface ExportBundleOptions {
   commercialOnly?: boolean;
   stripNc?: boolean;
+  allowUnsolvable?: boolean;
   exportedAt?: string;
+}
+
+export interface ExportPreflightOptions {
+  allowUnsolvable?: boolean;
+}
+
+export interface ExportPreflightResult {
+  audit: TownReachabilityAudit;
+  auditSummary: BundleAuditSummary;
 }
 
 export interface ExportBundleResult {
@@ -671,7 +687,20 @@ export function collectExportProjectAssets(
   const omittedAssets: BundleOmittedAsset[] = [];
   const omittedPathSet = new Set<string>();
   const nonCommercialViolations: BundleOmittedAsset[] = [];
+  const missingAssets: BundleOmittedAsset[] = [];
+  const missingPathSet = new Set<string>();
   const assetEntries = new Map<string, CollectedProjectAsset>();
+
+  const recordMissingAsset = (
+    path: string,
+    license: SpdxAssetLicense,
+    reason: string,
+  ): void => {
+    if (!missingPathSet.has(path)) {
+      missingPathSet.add(path);
+      missingAssets.push({ path, reason, license });
+    }
+  };
 
   const recordViolationOrStrip = (path: string, license: SpdxAssetLicense): boolean => {
     if (!commercialOnly) return false;
@@ -712,6 +741,12 @@ export function collectExportProjectAssets(
           license: ref.provenance.license,
           commercialUseAllowed: ref.provenance.commercialUseAllowed,
         });
+      } else {
+        recordMissingAsset(
+          relPath,
+          ref.provenance.license,
+          'Referenced anchor image file is missing on disk',
+        );
       }
     }
     return ref;
@@ -756,6 +791,12 @@ export function collectExportProjectAssets(
             license: splat.provenance.license,
             commercialUseAllowed: splat.provenance.commercialUseAllowed,
           });
+        } else {
+          recordMissingAsset(
+            splat.relativePath,
+            splat.provenance.license,
+            'Referenced baked splat file is missing on disk',
+          );
         }
       }
 
@@ -785,6 +826,12 @@ export function collectExportProjectAssets(
               license: prov.license,
               commercialUseAllowed: prov.commercialUseAllowed,
             });
+          } else {
+            recordMissingAsset(
+              vis.relativePath,
+              prov.license,
+              'Referenced standee sprite file is missing on disk',
+            );
           }
         }
         return true;
@@ -840,6 +887,12 @@ export function collectExportProjectAssets(
             license: prov.license,
             commercialUseAllowed: prov.commercialUseAllowed,
           });
+        } else {
+          recordMissingAsset(
+            stem.relativePath,
+            prov.license,
+            'Referenced voice stem file is missing on disk',
+          );
         }
       }
       keptVoiceStems.push(stem);
@@ -863,6 +916,16 @@ export function collectExportProjectAssets(
       'NON_COMMERCIAL_ASSET',
       `Refusing --commercial-only export: ${nonCommercialViolations.length} non-commercial asset(s) present (${summary}). Re-run with --strip-nc to omit them.`,
       nonCommercialViolations,
+    );
+  }
+
+  if (missingAssets.length > 0) {
+    missingAssets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const summary = missingAssets.map((m) => m.path).join(', ');
+    throw new TarBundleError(
+      'MISSING_ASSET',
+      `Refusing export: ${missingAssets.length} referenced asset file(s) missing on disk (${summary}).`,
+      missingAssets,
     );
   }
 
@@ -920,8 +983,48 @@ export function collectExportProjectAssets(
 }
 
 /**
+ * Shared server-side export preflight gate: runs `auditTownReachability` on the post-strip
+ * cloned project and fails closed with `TarBundleError('UNSOLVABLE_WORLD')` when
+ * `audit.solvable === false`, unless the caller explicitly sets `allowUnsolvable: true`.
+ */
+export function runExportPreflightGate(
+  project: WalkWorldProject,
+  options?: ExportPreflightOptions,
+): ExportPreflightResult {
+  const audit = auditTownReachability(project);
+  const errorFindings = audit.findings.filter((f) => f.severity === 'error');
+  const warningCount = audit.findings.filter((f) => f.severity === 'warning').length;
+  const bakedRoomCount = project.rooms.filter((r) => Boolean(r.neural.bakedSplat)).length;
+  const auditSummary: BundleAuditSummary = {
+    solvable: audit.solvable,
+    roomCount: project.rooms.length,
+    bakedRoomCount,
+    reachableRoomCount: audit.reachableRoomIds.length,
+    discoverableCount: audit.discoverableCount,
+    errorCount: errorFindings.length,
+    warningCount,
+  };
+
+  if (!audit.solvable && !options?.allowUnsolvable) {
+    const details = errorFindings
+      .slice(0, 5)
+      .map((f) => `${f.code}: ${f.message}`)
+      .join('; ');
+    const suffix = errorFindings.length > 5 ? ` (+${errorFindings.length - 5} more)` : '';
+    throw new TarBundleError(
+      'UNSOLVABLE_WORLD',
+      `Refusing export: reachability audit reported solvable=false with ${errorFindings.length} error(s)${details ? ` (${details}${suffix})` : ''}. Fix the audit findings or re-run with --allow-unsolvable.`,
+      undefined,
+      errorFindings,
+    );
+  }
+
+  return { audit, auditSummary };
+}
+
+/**
  * Exports a Charter Worlds project and all referenced anchors/splats into a deterministic
- * `.cwbundle.tgz` archive with SHA-256 manifest and commercial-license gate enforcement.
+ * `.cwbundle.tgz` archive with SHA-256 manifest, reachability preflight, and commercial-license gate enforcement.
  */
 export function exportProjectBundle(
   store: ProjectStore,
@@ -929,11 +1032,22 @@ export function exportProjectBundle(
   options?: ExportBundleOptions,
 ): ExportBundleResult {
   const collected = collectExportProjectAssets(store, projectId, options);
-  const tarBuf = encodeDeterministicUstar(collected.entries);
+  const { auditSummary } = runExportPreflightGate(collected.project, {
+    allowUnsolvable: options?.allowUnsolvable,
+  });
+  const manifest = BundleManifestSchema.parse({
+    ...collected.manifest,
+    auditSummary,
+  });
+  const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  const entries = collected.entries.map((entry) =>
+    entry.path === 'bundle-manifest.json' ? { path: entry.path, data: manifestBuf } : entry,
+  );
+  const tarBuf = encodeDeterministicUstar(entries);
   const tgzBuffer = gzipDeterministic(tarBuf);
   return {
     tgzBuffer,
-    manifest: collected.manifest,
+    manifest,
     sha256: sha256Hex(tgzBuffer),
   };
 }

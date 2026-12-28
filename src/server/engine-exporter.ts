@@ -12,6 +12,11 @@ import { dirname, resolve } from 'node:path';
 import { CW_SCHEMA_VERSION, buildRoomCollisionGlb } from '../shared/glb-writer.js';
 import { inferRoomAcousticProfile, type RoomAcousticProfile } from '../shared/player-state.js';
 import { compileContentPack } from '../shared/rpg-compile.js';
+import {
+  DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
+  DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
+  type PropStateTransition,
+} from '../shared/living-schema.js';
 import type {
   BundleOmittedAsset,
   EquipmentRarityKey,
@@ -19,6 +24,7 @@ import type {
   OccupantAiProfile,
   OccupantCombatStats,
   RoomNode,
+  WalkGridData,
 } from '../shared/schema.js';
 import {
   DEFAULT_SPLAT_SPAWN_POSE,
@@ -26,9 +32,8 @@ import {
   type SplatAtmosphere,
   type SplatSpawnPose,
 } from '../shared/splat-math.js';
-import { auditTownReachability } from '../shared/town-audit.js';
 import { computeWalkGridTransformHash, extractWalkGrid } from '../shared/walk-grid.js';
-import { decodeWalkGrid } from '../shared/walk-grid-runtime.js';
+import { decodeWalkGrid, type DecodedWalkGrid } from '../shared/walk-grid-runtime.js';
 import { buildGodotPostImportScript, buildGodotRoomControllerScript } from './engine-templates/godot.js';
 import { buildImportGuideMarkdown } from './engine-templates/guides.js';
 import { buildUe5ImportScript } from './engine-templates/ue5.js';
@@ -42,7 +47,7 @@ import {
   encodeBakedSplatGlb,
   encodeBakedSpzV3,
 } from './splat-baker.js';
-import { collectExportProjectAssets } from './tar-bundle.js';
+import { collectExportProjectAssets, runExportPreflightGate } from './tar-bundle.js';
 import { encodeDeterministicZip, type ZipEntryInput } from './zip-writer.js';
 
 export type EngineExportTarget = 'godot' | 'unity' | 'ue5' | 'gltf';
@@ -65,6 +70,7 @@ export interface ExportEnginePackOptions {
   readonly returnZipBuffer?: boolean;
   readonly commercialOnly?: boolean;
   readonly stripNc?: boolean;
+  readonly allowUnsolvable?: boolean;
   readonly exportedAt?: string;
 }
 
@@ -128,6 +134,7 @@ export interface EngineWorldRoomManifest {
         readonly standeeKind?: string;
         readonly frameCount?: number;
       }>;
+      readonly transitions: PropStateTransition[];
       readonly standeeKind?: string;
       readonly frameCount?: number;
     };
@@ -268,7 +275,65 @@ export function exportEnginePack(
   });
 
   const project = collected.project;
-  const audit = auditTownReachability(project);
+
+  // Hydrate missing or stale WalkGrid data onto the cloned project BEFORE reachability auditing
+  // so auditTownReachability evaluates the exact collision meshes that will be shipped.
+  const preparedSplats = new Map<
+    string,
+    {
+      decodedSource: ReturnType<typeof decodeSplatSyncForBake>;
+      walkGridData: WalkGridData;
+      decodedGrid: DecodedWalkGrid;
+    }
+  >();
+
+  for (const room of project.rooms) {
+    const splat = room.neural.bakedSplat;
+    if (!splat) continue;
+    const rawSplatAsset = collected.assetEntries.get(splat.relativePath);
+    if (!rawSplatAsset) continue;
+
+    const decodedSource = decodeSplatSyncForBake(rawSplatAsset.data, splat.format);
+    const expectedHash = computeWalkGridTransformHash(
+      splat.transform,
+      splat.cropBox,
+      splat.captureEnvelope,
+    );
+    const existingGrid = splat.walkGrid;
+    let walkGridData = existingGrid;
+    let decodedGrid =
+      existingGrid && existingGrid.sourceTransformHash === expectedHash
+        ? (() => {
+            try {
+              return decodeWalkGrid(existingGrid);
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+
+    if (!walkGridData || !decodedGrid) {
+      const extracted = extractWalkGrid(decodedSource.cloud, {
+        transform: splat.transform,
+        cropBox: splat.cropBox,
+        spawnPose: splat.spawnPose,
+        entryPoses: splat.entryPoses,
+        portalAnchors: splat.portalAnchors,
+        walkOverrides: splat.walkOverrides,
+        captureEnvelope: splat.captureEnvelope,
+      });
+      walkGridData = extracted.walkGrid;
+      decodedGrid = extracted.decoded;
+      splat.walkGrid = walkGridData;
+    }
+
+    preparedSplats.set(room.id, { decodedSource, walkGridData, decodedGrid });
+  }
+
+  const { auditSummary } = runExportPreflightGate(project, {
+    allowUnsolvable: options.allowUnsolvable,
+  });
+
   const byPath = new Map<string, Buffer>();
   const roomManifests: EngineWorldRoomManifest[] = [];
   let bakedRoomCount = 0;
@@ -293,9 +358,9 @@ export function exportEnginePack(
     let prunedCount: number | undefined;
 
     if (splat) {
-      const rawSplatAsset = collected.assetEntries.get(splat.relativePath);
-      if (rawSplatAsset) {
-        const decodedSource = decodeSplatSyncForBake(rawSplatAsset.data, splat.format);
+      const prepared = preparedSplats.get(room.id);
+      if (prepared) {
+        const { decodedSource, walkGridData, decodedGrid } = prepared;
         const baked = bakeNormalizedSplat(decodedSource.cloud, {
           transform: splat.transform,
           cropBox: splat.cropBox,
@@ -327,39 +392,6 @@ export function exportEnginePack(
           splatBuf = Buffer.from(encodeBakedSplatGlb(baked.cloud, room.id));
         }
         byPath.set(splatFile, splatBuf);
-
-        // Reuse fresh WalkGrid or auto-extract on-the-fly so every 3DGS room always ships room.collision.glb
-        const expectedHash = computeWalkGridTransformHash(
-          splat.transform,
-          splat.cropBox,
-          splat.captureEnvelope,
-        );
-        const existingGrid = splat.walkGrid;
-        let walkGridData = existingGrid;
-        let decodedGrid =
-          existingGrid && existingGrid.sourceTransformHash === expectedHash
-            ? (() => {
-                try {
-                  return decodeWalkGrid(existingGrid);
-                } catch {
-                  return null;
-                }
-              })()
-            : null;
-
-        if (!walkGridData || !decodedGrid) {
-          const extracted = extractWalkGrid(decodedSource.cloud, {
-            transform: splat.transform,
-            cropBox: splat.cropBox,
-            spawnPose: splat.spawnPose,
-            entryPoses: splat.entryPoses,
-            portalAnchors: splat.portalAnchors,
-            walkOverrides: splat.walkOverrides,
-            captureEnvelope: splat.captureEnvelope,
-          });
-          walkGridData = extracted.walkGrid;
-          decodedGrid = extracted.decoded;
-        }
 
         const collisionBytes = buildRoomCollisionGlb(room, walkGridData, decodedGrid, {
           roomExits,
@@ -401,116 +433,212 @@ export function exportEnginePack(
         };
       });
 
-    const hotspots = Object.entries(splat?.hotspotAnchors ?? {})
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([interactableId, pin]) => {
-        const ia = interactableById.get(interactableId);
-        const mappedPropStates = pin.propMachine
-          ? pin.propMachine.states.map((st) => ({
-              id: st.id,
-              ...(st.label ? { label: st.label } : {}),
-              visible: st.visible !== false,
-              ...(st.spriteLayerIndex !== undefined
-                ? { spriteLayerIndex: st.spriteLayerIndex }
-                : {}),
-              ...(st.collisionRadiusMeters !== undefined
-                ? { collisionRadiusMeters: st.collisionRadiusMeters }
-                : {}),
-              ...(st.standeeVisual?.relativePath
-                ? {
-                    spriteFile: st.standeeVisual.relativePath,
-                    standeeKind: st.standeeVisual.kind,
-                    frameCount: st.standeeVisual.frameCount,
-                  }
-                : {}),
-            }))
-          : undefined;
-        return {
-          interactableId,
-          name: ia?.name ?? interactableId,
-          iconKind: ia?.iconKind ?? 'inspect',
-          position: [pin.position[0], pin.position[1], pin.position[2]] as [
-            number,
-            number,
-            number,
-          ],
-          ...(ia?.inspectText ? { inspectText: ia.inspectText } : {}),
-          ...(ia?.setsFlag ? { setsFlag: ia.setsFlag } : {}),
-          ...(ia?.requiresFlag ? { requiresFlag: ia.requiresFlag } : {}),
-          ...(pin.propMachine && mappedPropStates
-            ? {
-                propInitialState: pin.propMachine.initialState,
-                propStates: mappedPropStates,
-                propMachine: {
-                  initialState: pin.propMachine.initialState,
-                  states: mappedPropStates,
-                  ...(pin.standeeVisual
+    const hotspots: EngineWorldRoomManifest['hotspots'] = splat
+      ? Object.entries(splat.hotspotAnchors ?? {})
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([interactableId, pin]) => {
+            const ia = interactableById.get(interactableId);
+            const mappedPropStates = pin.propMachine
+              ? pin.propMachine.states.map((st) => ({
+                  id: st.id,
+                  ...(st.label ? { label: st.label } : {}),
+                  visible: st.visible !== false,
+                  ...(st.spriteLayerIndex !== undefined
+                    ? { spriteLayerIndex: st.spriteLayerIndex }
+                    : {}),
+                  ...(st.collisionRadiusMeters !== undefined
+                    ? { collisionRadiusMeters: st.collisionRadiusMeters }
+                    : {}),
+                  ...(st.standeeVisual?.relativePath
                     ? {
-                        standeeKind: pin.standeeVisual.kind,
-                        frameCount: pin.standeeVisual.frameCount,
+                        spriteFile: st.standeeVisual.relativePath,
+                        standeeKind: st.standeeVisual.kind,
+                        frameCount: st.standeeVisual.frameCount,
                       }
                     : {}),
-                },
-              }
-            : {}),
-          ...(pin.standeeVisual?.relativePath
-            ? {
-                spriteFile: pin.standeeVisual.relativePath,
-                standeeKind: pin.standeeVisual.kind,
-                frameCount: pin.standeeVisual.frameCount,
-              }
-            : {}),
-        };
-      });
+                }))
+              : undefined;
+            const mappedPropTransitions: PropStateTransition[] | undefined = pin.propMachine
+              ? pin.propMachine.transitions.map((tr) => ({
+                  id: tr.id,
+                  fromState: tr.fromState,
+                  toState: tr.toState,
+                  ...(tr.toStateOnFail ? { toStateOnFail: tr.toStateOnFail } : {}),
+                  ...(tr.actionLabel ? { actionLabel: tr.actionLabel } : {}),
+                  ...(tr.requiresFlags && tr.requiresFlags.length > 0
+                    ? { requiresFlags: [...tr.requiresFlags] }
+                    : {}),
+                  ...(tr.requiresItems && tr.requiresItems.length > 0
+                    ? { requiresItems: [...tr.requiresItems] }
+                    : {}),
+                  ...(tr.consumesItems && tr.consumesItems.length > 0
+                    ? { consumesItems: [...tr.consumesItems] }
+                    : {}),
+                  ...(tr.setsFlags && tr.setsFlags.length > 0
+                    ? { setsFlags: [...tr.setsFlags] }
+                    : {}),
+                  ...(tr.grantsItems && tr.grantsItems.length > 0
+                    ? { grantsItems: [...tr.grantsItems] }
+                    : {}),
+                  ...(tr.skillCheck
+                    ? {
+                        skillCheck: {
+                          expression: tr.skillCheck.expression,
+                          dc: tr.skillCheck.dc,
+                          retryable: tr.skillCheck.retryable,
+                          ...(tr.skillCheck.failState ? { failState: tr.skillCheck.failState } : {}),
+                          ...(tr.skillCheck.toStateOnFail
+                            ? { toStateOnFail: tr.skillCheck.toStateOnFail }
+                            : {}),
+                          ...(tr.skillCheck.failNextNodeId
+                            ? { failNextNodeId: tr.skillCheck.failNextNodeId }
+                            : {}),
+                          ...(tr.skillCheck.failSetsFlags && tr.skillCheck.failSetsFlags.length > 0
+                            ? { failSetsFlags: [...tr.skillCheck.failSetsFlags] }
+                            : {}),
+                        },
+                      }
+                    : {}),
+                  ...(tr.narration ? { narration: tr.narration } : {}),
+                }))
+              : undefined;
+            return {
+              interactableId,
+              name: ia?.name ?? interactableId,
+              iconKind: ia?.iconKind ?? 'inspect',
+              position: [pin.position[0], pin.position[1], pin.position[2]] as [
+                number,
+                number,
+                number,
+              ],
+              ...(ia?.inspectText ? { inspectText: ia.inspectText } : {}),
+              ...(ia?.setsFlag ? { setsFlag: ia.setsFlag } : {}),
+              ...(ia?.requiresFlag ? { requiresFlag: ia.requiresFlag } : {}),
+              ...(pin.propMachine && mappedPropStates
+                ? {
+                    propInitialState: pin.propMachine.initialState,
+                    propStates: mappedPropStates,
+                    propMachine: {
+                      initialState: pin.propMachine.initialState,
+                      states: mappedPropStates,
+                      transitions: mappedPropTransitions ?? [],
+                      ...(pin.standeeVisual
+                        ? {
+                            standeeKind: pin.standeeVisual.kind,
+                            frameCount: pin.standeeVisual.frameCount,
+                          }
+                        : {}),
+                    },
+                  }
+                : {}),
+              ...(pin.standeeVisual?.relativePath
+                ? {
+                    spriteFile: pin.standeeVisual.relativePath,
+                    standeeKind: pin.standeeVisual.kind,
+                    frameCount: pin.standeeVisual.frameCount,
+                  }
+                : {}),
+            };
+          })
+      : [...room.interactables]
+          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          .map((ia) => ({
+            interactableId: ia.id,
+            name: ia.name,
+            iconKind: ia.iconKind ?? 'inspect',
+            position: [0, 0, 0] as [number, number, number],
+            ...(ia.inspectText ? { inspectText: ia.inspectText } : {}),
+            ...(ia.setsFlag ? { setsFlag: ia.setsFlag } : {}),
+            ...(ia.requiresFlag ? { requiresFlag: ia.requiresFlag } : {}),
+          }));
 
-    const occupants = Object.entries(splat?.occupantAnchors ?? {})
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([occupantId, anchor]) => {
-        const occ = occupantById.get(occupantId);
-        const dialogueId = anchor.dialogueId ?? occ?.dialogueId;
-        const vis = anchor.standeeVisual;
-        return {
-          occupantId,
-          entityId: occ?.engineEntityId ?? occupantId,
-          name: anchor.label?.trim() || occ?.name || occupantId,
-          role: occ?.role ?? 'npc',
-          position: [anchor.position[0], anchor.position[1], anchor.position[2]] as [
-            number,
-            number,
-            number,
-          ],
-          facingYawDeg: anchor.facingYawDeg,
-          collisionRadiusMeters: anchor.collisionRadiusMeters,
-          interactRadiusMeters: anchor.interactRadiusMeters,
-          solid: anchor.solid !== false,
-          ...(dialogueId ? { dialogueId } : {}),
-          ...(vis?.relativePath ? { spriteFile: vis.relativePath } : {}),
-          frameCount: vis?.frameCount ?? 1,
-          worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
-          worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
-          ...(occ?.faction ? { faction: occ.faction } : {}),
-          ...(occ?.aiProfile ? { aiProfile: occ.aiProfile } : {}),
-          ...(occ?.combatStats
-            ? {
-                combatStats: {
-                  maxHp: occ.combatStats.maxHp,
-                  maxStamina: occ.combatStats.maxStamina,
-                  might: occ.combatStats.might,
-                  agility: occ.combatStats.agility,
-                  will: occ.combatStats.will,
-                },
-              }
-            : {}),
-          ...(occ?.engageOnEntry ? { engageOnEntry: true } : {}),
-          ...(occ?.aggroRadiusMeters !== undefined
-            ? { aggroRadiusMeters: occ.aggroRadiusMeters }
-            : {}),
-          ...(occ?.defeatSetsFlag ? { defeatSetsFlag: occ.defeatSetsFlag } : {}),
-          ...(occ?.lootItemIds && occ.lootItemIds.length > 0
-            ? { lootItemIds: [...occ.lootItemIds] }
-            : {}),
-        };
-      });
+    const occupants: EngineWorldRoomManifest['occupants'] = splat
+      ? Object.entries(splat.occupantAnchors ?? {})
+          .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+          .map(([occupantId, anchor]) => {
+            const occ = occupantById.get(occupantId);
+            const dialogueId = anchor.dialogueId ?? occ?.dialogueId;
+            const vis = anchor.standeeVisual;
+            return {
+              occupantId,
+              entityId: occ?.engineEntityId ?? occupantId,
+              name: anchor.label?.trim() || occ?.name || occupantId,
+              role: occ?.role ?? 'npc',
+              position: [anchor.position[0], anchor.position[1], anchor.position[2]] as [
+                number,
+                number,
+                number,
+              ],
+              facingYawDeg: anchor.facingYawDeg,
+              collisionRadiusMeters: anchor.collisionRadiusMeters,
+              interactRadiusMeters: anchor.interactRadiusMeters,
+              solid: anchor.solid !== false,
+              ...(dialogueId ? { dialogueId } : {}),
+              ...(vis?.relativePath ? { spriteFile: vis.relativePath } : {}),
+              frameCount: vis?.frameCount ?? 1,
+              worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
+              worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
+              ...(occ?.faction ? { faction: occ.faction } : {}),
+              ...(occ?.aiProfile ? { aiProfile: occ.aiProfile } : {}),
+              ...(occ?.combatStats
+                ? {
+                    combatStats: {
+                      maxHp: occ.combatStats.maxHp,
+                      maxStamina: occ.combatStats.maxStamina,
+                      might: occ.combatStats.might,
+                      agility: occ.combatStats.agility,
+                      will: occ.combatStats.will,
+                    },
+                  }
+                : {}),
+              ...(occ?.engageOnEntry ? { engageOnEntry: true } : {}),
+              ...(occ?.aggroRadiusMeters !== undefined
+                ? { aggroRadiusMeters: occ.aggroRadiusMeters }
+                : {}),
+              ...(occ?.defeatSetsFlag ? { defeatSetsFlag: occ.defeatSetsFlag } : {}),
+              ...(occ?.lootItemIds && occ.lootItemIds.length > 0
+                ? { lootItemIds: [...occ.lootItemIds] }
+                : {}),
+            };
+          })
+      : [...room.occupants]
+          .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          .map((occ) => ({
+            occupantId: occ.id,
+            entityId: occ.engineEntityId ?? occ.id,
+            name: occ.name,
+            role: occ.role,
+            position: [0, 0, 0] as [number, number, number],
+            facingYawDeg: 0,
+            collisionRadiusMeters: DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
+            interactRadiusMeters: DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
+            solid: true,
+            ...(occ.dialogueId ? { dialogueId: occ.dialogueId } : {}),
+            frameCount: 1,
+            worldWidthMeters: 0.72,
+            worldHeightMeters: 1.72,
+            ...(occ.faction ? { faction: occ.faction } : {}),
+            ...(occ.aiProfile ? { aiProfile: occ.aiProfile } : {}),
+            ...(occ.combatStats
+              ? {
+                  combatStats: {
+                    maxHp: occ.combatStats.maxHp,
+                    maxStamina: occ.combatStats.maxStamina,
+                    might: occ.combatStats.might,
+                    agility: occ.combatStats.agility,
+                    will: occ.combatStats.will,
+                  },
+                }
+              : {}),
+            ...(occ.engageOnEntry ? { engageOnEntry: true } : {}),
+            ...(occ.aggroRadiusMeters !== undefined
+              ? { aggroRadiusMeters: occ.aggroRadiusMeters }
+              : {}),
+            ...(occ.defeatSetsFlag ? { defeatSetsFlag: occ.defeatSetsFlag } : {}),
+            ...(occ.lootItemIds && occ.lootItemIds.length > 0
+              ? { lootItemIds: [...occ.lootItemIds] }
+              : {}),
+          }));
 
     roomManifests.push({
       id: room.id,
@@ -660,13 +788,8 @@ export function exportEnginePack(
     ...(equipmentSummary.length > 0 ? { equipmentSummary } : {}),
     rooms: roomManifests,
     auditSummary: {
-      solvable: audit.solvable,
-      roomCount: project.rooms.length,
+      ...auditSummary,
       bakedRoomCount,
-      reachableRoomCount: audit.reachableRoomIds.length,
-      discoverableCount: audit.discoverableCount,
-      errorCount: audit.findings.filter((f) => f.severity === 'error').length,
-      warningCount: audit.findings.filter((f) => f.severity === 'warning').length,
     },
   };
 

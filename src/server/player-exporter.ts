@@ -29,6 +29,7 @@ import { ProjectStore } from './project-store.js';
 import {
   TarBundleError,
   collectExportProjectAssets,
+  runExportPreflightGate,
   verifyAndDecodeProjectBundle,
 } from './tar-bundle.js';
 import { encodeDeterministicZip, type ZipEntryInput } from './zip-writer.js';
@@ -69,6 +70,7 @@ export interface ExportStaticPlayerOptions {
   returnZipBuffer?: boolean;
   commercialOnly?: boolean;
   stripNc?: boolean;
+  allowUnsolvable?: boolean;
   exportedAt?: string;
   playerDistDir?: string;
 }
@@ -177,6 +179,9 @@ export function exportStaticPlayer(
     stripNc: options.stripNc,
     exportedAt: options.exportedAt,
   });
+  const { auditSummary } = runExportPreflightGate(collected.project, {
+    allowUnsolvable: options.allowUnsolvable,
+  });
 
   const compiledRpg = compileContentPack(collected.project);
   const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
@@ -199,9 +204,13 @@ export function exportStaticPlayer(
       ? {
           ...collected.manifest,
           files: collected.manifest.files.filter((f) => !f.path.startsWith('voices/')),
+          auditSummary,
         }
-      : collected.manifest;
-  if (compiledRpg === null && finalManifest !== collected.manifest) {
+      : {
+          ...collected.manifest,
+          auditSummary,
+        };
+  if (compiledRpg === null) {
     byPath.set(
       'bundle-manifest.json',
       Buffer.from(JSON.stringify(finalManifest, null, 2) + '\n', 'utf8'),
@@ -240,6 +249,7 @@ export function exportStaticPlayer(
     finalManifest = {
       ...collected.manifest,
       files: mergedFiles,
+      auditSummary,
     };
     byPath.set(
       'bundle-manifest.json',

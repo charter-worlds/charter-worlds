@@ -1112,6 +1112,7 @@ describe('Wave 11 — in-process runCli across audit, import-sprite, init, help,
         '--out',
         bundlePath,
         '--commercial-only',
+        '--allow-unsolvable',
       ]),
     );
     expect(existsSync(bundlePath)).toBe(true);
@@ -1143,7 +1144,7 @@ describe('Wave 11 — in-process runCli across audit, import-sprite, init, help,
     // 7. export player & export engine
     const engineOut = join(workRoot, 'godot-out');
     const expEngine = await captureConsole(() =>
-      runCli(['export', 'engine', demoDir, '--target', 'godot', '--out', engineOut]),
+      runCli(['export', 'engine', demoDir, '--target', 'godot', '--out', engineOut, '--allow-unsolvable']),
     );
     expect(JSON.parse(expEngine.stdout.join('\n')).target).toBe('godot');
 
