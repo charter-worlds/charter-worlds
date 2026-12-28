@@ -32,6 +32,10 @@ boundaries:
     globs:
       - "*"
     role: config
+  - name: schemas
+    globs:
+      - schemas/**
+    role: config
   - name: scripts
     globs:
       - scripts/**

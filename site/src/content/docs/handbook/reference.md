@@ -3,7 +3,7 @@ title: CLI, Loopback HTTP/WS Server & TypeScript API Reference
 description: Complete live-verified reference for every charter-worlds CLI subcommand and flag (including --colab-* and bake-voices), environment variables, exit and error codes, loopback Studio HTTP and /api/stage binary WS endpoints, and public TypeScript exports.
 ---
 
-This reference mirrors live `dist/server/cli.js --help`, `src/server/studio-server.ts`, and the compiled `.d.ts` declarations across `.`, `./splat-codec`, and `./server`.
+This reference mirrors live `dist/server/cli.js --help`, `src/server/studio-server.ts`, and the compiled `.d.ts` declarations across `.`, `./splat-codec`, `./canon-contract`, and `./server`.
 
 ---
 
@@ -25,6 +25,8 @@ Usage:
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
+  charter-worlds canon import <file.cwcanon.tgz | world-manifest.json> [--data-dir <dir>] [--project-id <id>] [--overwrite] [--json]
+  charter-worlds canon inspect <file.cwcanon.tgz | world-manifest.json> [--json]
 ```
 
 ### Global & Studio Server Options
