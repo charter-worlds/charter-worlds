@@ -50,6 +50,8 @@ export type TownAuditFindingCode =
   | 'DEAD_END_CHOICE_BRANCH'
   | 'IRREVERSIBLE_PROP_SINK_WARNING'
   | 'OCCUPANT_BLOCKS_WALKGRID_PATH'
+  | 'WALKGRID_UNWALKABLE_POSE'
+  | 'WALKGRID_PATH_UNREACHABLE'
   | 'UNRESOLVABLE_HOSTILE_CHOKEPOINT'
   | 'MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER'
   | 'OVERTUNED_MANDATORY_ENCOUNTER'
@@ -181,6 +183,16 @@ export const TOWN_AUDIT_FINDING_META: Readonly<Record<TownAuditFindingCode, Town
       title: 'Occupant Blocks WalkGrid Path',
       remediation:
         'Reposition the occupant anchor, reduce collisionRadiusMeters, or widen the walkable corridor so players can pass cleanly.',
+    },
+    WALKGRID_UNWALKABLE_POSE: {
+      title: 'Unwalkable WalkGrid Pose',
+      remediation:
+        'Move the room spawnPose or entryPose onto a walkable WalkGrid cell, or widen the WalkGrid so a walkable cell lies within 1.5 m of the pose.',
+    },
+    WALKGRID_PATH_UNREACHABLE: {
+      title: 'Unreachable WalkGrid Anchor',
+      remediation:
+        'Connect the WalkGrid floor between the room spawnPose/entryPose and this portal, hotspot, or entryPose, or reposition the anchor onto the connected walkable region.',
     },
     UNRESOLVABLE_HOSTILE_CHOKEPOINT: {
       title: 'Unresolvable Hostile Chokepoint',
@@ -1688,6 +1700,130 @@ function stampWalkGridDiscs(
   return scratchCells;
 }
 
+function doesDiscBlockCell(
+  decoded: DecodedWalkGrid,
+  disc: WalkGridDisc,
+  gx: number,
+  gz: number,
+): boolean {
+  const cs = decoded.cellSizeMeters;
+  const cx = decoded.originX + (gx + 0.5) * cs;
+  const cz = decoded.originZ + (gz + 0.5) * cs;
+  const blockRadius = disc.radiusMeters + PLAYER_CAPSULE_RADIUS_METERS;
+  const dx = cx - disc.x;
+  const dz = cz - disc.z;
+  return dx * dx + dz * dz <= blockRadius * blockRadius;
+}
+
+function collectAlwaysSolidPropDiscs(
+  room: RoomNode,
+  reachablePropStates?: ReadonlyMap<string, ReadonlySet<string>>,
+): WalkGridDisc[] {
+  const splat = room.neural.bakedSplat;
+  if (!splat?.hotspotAnchors) return [];
+  const discs: WalkGridDisc[] = [];
+
+  // Only stamp a dynamic prop obstacle in chokepoint BFS when EVERY reachable state of that prop blocks!
+  for (const [iaId, anchor] of Object.entries(splat.hotspotAnchors).sort(([a], [b]) => cmpUtf16(a, b))) {
+    const pm = anchor.propMachine;
+    if (!pm || pm.states.length === 0) continue;
+
+    let candidateStateIds: ReadonlySet<string>;
+    if (reachablePropStates) {
+      candidateStateIds = reachablePropStates.get(`${room.id}:${iaId}`) ?? new Set<string>([pm.initialState]);
+    } else {
+      const visited = new Set<string>([pm.initialState]);
+      const queue: string[] = [pm.initialState];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const tr of pm.transitions ?? []) {
+          if (tr.fromState === cur && !visited.has(tr.toState)) {
+            visited.add(tr.toState);
+            queue.push(tr.toState);
+          }
+        }
+      }
+      candidateStateIds = visited;
+    }
+
+    if (candidateStateIds.size === 0) continue;
+    let allBlocking = true;
+    let minRadius = Infinity;
+    for (const sid of candidateStateIds) {
+      const st = pm.states.find((s) => s.id === sid);
+      const r = st && st.visible !== false ? (st.collisionRadiusMeters ?? 0) : 0;
+      if (!(r > 0)) {
+        allBlocking = false;
+        break;
+      }
+      if (r < minRadius) minRadius = r;
+    }
+    if (allBlocking && Number.isFinite(minRadius) && minRadius > 0) {
+      discs.push({
+        id: iaId,
+        kind: 'prop',
+        x: anchor.position[0],
+        z: anchor.position[2],
+        radiusMeters: minRadius,
+      });
+    }
+  }
+  return discs;
+}
+
+interface WalkGridStartPoseSpec {
+  kind: 'spawn' | 'entry';
+  key: string;
+  label: string;
+  entryFromId?: string;
+  x: number;
+  z: number;
+}
+
+function collectRoomWalkGridStartPoses(
+  splat: NonNullable<RoomNode['neural']['bakedSplat']>,
+  decoded: DecodedWalkGrid,
+): WalkGridStartPoseSpec[] {
+  const spawnX = splat.spawnPose?.position[0] ?? decoded.originX + decoded.width * decoded.cellSizeMeters * 0.5;
+  const spawnZ = splat.spawnPose?.position[2] ?? decoded.originZ + decoded.height * decoded.cellSizeMeters * 0.5;
+  const starts: WalkGridStartPoseSpec[] = [
+    {
+      kind: 'spawn',
+      key: 'spawn',
+      label: 'spawnPose',
+      x: spawnX,
+      z: spawnZ,
+    },
+  ];
+  for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
+    starts.push({
+      kind: 'entry',
+      key: `entry:${fromId}`,
+      label: `entryPose "${fromId}"`,
+      entryFromId: fromId,
+      x: pose.position[0],
+      z: pose.position[2],
+    });
+  }
+  return starts;
+}
+
+function mergeFlagClauses(target: Map<string, string[][]>, key: string, incoming: string[][]): void {
+  const existing = target.get(key);
+  if (!existing) {
+    target.set(key, incoming.map((c) => [...c]));
+    return;
+  }
+  const seen = new Set(existing.map((c) => c.join('|')));
+  for (const clause of incoming) {
+    const sig = clause.join('|');
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      existing.push([...clause]);
+    }
+  }
+}
+
 interface HostileWalkGridChokepoint {
   roomId: string;
   roomName: string;
@@ -1742,6 +1878,9 @@ function analyzeHostileWalkGridChokepoints(
 
     if (hostileDiscs.length === 0) continue;
 
+    // Include always-solid propMachine discs in permanentDiscs so joint prop + hostile chokepoints are detected
+    permanentDiscs.push(...collectAlwaysSolidPropDiscs(room));
+
     let decoded: DecodedWalkGrid;
     try {
       decoded = decodeWalkGrid(splat.walkGrid);
@@ -1749,127 +1888,131 @@ function analyzeHostileWalkGridChokepoints(
       continue;
     }
 
-    const spawnX = splat.spawnPose?.position[0] ?? decoded.originX + decoded.width * decoded.cellSizeMeters * 0.5;
-    const spawnZ = splat.spawnPose?.position[2] ?? decoded.originZ + decoded.height * decoded.cellSizeMeters * 0.5;
-    const baseStart = findNearestUnblockedCell(decoded, decoded.cells, spawnX, spawnZ, 1.5);
-    if (!baseStart) continue;
-
-    const spawnIdx = baseStart[1] * decoded.width + baseStart[0];
     const permCells = stampWalkGridDiscs(decoded, decoded.cells, permanentDiscs);
-    if (permCells[spawnIdx] === WALK_CELL_BLOCKED) continue; // Permanent non-hostile overlap reported in Pass 5
-
-    // Check if any hostile disc directly overlaps spawnPose
-    let anySpawnOverlap = false;
-    for (const hd of hostileDiscs) {
-      const singleCells = stampWalkGridDiscs(decoded, permCells, [hd]);
-      if (singleCells[spawnIdx] === WALK_CELL_BLOCKED) {
-        anySpawnOverlap = true;
-        spawnOverlapFindings.push({
-          code: 'UNRESOLVABLE_HOSTILE_CHOKEPOINT',
-          severity: 'error',
-          roomId: room.id,
-          occupantId: hd.id,
-          message: `Solid hostile "${hd.id}" in "${room.name}" overlaps the room spawnPose on the WalkGrid, trapping the player on entry.`,
-        });
-      }
-    }
-    if (anySpawnOverlap) continue;
-
-    const permVisited = runWalkGridBfsFromCell(decoded, permCells, baseStart[0], baseStart[1]);
     const allWithHostilesCells = stampWalkGridDiscs(decoded, permCells, hostileDiscs);
-    const allWithHostilesVisited = runWalkGridBfsFromCell(
-      decoded,
-      allWithHostilesCells,
-      baseStart[0],
-      baseStart[1],
-    );
+    const startPoses = collectRoomWalkGridStartPoses(splat, decoded);
+    const seenChokepointKeys = new Set<string>();
 
-    // Precompute single-hostile BFS maps lazily when any portal/hotspot/entryPose is conditionally blocked
-    let perHostileVisited: Map<string, Uint8Array> | null = null;
-    const getPerHostileVisited = (): Map<string, Uint8Array> => {
-      if (perHostileVisited) return perHostileVisited;
-      perHostileVisited = new Map();
-      for (const hd of hostileDiscs) {
-        const c = stampWalkGridDiscs(decoded, permCells, [hd]);
-        perHostileVisited.set(hd.id, runWalkGridBfsFromCell(decoded, c, baseStart[0], baseStart[1]));
-      }
-      return perHostileVisited;
-    };
+    for (const sp of startPoses) {
+      const baseStart = findNearestUnblockedCell(decoded, decoded.cells, sp.x, sp.z, 1.5);
+      // Unwalkable spawnPose / entryPose is reported by Pass 5 (WALKGRID_UNWALKABLE_POSE) for every room with a WalkGrid
+      if (!baseStart) continue;
 
-    const resolveBlockingClauses = (
-      x: number,
-      z: number,
-      reachR: number,
-    ): { clauses: string[][]; primaryOccupantId: string } => {
-      const clauses: string[][] = [];
-      let primaryOccupantId = hostileDiscs[0]!.id;
-      const singleMap = getPerHostileVisited();
+      const startIdx = baseStart[1] * decoded.width + baseStart[0];
+      if (permCells[startIdx] === WALK_CELL_BLOCKED) continue; // Permanent non-hostile overlap reported in Pass 5
+
+      // Check if any hostile disc directly overlaps this start pose
+      let anySpawnOverlap = false;
       for (const hd of hostileDiscs) {
-        const vis = singleMap.get(hd.id)!;
-        if (!hasReachableCellNear(decoded, vis, x, z, reachR)) {
-          if (clauses.length === 0) primaryOccupantId = hd.id;
-          clauses.push([`defeated:${hd.entityId ?? hd.id}`]);
+        if (doesDiscBlockCell(decoded, hd, baseStart[0], baseStart[1])) {
+          anySpawnOverlap = true;
+          spawnOverlapFindings.push({
+            code: 'UNRESOLVABLE_HOSTILE_CHOKEPOINT',
+            severity: 'error',
+            roomId: room.id,
+            occupantId: hd.id,
+            message: `Solid hostile "${hd.id}" in "${room.name}" overlaps ${sp.kind === 'spawn' ? 'the room spawnPose' : sp.label} on the WalkGrid, trapping the player on entry.`,
+          });
         }
       }
-      if (clauses.length === 0) {
-        // Parallel wall of 2+ hostiles side-by-side: clearing ANY member of the wall opens a gap
-        clauses.push(hostileDiscs.map((hd) => `defeated:${hd.entityId ?? hd.id}`));
-      }
-      return { clauses, primaryOccupantId };
-    };
+      if (anySpawnOverlap) continue;
 
-    for (const [exitId, portal] of Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
-      const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
-      if (
-        hasReachableCellNear(decoded, permVisited, portal.position[0], portal.position[2], reachR) &&
-        !hasReachableCellNear(decoded, allWithHostilesVisited, portal.position[0], portal.position[2], reachR)
-      ) {
-        const { clauses, primaryOccupantId } = resolveBlockingClauses(portal.position[0], portal.position[2], reachR);
-        exitClauses.set(`${room.id}:${exitId}`, clauses);
+      const permVisited = runWalkGridBfsFromCell(decoded, permCells, baseStart[0], baseStart[1]);
+      const allWithHostilesVisited = runWalkGridBfsFromCell(
+        decoded,
+        allWithHostilesCells,
+        baseStart[0],
+        baseStart[1],
+      );
+
+      // Precompute single-hostile BFS maps lazily when any portal/hotspot/entryPose is conditionally blocked
+      let perHostileVisited: Map<string, Uint8Array> | null = null;
+      const getPerHostileVisited = (): Map<string, Uint8Array> => {
+        if (perHostileVisited) return perHostileVisited;
+        perHostileVisited = new Map();
+        for (const hd of hostileDiscs) {
+          const c = stampWalkGridDiscs(decoded, permCells, [hd]);
+          perHostileVisited.set(hd.id, runWalkGridBfsFromCell(decoded, c, baseStart[0], baseStart[1]));
+        }
+        return perHostileVisited;
+      };
+
+      const resolveBlockingClauses = (
+        x: number,
+        z: number,
+        reachR: number,
+      ): { clauses: string[][]; primaryOccupantId: string } => {
+        const clauses: string[][] = [];
+        let primaryOccupantId = hostileDiscs[0]!.id;
+        const singleMap = getPerHostileVisited();
+        for (const hd of hostileDiscs) {
+          const vis = singleMap.get(hd.id)!;
+          if (!hasReachableCellNear(decoded, vis, x, z, reachR)) {
+            if (clauses.length === 0) primaryOccupantId = hd.id;
+            clauses.push([`defeated:${hd.entityId ?? hd.id}`]);
+          }
+        }
+        if (clauses.length === 0) {
+          // Parallel wall of 2+ hostiles side-by-side: clearing ANY member of the wall opens a gap
+          clauses.push(hostileDiscs.map((hd) => `defeated:${hd.entityId ?? hd.id}`));
+        }
+        return { clauses, primaryOccupantId };
+      };
+
+      const recordChokepoint = (
+        targetKind: 'portal' | 'hotspot' | 'entryPose',
+        targetId: string,
+        primaryBlockerOccupantId: string,
+        clauses: string[][],
+      ): void => {
+        const clausesSig = clauses.map((c) => c.join('|')).join('&&');
+        const dedupeKey = `${room.id}:${targetKind}:${targetId}:${clausesSig}`;
+        if (seenChokepointKeys.has(dedupeKey)) return;
+        seenChokepointKeys.add(dedupeKey);
         chokepoints.push({
           roomId: room.id,
           roomName: room.name,
-          targetKind: 'portal',
-          targetId: exitId,
-          primaryBlockerOccupantId: primaryOccupantId,
+          targetKind,
+          targetId,
+          primaryBlockerOccupantId,
           clauses,
         });
-      }
-    }
+      };
 
-    for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
-      const reachR = 1.25;
-      if (
-        hasReachableCellNear(decoded, permVisited, hotspot.position[0], hotspot.position[2], reachR) &&
-        !hasReachableCellNear(decoded, allWithHostilesVisited, hotspot.position[0], hotspot.position[2], reachR)
-      ) {
-        const { clauses, primaryOccupantId } = resolveBlockingClauses(hotspot.position[0], hotspot.position[2], reachR);
-        hotspotClauses.set(`${room.id}:${iaId}`, clauses);
-        chokepoints.push({
-          roomId: room.id,
-          roomName: room.name,
-          targetKind: 'hotspot',
-          targetId: iaId,
-          primaryBlockerOccupantId: primaryOccupantId,
-          clauses,
-        });
+      for (const [exitId, portal] of Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
+        const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
+        if (
+          hasReachableCellNear(decoded, permVisited, portal.position[0], portal.position[2], reachR) &&
+          !hasReachableCellNear(decoded, allWithHostilesVisited, portal.position[0], portal.position[2], reachR)
+        ) {
+          const { clauses, primaryOccupantId } = resolveBlockingClauses(portal.position[0], portal.position[2], reachR);
+          mergeFlagClauses(exitClauses, `${room.id}:${exitId}`, clauses);
+          recordChokepoint('portal', exitId, primaryOccupantId, clauses);
+        }
       }
-    }
 
-    for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
-      if (
-        hasReachableCellNear(decoded, permVisited, pose.position[0], pose.position[2], 0.45) &&
-        !hasReachableCellNear(decoded, allWithHostilesVisited, pose.position[0], pose.position[2], 0.45)
-      ) {
-        const { clauses, primaryOccupantId } = resolveBlockingClauses(pose.position[0], pose.position[2], 0.45);
-        chokepoints.push({
-          roomId: room.id,
-          roomName: room.name,
-          targetKind: 'entryPose',
-          targetId: fromId,
-          primaryBlockerOccupantId: primaryOccupantId,
-          clauses,
-        });
+      for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
+        const reachR = 1.25;
+        if (
+          hasReachableCellNear(decoded, permVisited, hotspot.position[0], hotspot.position[2], reachR) &&
+          !hasReachableCellNear(decoded, allWithHostilesVisited, hotspot.position[0], hotspot.position[2], reachR)
+        ) {
+          const { clauses, primaryOccupantId } = resolveBlockingClauses(hotspot.position[0], hotspot.position[2], reachR);
+          mergeFlagClauses(hotspotClauses, `${room.id}:${iaId}`, clauses);
+          recordChokepoint('hotspot', iaId, primaryOccupantId, clauses);
+        }
+      }
+
+      if (sp.kind === 'spawn') {
+        for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
+          if (
+            hasReachableCellNear(decoded, permVisited, pose.position[0], pose.position[2], 0.45) &&
+            !hasReachableCellNear(decoded, allWithHostilesVisited, pose.position[0], pose.position[2], 0.45)
+          ) {
+            const { clauses, primaryOccupantId } = resolveBlockingClauses(pose.position[0], pose.position[2], 0.45);
+            recordChokepoint('entryPose', fromId, primaryOccupantId, clauses);
+          }
+        }
       }
     }
   }
@@ -1904,37 +2047,7 @@ function auditRoomWalkGridOccupants(
     }
   }
 
-  // Only stamp a dynamic prop obstacle in chokepoint BFS when EVERY reachable state of that prop blocks!
-  if (splat.hotspotAnchors) {
-    for (const [iaId, anchor] of Object.entries(splat.hotspotAnchors).sort(([a], [b]) => cmpUtf16(a, b))) {
-      const pm = anchor.propMachine;
-      if (!pm || pm.states.length === 0) continue;
-      const reached = reachablePropStates.get(`${room.id}:${iaId}`) ?? new Set<string>([pm.initialState]);
-      if (reached.size === 0) continue;
-      let allBlocking = true;
-      let minRadius = Infinity;
-      for (const sid of reached) {
-        const st = pm.states.find((s) => s.id === sid);
-        const r = st && st.visible !== false ? (st.collisionRadiusMeters ?? 0) : 0;
-        if (!(r > 0)) {
-          allBlocking = false;
-          break;
-        }
-        if (r < minRadius) minRadius = r;
-      }
-      if (allBlocking && Number.isFinite(minRadius) && minRadius > 0) {
-        solidDiscs.push({
-          id: iaId,
-          kind: 'prop',
-          x: anchor.position[0],
-          z: anchor.position[2],
-          radiusMeters: minRadius,
-        });
-      }
-    }
-  }
-
-  if (solidDiscs.length === 0) return;
+  solidDiscs.push(...collectAlwaysSolidPropDiscs(room, reachablePropStates));
 
   let decoded: DecodedWalkGrid;
   try {
@@ -1943,79 +2056,148 @@ function auditRoomWalkGridOccupants(
     return;
   }
 
-  const spawnX = splat.spawnPose?.position[0] ?? decoded.originX + (decoded.width * decoded.cellSizeMeters) * 0.5;
-  const spawnZ = splat.spawnPose?.position[2] ?? decoded.originZ + (decoded.height * decoded.cellSizeMeters) * 0.5;
-  const baseStart = findNearestUnblockedCell(decoded, decoded.cells, spawnX, spawnZ, 1.5);
-  if (!baseStart) return;
+  // Stamp blocked discs (obstacle collisionRadiusMeters + player 0.22 m capsule) on a scratch copy when present
+  const scratchCells =
+    solidDiscs.length > 0 ? stampWalkGridDiscs(decoded, decoded.cells, solidDiscs) : decoded.cells;
 
-  // Baseline reachability BEFORE stamping solid occupants/props
-  const baselineVisited = runWalkGridBfsFromCell(decoded, decoded.cells, baseStart[0], baseStart[1]);
+  const startPoses = collectRoomWalkGridStartPoses(splat, decoded);
+  const startCells = new Map<string, [number, number] | null>();
+  const unwalkableEntryIds = new Set<string>();
 
-  // Stamp blocked discs (obstacle collisionRadiusMeters + player 0.22 m capsule) on a scratch copy
-  const scratchCells = stampWalkGridDiscs(decoded, decoded.cells, solidDiscs);
-
-  // If the spawn point itself was buried inside a solid obstacle's collision footprint, flag immediately
-  const spawnStartIdx = baseStart[1] * decoded.width + baseStart[0];
-  if (scratchCells[spawnStartIdx] === WALK_CELL_BLOCKED) {
-    const first = solidDiscs[0]!;
-    findings.push({
-      code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
-      severity: 'error',
-      roomId: room.id,
-      ...(first.kind === 'occupant' ? { occupantId: first.id } : { interactableId: first.id }),
-      message: `Solid ${first.kind} in "${room.name}" overlaps the room spawnPose on the WalkGrid, trapping the player on entry.`,
-    });
-    return;
-  }
-
-  const stampedVisited = runWalkGridBfsFromCell(decoded, scratchCells, baseStart[0], baseStart[1]);
-
-  // Check every portalAnchor reachable in baseline
-  for (const [exitId, portal] of Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
-    const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
-    if (
-      hasReachableCellNear(decoded, baselineVisited, portal.position[0], portal.position[2], reachR) &&
-      !hasReachableCellNear(decoded, stampedVisited, portal.position[0], portal.position[2], reachR)
-    ) {
+  for (const sp of startPoses) {
+    const cell = findNearestUnblockedCell(decoded, decoded.cells, sp.x, sp.z, 1.5);
+    startCells.set(sp.key, cell);
+    if (!cell) {
+      if (sp.entryFromId) unwalkableEntryIds.add(sp.entryFromId);
       findings.push({
-        code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
+        code: 'WALKGRID_UNWALKABLE_POSE',
         severity: 'error',
         roomId: room.id,
-        exitId,
-        message: `Solid occupant(s) in "${room.name}" block WalkGrid pathing from spawnPose to portal "${exitId}".`,
+        message:
+          sp.kind === 'spawn'
+            ? `Room "${room.name}" spawnPose has no walkable WalkGrid cell within 1.5 m, trapping the player on spawn.`
+            : `Room "${room.name}" ${sp.label} has no walkable WalkGrid cell within 1.5 m, trapping the player on entry.`,
       });
     }
   }
 
-  // Check every entryPose reachable in baseline
-  for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
-    if (
-      hasReachableCellNear(decoded, baselineVisited, pose.position[0], pose.position[2], 0.45) &&
-      !hasReachableCellNear(decoded, stampedVisited, pose.position[0], pose.position[2], 0.45)
-    ) {
-      findings.push({
-        code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
-        severity: 'error',
-        roomId: room.id,
-        message: `Solid occupant(s) in "${room.name}" block WalkGrid pathing between spawnPose and entryPose "${fromId}".`,
-      });
-    }
-  }
+  const sortedPortals = Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
+  const sortedEntries = Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
+  const sortedHotspots = Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
 
-  // Check every hotspotAnchor reachable in baseline
-  for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
-    const reachR = 1.25;
-    if (
-      hasReachableCellNear(decoded, baselineVisited, hotspot.position[0], hotspot.position[2], reachR) &&
-      !hasReachableCellNear(decoded, stampedVisited, hotspot.position[0], hotspot.position[2], reachR)
-    ) {
-      findings.push({
-        code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
-        severity: 'error',
-        roomId: room.id,
-        interactableId: iaId,
-        message: `Solid occupant(s) in "${room.name}" block WalkGrid pathing from spawnPose to hotspot "${iaId}".`,
-      });
+  for (const sp of startPoses) {
+    const baseStart = startCells.get(sp.key);
+    if (!baseStart) continue;
+
+    // Baseline reachability BEFORE stamping solid occupants/props
+    const baselineVisited = runWalkGridBfsFromCell(decoded, decoded.cells, baseStart[0], baseStart[1]);
+
+    // If the start pose itself was buried inside a solid obstacle's collision footprint, attribute to the exact overlapping disc(s)
+    const startIdx = baseStart[1] * decoded.width + baseStart[0];
+    let startBuried = false;
+    if (solidDiscs.length > 0 && scratchCells[startIdx] === WALK_CELL_BLOCKED) {
+      startBuried = true;
+      const overlappingDiscs = solidDiscs.filter((disc) =>
+        doesDiscBlockCell(decoded, disc, baseStart[0], baseStart[1]),
+      );
+      const attributed = overlappingDiscs.length > 0 ? overlappingDiscs : [solidDiscs[0]!];
+      for (const disc of attributed) {
+        findings.push({
+          code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
+          severity: 'error',
+          roomId: room.id,
+          ...(disc.kind === 'occupant' ? { occupantId: disc.id } : { interactableId: disc.id }),
+          message: `Solid ${disc.kind} "${disc.id}" in "${room.name}" overlaps ${sp.kind === 'spawn' ? 'the room spawnPose' : sp.label} on the WalkGrid, trapping the player on entry.`,
+        });
+      }
+    }
+
+    const stampedVisited =
+      startBuried
+        ? null
+        : solidDiscs.length > 0
+          ? runWalkGridBfsFromCell(decoded, scratchCells, baseStart[0], baseStart[1])
+          : baselineVisited;
+
+    // Check every portalAnchor
+    for (const [exitId, portal] of sortedPortals) {
+      const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
+      const rawReachable = hasReachableCellNear(decoded, baselineVisited, portal.position[0], portal.position[2], reachR);
+      if (!rawReachable) {
+        findings.push({
+          code: 'WALKGRID_PATH_UNREACHABLE',
+          severity: 'error',
+          roomId: room.id,
+          exitId,
+          message: `WalkGrid in "${room.name}" has no walkable path from ${sp.label} to portal "${exitId}".`,
+        });
+      } else if (
+        stampedVisited &&
+        solidDiscs.length > 0 &&
+        !hasReachableCellNear(decoded, stampedVisited, portal.position[0], portal.position[2], reachR)
+      ) {
+        findings.push({
+          code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
+          severity: 'error',
+          roomId: room.id,
+          exitId,
+          message: `Solid occupant(s) in "${room.name}" block WalkGrid pathing from ${sp.label} to portal "${exitId}".`,
+        });
+      }
+    }
+
+    // Check every entryPose from spawnPose (skip entryPoses already flagged as WALKGRID_UNWALKABLE_POSE)
+    if (sp.kind === 'spawn') {
+      for (const [fromId, pose] of sortedEntries) {
+        if (unwalkableEntryIds.has(fromId)) continue;
+        const rawReachable = hasReachableCellNear(decoded, baselineVisited, pose.position[0], pose.position[2], 0.45);
+        if (!rawReachable) {
+          findings.push({
+            code: 'WALKGRID_PATH_UNREACHABLE',
+            severity: 'error',
+            roomId: room.id,
+            message: `WalkGrid in "${room.name}" has no walkable path between spawnPose and entryPose "${fromId}".`,
+          });
+        } else if (
+          stampedVisited &&
+          solidDiscs.length > 0 &&
+          !hasReachableCellNear(decoded, stampedVisited, pose.position[0], pose.position[2], 0.45)
+        ) {
+          findings.push({
+            code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
+            severity: 'error',
+            roomId: room.id,
+            message: `Solid occupant(s) in "${room.name}" block WalkGrid pathing between spawnPose and entryPose "${fromId}".`,
+          });
+        }
+      }
+    }
+
+    // Check every hotspotAnchor
+    for (const [iaId, hotspot] of sortedHotspots) {
+      const reachR = 1.25;
+      const rawReachable = hasReachableCellNear(decoded, baselineVisited, hotspot.position[0], hotspot.position[2], reachR);
+      if (!rawReachable) {
+        findings.push({
+          code: 'WALKGRID_PATH_UNREACHABLE',
+          severity: 'error',
+          roomId: room.id,
+          interactableId: iaId,
+          message: `WalkGrid in "${room.name}" has no walkable path from ${sp.label} to hotspot "${iaId}".`,
+        });
+      } else if (
+        stampedVisited &&
+        solidDiscs.length > 0 &&
+        !hasReachableCellNear(decoded, stampedVisited, hotspot.position[0], hotspot.position[2], reachR)
+      ) {
+        findings.push({
+          code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
+          severity: 'error',
+          roomId: room.id,
+          interactableId: iaId,
+          message: `Solid occupant(s) in "${room.name}" block WalkGrid pathing from ${sp.label} to hotspot "${iaId}".`,
+        });
+      }
     }
   }
 }

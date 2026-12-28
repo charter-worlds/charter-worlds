@@ -536,4 +536,92 @@ describe('PR 12A — Phase 12 Polynomial town-audit.ts Checks (Checks 1-5)', () 
     expect(resWall.findings.some((f) => f.code === 'UNRESOLVABLE_HOSTILE_CHOKEPOINT')).toBe(false);
     expect(resWall.findings.some((f) => f.code === 'UNREACHABLE_ATTITUDE_GATE')).toBe(false);
   });
+
+  it('Check 1: detects joint always-solid prop + hostile chokepoints and entryPose-origin hostile chokepoints', () => {
+    // 2.0 m wide corridor (4 cells of 0.5 m: gx=4..7, cx=-0.75, -0.25, +0.25, +0.75) from Z=0.5 to Z=8.5
+    // Neither an always-solid prop at x=-0.55 (r=0.35 + 0.22 = 0.57) nor a hostile at x=+0.55 (r=0.35 + 0.22 = 0.57)
+    // alone seals the 2.0 m corridor, but together they seal all 4 columns!
+    const width = 12;
+    const height = 20;
+    const cells = new Uint16Array(width * height).fill(WALK_CELL_BLOCKED);
+    let reachableCellCount = 0;
+    for (let gz = 1; gz <= 17; gz++) {
+      for (let gx = 4; gx <= 7; gx++) {
+        cells[gz * width + gx] = 100;
+        reachableCellCount++;
+      }
+    }
+    const wideCorridor = {
+      version: 1 as const,
+      width,
+      height,
+      cellSizeMeters: 0.5,
+      originX: -3.0,
+      originY: -1,
+      originZ: 0.0,
+      heightStepMeters: 0.01,
+      reachableCellCount,
+      sourceTransformHash: '0'.repeat(64),
+      rleBase64: encodeWalkGridRle(cells),
+    };
+
+    const joint = makeBaseAuditTown();
+    joint.rooms[0]!.interactables = [
+      { id: 'iron-brazier', name: 'Iron Brazier', visualPrompt: 'heavy iron brazier', distanceHint: 'midground' },
+    ];
+    joint.rooms[0]!.neural.bakedSplat!.walkGrid = wideCorridor;
+    joint.rooms[0]!.neural.bakedSplat!.occupantAnchors!.sentinel!.position = [0.55, 0, 4.0];
+    joint.rooms[0]!.neural.bakedSplat!.hotspotAnchors = {
+      'iron-brazier': {
+        position: [-0.55, 0, 4.0],
+        propMachine: {
+          initialState: 'fixed',
+          states: [{ id: 'fixed', visible: true, collisionRadiusMeters: 0.35 }],
+          transitions: [],
+        },
+      },
+    };
+
+    // 1. Defeatable hostile + always-solid prop -> solvable: true (no permanent Pass 5 error)
+    const resDefeatable = auditTownReachability(joint);
+    expect(resDefeatable.solvable).toBe(true);
+    expect(resDefeatable.findings.some((f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH')).toBe(false);
+    expect(resDefeatable.findings.some((f) => f.code === 'UNRESOLVABLE_HOSTILE_CHOKEPOINT')).toBe(false);
+
+    // 2. Impossible hostile + always-solid prop -> Check 1 generates hostile Horn clause and fails with UNRESOLVABLE_HOSTILE_CHOKEPOINT
+    const jointImpossible = structuredClone(joint);
+    jointImpossible.rpg!.playerCombatStats = { maxHp: 20, maxStamina: 0, might: 5, agility: 5, will: 4 };
+    const resImpossible = auditTownReachability(jointImpossible);
+    expect(resImpossible.solvable).toBe(false);
+    expect(resImpossible.findings.some((f) => f.code === 'UNRESOLVABLE_HOSTILE_CHOKEPOINT')).toBe(true);
+
+    // 3. Openable prop (reachable state with collisionRadiusMeters: 0) + impossible hostile -> NOT a joint permanent chokepoint
+    const jointOpenable = structuredClone(jointImpossible);
+    jointOpenable.rooms[0]!.neural.bakedSplat!.hotspotAnchors!['iron-brazier']!.propMachine = {
+      initialState: 'closed',
+      states: [
+        { id: 'closed', visible: true, collisionRadiusMeters: 0.35 },
+        { id: 'moved', visible: true, collisionRadiusMeters: 0 },
+      ],
+      transitions: [{ id: 'push', fromState: 'closed', toState: 'moved' }],
+    };
+    const resOpenable = auditTownReachability(jointOpenable);
+    expect(resOpenable.findings.some((f) => f.code === 'UNRESOLVABLE_HOSTILE_CHOKEPOINT')).toBe(false);
+
+    // 4. EntryPose-origin hostile chokepoint: spawnPose is on the SAME side as the portal,
+    //    but entryPose "from-east" is on the OTHER side behind an unresolvable hostile -> flagged by Check 1!
+    const entryTrapped = makeBaseAuditTown();
+    entryTrapped.rooms[0]!.neural.bakedSplat!.spawnPose = { position: [0, 1.6, 7.0], yawDeg: 0, moveRadiusMeters: 8 };
+    entryTrapped.rooms[0]!.neural.bakedSplat!.entryPoses = {
+      'from-east': { position: [0, 1.6, 1.0], yawDeg: 0, moveRadiusMeters: 8 },
+    };
+    entryTrapped.rpg!.playerCombatStats = { maxHp: 20, maxStamina: 0, might: 5, agility: 5, will: 4 };
+    const resEntryTrapped = auditTownReachability(entryTrapped);
+    expect(resEntryTrapped.solvable).toBe(false);
+    expect(
+      resEntryTrapped.findings.some(
+        (f) => f.code === 'UNRESOLVABLE_HOSTILE_CHOKEPOINT' && f.exitId === 'hall-to-vault',
+      ),
+    ).toBe(true);
+  });
 });
