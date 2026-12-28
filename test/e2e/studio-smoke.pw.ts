@@ -1504,7 +1504,7 @@ async function run(): Promise<void> {
       };
       assert.equal(parsedReceipt.action, 'export-engine');
       assert.equal(parsedReceipt.target, target);
-      assert.equal(parsedReceipt.bakedRoomCount, 2);
+      assert.equal(parsedReceipt.bakedRoomCount, 3);
 
       const cwManifest = JSON.parse(
         readFileSync(join(targetDir, 'world.cw.json'), 'utf8'),

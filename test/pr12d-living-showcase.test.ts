@@ -125,7 +125,8 @@ describe('PR 12D — init --demo --living (The Chapel Threshold Living Showcase)
     const pureOut = makeTempDir('cw-pr12d-pure-out-');
     const pureRes = await initCharterWorkspace({ targetDir: pureDir, demo: true });
     expect(pureRes.mode).toBe('demo');
-    expect(pureRes.filesWritten).toHaveLength(4);
+    expect(pureRes.splatCount).toBe(3);
+    expect(pureRes.filesWritten).toHaveLength(5);
     const pureStore = new ProjectStore({ worldsDir: join(pureDir, 'worlds') });
     expect(pureStore.getProject(DEMO_PROJECT_ID)?.rpg).toBeUndefined();
     exportStaticPlayer(pureStore, DEMO_PROJECT_ID, { outDir: pureOut, commercialOnly: true });
@@ -313,6 +314,7 @@ describe('PR 12D — init --demo --living (The Chapel Threshold Living Showcase)
     }
     expect(victory).toBe(true);
     expect(sA.hasFlag('defeated:oathbound-sentinel')).toBe(true);
+    expect(sA.hasFlag('slain:oathbound-sentinel')).toBe(true);
     expect(sA.hasFlag('crypt_sentinel_cleared')).toBe(true);
     expect(sA.hasFlag('pacified:oathbound-sentinel')).toBe(false);
     expect(sA.getNpcAttitude('brother-anselm').fear).toBeGreaterThanOrEqual(0.1);
@@ -333,6 +335,19 @@ describe('PR 12D — init --demo --living (The Chapel Threshold Living Showcase)
     // Return to Sister Mara -> Bloodshed epilogue available, peaceful epilogue NOT available
     expect(sA.moveToRoom('chapel-nave').allowed).toBe(true);
     expect(sA.moveToRoom('cloister-courtyard').allowed).toBe(true);
+    // Verify CW1. clipboard save preserves slain:oathbound-sentinel across reload
+    const cw1Combat = await sA.exportClipboardCode({
+      position: [0, 1.6, 2.5],
+      yawDeg: 0,
+      pitchDeg: 0,
+    });
+    const sACombatReload = CharterRpgSession.create(project, { seed: 2026 })!;
+    await sACombatReload.importClipboardCode(cw1Combat);
+    expect(sACombatReload.hasFlag('slain:oathbound-sentinel')).toBe(true);
+    const maraReloadCombat = sACombatReload.startDialogueForOccupant('sister-mara', 'cloister-courtyard')!;
+    expect(maraReloadCombat.choices.some((c) => c.id === 'report-combat')).toBe(true);
+    sACombatReload.dispose();
+
     const maraViewA = sA.startDialogueForOccupant('sister-mara', 'cloister-courtyard')!;
     expect(maraViewA.choices.some((c) => c.id === 'report-combat')).toBe(true);
     expect(maraViewA.choices.some((c) => c.id === 'report-peaceful')).toBe(false);
@@ -406,6 +421,77 @@ describe('PR 12D — init --demo --living (The Chapel Threshold Living Showcase)
 
     sB.dispose();
     sReload.dispose();
+  });
+
+  it('gates Sister Mara report-combat on slain:oathbound-sentinel so killing hollow-acolyte then parleying with oathbound-sentinel offers only report-peaceful', async () => {
+    const { project } = await buildLivingDemoAssets();
+    const courtyard = project.rooms.find((r) => r.id === 'cloister-courtyard')!;
+    const nave = project.rooms.find((r) => r.id === 'chapel-nave')!;
+    const crypt = project.rooms.find((r) => r.id === 'crypt-threshold')!;
+    const lanternIa = courtyard.interactables.find((i) => i.id === 'lantern-pedestal')!;
+    const brazierIa = courtyard.interactables.find((i) => i.id === 'courtyard-brazier')!;
+    const altarIa = nave.interactables.find((i) => i.id === 'altar-ledger')!;
+    const reliquaryIa = crypt.interactables.find((i) => i.id === 'sealed-reliquary')!;
+
+    const session = CharterRpgSession.create(project, { seed: 2026 })!;
+    session.startDialogueForOccupant('sister-mara', 'cloister-courtyard');
+    session.closeDialogue();
+    session.inspectHotspot('cloister-courtyard', lanternIa);
+    expect(session.equipItem('sanctified-lantern').ok).toBe(true);
+    session.inspectHotspot('cloister-courtyard', brazierIa);
+    session.startDialogueForOccupant('brother-anselm', 'cloister-courtyard');
+    session.chooseDialogueOption('present-votive-seal');
+    session.closeDialogue();
+    session.startDialogueForOccupant('brother-anselm', 'cloister-courtyard');
+    session.chooseDialogueOption('witness-brazier');
+    session.closeDialogue();
+    expect(session.equipItem('wardens-mace').ok).toBe(true);
+    expect(session.equipItem('cloister-hauberk').ok).toBe(true);
+
+    // Move to Chapel Nave, decipher Vesper Altar for Abbot's Charter + Vesper Charm
+    expect(session.moveToRoom('chapel-nave').allowed).toBe(true);
+    const altarRes = session.executeHotspotTransition('chapel-nave', altarIa, 'decipher-vesper-altar');
+    expect(altarRes.checkOutcome?.passed).toBe(true);
+    expect(session.equipItem('vesper-charm').ok).toBe(true);
+
+    // Defeat hollow-acolyte in combat, then flee or pacify before oathbound-sentinel falls
+    const enc = session.startEncounter({ roomId: 'chapel-nave', primaryTargetId: 'hollow-acolyte' });
+    expect(enc?.active).toBe(true);
+    for (let round = 0; round < 10; round++) {
+      const cur = session.getEncounterState();
+      if (!cur || !cur.active) break;
+      const acolyte = cur.hostiles.find((h) => h.entityId === 'hollow-acolyte');
+      if (!acolyte || acolyte.defeated) {
+        session.submitEncounterAction('disengage');
+        break;
+      }
+      session.submitEncounterAction('attack', { targetId: 'hollow-acolyte' });
+    }
+    expect(session.hasFlag('slain:hollow-acolyte')).toBe(true);
+    expect(session.hasFlag('slain:oathbound-sentinel')).toBe(false);
+    // Witness fear on brother-anselm is triggered by killing hollow-acolyte
+    expect(session.getNpcAttitude('brother-anselm').fear).toBeGreaterThanOrEqual(0.1);
+
+    // Parley peacefully with oathbound-sentinel
+    const sentDlg = session.startDialogueForOccupant('oathbound-sentinel', 'chapel-nave')!;
+    expect(sentDlg.choices.some((c) => c.id === 'present-charter')).toBe(true);
+    session.chooseDialogueOption('present-charter');
+    const parleyStep = session.chooseDialogueOption('invoke-charter');
+    expect(parleyStep.dialogue?.nodeId).toBe('parley_passed');
+    session.closeDialogue();
+    expect(session.hasFlag('pacified:oathbound-sentinel')).toBe(true);
+    expect(session.hasFlag('slain:oathbound-sentinel')).toBe(false);
+
+    // Descend to Crypt Threshold, inspect Sealed Reliquary, and return to Sister Mara
+    expect(session.moveToRoom('crypt-threshold').allowed).toBe(true);
+    session.inspectHotspot('crypt-threshold', reliquaryIa);
+    expect(session.moveToRoom('chapel-nave').allowed).toBe(true);
+    expect(session.moveToRoom('cloister-courtyard').allowed).toBe(true);
+
+    const maraView = session.startDialogueForOccupant('sister-mara', 'cloister-courtyard')!;
+    expect(maraView.choices.some((c) => c.id === 'report-peaceful')).toBe(true);
+    expect(maraView.choices.some((c) => c.id === 'report-combat')).toBe(false);
+    session.dispose();
   });
 
   it('overlays Showcase .spz rooms onto --demo --living while preserving standees, 2-frame props, dialogues, and passing fail-closed town-audit', async () => {

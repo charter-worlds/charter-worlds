@@ -851,9 +851,20 @@ function runReachabilityFixpoint(
             obtainableFlags.add(defFlag);
             changed = true;
           }
-          if (occ.id !== entityId && !obtainableFlags.has(`defeated:${occ.id}`)) {
-            obtainableFlags.add(`defeated:${occ.id}`);
+          const slainFlag = `slain:${entityId}`;
+          if (!obtainableFlags.has(slainFlag)) {
+            obtainableFlags.add(slainFlag);
             changed = true;
+          }
+          if (occ.id !== entityId) {
+            if (!obtainableFlags.has(`defeated:${occ.id}`)) {
+              obtainableFlags.add(`defeated:${occ.id}`);
+              changed = true;
+            }
+            if (!obtainableFlags.has(`slain:${occ.id}`)) {
+              obtainableFlags.add(`slain:${occ.id}`);
+              changed = true;
+            }
           }
           if (occ.defeatSetsFlag?.trim() && !obtainableFlags.has(occ.defeatSetsFlag.trim())) {
             obtainableFlags.add(occ.defeatSetsFlag.trim());
@@ -2091,13 +2102,17 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       if (occ.role === 'hostile') {
         allProducedFlags.add(`defeated:${entityId}`);
         allProducedFlags.add(`pacified:${entityId}`);
+        allProducedFlags.add(`slain:${entityId}`);
         implicitCombatFlags.add(`defeated:${entityId}`);
         implicitCombatFlags.add(`pacified:${entityId}`);
+        implicitCombatFlags.add(`slain:${entityId}`);
         if (occ.id !== entityId) {
           allProducedFlags.add(`defeated:${occ.id}`);
           allProducedFlags.add(`pacified:${occ.id}`);
+          allProducedFlags.add(`slain:${occ.id}`);
           implicitCombatFlags.add(`defeated:${occ.id}`);
           implicitCombatFlags.add(`pacified:${occ.id}`);
+          implicitCombatFlags.add(`slain:${occ.id}`);
         }
         const defFlag = occ.defeatSetsFlag?.trim();
         if (defFlag) allProducedFlags.add(defFlag);
