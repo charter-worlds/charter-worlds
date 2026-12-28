@@ -18,11 +18,12 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileContentPack } from '../shared/rpg-compile.js';
-import type {
-  BundleManifest,
-  BundleManifestFileEntry,
-  BundleOmittedAsset,
-  WalkWorldProject,
+import {
+  serializeCharterContentPack,
+  type BundleManifest,
+  type BundleManifestFileEntry,
+  type BundleOmittedAsset,
+  type WalkWorldProject,
 } from '../shared/schema.js';
 import { SECURITY_HEADERS, logServerEvent, resolveContainedPath, type LogLevel } from './path-guard.js';
 import { ProjectStore } from './project-store.js';
@@ -209,7 +210,8 @@ export function exportStaticPlayer(
   }
   if (compiledRpg !== null) {
     const rpgPackPath = 'rpg/content-pack.json';
-    const rpgPackBuf = Buffer.from(JSON.stringify(compiledRpg, null, 2) + '\n', 'utf8');
+    const validatedRpgPack = serializeCharterContentPack(compiledRpg);
+    const rpgPackBuf = Buffer.from(JSON.stringify(validatedRpgPack, null, 2) + '\n', 'utf8');
     byPath.set(rpgPackPath, rpgPackBuf);
 
     const extraManifestFiles: BundleManifestFileEntry[] = [
@@ -439,7 +441,8 @@ export async function startPlayerServer(
       if (!latest) return null;
       const compiled = compileContentPack(latest);
       if (!compiled) return null;
-      return Buffer.from(JSON.stringify(compiled, null, 2) + '\n', 'utf8');
+      const validatedRpgPack = serializeCharterContentPack(compiled);
+      return Buffer.from(JSON.stringify(validatedRpgPack, null, 2) + '\n', 'utf8');
     }
     if (relPath.startsWith('anchors/')) {
       const latest = projectStore.getProject(projectId);

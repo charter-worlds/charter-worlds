@@ -4,6 +4,7 @@
 import { z } from 'zod';
 import { selectDefaultArtPreset } from './art-presets.js';
 import {
+  EquipmentSpecSchema,
   HotspotRpgTriggerSchema,
   OccupantAiProfileSchema,
   OccupantAnchor3DSchema,
@@ -11,7 +12,10 @@ import {
   PROJECT_UNKNOWN_KEYS_MAX_BYTES,
   ProjectRpgConfigSchema,
   PropStateMachineSchema,
+  RpgItemUsableSpecSchema,
+  RpgScalarValueSchema,
   SafeRelativeAssetPathSchema,
+  SkillCheckSpecSchema,
   SpdxAssetLicenseSchema,
   StandeeVisualSchema,
   assertNoForbiddenObjectKeys,
@@ -19,6 +23,7 @@ import {
   isLicenseCommerciallyPermissive,
   validatePassthroughExtensionKeys,
 } from './living-schema.js';
+import { compileContentPack, type CompiledCharterRpgPack } from './rpg-compile.js';
 
 export * from './living-schema.js';
 
@@ -2121,10 +2126,309 @@ function noiseForScaleKind(scaleKind: RoomNode['scaleKind']): number {
   }
 }
 
+export const CHARTER_CONTENT_PACK_SCHEMA_VERSION = '1.0' as const;
+
+const HEX64_SCHEMA = z.string().regex(/^[a-f0-9]{64}$/);
+const HEX8_SCHEMA = z.string().regex(/^[a-f0-9]{8}$/);
+
+export const CompiledConditionSpecSchema = z.object({
+  type: z.string().min(1),
+  params: z.record(z.string(), RpgScalarValueSchema),
+});
+
+export const CompiledEffectDefinitionSchema = z.object({
+  type: z.string().min(1),
+  target: z.enum(['actor', 'target', 'zone']).optional(),
+  params: z.record(z.string(), RpgScalarValueSchema),
+});
+
+export const CompiledEntryGateSchema = z.object({
+  conditions: z.array(CompiledConditionSpecSchema),
+  mode: z.enum(['hard', 'soft']),
+  reason: z.string().optional(),
+});
+
+export const CompiledZoneDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  tags: z.array(z.string()),
+  neighbors: z.array(z.string().min(1)),
+  light: z.number().finite(),
+  noise: z.number().finite(),
+  interactables: z.array(z.string()),
+  entryGate: CompiledEntryGateSchema.optional(),
+  scene: z.object({
+    timeOfDay: z.enum(['dawn', 'day', 'dusk', 'night', 'underground']),
+    dressingDensity: z.literal('normal'),
+  }),
+});
+
+export const CompiledEntityBlueprintSchema = z.object({
+  id: z.string().min(1),
+  type: z.string().min(1),
+  name: z.string().min(1),
+  tags: z.array(z.string()),
+  faction: z.string().min(1).optional(),
+  aiProfile: OccupantAiProfileSchema.optional(),
+  baseStats: z.record(z.string(), z.number().finite()),
+  baseResources: z.record(z.string(), z.number().finite()),
+  inventory: z.array(z.string().min(1)).optional(),
+});
+
+export const CompiledDialogueChoiceSchema = z.object({
+  id: z.string().min(1),
+  text: z.string(),
+  nextNodeId: z.string().min(1),
+  condition: CompiledConditionSpecSchema.optional(),
+  effects: z.array(CompiledEffectDefinitionSchema).optional(),
+});
+
+export const CompiledDialogueNodeSchema = z.object({
+  id: z.string().min(1),
+  speaker: z.string(),
+  text: z.union([
+    z.string(),
+    z.array(
+      z.object({
+        text: z.string(),
+        condition: CompiledConditionSpecSchema.optional(),
+      }),
+    ),
+  ]),
+  choices: z.array(CompiledDialogueChoiceSchema).optional(),
+  effects: z.array(CompiledEffectDefinitionSchema).optional(),
+  nextNodeId: z.string().min(1).optional(),
+});
+
+export const CompiledDialogueDefinitionSchema = z.object({
+  id: z.string().min(1),
+  speakers: z.array(z.string().min(1)),
+  entryNodeId: z.string().min(1),
+  nodes: z.record(z.string().min(1), CompiledDialogueNodeSchema),
+});
+
+export const CompiledItemDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().optional(),
+  description: z.string().optional(),
+  slot: z.string().optional(),
+  rarity: z.string().optional(),
+  statModifiers: z.record(z.string(), z.number().finite()).optional(),
+  resourceModifiers: z.record(z.string(), z.number().finite()).optional(),
+  grantedTags: z.array(z.string()).optional(),
+  grantedVerbs: z.array(z.string()).optional(),
+  requiredTags: z.array(z.string()).optional(),
+});
+
+const CompiledQuestTriggerSchema = z.object({
+  event: z.string().min(1),
+  condition: CompiledConditionSpecSchema.optional(),
+  effect: CompiledEffectDefinitionSchema,
+});
+
+export const CompiledQuestDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  stages: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string().min(1),
+      description: z.string().optional(),
+      objectives: z.array(z.string()).optional(),
+      triggers: z.array(CompiledQuestTriggerSchema).optional(),
+      nextStage: z.string().min(1).optional(),
+      failStage: z.string().min(1).optional(),
+    }),
+  ),
+  triggers: z.array(CompiledQuestTriggerSchema).optional(),
+  rewards: z
+    .array(
+      z.object({
+        type: z.string().min(1),
+        params: z.record(z.string(), RpgScalarValueSchema),
+      }),
+    )
+    .optional(),
+  failConditions: z.array(CompiledConditionSpecSchema).optional(),
+});
+
+export const CompiledEntityAiSchema = z.object({
+  profileId: z.string().min(1),
+  goals: z.array(z.string()).optional(),
+  fears: z.array(z.string()).optional(),
+  alertLevel: z.number().finite().optional(),
+  knowledge: z.record(z.string(), RpgScalarValueSchema).optional(),
+});
+
+export const CompiledDistrictDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  zoneIds: z.array(z.string().min(1)),
+  tags: z.array(z.string()),
+  controllingFaction: z.string().min(1).optional(),
+  baseMetrics: z.record(z.string(), z.number().finite()),
+});
+
+export const CompiledFactionDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  reputation: z.number().finite(),
+  disposition: z.enum(['neutral', 'hostile']),
+});
+
+/** Validates a Phase 2 `@ai-rpg-engine/content-schema` 4.5.0 ContentPack (entities/placements optional for non-RPG worlds). */
+export const Phase2ContentPackSchema = z
+  .object({
+    schemaVersion: z.literal('4.5.0'),
+    zones: z.array(CompiledZoneDefinitionSchema).min(1),
+    entities: z.array(CompiledEntityBlueprintSchema).optional(),
+    placements: z.array(z.object({ entityId: z.string().min(1), zoneId: z.string().min(1) })).optional(),
+    entityAi: z.record(z.string().min(1), CompiledEntityAiSchema).optional(),
+    dialogues: z.array(CompiledDialogueDefinitionSchema).optional(),
+    items: z.array(CompiledItemDefinitionSchema).optional(),
+    quests: z.array(CompiledQuestDefinitionSchema).optional(),
+    districts: z.array(CompiledDistrictDefinitionSchema).optional(),
+    factions: z.record(z.string().min(1), CompiledFactionDefinitionSchema).optional(),
+  })
+  .strict();
+
+/** Validates an RPG-compiled `@ai-rpg-engine/content-schema` 4.5.0 ContentPack. */
+export const CompiledContentPackSchema = Phase2ContentPackSchema.extend({
+  entities: z.array(CompiledEntityBlueprintSchema).min(1),
+  placements: z.array(z.object({ entityId: z.string().min(1), zoneId: z.string().min(1) })).min(1),
+}).strict();
+
+export const CompiledExitLockBindingSchema = z.object({
+  exitId: z.string().min(1),
+  fromRoomId: z.string().min(1),
+  toRoomId: z.string().min(1),
+  requiresFlag: z.string().min(1),
+  lockedMessage: z.string().optional(),
+});
+
+export const CompiledInteractableBindingSchema = z.object({
+  roomId: z.string().min(1),
+  interactableId: z.string().min(1),
+  name: z.string().min(1),
+  inspectText: z.string().optional(),
+  requiresFlag: z.string().optional(),
+  setsFlag: z.string().optional(),
+  rpgTrigger: HotspotRpgTriggerSchema.optional(),
+  propMachine: PropStateMachineSchema.optional(),
+});
+
+export const CompiledCharterItemMetaSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  slot: z.string().optional(),
+  rarity: z.string().optional(),
+  stackable: z.boolean().optional(),
+  unique: z.boolean().optional(),
+  usable: RpgItemUsableSpecSchema.optional(),
+  equipment: EquipmentSpecSchema.optional(),
+  statModifiers: z.record(z.string(), z.number().finite()).optional(),
+  resourceModifiers: z.record(z.string(), z.number().finite()).optional(),
+});
+
+export const CompiledEquipmentItemDefinitionSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string(),
+  slot: z.string().min(1),
+  rarity: z.enum(['common', 'uncommon', 'rare', 'legendary', 'cursed']),
+  statModifiers: z.record(z.string(), z.number().finite()).optional(),
+  resourceModifiers: z.record(z.string(), z.number().finite()).optional(),
+  requiredTags: z.array(z.string()).optional(),
+});
+
+export const CompiledOccupantCombatMetaSchema = z.object({
+  entityId: z.string().min(1),
+  occupantId: z.string().min(1),
+  roomId: z.string().min(1),
+  name: z.string().min(1),
+  role: z.enum(['npc', 'merchant', 'guard', 'hostile', 'companion']),
+  aiProfile: OccupantAiProfileSchema,
+  faction: z.string().min(1),
+  engageOnEntry: z.boolean(),
+  aggroRadiusMeters: z.number().finite().optional(),
+  defeatSetsFlag: z.string().min(1).optional(),
+  lootItemIds: z.array(z.string().min(1)),
+  maxHp: z.number().int().min(1),
+  maxStamina: z.number().int().min(0),
+});
+
+export const CompiledCharterQuestMetaSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  activeFromStart: z.boolean(),
+  completionFlags: z.array(z.string()),
+});
+
+/**
+ * Versioned Zod schema validating the unified Charter Worlds `rpg/content-pack.json` envelope
+ * (all `CompiledCharterRpgPack` fields + embedded `@ai-rpg-engine/content-schema` 4.5.0 `contentPack`).
+ */
+export const CharterContentPackSchema = z
+  .object({
+    cwSchemaVersion: z.literal(CHARTER_CONTENT_PACK_SCHEMA_VERSION).default(CHARTER_CONTENT_PACK_SCHEMA_VERSION),
+    worldId: z.string().min(1),
+    gameId: z.string().min(1),
+    startingRoomId: z.string().min(1),
+    seed: z.number().int(),
+    rulesetId: z.string().min(1),
+    playerId: z.literal('player'),
+    playerName: z.string().min(1),
+    savePersistence: z.enum(['ephemeral', 'opt-in-browser']),
+    contentPackHash: HEX64_SCHEMA,
+    runtimeContractHash: HEX64_SCHEMA,
+    packHash8: HEX8_SCHEMA,
+    contentPack: CompiledContentPackSchema,
+    startingGlobals: z.record(z.string(), z.boolean()),
+    startingInventory: z.array(z.string().min(1)),
+    exitLocks: z.record(z.string(), CompiledExitLockBindingSchema),
+    interactableBindings: z.record(z.string(), CompiledInteractableBindingSchema),
+    dialogueNodeVoiceCues: z.record(z.string(), z.string()),
+    dialogueChoiceSkillChecks: z.record(z.string(), SkillCheckSpecSchema),
+    dialogueChoiceMaxPurchases: z.record(z.string(), z.number().int().positive()),
+    itemCatalog: z.record(z.string(), CompiledCharterItemMetaSchema),
+    equipmentCatalog: z.array(CompiledEquipmentItemDefinitionSchema),
+    occupantCombatMeta: z.record(z.string(), CompiledOccupantCombatMetaSchema),
+    questCatalog: z.record(z.string(), CompiledCharterQuestMetaSchema),
+  })
+  .strict()
+  .superRefine((pack, ctx) => {
+    if (pack.packHash8 !== pack.contentPackHash.slice(0, 8)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['packHash8'],
+        message: `packHash8 "${pack.packHash8}" does not match contentPackHash prefix "${pack.contentPackHash.slice(0, 8)}".`,
+      });
+    }
+  });
+export type CharterContentPack = z.infer<typeof CharterContentPackSchema>;
+
+/** Parses and validates an untrusted `rpg/content-pack.json` payload against `CharterContentPackSchema`. */
+export function parseCharterContentPack(raw: unknown): CharterContentPack {
+  assertNoForbiddenObjectKeys(raw);
+  return CharterContentPackSchema.parse(raw);
+}
+
+/** Validates and wraps a compiled RPG pack into the versioned `CharterContentPackSchema` wire format. */
+export function serializeCharterContentPack(compiled: CompiledCharterRpgPack): CharterContentPack {
+  return parseCharterContentPack({
+    cwSchemaVersion: CHARTER_CONTENT_PACK_SCHEMA_VERSION,
+    ...compiled,
+  });
+}
+
 /**
  * Phase 2 Two-File Export Seam: splits WalkWorldProject cleanly into:
  * 1) contentPack: load-gate-valid @ai-rpg-engine/content-schema 4.5.0 ContentPack
  *    (strict ALLOWED_PACK_KEYS only; zero dropped keys on applyContentPack!)
+ *    For RPG-enabled projects, compiled via `compileContentPack` (including `dialogues`, `items`, `quests`, `entityAi`)
+ *    and validated against `CharterContentPackSchema` / `CompiledContentPackSchema`.
  * 2) stageManifest: presentation-only neural anchors, Foley, and causal rules (mutating never changes sim hashes)
  */
 export function buildPhase2SplitExport(project: WalkWorldProject): {
@@ -2132,61 +2436,13 @@ export function buildPhase2SplitExport(project: WalkWorldProject): {
   stageManifest: Record<string, unknown>;
   hostPackId: string;
 } {
-  const roomIds = new Set(project.rooms.map((r) => r.id));
-
-  const zones = project.rooms.map((room) => {
-    const connected = project.exits
-      .filter((e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id))
-      .map((e) => ({
-        targetZoneId: e.fromRoomId === room.id ? e.toRoomId : e.fromRoomId,
-        label: e.transitionLabel,
-      }))
-      .filter((c) => roomIds.has(c.targetZoneId) && c.targetZoneId !== room.id);
-
-    const isOutdoor = room.scaleKind === 'street' || room.scaleKind === 'courtyard' || room.scaleKind === 'clearing';
-    const tags = [isOutdoor ? 'outdoor' : 'indoor', room.scaleKind];
-
-    // Emit ONLY runtime-ingested ZoneState fields (no prose `description` or `exits` — those belong in stageManifest!)
-    return {
-      id: room.id,
-      name: room.name,
-      tags,
-      neighbors: Array.from(new Set(connected.map((c) => c.targetZoneId))),
-      light: lightForTimeOfDay(room.ambient.timeOfDay),
-      noise: noiseForScaleKind(room.scaleKind),
-      interactables: room.interactables.map((ia) => ia.name),
-      scene: {
-        timeOfDay: room.ambient.timeOfDay,
-        dressingDensity: 'normal' as const,
-      },
-    };
-  });
-
-  const seenEntities = new Set<string>();
-  const entities: Array<Record<string, unknown>> = [];
-  const placements: Array<{ entityId: string; zoneId: string }> = [];
   const stageDialogues: Array<Record<string, unknown>> = [];
-
+  const seenStageEntities = new Set<string>();
   for (const room of project.rooms) {
     for (const occ of room.occupants) {
       const entityId = occ.engineEntityId ?? occ.id;
-      placements.push({ entityId, zoneId: room.id });
-      if (!seenEntities.has(entityId)) {
-        seenEntities.add(entityId);
-        const isHostile = occ.role === 'hostile';
-        entities.push({
-          id: entityId,
-          type: isHostile ? 'enemy' : 'npc',
-          name: occ.name,
-          tags: isHostile ? ['hostile', 'enemy'] : ['named', occ.role],
-          baseStats: isHostile
-            ? { vigor: 4, instinct: 3, will: 3 }
-            : { vigor: 2, instinct: 3, will: 4 },
-          baseResources: {
-            hp: isHostile ? 18 : 12,
-            stamina: 6,
-          },
-        });
+      if (!seenStageEntities.has(entityId)) {
+        seenStageEntities.add(entityId);
         if (occ.greetingDialogue && occ.greetingDialogue.trim().length > 0) {
           stageDialogues.push({
             id: `dlg-${entityId}`,
@@ -2205,57 +2461,125 @@ export function buildPhase2SplitExport(project: WalkWorldProject): {
     }
   }
 
-  const factions: Record<string, { id: string; name: string; reputation: number; disposition: string }> = {};
-  const districts = project.districts
-    .map((d) => {
-      const zoneIds = project.rooms.filter((r) => r.districtId === d.id).map((r) => r.id);
-      if (zoneIds.length === 0) return null;
-      const base: Record<string, unknown> = {
-        id: d.id,
-        name: d.name,
-        zoneIds,
-        tags: d.tags,
-        baseMetrics: {
-          commerce: 50,
-          morale: d.safety === 'safe' ? 65 : d.safety === 'tense' ? 40 : 25,
-          stability: d.safety === 'safe' ? 75 : d.safety === 'tense' ? 45 : 20,
-          surveillance: 40,
+  let contentPack: Record<string, unknown>;
+  const compiledRpg = compileContentPack(project);
+  if (compiledRpg) {
+    const validatedEnvelope = serializeCharterContentPack(compiledRpg);
+    // JSON round-trip guarantees undefined keys never create hash drift between RAM and disk
+    const roundTripped = JSON.parse(JSON.stringify(validatedEnvelope.contentPack)) as Record<string, unknown>;
+    contentPack = CompiledContentPackSchema.parse(roundTripped) as Record<string, unknown>;
+  } else {
+    const roomIds = new Set(project.rooms.map((r) => r.id));
+
+    const zones = project.rooms.map((room) => {
+      const connected = project.exits
+        .filter((e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id))
+        .map((e) => ({
+          targetZoneId: e.fromRoomId === room.id ? e.toRoomId : e.fromRoomId,
+          label: e.transitionLabel,
+        }))
+        .filter((c) => roomIds.has(c.targetZoneId) && c.targetZoneId !== room.id);
+
+      const isOutdoor = room.scaleKind === 'street' || room.scaleKind === 'courtyard' || room.scaleKind === 'clearing';
+      const tags = [isOutdoor ? 'outdoor' : 'indoor', room.scaleKind];
+
+      // Emit ONLY runtime-ingested ZoneState fields (no prose `description` or `exits` — those belong in stageManifest!)
+      return {
+        id: room.id,
+        name: room.name,
+        tags,
+        neighbors: Array.from(new Set(connected.map((c) => c.targetZoneId))),
+        light: lightForTimeOfDay(room.ambient.timeOfDay),
+        noise: noiseForScaleKind(room.scaleKind),
+        interactables: room.interactables.map((ia) => ia.name),
+        scene: {
+          timeOfDay: room.ambient.timeOfDay,
+          dressingDensity: 'normal' as const,
         },
       };
-      if (d.controllingFaction) {
-        const fid = d.controllingFaction.trim();
-        if (fid.length > 0) {
-          base.controllingFaction = fid;
-          if (!Object.hasOwn(factions, fid)) {
-            const label = fid
-              .split(/[-_]+/)
-              .filter(Boolean)
-              .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-              .join(' ');
-            factions[fid] = {
-              id: fid,
-              name: label || fid,
-              reputation: 0,
-              disposition: d.safety === 'hostile' ? 'hostile' : 'neutral',
-            };
-          }
+    });
+
+    const seenEntities = new Set<string>();
+    const entities: Array<Record<string, unknown>> = [];
+    const placements: Array<{ entityId: string; zoneId: string }> = [];
+
+    for (const room of project.rooms) {
+      for (const occ of room.occupants) {
+        const entityId = occ.engineEntityId ?? occ.id;
+        placements.push({ entityId, zoneId: room.id });
+        if (!seenEntities.has(entityId)) {
+          seenEntities.add(entityId);
+          const isHostile = occ.role === 'hostile';
+          entities.push({
+            id: entityId,
+            type: isHostile ? 'enemy' : 'npc',
+            name: occ.name,
+            tags: isHostile ? ['hostile', 'enemy'] : ['named', occ.role],
+            baseStats: isHostile
+              ? { vigor: 4, instinct: 3, will: 3 }
+              : { vigor: 2, instinct: 3, will: 4 },
+            baseResources: {
+              hp: isHostile ? 18 : 12,
+              stamina: 6,
+            },
+          });
         }
       }
-      return base;
-    })
-    .filter((d): d is Record<string, unknown> => d !== null);
+    }
 
-  const rawPack: Record<string, unknown> = {
-    schemaVersion: '4.5.0',
-    zones,
-  };
-  if (entities.length > 0) rawPack.entities = entities;
-  if (placements.length > 0) rawPack.placements = placements;
-  if (districts.length > 0) rawPack.districts = districts;
-  if (Object.keys(factions).length > 0) rawPack.factions = factions;
+    const factions: Record<string, { id: string; name: string; reputation: number; disposition: 'neutral' | 'hostile' }> = {};
+    const districts = project.districts
+      .map((d) => {
+        const zoneIds = project.rooms.filter((r) => r.districtId === d.id).map((r) => r.id);
+        if (zoneIds.length === 0) return null;
+        const base: Record<string, unknown> = {
+          id: d.id,
+          name: d.name,
+          zoneIds,
+          tags: d.tags,
+          baseMetrics: {
+            commerce: 50,
+            morale: d.safety === 'safe' ? 65 : d.safety === 'tense' ? 40 : 25,
+            stability: d.safety === 'safe' ? 75 : d.safety === 'tense' ? 45 : 20,
+            surveillance: 40,
+          },
+        };
+        if (d.controllingFaction) {
+          const fid = d.controllingFaction.trim();
+          if (fid.length > 0) {
+            base.controllingFaction = fid;
+            if (!Object.hasOwn(factions, fid)) {
+              const label = fid
+                .split(/[-_]+/)
+                .filter(Boolean)
+                .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+                .join(' ');
+              factions[fid] = {
+                id: fid,
+                name: label || fid,
+                reputation: 0,
+                disposition: d.safety === 'hostile' ? 'hostile' : 'neutral',
+              };
+            }
+          }
+        }
+        return base;
+      })
+      .filter((d): d is Record<string, unknown> => d !== null);
 
-  // JSON round-trip guarantees undefined keys never create hash drift between RAM and disk
-  const contentPack = JSON.parse(JSON.stringify(rawPack)) as Record<string, unknown>;
+    const rawPack: Record<string, unknown> = {
+      schemaVersion: '4.5.0',
+      zones,
+    };
+    if (entities.length > 0) rawPack.entities = entities;
+    if (placements.length > 0) rawPack.placements = placements;
+    if (districts.length > 0) rawPack.districts = districts;
+    if (Object.keys(factions).length > 0) rawPack.factions = factions;
+
+    // JSON round-trip guarantees undefined keys never create hash drift between RAM and disk
+    const roundTripped = JSON.parse(JSON.stringify(rawPack)) as Record<string, unknown>;
+    contentPack = Phase2ContentPackSchema.parse(roundTripped) as Record<string, unknown>;
+  }
 
   return {
     contentPack,

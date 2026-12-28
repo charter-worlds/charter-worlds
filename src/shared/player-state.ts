@@ -5,6 +5,7 @@
 // allowlisted #room=<id> deep-link parsing, asset URLs, project validation, exit graph lookup,
 // per-room acoustic profile inference, and reticle cone / distance×gaze opacity math.
 
+import type { CompiledCharterRpgPack } from './rpg-compile.js';
 import type { ExitEdge, RoomNode, WalkWorldProject } from './schema.js';
 
 export type SplatQualityPresetId = 'low' | 'standard' | 'high';
@@ -196,6 +197,95 @@ export function validatePlayerProject(raw: unknown): WalkWorldProject {
     failProject('startingRoomId must reference an existing room in rooms');
   }
   return raw as unknown as WalkWorldProject;
+}
+
+const PACK_HEX64_RE = /^[a-f0-9]{64}$/;
+const PACK_HEX8_RE = /^[a-f0-9]{8}$/;
+
+function failContentPack(msg: string): never {
+  throw new Error(`Invalid rpg/content-pack.json: ${msg}`);
+}
+
+/**
+ * Lightweight zero-Zod runtime validator for standalone Web Player `./rpg/content-pack.json` payloads.
+ * Preserves the zero-Zod browser chunk boundary while ensuring shape integrity and prototype-pollution safety.
+ */
+export function validatePlayerContentPack(
+  raw: unknown,
+  expectedWorldId?: string,
+): CompiledCharterRpgPack {
+  if (!isPlainRecord(raw)) failContentPack('expected JSON object');
+  assertNoForbiddenProjectKeys(raw);
+  if (raw.cwSchemaVersion !== undefined && raw.cwSchemaVersion !== '1.0') {
+    failContentPack(`unsupported cwSchemaVersion "${String(raw.cwSchemaVersion)}"`);
+  }
+  if (typeof raw.worldId !== 'string' || !raw.worldId.trim()) {
+    failContentPack('missing worldId');
+  }
+  if (expectedWorldId !== undefined && raw.worldId !== expectedWorldId) {
+    failContentPack(`worldId "${raw.worldId}" does not match project "${expectedWorldId}"`);
+  }
+  if (
+    typeof raw.gameId !== 'string' ||
+    !raw.gameId.trim() ||
+    typeof raw.startingRoomId !== 'string' ||
+    !raw.startingRoomId.trim() ||
+    typeof raw.rulesetId !== 'string' ||
+    !raw.rulesetId.trim() ||
+    typeof raw.playerName !== 'string' ||
+    !raw.playerName.trim()
+  ) {
+    failContentPack('missing required string metadata');
+  }
+  if (typeof raw.seed !== 'number' || !Number.isInteger(raw.seed)) {
+    failContentPack('seed must be an integer');
+  }
+  if (raw.playerId !== 'player') {
+    failContentPack('playerId must be "player"');
+  }
+  if (raw.savePersistence !== 'ephemeral' && raw.savePersistence !== 'opt-in-browser') {
+    failContentPack('invalid savePersistence');
+  }
+  if (typeof raw.contentPackHash !== 'string' || !PACK_HEX64_RE.test(raw.contentPackHash)) {
+    failContentPack('contentPackHash must be a 64-char lowercase hex SHA-256 digest');
+  }
+  if (typeof raw.runtimeContractHash !== 'string' || !PACK_HEX64_RE.test(raw.runtimeContractHash)) {
+    failContentPack('runtimeContractHash must be a 64-char lowercase hex SHA-256 digest');
+  }
+  if (
+    typeof raw.packHash8 !== 'string' ||
+    !PACK_HEX8_RE.test(raw.packHash8) ||
+    raw.packHash8 !== raw.contentPackHash.slice(0, 8)
+  ) {
+    failContentPack('packHash8 must match contentPackHash prefix');
+  }
+  const cp = raw.contentPack;
+  if (
+    !isPlainRecord(cp) ||
+    cp.schemaVersion !== '4.5.0' ||
+    !Array.isArray(cp.zones) ||
+    cp.zones.length === 0 ||
+    !Array.isArray(cp.entities) ||
+    !Array.isArray(cp.placements)
+  ) {
+    failContentPack('contentPack must be a valid 4.5.0 ContentPack object');
+  }
+  if (
+    !isPlainRecord(raw.startingGlobals) ||
+    !Array.isArray(raw.startingInventory) ||
+    !isPlainRecord(raw.exitLocks) ||
+    !isPlainRecord(raw.interactableBindings) ||
+    !isPlainRecord(raw.dialogueNodeVoiceCues) ||
+    !isPlainRecord(raw.dialogueChoiceSkillChecks) ||
+    !isPlainRecord(raw.dialogueChoiceMaxPurchases) ||
+    !isPlainRecord(raw.itemCatalog) ||
+    !Array.isArray(raw.equipmentCatalog) ||
+    !isPlainRecord(raw.occupantCombatMeta) ||
+    !isPlainRecord(raw.questCatalog)
+  ) {
+    failContentPack('missing or malformed Charter RPG side-table');
+  }
+  return raw as unknown as CompiledCharterRpgPack;
 }
 
 export interface ConnectedRoomExit {

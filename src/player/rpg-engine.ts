@@ -329,6 +329,7 @@ export async function createLazyPlayerRpgController(params: {
   const saveManager = new SaveSlotManager({
     worldId: session.compiled.worldId,
     contentPackHash: session.compiled.contentPackHash,
+    runtimeContractHash: session.compiled.runtimeContractHash,
     savePersistence: session.compiled.savePersistence,
     env: params.storageEnv,
     probeTimeoutMs: params.probeTimeoutMs,

@@ -4,6 +4,7 @@
 // Zero-React, zero-runtime-Zod standalone walkable Web Player for Charter Worlds.
 // Serves static exports (GitHub Pages subpaths, itch.io .zip) and `charter-worlds play`.
 
+import type { CompiledCharterRpgPack } from '../shared/rpg-compile.js';
 import type { RoomInteractable, RoomNode, WalkWorldProject } from '../shared/schema.js';
 import { resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import {
@@ -15,6 +16,7 @@ import {
   parseSafeRoomHash,
   resolveQualityPreset,
   toRelativeAssetUrl,
+  validatePlayerContentPack,
   validatePlayerProject,
 } from '../shared/player-state.js';
 import {
@@ -141,6 +143,19 @@ async function bootPlayer(): Promise<void> {
       'Serve this exported player folder over HTTP (e.g. GitHub Pages, itch.io, or charter-worlds play).';
     bootEnterBtn.hidden = true;
     return;
+  }
+
+  let precompiledRpgPack: CompiledCharterRpgPack | undefined;
+  if (project.rpg && project.rpg.enabled !== false) {
+    try {
+      const packRes = await fetch('./rpg/content-pack.json');
+      if (packRes.ok) {
+        precompiledRpgPack = validatePlayerContentPack(await packRes.json(), project.id);
+      }
+    } catch {
+      // Gracefully fall back to in-browser compileContentPack(project) inside CharterRpgSession.create
+      precompiledRpgPack = undefined;
+    }
   }
 
   document.title = `${project.name} — Charter Worlds`;
@@ -353,6 +368,7 @@ async function bootPlayer(): Promise<void> {
       rpg = await rpgMod.createLazyPlayerRpgController({
         project,
         startRoomId: currentRoomId,
+        compiledPack: precompiledRpgPack,
         mountParent: viewportFrameEl,
         topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,

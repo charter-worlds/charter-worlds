@@ -243,6 +243,8 @@ export interface CompiledCharterRpgPack {
   savePersistence: 'ephemeral' | 'opt-in-browser';
   /** Full 64-char SHA-256 hex digest over canonical sim-affecting pack fields. */
   contentPackHash: string;
+  /** Additive 64-char SHA-256 hex digest over contentPackHash plus all Charter side-tables. */
+  runtimeContractHash: string;
   /** Short 8-char prefix used to scope IndexedDB/localStorage keys (`${worldId}:${packHash8}:${slot}`). */
   packHash8: string;
   /** Canonical `@ai-rpg-engine/content-schema` 4.5.0 ContentPack ready for `applyContentPack()`. */
@@ -1263,6 +1265,20 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
   const contentPackHash = hasPhase12Rules
     ? sha256Utf8(`${basePackHash}:${canonicalizeSimValue({ equipmentCatalog, entityAi })}`)
     : basePackHash;
+  const runtimeContractHash = sha256Utf8(
+    `${contentPackHash}:${canonicalizeSimValue({
+      startingGlobals,
+      startingInventory,
+      exitLocks,
+      interactableBindings,
+      dialogueNodeVoiceCues,
+      dialogueChoiceSkillChecks,
+      dialogueChoiceMaxPurchases,
+      itemCatalog,
+      occupantCombatMeta,
+      questCatalog,
+    })}`,
+  );
   const gameId = `${project.id}:${contentPackHash.slice(0, 12)}`;
   return {
     worldId: project.id,
@@ -1274,6 +1290,7 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     playerName: rpg.playerName,
     savePersistence: rpg.savePersistence,
     contentPackHash,
+    runtimeContractHash,
     packHash8: contentPackHash.slice(0, 8),
     contentPack,
     startingGlobals,
