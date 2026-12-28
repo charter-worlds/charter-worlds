@@ -60,6 +60,14 @@ function canonicalizeBaseDir(baseDir: string): string {
     : resolved;
 }
 
+function stripTrailingDotsAndSpaces(value: string): string {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === '.' || value[end - 1] === ' ')) {
+    end--;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /**
  * Resolves `relPath` strictly inside `baseDirReal`, blocking sibling-prefix bypasses,
  * `..` traversals, null bytes, drive/UNC escapes, NTFS Alternate Data Streams (`:`),
@@ -105,7 +113,7 @@ export function resolveContainedPath(
     if (seg === '..') {
       throw new PathContainmentError(`Parent traversal segment rejected: "${relPath}"`);
     }
-    if (seg.length > 0 && WINDOWS_RESERVED_DEVICE_RE.test(seg.replace(/[. ]+$/, ''))) {
+    if (seg.length > 0 && WINDOWS_RESERVED_DEVICE_RE.test(stripTrailingDotsAndSpaces(seg))) {
       throw new PathContainmentError(`Reserved Windows device name rejected: "${relPath}"`);
     }
   }

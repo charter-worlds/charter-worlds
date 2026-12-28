@@ -16,7 +16,7 @@ import {
   loadCanonRecordsFromDir,
 } from '../src/server/canon-loader.js';
 import { runCli } from '../src/server/cli.js';
-import { PathContainmentError } from '../src/server/path-guard.js';
+import { PathContainmentError, resolveContainedPath } from '../src/server/path-guard.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
 
 const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
@@ -561,5 +561,37 @@ describe('CLI import-canon and import-wf subcommands', () => {
     expect(out.project.rooms).toHaveLength(5);
     expect(out.report.kept.length).toBeGreaterThan(0);
     expect(out.compiledRooms['chapel-entrance']).toBeDefined();
+  });
+
+  it('handles pathological repeated spaces and dashes in linear time (no ReDoS)', () => {
+    const baseDir = makeTempDir('charter-redos-');
+    // Still blocks Windows reserved device names with trailing dots/spaces
+    expect(() => resolveContainedPath(baseDir, 'CON.   ')).toThrow(PathContainmentError);
+    expect(() => resolveContainedPath(baseDir, 'nul..')).toThrow(PathContainmentError);
+
+    // 40,000 spaces followed by a char previously took ~3s with /[. ]+$/
+    const t0 = performance.now();
+    const resolved = resolveContainedPath(baseDir, `${' '.repeat(40_000)}a`);
+    const pathGuardMs = performance.now() - t0;
+    expect(resolved.endsWith('a')).toBe(true);
+    expect(pathGuardMs).toBeLessThan(200);
+
+    // 40,000 dashes in slugifyId previously used polynomial /^-+|-+$/g
+    const t1 = performance.now();
+    const res = importFromCharterCanon({
+      projectId: `${'-'.repeat(20_000)}my-world${'-'.repeat(20_000)}`,
+      records: [
+        {
+          id: 'hub',
+          type: 'location',
+          name: 'Hub',
+          axis: 'vertical-stratum',
+          situates: 'Test hub.',
+        },
+      ],
+    });
+    const slugMs = performance.now() - t1;
+    expect(res.project.id).toBe('my-world');
+    expect(slugMs).toBeLessThan(200);
   });
 });

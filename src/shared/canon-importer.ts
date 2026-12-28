@@ -714,12 +714,17 @@ function cmpUtf16(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function trimDashes(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value[start] === '-') start++;
+  while (end > start && value[end - 1] === '-') end--;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 function slugifyId(raw: string, fallback = 'canon-world'): string {
-  const slug = raw
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64);
+  const collapsed = raw.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  const slug = trimDashes(collapsed).slice(0, 64);
   return slug || fallback;
 }
 
