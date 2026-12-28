@@ -187,6 +187,7 @@ export interface StageRelayOptions {
   ledgerPath: string;
   activeRescuePath: string;
   defaultOpenSourceWorkerUrl?: string;
+  openSourceWorkerToken?: string;
   maxCumulativeSpendUsd?: number;
   dailyRpdLimit?: number;
   maxBurstSeconds?: number;
@@ -332,6 +333,10 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     options.defaultOpenSourceWorkerUrl ??
     process.env.CHARTER_OS_WORKER_URL ??
     'ws://127.0.0.1:8090';
+  const getWorkerWsOptions = (): { headers: Record<string, string> } | undefined => {
+    const token = (options.openSourceWorkerToken ?? process.env.CHARTER_OS_WORKER_TOKEN)?.trim();
+    return token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
+  };
   const maxCumulativeSpendUsd = options.maxCumulativeSpendUsd ?? 18.0;
   const dailyRpdLimit = options.dailyRpdLimit ?? 50;
   const maxBurstSeconds = options.maxBurstSeconds ?? 30;
@@ -491,7 +496,8 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
     return new Promise<WorkerProbeResult>((resolveProbe) => {
       let settled = false;
-      const ws = new WebSocket(targetUrl);
+      const wsOpts = getWorkerWsOptions();
+      const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
       const finish = (result: WorkerProbeResult) => {
         if (settled) return;
         settled = true;
@@ -1109,7 +1115,8 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
               let connectSettled = false;
               try {
                 workerWs = await new Promise<WebSocket>((resolveWs, rejectWs) => {
-                  const ws = new WebSocket(targetUrl);
+                  const wsOpts = getWorkerWsOptions();
+                  const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
                   // Buffer messages arriving immediately upon connect (e.g., worker.hello) BEFORE open resolves!
                   ws.on('message', (data, isBin) => {
                     if (workerMsgHandler) {
