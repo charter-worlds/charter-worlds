@@ -31,6 +31,10 @@ import {
 } from './voice-audio.js';
 import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import {
+  importFromCharterCanon,
+  type CanonImportInput,
+} from '../shared/canon-importer.js';
+import {
   DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
   DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
   type RpgVoiceStem,
@@ -347,6 +351,23 @@ export class ProjectStore {
       preservedOverrides: 0,
       preservedStudioRooms: 0,
       droppedRoomsWithAssets: [],
+    };
+  }
+
+  importCharterCanon(params: {
+    canonInput: CanonImportInput;
+    targetProjectId?: string;
+  }): {
+    project: WalkWorldProject;
+    report: FidelityReport;
+  } {
+    const imported = importFromCharterCanon(params.canonInput);
+    const requestedId = params.targetProjectId?.trim() || imported.project.id;
+    const uniqueProjectId = this.uniqueId(requestedId);
+    const saved = this.saveProject({ ...imported.project, id: uniqueProjectId });
+    return {
+      project: saved,
+      report: imported.report,
     };
   }
 

@@ -14,6 +14,8 @@ Usage:
   charter-worlds [options]
   charter-worlds init <dir> [--demo] [--living] [--town] [--genre <gothic|frontier|scifi|noir>] [--name <title>] [--force] [--pretty] [--human] [--json]
   charter-worlds audit <project-id | init-dir> [--data-dir <dir>] [--commercial-only] [--strict] [--json]
+  charter-worlds import-canon <dir> [--data-dir <dir>] [--name <title>] [--project-id <id>] [--json]
+  charter-worlds import-wf <file> [--data-dir <dir>] [--project-id <id>] [--json]
   charter-worlds import-sprite <project-id | init-dir> [--data-dir <dir>] (--room <id> (--occupant <id> | --hotspot <id> [--state <id>]) (--sheet <file> | --frames-dir <dir>) | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>] [--attribution <text>] [--generator <id>] [--dry-run] [--json]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
@@ -46,6 +48,8 @@ Usage:
 | :--- | :--- |
 | **`init`** | `--demo` (3-room MIT walkthrough), `--living` (with `--demo`, *The Chapel Threshold* Living Showcase), `--town` (solvable 3-room starter town), `--genre <gothic\|frontier\|scifi\|noir>`, `--name <title>`, `--pretty` / `--human` (human-readable summary), `--force`, `--json` |
 | **`audit`** | `--data-dir <dir>`, `--commercial-only`, `--strict` (exit `1` on warnings), `--json` |
+| **`import-canon`** | `--data-dir <dir>`, `--name <title>`, `--project-id <id>`, `--json` |
+| **`import-wf`** | `--data-dir <dir>`, `--project-id <id>`, `--json` |
 | **`import-sprite`** | `--data-dir <dir>`, `--room <id>`, `--occupant <id>`, `--hotspot <id>`, `--state <id>`, `--sheet <file>`, `--frames-dir <dir>`, `--manifest <batch.json>`, `--kind <cutout-1dir\|turnaround-4dir\|turnaround-8dir\|prop-strip>`, `--frame-count <1..8>`, `--license <SPDX>`, `--attribution <text>`, `--generator <id>`, `--dry-run`, `--json` |
 | **`inspect colmap`** | `--json` |
 | **`doctor`** | `--bake`, `--colab`, `--colab-gpu <T4\|auto\|L4,T4>`, `--colab-shape <standard\|high-mem>`, `--json` |
@@ -97,6 +101,7 @@ Every `/api/*` request enforces a loopback `Origin` guard; every mutating reques
 | `/api/worker/probe` | `GET` | Loopback | Non-disruptive `worker.hello` probe against `:8090` (returns RAM cache if worker is busy, zero CUDA perturbation) |
 | `/api/projects` | `GET`, `POST` | CSRF on `POST` | List project summaries or create a new blank room/town project |
 | `/api/projects/import-wf` | `POST` | CSRF | Import or 3-way re-import a `world-forge` `.wfproject.json` `ProjectBundle` or `WorldProject` (`422` on `.wfkit.json`, `409` on source mismatch or unconfirmed asset-room deletion) |
+| `/api/projects/import-canon` | `POST` | CSRF | Import a Charter canon repository (`records[]` or Markdown `files[]`) into a validated `WalkWorldProject` with fidelity report & compiled room diagnostics (`400` on invalid or empty canon payload) |
 | `/api/projects/import-bundle` | `POST` | CSRF | Import `.cwbundle.tgz` (`128 MiB` compressed / `256 MiB` decompressed cap, regular files only, SHA-256 verified, atomic commit) |
 | `/api/projects/:id` | `GET`, `PUT`, `DELETE` | CSRF on `PUT`/`DELETE` | Read, save (via `parseWalkWorldProject`), or delete a project |
 | `/api/projects/:id/bundle` | `GET` | Loopback | Stream deterministic `.cwbundle.tgz` (`?commercialOnly=1&stripNc=1`; HTTP `409` on NC block) |

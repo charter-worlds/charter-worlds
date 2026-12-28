@@ -435,8 +435,12 @@ export const WorldTab: React.FC<WorldTabProps> = ({ project, onChangeProject }) 
     {project.importedFrom && (
       <div className="subcard" style={{ marginTop: 12 }}>
         <div className="subcard-header">
-          <span>world-forge Provenance</span>
-          <span className="pill sky">v{project.importedFrom.worldForgeVersion}</span>
+          <span>{project.importedFrom.format} Provenance</span>
+          {(project.importedFrom.worldForgeVersion || project.importedFrom.canonVersion) && (
+            <span className="pill sky">
+              v{project.importedFrom.worldForgeVersion ?? project.importedFrom.canonVersion}
+            </span>
+          )}
         </div>
         <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
           Source: <code>{project.importedFrom.sourceProjectId}</code>
@@ -448,7 +452,8 @@ export const WorldTab: React.FC<WorldTabProps> = ({ project, onChangeProject }) 
           )}
         </div>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
-          Dropped 2D layers: {project.importedFrom.fidelity.dropped.join(', ') || 'none'}
+          {project.importedFrom.format === 'world-forge' ? 'Dropped 2D layers' : 'Dropped'}:{' '}
+          {project.importedFrom.fidelity.dropped.join(', ') || 'none'}
         </div>
       </div>
     )}

@@ -591,10 +591,11 @@ export const WalkWorldProjectSchema = z
     rpg: ProjectRpgConfigSchema.optional(),
     importedFrom: z
       .object({
-        format: z.literal('world-forge'),
+        format: z.enum(['world-forge', 'charter-canon']),
         sourceProjectId: z.string().min(1),
         sourceHash: z.string().min(1).optional(),
-        worldForgeVersion: z.string().min(1),
+        worldForgeVersion: z.string().min(1).optional(),
+        canonVersion: z.string().min(1).optional(),
         envelope: z.enum(['project-bundle', 'bare-project']).optional(),
         bundleVersion: z.number().int().positive().optional(),
         sourceRoomIds: z.array(z.string().min(1)).optional(),

@@ -1,0 +1,565 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 MCP Tool Shop
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  CanonImportError,
+  importFromCharterCanon,
+  parseCanonMarkdown,
+} from '../src/shared/canon-importer.js';
+import { WalkWorldProjectSchema } from '../src/shared/schema.js';
+import { auditTownReachability } from '../src/shared/town-audit.js';
+import {
+  importCharterCanonFromDir,
+  loadCanonRecordsFromDir,
+} from '../src/server/canon-loader.js';
+import { runCli } from '../src/server/cli.js';
+import { PathContainmentError } from '../src/server/path-guard.js';
+import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
+
+const CHAPEL_FIXTURE_PATH = resolve(process.cwd(), 'fixtures/chapel-threshold.json');
+const HESPERIA_DIR = '/app/hesperia';
+
+const tempDirs: string[] = [];
+const runningServers: StudioServerInstance[] = [];
+
+function makeTempDir(prefix = 'charter-canon-test-'): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function writeMinimalCanonFixture(rootDir: string): void {
+  const canonDir = join(rootDir, 'canon');
+  mkdirSync(join(canonDir, 'locations'), { recursive: true });
+  mkdirSync(join(canonDir, 'characters'), { recursive: true });
+  mkdirSync(join(canonDir, 'artifacts'), { recursive: true });
+  mkdirSync(join(canonDir, 'factions'), { recursive: true });
+  mkdirSync(join(canonDir, 'events'), { recursive: true });
+  mkdirSync(join(canonDir, 'open-questions'), { recursive: true });
+
+  writeFileSync(
+    join(canonDir, 'locations', 'the-under-city.md'),
+    `---
+id: the-under-city
+type: location
+stability: bedrock
+canon_version: 1.0.0
+situates: >-
+  The corroded lower districts beneath the towers — wet concrete, sodium light,
+  and lived-in salvage.
+name: The Under-City
+axis: vertical-stratum
+stratum: null
+hazards: [soured-air]
+visual:
+  palette: ["#7a4a2b", "#c8862f"]
+  establishing_read: >-
+    Vertical, stacked, and wet. Catwalks and salvage bridges strung between
+    rust-streaked concrete.
+  light: Warm amber highlights against deep low-key chiaroscuro.
+  materials: "Rust, wet concrete, salvaged plate."
+  cleanliness: corroded
+  neon_permitted: false
+visual_contract:
+  must_have:
+  - id: stacked-wet
+    text: vertical stacked under-city with catwalks and wet concrete
+    check: image_verify
+    register: env
+  never_tokens:
+  - glossy neon cyberpunk
+  - pristine chrome
+never:
+  - "never clean; cleanliness reads as menace"
+  - "never neon on bodies"
+relationships:
+  - target_id: the-towers
+    edge_type: borders
+  - target_id: rust-communion
+    edge_type: contains
+---
+
+# The Under-City
+Prose body here.
+`,
+    'utf8',
+  );
+
+  writeFileSync(
+    join(canonDir, 'locations', 'the-towers.md'),
+    `---
+id: the-towers
+type: location
+stability: bedrock
+canon_version: 1.0.0
+situates: >-
+  Sealed upper spires overlooking the smog layer, pristine and menacing.
+name: The Towers
+axis: vertical-stratum
+stratum: null
+visual:
+  palette: ["#d8e2e8", "#1a2026"]
+  establishing_read: >-
+    Glass and steel spires rising above the haze in cold white light.
+  light: Cold clinical white wash.
+  materials: "Sealed glass, brushed alloy."
+  cleanliness: sealed-clean
+never:
+  - "never warm or welcoming"
+relationships:
+  - target_id: the-under-city
+    edge_type: borders
+---
+`,
+    'utf8',
+  );
+
+  // Isolated location with no edges — must be bridged to starting room
+  writeFileSync(
+    join(canonDir, 'locations', 'the-polar-front.md'),
+    `---
+id: the-polar-front
+type: location
+stability: standing
+canon_version: 1.0.0
+situates: >-
+  A frozen shelf beyond the unshielded reaches where cold metal cracks.
+name: The Polar Front
+axis: horizontal-region
+stratum: null
+visual:
+  palette: ["#8fa3b0", "#1b242c"]
+  establishing_read: >-
+    Wind-scoured ice ridges under a pale unshielded sky.
+  light: Pale flat horizon light.
+  materials: "Ice, frost-rimed steel."
+  cleanliness: wilderness
+never:
+  - "never lush foliage"
+---
+`,
+    'utf8',
+  );
+
+  writeFileSync(
+    join(canonDir, 'factions', 'rust-communion.md'),
+    `---
+id: rust-communion
+type: faction
+stability: bedrock
+canon_version: 1.0.0
+situates: The under-city empathy faith built from salvaged Gen-1 technology.
+name: The Rust Communion
+scale: under-city-bloc
+creed: Empathy is grace, not a defect.
+never:
+  - "never candle-lit cathedral gloom"
+relationships:
+  - target_id: the-under-city
+    edge_type: lives-in
+---
+`,
+    'utf8',
+  );
+
+  writeFileSync(
+    join(canonDir, 'characters', 'stillwater.md'),
+    `---
+id: stillwater
+type: character
+stability: standing
+canon_version: 1.0.0
+situates: A calm Gen-1 android keeper tending the Communion niche.
+name: Stillwater
+narrative_weight: principal-candidate
+lineage: gen-1
+faction_standing:
+  - faction: rust-communion
+    standing: core
+visual:
+  silhouette_cue: worn plated shoulders
+  palette: ["#7a4a2b", "#c8862f"]
+  attire: oil-stained rag shawl over corroded torso plating
+  build: plated-standard
+  chassis_condition: corroded
+  art_lane: cast_portrait
+narrative:
+  essence: Quiet archivist of shared memory.
+  wound: Decommissioned with the first wave.
+  angle: Measures truth by what people carry for each other.
+  pressures:
+    - Keeping the shunt-circle unbroken during the cull.
+  voice:
+    - "Sit down. The light here is even enough to see each other."
+  relationships:
+    - target_id: the-under-city
+      edge_type: works-at
+signature_features:
+  - corroded copper shoulder plate
+  - bound wire coil at collar
+never:
+  - "never hooded cultist framing"
+---
+`,
+    'utf8',
+  );
+
+  writeFileSync(
+    join(canonDir, 'artifacts', 'machine-martyr-cross.md'),
+    `---
+id: machine-martyr-cross
+type: artifact
+stability: bedrock
+canon_version: 1.0.0
+situates: The Rust Communion holy symbol of welded struts and a memory-core.
+name: The Machine Martyr-Cross
+kind: relic
+what_it_is: >-
+  Two salvaged structural struts welded at a crossing with a scored memory-core bolted at the center.
+significance: >-
+  Holds the faith's two martyrs in one salvaged object.
+held_by: [rust-communion]
+visual:
+  palette: ["#7a4a2b", "#16140f"]
+  read_at_a_glance: Rough welded struts wrapped in bound wire and oil-dark rag.
+  materials: "Salvaged welded struts, bound wire, oil-stained rag."
+  scale: "Chest-high in a shrine."
+forbidden_inputs:
+  - "Christian crucifix — no corpus, no INRI"
+  - "gold, silver, gemstones"
+never:
+  - "never ornamented"
+---
+`,
+    'utf8',
+  );
+
+  writeFileSync(
+    join(canonDir, 'events', 'the-decommissioning.md'),
+    `---
+id: the-decommissioning
+type: event
+stability: bedrock
+canon_version: 1.0.0
+situates: The order that dumped Gen-1 beneath the towers.
+name: The Decommissioning
+---
+`,
+    'utf8',
+  );
+
+  writeFileSync(
+    join(canonDir, 'open-questions', 'who-wins.md'),
+    `---
+id: who-wins
+type: open_question
+stability: bedrock
+canon_version: 1.0.0
+situates: Intentionally unanswered ending question.
+---
+`,
+    'utf8',
+  );
+}
+
+afterEach(async () => {
+  while (runningServers.length > 0) {
+    await runningServers.pop()!.close();
+  }
+  while (tempDirs.length > 0) {
+    rmSync(tempDirs.pop()!, { recursive: true, force: true });
+  }
+  vi.restoreAllMocks();
+});
+
+describe('YAML frontmatter parser (parseCanonMarkdown)', () => {
+  it('parses folded/literal blocks, multiline plain scalars, flow arrays, nested maps, and sequences', () => {
+    const md = `---
+id: sample-location
+type: location
+canon_version: 1.2.3
+stratum: null
+neon_permitted: false
+count: 42
+situates: A multiline plain scalar
+  that continues on the next line
+  without a folded indicator.
+summary: >-
+  Folded paragraph line one
+  and line two.
+notes: |-
+  Line A
+  Line B
+tags:
+  ["rust", "wet concrete", "sodium"]
+meta: { tier: 2, active: true }
+relationships:
+- target_id: other-room
+  edge_type: borders
+depends_on:
+- alpha
+- beta
+---
+
+# Sample Location
+Body text.
+`;
+    const rec = parseCanonMarkdown(md, 'locations/sample-location.md');
+    expect(rec.id).toBe('sample-location');
+    expect(rec.type).toBe('location');
+    expect(rec.canon_version).toBe('1.2.3');
+    expect(rec.stratum).toBeNull();
+    expect(rec.neon_permitted).toBe(false);
+    expect(rec.count).toBe(42);
+    expect(rec.situates).toBe(
+      'A multiline plain scalar that continues on the next line without a folded indicator.',
+    );
+    expect(rec.summary).toBe('Folded paragraph line one and line two.');
+    expect(rec.notes).toBe('Line A\nLine B');
+    expect(rec.tags).toEqual(['rust', 'wet concrete', 'sodium']);
+    expect(rec.meta).toEqual({ tier: 2, active: true });
+    expect(rec.relationships).toEqual([{ target_id: 'other-room', edge_type: 'borders' }]);
+    expect(rec.depends_on).toEqual(['alpha', 'beta']);
+    expect(rec._body).toContain('# Sample Location');
+  });
+
+  it('throws CanonImportError on missing delimiters or missing id/type', () => {
+    expect(() => parseCanonMarkdown('# No frontmatter')).toThrow(CanonImportError);
+    expect(() => parseCanonMarkdown('---\nname: Missing ID\n---\n')).toThrow(CanonImportError);
+  });
+});
+
+describe('Pure Charter canon importer (importFromCharterCanon)', () => {
+  it('maps locations, bidirectional exits, isolated-component bridges, occupants, interactables, and negativePromptHints deterministically', () => {
+    const dir = makeTempDir();
+    writeMinimalCanonFixture(dir);
+
+    const first = importCharterCanonFromDir(dir, { projectId: 'test-canon', name: 'Test Canon' });
+    const second = importCharterCanonFromDir(dir, { projectId: 'test-canon', name: 'Test Canon' });
+
+    expect(() => WalkWorldProjectSchema.parse(first.project)).not.toThrow();
+    expect(first.project.importedFrom?.format).toBe('charter-canon');
+    expect(first.project.importedFrom?.canonVersion).toBe('1.0.0');
+    expect(first.project.importedFrom?.worldForgeVersion).toBeUndefined();
+
+    // Determinism across repeated imports (modulo importedAt timestamp)
+    expect(first.project.rooms).toEqual(second.project.rooms);
+    expect(first.project.exits).toEqual(second.project.exits);
+    expect(first.project.districts).toEqual(second.project.districts);
+
+    // All 3 locations mapped and reachable (including isolated polar-front bridged to under-city)
+    expect(first.project.rooms.map((r) => r.id)).toEqual([
+      'the-polar-front',
+      'the-towers',
+      'the-under-city',
+    ]);
+    const audit = auditTownReachability(first.project);
+    expect(audit.solvable).toBe(true);
+    expect(audit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+    expect(first.report.simplified.some((s) => s.includes('isolated location component'))).toBe(true);
+
+    // Character placed in the-under-city with faction metadata
+    const underCity = first.project.rooms.find((r) => r.id === 'the-under-city')!;
+    expect(underCity.occupants).toHaveLength(1);
+    expect(underCity.occupants[0]?.id).toBe('stillwater');
+    expect(underCity.occupants[0]?.faction).toBe('The Rust Communion');
+    expect(underCity.occupants[0]?.greetingDialogue).toContain('light here is even');
+
+    // Artifact placed in the-under-city via held_by -> rust-communion -> the-under-city
+    expect(underCity.interactables).toHaveLength(1);
+    expect(underCity.interactables[0]?.id).toBe('machine-martyr-cross');
+    expect(underCity.interactables[0]?.inspectText).toContain('salvaged structural struts');
+    expect(underCity.interactables[0]?.visualPrompt).toContain('Rough welded struts');
+
+    // Negative prompt guardrails preserved from never, forbidden_inputs, and visual_contract.never_tokens
+    const negHints = underCity.neural.negativePromptHints ?? [];
+    expect(negHints).toContain('never clean; cleanliness reads as menace');
+    expect(negHints).toContain('glossy neon cyberpunk');
+    expect(negHints).toContain('Christian crucifix — no corpus, no INRI');
+    expect(negHints).toContain('never candle-lit cathedral gloom');
+    expect(negHints).toContain('never hooded cultist framing');
+    expect(first.project.artDirectionPrompt).toContain('Strict negative guardrails:');
+
+    // Unmapped canon types explicitly reported in fidelity.dropped
+    expect(first.report.dropped.some((d) => d.startsWith('event (1'))).toBe(true);
+    expect(first.report.dropped.some((d) => d.startsWith('open_question (1'))).toBe(true);
+  });
+
+  it('throws CANON_EMPTY_LOCATIONS when canon has no location records', () => {
+    expect(() =>
+      importFromCharterCanon({
+        records: [{ id: 'evt-1', type: 'event', name: 'Only Event' }],
+      }),
+    ).toThrowError(CanonImportError);
+
+    try {
+      importFromCharterCanon({ records: [] });
+    } catch (err) {
+      expect(err).toBeInstanceOf(CanonImportError);
+      expect((err as CanonImportError).code).toBe('CANON_EMPTY_LOCATIONS');
+    }
+  });
+
+  it('enforces path-guard containment and blocks escaping symlinks in canon-loader', () => {
+    const dir = makeTempDir();
+    writeMinimalCanonFixture(dir);
+    const outsideDir = makeTempDir('charter-outside-');
+    const outsideFile = join(outsideDir, 'secret.md');
+    writeFileSync(outsideFile, '---\nid: secret\ntype: location\n---\n', 'utf8');
+    symlinkSync(outsideFile, join(dir, 'canon', 'locations', 'escaped.md'));
+
+    expect(() => loadCanonRecordsFromDir(dir)).toThrow(PathContainmentError);
+  });
+
+  it('imports real Hesperia canon repository when present with zero audit errors', () => {
+    if (!existsSync(join(HESPERIA_DIR, 'canon', 'locations'))) return;
+    const imported = importCharterCanonFromDir(HESPERIA_DIR);
+    expect(() => WalkWorldProjectSchema.parse(imported.project)).not.toThrow();
+    expect(imported.fileCount).toBe(115);
+    expect(imported.project.rooms).toHaveLength(14);
+    const totalOccupants = imported.project.rooms.reduce((sum, r) => sum + r.occupants.length, 0);
+    const totalInteractables = imported.project.rooms.reduce((sum, r) => sum + r.interactables.length, 0);
+    expect(totalOccupants).toBe(58);
+    expect(totalInteractables).toBe(7);
+
+    for (const room of imported.project.rooms) {
+      expect((room.neural.negativePromptHints ?? []).length).toBeGreaterThan(0);
+    }
+
+    const audit = auditTownReachability(imported.project);
+    expect(audit.solvable).toBe(true);
+    expect(audit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+  });
+});
+
+describe('Studio HTTP POST /api/projects/import-canon', () => {
+  it('returns 200 with { project, report, compiledRooms } and 400 on invalid/empty canon payloads', async () => {
+    const ws = makeTempDir();
+    const srv = await createStudioServer({
+      host: '127.0.0.1',
+      port: 0,
+      worldsDir: join(ws, 'worlds'),
+      ledgerPath: join(ws, 'spend-ledger.json'),
+    });
+    runningServers.push(srv);
+
+    // 400 on empty payload
+    const badRes = await fetch(`${srv.url}/api/projects/import-canon`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Charter-Token': srv.csrfToken,
+      },
+      body: JSON.stringify({ records: [] }),
+    });
+    expect(badRes.status).toBe(400);
+
+    // 400 on canon with zero locations
+    const noLocRes = await fetch(`${srv.url}/api/projects/import-canon`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Charter-Token': srv.csrfToken,
+      },
+      body: JSON.stringify({ records: [{ id: 'ev-1', type: 'event' }] }),
+    });
+    expect(noLocRes.status).toBe(400);
+
+    // 200 on valid Markdown files[] payload
+    const okRes = await fetch(`${srv.url}/api/projects/import-canon`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Charter-Token': srv.csrfToken,
+      },
+      body: JSON.stringify({
+        projectId: 'api-canon-test',
+        name: 'API Canon Test',
+        files: [
+          {
+            path: 'locations/hub.md',
+            content: `---
+id: hub-room
+type: location
+canon_version: 1.0.0
+name: Hub Room
+axis: vertical-stratum
+situates: Central test hub for API import verification.
+visual:
+  establishing_read: Weathered concrete hub with warm amber highlights.
+never:
+  - "never sterile white"
+---
+`,
+          },
+        ],
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    const body = (await okRes.json()) as {
+      project: { id: string; importedFrom?: { format: string } };
+      report: { kept: string[]; simplified: string[]; dropped: string[] };
+      compiledRooms: Record<string, unknown>;
+    };
+    expect(body.project.id).toBe('api-canon-test');
+    expect(body.project.importedFrom?.format).toBe('charter-canon');
+    expect(body.report.kept.length).toBeGreaterThan(0);
+    expect(body.compiledRooms['hub-room']).toBeDefined();
+  });
+});
+
+describe('CLI import-canon and import-wf subcommands', () => {
+  it('imports a Charter canon directory offline via CLI --json and passes audit', async () => {
+    const canonDir = makeTempDir('charter-cli-canon-');
+    const dataDir = makeTempDir('charter-cli-data-');
+    writeMinimalCanonFixture(canonDir);
+
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((msg?: unknown) => {
+      logs.push(String(msg ?? ''));
+    });
+
+    await runCli(['import-canon', canonDir, '--data-dir', dataDir, '--project-id', 'my-canon', '--json']);
+    const importOut = JSON.parse(logs.pop()!) as {
+      project: { id: string; rooms: unknown[]; importedFrom?: { format: string } };
+      report: { kept: string[]; simplified: string[]; dropped: string[] };
+      audit: { ok: boolean; solvable: boolean; errorCount: number };
+    };
+    expect(importOut.project.id).toBe('my-canon');
+    expect(importOut.project.importedFrom?.format).toBe('charter-canon');
+    expect(importOut.project.rooms).toHaveLength(3);
+    expect(importOut.audit.ok).toBe(true);
+    expect(importOut.audit.solvable).toBe(true);
+    expect(importOut.audit.errorCount).toBe(0);
+
+    // Run audit subcommand against saved project
+    await runCli(['audit', 'my-canon', '--data-dir', dataDir, '--json']);
+    const auditOut = JSON.parse(logs.pop()!) as { ok: boolean; solvable: boolean; errorCount: number };
+    expect(auditOut.ok).toBe(true);
+    expect(auditOut.solvable).toBe(true);
+    expect(auditOut.errorCount).toBe(0);
+  });
+
+  it('imports fixtures/chapel-threshold.json offline via import-wf --json matching HTTP output', async () => {
+    const dataDir = makeTempDir('charter-cli-wf-');
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((msg?: unknown) => {
+      logs.push(String(msg ?? ''));
+    });
+
+    await runCli(['import-wf', CHAPEL_FIXTURE_PATH, '--data-dir', dataDir, '--json']);
+    const out = JSON.parse(logs.pop()!) as {
+      project: { id: string; rooms: unknown[]; importedFrom?: { format: string } };
+      report: { kept: string[]; simplified: string[]; dropped: string[] };
+      compiledRooms: Record<string, unknown>;
+    };
+    expect(out.project.id).toBe('chapel-threshold');
+    expect(out.project.importedFrom?.format).toBe('world-forge');
+    expect(out.project.rooms).toHaveLength(5);
+    expect(out.report.kept.length).toBeGreaterThan(0);
+    expect(out.compiledRooms['chapel-entrance']).toBeDefined();
+  });
+});

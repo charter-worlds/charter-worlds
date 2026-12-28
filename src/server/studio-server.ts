@@ -24,6 +24,11 @@ import {
   type WalkWorldProject,
 } from '../shared/schema.js';
 import {
+  CanonImportError,
+  type CanonImportErrorCode,
+  type CanonMarkdownFile,
+} from '../shared/canon-importer.js';
+import {
   WfImportError,
   type WfImportErrorCode,
 } from '../shared/wf-importer.js';
@@ -259,7 +264,7 @@ async function readJsonBody(req: IncomingMessage, maxBytes: number = MAX_JSON_BO
   return JSON.parse(text);
 }
 
-function compileProjectDiagnostics(project: WalkWorldProject, store: ProjectStore) {
+export function compileProjectDiagnostics(project: WalkWorldProject, store: ProjectStore) {
   const rooms: Record<
     string,
     {
@@ -570,6 +575,45 @@ export async function createStudioServer(
         });
         sendJson(res, 200, {
           ...imported,
+          compiledRooms: compileProjectDiagnostics(imported.project, store),
+        });
+        return;
+      }
+
+      // 3a. Charter canon repository importer: POST /api/projects/import-canon
+      if (method === 'POST' && pathname === '/api/projects/import-canon') {
+        const body = (await readJsonBody(req)) as {
+          records?: unknown[];
+          files?: CanonMarkdownFile[];
+          projectId?: string;
+          name?: string;
+          canonVersion?: string;
+          genre?: string;
+          targetProjectId?: string;
+        };
+        const hasRecords = Array.isArray(body.records) && body.records.length > 0;
+        const hasFiles = Array.isArray(body.files) && body.files.length > 0;
+        if (!hasRecords && !hasFiles) {
+          sendJson(res, 400, {
+            error: 'CANON_INVALID_PAYLOAD',
+            message: 'Missing non-empty records[] or files[] canon payload.',
+          });
+          return;
+        }
+        const imported = store.importCharterCanon({
+          canonInput: {
+            records: body.records,
+            files: body.files,
+            projectId: body.projectId,
+            name: body.name,
+            canonVersion: body.canonVersion,
+            genre: body.genre,
+          },
+          targetProjectId: body.targetProjectId,
+        });
+        sendJson(res, 200, {
+          project: imported.project,
+          report: imported.report,
           compiledRooms: compileProjectDiagnostics(imported.project, store),
         });
         return;
@@ -1929,6 +1973,18 @@ export async function createStudioServer(
           error: err.code,
           message: TAR_BUNDLE_PUBLIC_MESSAGES[err.code] ?? 'Bundle operation failed.',
           ...(err.offendingAssets ? { offendingAssets: err.offendingAssets } : {}),
+        });
+        return;
+      }
+      if (err instanceof CanonImportError) {
+        const canonMessages: Record<CanonImportErrorCode, string> = {
+          CANON_INVALID_PAYLOAD: 'Expected a valid Charter canon records[] or files[] payload.',
+          CANON_EMPTY_LOCATIONS: 'Cannot import a Charter canon repository with zero location records.',
+          CANON_PARSE_ERROR: 'Failed to parse Charter canon Markdown YAML frontmatter.',
+        };
+        sendJson(res, err.statusCode, {
+          error: err.code,
+          message: err.message || canonMessages[err.code] || 'Charter canon import failed.',
         });
         return;
       }

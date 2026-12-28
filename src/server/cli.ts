@@ -20,6 +20,9 @@ import {
   SPDX_ASSET_LICENSES,
   type SpdxAssetLicense,
 } from '../shared/schema.js';
+import { CanonImportError } from '../shared/canon-importer.js';
+import { WfImportError } from '../shared/wf-importer.js';
+import { loadCanonRecordsFromDir } from './canon-loader.js';
 import {
   BAKE_MAX_MAX_SPLATS,
   BAKE_MIN_MAX_SPLATS,
@@ -46,7 +49,7 @@ import {
   isEngineExportTarget,
   type EngineExportTarget,
 } from './engine-exporter.js';
-import { redactSecrets, type LogLevel } from './path-guard.js';
+import { PathContainmentError, redactSecrets, type LogLevel } from './path-guard.js';
 import { exportStaticPlayer, startPlayerServer } from './player-exporter.js';
 import {
   INIT_GENRES,
@@ -62,7 +65,7 @@ import {
   stitchTurnaroundFramesToPng,
   type StandeeSpriteKind,
 } from './sprite-codec.js';
-import { createStudioServer } from './studio-server.js';
+import { compileProjectDiagnostics, createStudioServer } from './studio-server.js';
 import {
   TarBundleError,
   auditProjectWorkspace,
@@ -154,6 +157,9 @@ Usage:
     [--name <title>] [--force] [--pretty] [--json]
   charter-worlds audit <project-id | init-dir> [--data-dir <dir>] [--commercial-only]
     [--strict] [--json]
+  charter-worlds import-canon <dir> [--data-dir <dir>] [--name <title>]
+    [--project-id <id>] [--json]
+  charter-worlds import-wf <file> [--data-dir <dir>] [--project-id <id>] [--json]
   charter-worlds import-sprite <project-id | init-dir> [--data-dir <dir>]
     (--room <id> (--occupant <id> | --hotspot <id> [--state <id>]) (--sheet <file> | --frames-dir <dir>)
     | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>]
@@ -1020,6 +1026,178 @@ export function parseAuditArgs(argv: readonly string[]): AuditCliCommand | null 
     dataDir,
     commercialOnly,
     strict,
+    json,
+  };
+}
+
+export interface ImportCanonCliCommand {
+  kind: 'import-canon';
+  dirPath: string;
+  dataDir: string;
+  name?: string;
+  projectId?: string;
+  json: boolean;
+}
+
+export function parseImportCanonArgs(argv: readonly string[]): ImportCanonCliCommand | null {
+  if (argv[0] !== 'import-canon') return null;
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let name: string | undefined;
+  let projectId: string | undefined;
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Use "charter-worlds import-canon <dir> [--data-dir <dir>] [--name <title>] [--project-id <id>] [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+    } else if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (!endOfOpts && arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (!endOfOpts && arg === '--name') {
+      name = takeVal(i, arg);
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--name=')) {
+      name = arg.slice('--name='.length);
+    } else if (!endOfOpts && arg === '--project-id') {
+      projectId = takeVal(i, arg);
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--project-id=')) {
+      projectId = arg.slice('--project-id='.length);
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown import-canon flag: ${arg}`,
+        hint: 'Use "charter-worlds import-canon <dir> [--data-dir <dir>] [--name <title>] [--project-id <id>] [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const dirPath = positionals[0];
+  if (!dirPath) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_DIR',
+      message: 'import-canon requires a <dir> path to a Charter canon repository.',
+      hint: 'Example: charter-worlds import-canon ./hesperia --json',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'import-canon',
+    dirPath: resolve(dirPath),
+    dataDir,
+    name,
+    projectId,
+    json,
+  };
+}
+
+export interface ImportWfCliCommand {
+  kind: 'import-wf';
+  filePath: string;
+  dataDir: string;
+  projectId?: string;
+  json: boolean;
+}
+
+export function parseImportWfArgs(argv: readonly string[]): ImportWfCliCommand | null {
+  if (argv[0] !== 'import-wf') return null;
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let projectId: string | undefined;
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Use "charter-worlds import-wf <file> [--data-dir <dir>] [--project-id <id>] [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+    } else if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (!endOfOpts && arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (!endOfOpts && arg === '--project-id') {
+      projectId = takeVal(i, arg);
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--project-id=')) {
+      projectId = arg.slice('--project-id='.length);
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown import-wf flag: ${arg}`,
+        hint: 'Use "charter-worlds import-wf <file> [--data-dir <dir>] [--project-id <id>] [--json]".',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const filePath = positionals[0];
+  if (!filePath) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_FILE',
+      message: 'import-wf requires a <file> path to a World Forge .wfproject.json or .json file.',
+      hint: 'Example: charter-worlds import-wf fixtures/chapel-threshold.json --json',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  return {
+    kind: 'import-wf',
+    filePath: resolve(filePath),
+    dataDir,
+    projectId,
     json,
   };
 }
@@ -2186,6 +2364,160 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     } catch (err) {
       if (err instanceof TarBundleError) {
         throw mapTarBundleErrorToCli(err);
+      }
+      throw err;
+    }
+  }
+
+  const importCanonCmd = parseImportCanonArgs(argv);
+  if (importCanonCmd) {
+    try {
+      const loaded = loadCanonRecordsFromDir(importCanonCmd.dirPath, {
+        projectId: importCanonCmd.projectId,
+        name: importCanonCmd.name,
+      });
+      const store = new ProjectStore({ worldsDir: resolve(importCanonCmd.dataDir, 'worlds') });
+      const imported = store.importCharterCanon({
+        canonInput: {
+          records: loaded.records,
+          projectId: importCanonCmd.projectId ?? loaded.defaultProjectId,
+          name: importCanonCmd.name ?? loaded.defaultName,
+        },
+        targetProjectId: importCanonCmd.projectId,
+      });
+      const compiledRooms = compileProjectDiagnostics(imported.project, store);
+      const audit = auditProjectWorkspace(store, imported.project.id);
+
+      if (importCanonCmd.json) {
+        console.log(
+          JSON.stringify(
+            {
+              project: imported.project,
+              report: imported.report,
+              compiledRooms,
+              audit,
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        const occupantCount = imported.project.rooms.reduce((sum, r) => sum + r.occupants.length, 0);
+        const interactableCount = imported.project.rooms.reduce((sum, r) => sum + r.interactables.length, 0);
+        const lines = [
+          `Imported Charter canon: ${imported.project.name} (${imported.project.id})`,
+          `Source: ${loaded.scanDir} (${loaded.filePaths.length} canon file(s))`,
+          `Graph: ${imported.project.rooms.length} room(s) · ${imported.project.exits.length} exit(s) · ${occupantCount} occupant(s) · ${interactableCount} interactable(s)`,
+          `Audit: ${audit.ok ? 'PASS' : 'FAIL'} (solvable: ${audit.solvable ? 'yes' : 'NO'}, ${audit.errorCount} error(s), ${audit.warningCount} warning(s))`,
+          `Fidelity kept (${imported.report.kept.length}):`,
+          ...imported.report.kept.map((item) => `  + ${item}`),
+        ];
+        if (imported.report.simplified.length > 0) {
+          lines.push(`Fidelity simplified (${imported.report.simplified.length}):`);
+          lines.push(...imported.report.simplified.map((item) => `  ~ ${item}`));
+        }
+        if (imported.report.dropped.length > 0) {
+          lines.push(`Fidelity dropped (${imported.report.dropped.length}):`);
+          lines.push(...imported.report.dropped.map((item) => `  - ${item}`));
+        }
+        console.log(lines.join('\n'));
+      }
+      return;
+    } catch (err) {
+      if (err instanceof CanonImportError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: 'Provide a directory containing Charter canon Markdown files with YAML frontmatter (including at least one location record).',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      if (err instanceof PathContainmentError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: 'Ensure all canon files and symlinks remain contained inside the target canon directory.',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
+  }
+
+  const importWfCmd = parseImportWfArgs(argv);
+  if (importWfCmd) {
+    if (!existsSync(importWfCmd.filePath) || !statSync(importWfCmd.filePath).isFile()) {
+      throw new CliExitError({
+        code: 'INPUT_FILE_NOT_FOUND',
+        message: `World Forge file not found: "${importWfCmd.filePath}".`,
+        hint: 'Pass a valid path to a .wfproject.json or .json World Forge file.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    let wfJson: unknown;
+    try {
+      wfJson = JSON.parse(readFileSync(importWfCmd.filePath, 'utf8'));
+    } catch (err) {
+      throw new CliExitError(
+        {
+          code: 'WF_INVALID_JSON',
+          message: `Failed to parse JSON in "${importWfCmd.filePath}".`,
+          hint: 'Verify the file is valid UTF-8 JSON exported from World Forge.',
+          retryable: false,
+          exitCode: 1,
+        },
+        err,
+      );
+    }
+
+    try {
+      const store = new ProjectStore({ worldsDir: resolve(importWfCmd.dataDir, 'worlds') });
+      const imported = store.importWorldForge({
+        wfJson,
+        targetProjectId: importWfCmd.projectId,
+      });
+      const compiledRooms = compileProjectDiagnostics(imported.project, store);
+      if (importWfCmd.json) {
+        console.log(
+          JSON.stringify(
+            {
+              ...imported,
+              compiledRooms,
+            },
+            null,
+            2,
+          ),
+        );
+      } else {
+        const lines = [
+          `Imported World Forge project: ${imported.project.name} (${imported.project.id})`,
+          `Graph: ${imported.project.rooms.length} room(s) · ${imported.project.exits.length} exit(s) · startingRoom: ${imported.project.startingRoomId}`,
+          `Fidelity: ${imported.report.kept.length} kept, ${imported.report.simplified.length} simplified, ${imported.report.dropped.length} dropped`,
+        ];
+        console.log(lines.join('\n'));
+      }
+      return;
+    } catch (err) {
+      if (err instanceof WfImportError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: 'Ensure the file is a valid World Forge .wfproject.json ProjectBundle or bare WorldProject with at least one zone.',
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
       }
       throw err;
     }
