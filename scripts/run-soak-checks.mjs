@@ -2,13 +2,14 @@
 // Copyright (c) 2026 MCP Tool Shop
 // scripts/run-soak-checks.mjs
 // Deterministic 7-Day Stabilization Soak Harness:
-// 1. Adversarial Parser DoS Soak (1,000 mutated/truncated/oversized payloads across 5 parsers)
+// 1. Adversarial Parser DoS Soak (1,000 mutated/truncated/oversized payloads across 10 parsers)
 // 2. 500-Session CharterRpgSession Memory Leak & Determinism Soak (under --expose-gc, < 32 MiB growth)
 
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
@@ -95,6 +96,11 @@ async function loadDistModules(repoRoot) {
     join(distDir, 'server', 'project-store.js'),
     join(distDir, 'shared', 'splat-codec.js'),
     join(distDir, 'server', 'sprite-codec.js'),
+    join(distDir, 'server', 'colmap-parser.js'),
+    join(distDir, 'server', 'splat-stream-ingest.js'),
+    join(distDir, 'server', 'stage-relay.js'),
+    join(distDir, 'server', 'voice-audio.js'),
+    join(distDir, 'server', 'anchor-codec.js'),
     join(distDir, 'shared', 'rpg-session.js'),
     join(distDir, 'server', 'demo-living.js'),
     join(distDir, 'server', 'project-init.js'),
@@ -110,6 +116,11 @@ async function loadDistModules(repoRoot) {
     projectStore,
     splatCodec,
     spriteCodec,
+    colmapParser,
+    splatStreamIngest,
+    stageRelay,
+    voiceAudio,
+    anchorCodec,
     rpgSession,
     demoLiving,
     projectInit,
@@ -120,6 +131,11 @@ async function loadDistModules(repoRoot) {
     projectStore,
     splatCodec,
     spriteCodec,
+    colmapParser,
+    splatStreamIngest,
+    stageRelay,
+    voiceAudio,
+    anchorCodec,
     rpgSession,
     demoLiving,
     projectInit,
@@ -135,7 +151,7 @@ function allocateBucketCounts(totalPayloads, bucketCount) {
 export async function runAdversarialParserSoak(options = {}) {
   const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
   const seed = Number(options.seed ?? process.env.CW_FUZZ_SEED ?? 20261213);
-  const totalPayloads = Math.max(5, Math.floor(Number(options.totalPayloads ?? 1000)));
+  const totalPayloads = Math.max(10, Math.floor(Number(options.totalPayloads ?? 1000)));
   const maxTotalMs = Math.max(5_000, Number(options.maxTotalMs ?? 30_000));
 
   const mods = await loadDistModules(repoRoot);
@@ -149,6 +165,35 @@ export async function runAdversarialParserSoak(options = {}) {
   const { ProjectStore } = mods.projectStore;
   const { inspectSplatBytes, decodeSplatBytes, generateSyntheticChapelSplatPly } = mods.splatCodec;
   const { encodeStandeeSpriteWebp, SpriteCodecError } = mods.spriteCodec;
+  const {
+    POSE_IMPORT_MAX_BYTES,
+    ColmapParseError,
+    parseColmapCamerasBin,
+    parseColmapImagesBin,
+    parseColmapImagesTxt,
+    parseColmapPoints3DBin,
+    parseCaptureJsonPoses,
+    parsePosePayload,
+  } = mods.colmapParser;
+  const {
+    PLY_HEADER_MAX_BYTES,
+    SplatIngestError,
+    parseStreamingPlyHeader,
+    createPlyStreamIngestor,
+    ingestSplatStream,
+  } = mods.splatStreamIngest;
+  const {
+    STAGE_WS_MAX_PAYLOAD_BYTES,
+    StageFrameParseError,
+    parseClientStageControlFrame,
+    parseWorkerFrame,
+  } = mods.stageRelay;
+  const {
+    VoiceAudioError,
+    inspectVoiceAudioBytes,
+    resampleMonoWav,
+  } = mods.voiceAudio;
+  const { encodeAnchorJpeg } = mods.anchorCodec;
   const { CharterRpgSession } = mods.rpgSession;
   const { initCharterWorkspace } = mods.projectInit;
 
@@ -190,6 +235,15 @@ export async function runAdversarialParserSoak(options = {}) {
     const gzipBombCw1 = `CW1.${gzipSync(Buffer.alloc(600 * 1024, 0x61)).toString('base64url')}`;
     const oversizedSplat = new Uint8Array(96 * 1024 * 1024 + 1);
     const oversizedSprite = Buffer.alloc(4 * 1024 * 1024 + 1, 0x89);
+    const oversizedColmap = new Uint8Array(POSE_IMPORT_MAX_BYTES + 1);
+    oversizedColmap[0] = 0x7b; // '{'
+    const oversizedPlyHeader = Buffer.alloc(PLY_HEADER_MAX_BYTES + 32, 0x20);
+    Buffer.from('ply\nformat binary_little_endian 1.0\ncomment ', 'ascii').copy(oversizedPlyHeader, 0);
+    const oversizedStageFrame = Buffer.alloc(STAGE_WS_MAX_PAYLOAD_BYTES + 1, 0x20);
+    oversizedStageFrame[0] = 0x7b;
+    oversizedStageFrame[oversizedStageFrame.byteLength - 1] = 0x7d;
+    const oversizedVoiceStem = Buffer.alloc(512 * 1024 + 1, 0);
+    oversizedVoiceStem.write('RIFF', 0, 4, 'ascii');
     const zstdSpzV4 = Buffer.concat([Buffer.from([0x28, 0xb5, 0x2f, 0xfd]), Buffer.alloc(64, 0x01)]);
     const pngHugeDims = buildOversizedPngIhdr(65535, 65535);
     const tarSymlinkTgz = gzipSync(
@@ -250,7 +304,18 @@ export async function runAdversarialParserSoak(options = {}) {
     mkdirSync(importWorldsDir, { recursive: true });
     const importStore = new ProjectStore({ worldsDir: importWorldsDir });
 
-    const [nSnap, nCw1, nBundle, nSplat, nSprite] = allocateBucketCounts(totalPayloads, 5);
+    const [
+      nSnap,
+      nCw1,
+      nBundle,
+      nSplat,
+      nSprite,
+      nColmap,
+      nSplatStream,
+      nStageRelay,
+      nVoiceAudio,
+      nAnchor,
+    ] = allocateBucketCounts(totalPayloads, 10);
     const byParser = {};
     let rejectedCount = 0;
     let unexpectedPassCount = 0;
@@ -284,9 +349,17 @@ export async function runAdversarialParserSoak(options = {}) {
                 ? err instanceof TarBundleError && typeof err.code === 'string'
                 : name === 'encodeStandeeSpriteWebp'
                   ? err instanceof SpriteCodecError && typeof err.code === 'string'
-                  : err instanceof Error &&
-                    (err.message.length > 0 ||
-                      ('code' in err && typeof err.code === 'string' && err.code.length > 0));
+                  : name === 'parseColmapPoseAndModel'
+                    ? err instanceof ColmapParseError && typeof err.code === 'string'
+                    : name === 'ingestSplatStreamAndHeader'
+                      ? err instanceof SplatIngestError && typeof err.code === 'string'
+                      : name === 'parseStageRelayFrame'
+                        ? err instanceof StageFrameParseError && typeof err.code === 'string'
+                        : name === 'inspectVoiceAudioBytes'
+                          ? err instanceof VoiceAudioError && typeof err.code === 'string'
+                          : err instanceof Error &&
+                            (err.message.length > 0 ||
+                              ('code' in err && typeof err.code === 'string' && err.code.length > 0));
           if (okTyped) {
             bucketRejected++;
             rejectedCount++;
@@ -530,6 +603,336 @@ export async function runAdversarialParserSoak(options = {}) {
       },
     );
 
+    // 6. colmap-parser.ts (binary/text COLMAP & capture.json)
+    await runBucket(
+      'parseColmapPoseAndModel',
+      nColmap,
+      (i) => {
+        if (i === 0) return { kind: 'pose', data: oversizedColmap };
+        switch (i % 9) {
+          case 0:
+            return { kind: 'pose', data: new Uint8Array(0) };
+          case 1:
+            return { kind: 'pose', data: Buffer.from(`{bad_colmap_json_${i}`, 'utf8') };
+          case 2:
+            return { kind: 'pose', data: Buffer.from(JSON.stringify({ poses: [] }), 'utf8') };
+          case 3: {
+            const b = Buffer.alloc(16, 0);
+            b.writeBigUInt64LE(9_000_000n, 0);
+            return { kind: 'camerasBin', data: b };
+          }
+          case 4: {
+            const b = Buffer.alloc(32, 0);
+            b.writeBigUInt64LE(1n, 0);
+            b.writeUInt32LE(1, 8);
+            b.writeInt32LE(99 + (i % 20), 12);
+            return { kind: 'camerasBin', data: b };
+          }
+          case 5: {
+            const b = Buffer.alloc(24, 0);
+            b.writeBigUInt64LE(1n, 0);
+            return { kind: 'imagesBin', data: b };
+          }
+          case 6: {
+            const b = Buffer.alloc(64, 0);
+            b.writeBigUInt64LE(1n, 0);
+            b.writeBigUInt64LE(5_000_000n, 51);
+            return { kind: 'points3DBin', data: b };
+          }
+          case 7:
+            return { kind: 'imagesTxt', data: `1 0.5 0.5 bad_line_${i}\n` };
+          default:
+            return {
+              kind: 'captureJson',
+              data: { poses: [{ qvec: [0, 0, 0, 0], tvec: [0, 0, i] }] },
+            };
+        }
+      },
+      (payload) => {
+        if (payload.kind === 'pose') {
+          parsePosePayload(payload.data);
+        } else if (payload.kind === 'camerasBin') {
+          parseColmapCamerasBin(payload.data);
+        } else if (payload.kind === 'imagesBin') {
+          parseColmapImagesBin(payload.data);
+        } else if (payload.kind === 'points3DBin') {
+          parseColmapPoints3DBin(payload.data);
+        } else if (payload.kind === 'imagesTxt') {
+          parseColmapImagesTxt(payload.data);
+        } else {
+          parseCaptureJsonPoses(payload.data);
+        }
+      },
+    );
+
+    // 7. splat-stream-ingest.ts (streaming PLY header & ingestor)
+    await runBucket(
+      'ingestSplatStreamAndHeader',
+      nSplatStream,
+      (i) => {
+        if (i === 0) return { kind: 'header', data: oversizedPlyHeader };
+        switch (i % 8) {
+          case 0:
+            return {
+              kind: 'header',
+              data: Buffer.from(
+                'ply\nformat binary_little_endian 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nproperty list uchar float extra\nend_header\n',
+                'ascii',
+              ),
+            };
+          case 1:
+            return {
+              kind: 'header',
+              data: Buffer.from(
+                `ply\nformat binary_little_endian 1.0\nelement vertex ${20_000_001 + i}\nproperty float x\nproperty float y\nproperty float z\nend_header\n`,
+                'ascii',
+              ),
+            };
+          case 2:
+            return {
+              kind: 'header',
+              data: Buffer.from(
+                'ply\nformat binary_little_endian 1.0\nelement vertex 2\nproperty float x\nproperty float y\nend_header\n',
+                'ascii',
+              ),
+            };
+          case 3:
+            return {
+              kind: 'header',
+              data: Buffer.from(
+                'ply\nformat binary_big_endian 1.0\nelement vertex 2\nproperty float x\nproperty float y\nproperty float z\nend_header\n',
+                'ascii',
+              ),
+            };
+          case 4:
+            return {
+              kind: 'ingestor',
+              data: Buffer.concat([
+                Buffer.from(
+                  'ply\nformat binary_little_endian 1.0\nelement vertex 10\nproperty float x\nproperty float y\nproperty float z\nend_header\n',
+                  'ascii',
+                ),
+                rng.bytes(12),
+              ]),
+            };
+          case 5:
+            return { kind: 'stream', data: zstdSpzV4 };
+          case 6:
+            return { kind: 'streamOversized', data: Buffer.from('ply\n', 'ascii') };
+          default: {
+            const junk = rng.bytes(32 + rng.nextInt(64));
+            junk[0] = 0x42; // Never matches gzip (0x1f), PLY ('p'), NGSP ('N'), or Zstd (0x28)
+            return { kind: 'stream', data: junk };
+          }
+        }
+      },
+      async (payload) => {
+        if (payload.kind === 'header') {
+          parseStreamingPlyHeader(payload.data);
+        } else if (payload.kind === 'ingestor') {
+          const ing = createPlyStreamIngestor({ maxPlyBytes: 64 * 1024 });
+          ing.push(payload.data);
+          ing.finish();
+        } else if (payload.kind === 'streamOversized') {
+          await ingestSplatStream(Readable.from([payload.data]), {
+            declaredContentLength: 512 * 1024 * 1024,
+            splatMaxBytes: 64 * 1024,
+            plyStreamMaxBytes: 64 * 1024,
+            timeoutMs: 1_000,
+          });
+        } else {
+          await ingestSplatStream(Readable.from([payload.data]), {
+            splatMaxBytes: 64 * 1024,
+            plyStreamMaxBytes: 64 * 1024,
+            timeoutMs: 1_000,
+          });
+        }
+      },
+    );
+
+    // 8. stage-relay.ts (inbound WebSocket client JSON & worker binary/text frames)
+    await runBucket(
+      'parseStageRelayFrame',
+      nStageRelay,
+      (i) => {
+        if (i === 0) return { mode: 'client', raw: oversizedStageFrame };
+        switch (i % 9) {
+          case 0:
+            return { mode: 'client', raw: `{bad_stage_json_${i}:${rng.nextUint32()}` };
+          case 1:
+            return { mode: 'client', raw: 'null' };
+          case 2:
+            return {
+              mode: 'client',
+              raw: `{"__proto__":{"polluted":${i}},"type":"stage.control","control":"constructor","state":"down"}`,
+            };
+          case 3:
+            return { mode: 'client', raw: JSON.stringify({ type: 'stage.pin_frame', slot: 'entry:' }) };
+          case 4:
+            return {
+              mode: 'client',
+              raw: JSON.stringify({ type: 'stage.pin_frame', slot: `variant:${'v'.repeat(129)}` }),
+            };
+          case 5:
+            return { mode: 'client', raw: JSON.stringify({ type: `stage.bogus_${i}` }) };
+          case 6:
+            return { mode: 'worker-bin', raw: Buffer.from([0x01]) };
+          case 7:
+            return { mode: 'worker-bin', raw: Buffer.concat([Buffer.from([0x99]), rng.bytes(16)]) };
+          default:
+            return { mode: 'worker-txt', raw: `{bad_worker_json_${i}` };
+        }
+      },
+      (payload) => {
+        if (payload.mode === 'client') {
+          const res = parseClientStageControlFrame(payload.raw);
+          if (!res.ok) {
+            throw new StageFrameParseError(res.code, res.message);
+          }
+        } else {
+          const res = parseWorkerFrame(payload.raw, payload.mode === 'worker-bin');
+          if (res.kind === 'ignore') {
+            throw new StageFrameParseError(res.reason, res.message);
+          }
+        }
+      },
+    );
+
+    // 9. voice-audio.ts (RIFF/WAVE & MP3 validation + resampling)
+    await runBucket(
+      'inspectVoiceAudioBytes',
+      nVoiceAudio,
+      (i) => {
+        if (i === 0) return { mode: 'inspect', data: oversizedVoiceStem };
+        switch (i % 8) {
+          case 0:
+            return { mode: 'inspect', data: Buffer.alloc(0) };
+          case 1: {
+            // Valid header but 0 audio frames
+            const z = Buffer.alloc(44, 0);
+            z.write('RIFF', 0, 4, 'ascii');
+            z.writeUInt32LE(36, 4);
+            z.write('WAVE', 8, 4, 'ascii');
+            z.write('fmt ', 12, 4, 'ascii');
+            z.writeUInt32LE(16, 16);
+            z.writeUInt16LE(1, 20);
+            z.writeUInt16LE(1, 22);
+            z.writeUInt32LE(16_000, 24);
+            z.writeUInt16LE(16, 34);
+            z.write('data', 36, 4, 'ascii');
+            z.writeUInt32LE(0, 40);
+            return { mode: 'inspect', data: z };
+          }
+          case 2: {
+            const badCh = Buffer.alloc(48, 0);
+            badCh.write('RIFF', 0, 4, 'ascii');
+            badCh.write('WAVE', 8, 4, 'ascii');
+            badCh.write('fmt ', 12, 4, 'ascii');
+            badCh.writeUInt32LE(16, 16);
+            badCh.writeUInt16LE(1, 20);
+            badCh.writeUInt16LE(99, 22); // invalid channels
+            badCh.writeUInt32LE(24_000, 24);
+            badCh.writeUInt16LE(16, 34);
+            badCh.write('data', 36, 4, 'ascii');
+            badCh.writeUInt32LE(4, 40);
+            return { mode: i % 2 === 0 ? 'resample' : 'inspect', data: badCh };
+          }
+          case 3: {
+            const badRate = Buffer.alloc(48, 0);
+            badRate.write('RIFF', 0, 4, 'ascii');
+            badRate.write('WAVE', 8, 4, 'ascii');
+            badRate.write('fmt ', 12, 4, 'ascii');
+            badRate.writeUInt32LE(16, 16);
+            badRate.writeUInt16LE(1, 20);
+            badRate.writeUInt16LE(1, 22);
+            badRate.writeUInt32LE(100, 24); // invalid sampleRate
+            badRate.writeUInt16LE(16, 34);
+            badRate.write('data', 36, 4, 'ascii');
+            badRate.writeUInt32LE(4, 40);
+            return { mode: 'resample', data: badRate };
+          }
+          case 4: {
+            const badFmt = Buffer.alloc(48, 0);
+            badFmt.write('RIFF', 0, 4, 'ascii');
+            badFmt.write('WAVE', 8, 4, 'ascii');
+            badFmt.write('fmt ', 12, 4, 'ascii');
+            badFmt.writeUInt32LE(16, 16);
+            badFmt.writeUInt16LE(7, 20); // unsupported audioFormat
+            badFmt.writeUInt16LE(1, 22);
+            badFmt.writeUInt32LE(16_000, 24);
+            badFmt.writeUInt16LE(16, 34);
+            badFmt.write('data', 36, 4, 'ascii');
+            badFmt.writeUInt32LE(4, 40);
+            return { mode: 'inspect', data: badFmt };
+          }
+          case 5: {
+            const trunc = Buffer.alloc(28, 0);
+            trunc.write('RIFF', 0, 4, 'ascii');
+            trunc.write('WAVE', 8, 4, 'ascii');
+            trunc.write('fmt ', 12, 4, 'ascii');
+            trunc.writeUInt32LE(16, 16);
+            return { mode: 'resample', data: trunc };
+          }
+          case 6: {
+            // Bogus ID3v2 header with tagSize > byteLength and byteLength < 32
+            const id3 = Buffer.alloc(24, 0);
+            id3.write('ID3', 0, 3, 'ascii');
+            id3[6] = 0x7f;
+            id3[7] = 0x7f;
+            return { mode: 'inspect', data: id3 };
+          }
+          default:
+            return {
+              mode: 'inspect',
+              data: Buffer.from(`NOT_VALID_AUDIO_PAYLOAD_${i}_${'a'.repeat(32)}`, 'ascii'),
+            };
+        }
+      },
+      (payload) => {
+        if (payload.mode === 'resample') {
+          resampleMonoWav(payload.data, 16_000);
+        } else {
+          inspectVoiceAudioBytes(payload.data);
+        }
+      },
+    );
+
+    // 10. anchor-codec.ts (encodeAnchorJpeg)
+    await runBucket(
+      'encodeAnchorJpeg',
+      nAnchor,
+      (i) => {
+        switch (i % 7) {
+          case 0:
+            return { buf: Buffer.alloc(0) };
+          case 1:
+            return { buf: pngHugeDims };
+          case 2:
+            return {
+              buf: Buffer.concat([
+                Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+                rng.bytes(16 + rng.nextInt(48)),
+              ]),
+            };
+          case 3:
+            return {
+              buf: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), rng.bytes(16 + rng.nextInt(48))]),
+            };
+          case 4:
+            return {
+              buf: Buffer.concat([Buffer.from('RIFF\x20\x00\x00\x00WEBPVP8 ', 'ascii'), rng.bytes(20)]),
+            };
+          case 5:
+            return { buf: Buffer.from(`not-an-anchor-image-${i}-${rng.nextUint32()}`, 'utf8') };
+          default:
+            return { buf: rng.bytes(32), maxBytes: 0 };
+        }
+      },
+      async (payload) => {
+        await encodeAnchorJpeg(payload.buf, payload.maxBytes);
+      },
+    );
+
     const totalDurationMs = Number((performance.now() - tAllStart).toFixed(2));
     const ok =
       rejectedCount === totalPayloads &&
@@ -691,7 +1094,7 @@ leak / determinism soak.
 
 Options:
   --seed <int>                  PRNG seed for adversarial payloads (default: CW_FUZZ_SEED or 20261213)
-  --parser-iterations <int>     Total adversarial payloads across 5 parsers (default: 1000)
+  --parser-iterations <int>     Total adversarial payloads across 10 parsers (default: 1000)
   --sessions <int>              Sequential CharterRpgSession iterations (default: 500)
   --max-heap-growth-mib <num>   Maximum allowed heap growth in MiB (default: 32)
   --require-gc                  Fail if globalThis.gc is unavailable (needs --expose-gc)
