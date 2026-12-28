@@ -113,6 +113,7 @@
             class="player-canvas"
             width="1280"
             height="720"
+            tabindex="-1"
             role="img"
             aria-label="Interactive 3D Gaussian Splat walkable room"
           ></canvas>
@@ -125,7 +126,7 @@
             </div>
           </div>
 
-          <div id="portal-host" class="portal-overlay-host"></div>
+          <div id="portal-host" class="portal-overlay-host" inert></div>
 
           <div id="reticle" class="player-reticle" aria-hidden="true" hidden>
             <span class="player-reticle-dot"></span>
@@ -143,6 +144,7 @@
             aria-labelledby="lore-title"
             aria-live="polite"
             hidden
+            inert
           >
             <div class="player-lore-header">
               <h2 id="lore-title" class="player-lore-title"></h2>
@@ -154,7 +156,7 @@
             <div id="lore-flag-note" class="player-lore-flag" hidden></div>
           </section>
 
-          <div id="touch-pad" class="player-touch-pad" role="group" aria-label="Touch movement controls" hidden>
+          <div id="touch-pad" class="player-touch-pad" role="group" aria-label="Touch movement controls" hidden inert>
             <button type="button" class="player-touch-btn" data-move="forward" aria-label="Walk forward">▲</button>
             <div class="player-touch-row">
               <button type="button" class="player-touch-btn" data-move="left" aria-label="Strafe left">◀</button>

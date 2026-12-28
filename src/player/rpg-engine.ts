@@ -92,6 +92,7 @@ export interface LazyPlayerRpgController {
   isEncounterOpen(): boolean;
   isAnyDrawerOpen(): boolean;
   closeAllDrawers(restoreFocus?: boolean): void;
+  setAudioMutedState?(muted: boolean): void;
   playVoiceStem(stemId: string): Promise<boolean>;
   stopVoice(): void;
   getActiveFlags(): Set<string>;
@@ -608,6 +609,19 @@ export async function createLazyPlayerRpgController(params: {
     params.callbacks.onStateChanged(summaryText);
   };
 
+  const isHostAudioMuted = () => params.audioBus?.isMuted() ?? true;
+  const syncModalAudioMuteState = (muted: boolean): void => {
+    encounterHud.setAudioMuted(muted);
+    dialogueDrawer.setAudioMuted(muted);
+  };
+  const onToggleModalAudioMute = params.audioBus?.setMuted
+    ? () => {
+        const nextMuted = !params.audioBus!.isMuted();
+        params.audioBus!.setMuted!(nextMuted);
+        syncModalAudioMuteState(params.audioBus!.isMuted());
+      }
+    : undefined;
+
   const encounterHud = new EncounterHudController(
     params.mountParent,
     {
@@ -672,6 +686,8 @@ export async function createLazyPlayerRpgController(params: {
         finishClose(() => encounterHud.close(true));
         params.callbacks.onStateChanged();
       },
+      onToggleAudioMute: onToggleModalAudioMute,
+      isAudioMuted: isHostAudioMuted,
     },
     params.fallbackFocusEl,
   );
@@ -757,6 +773,8 @@ export async function createLazyPlayerRpgController(params: {
       onReplayVoice: () => {
         void voicePlayer.replayCurrent();
       },
+      onToggleAudioMute: onToggleModalAudioMute,
+      isAudioMuted: isHostAudioMuted,
     },
     params.fallbackFocusEl,
   );
@@ -1550,6 +1568,9 @@ export async function createLazyPlayerRpgController(params: {
       } catch {
         return null;
       }
+    },
+    setAudioMutedState: (muted: boolean) => {
+      syncModalAudioMuteState(muted);
     },
     dispose: () => {
       cancelYawFraming();

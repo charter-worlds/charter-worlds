@@ -11,7 +11,13 @@ import type {
   EquipmentLoadoutView,
   InventoryItemView,
 } from '../shared/rpg-types.js';
-import { mkBtn, mkEl, mkPill } from './drawer-a11y.js';
+import {
+  capturePlayerDrawerOpener,
+  installPlayerFocusTracker,
+  mkBtn,
+  mkEl,
+  mkPill,
+} from './drawer-a11y.js';
 
 export interface EncounterHudCallbacks {
   onAction(verb: EncounterActionVerb, opts?: { targetId?: string; itemId?: string }): void;
@@ -19,6 +25,8 @@ export interface EncounterHudCallbacks {
   onPressOnWounded(): void;
   onOpenLoadSave(): void;
   onContinueAfterVictory(): void;
+  onToggleAudioMute?(): void;
+  isAudioMuted?(): boolean;
 }
 
 export interface EncounterHudRenderInput {
@@ -83,6 +91,7 @@ export class EncounterHudController {
   private readonly cardEl: HTMLDivElement;
   private readonly titleEl: HTMLHeadingElement;
   private readonly statePillEl: HTMLSpanElement;
+  private readonly audioMuteBtn: HTMLButtonElement;
   private readonly partyEl: HTMLDivElement;
   private readonly targetsEl: HTMLDivElement;
   private readonly summaryEl: HTMLParagraphElement;
@@ -114,6 +123,7 @@ export class EncounterHudController {
   ) {
     this.callbacks = callbacks;
     this.fallbackFocusEl = fallbackFocusEl ?? null;
+    installPlayerFocusTracker();
 
     this.sectionEl = mkEl('section', 'cw-encounter-backdrop');
     this.sectionEl.id = 'rpg-encounter-hud';
@@ -130,9 +140,18 @@ export class EncounterHudController {
 
     this.titleEl = mkEl('h2', 'cw-enc-title', 'Encounter');
     this.titleEl.id = 'cw-enc-title';
+    const headerActions = mkEl('div', 'cw-enc-header-actions');
     this.statePillEl = mkEl('span', 'cw-drawer-pill accent', 'Round 1');
+    this.audioMuteBtn = mkBtn('player-btn sm cw-modal-audio-btn', 'Audio: Off', () =>
+      this.callbacks.onToggleAudioMute?.(),
+    );
+    this.audioMuteBtn.setAttribute('aria-label', 'Toggle audio');
+    this.audioMuteBtn.hidden = !this.callbacks.onToggleAudioMute;
+    this.setAudioMuted(this.callbacks.isAudioMuted?.() ?? true);
+    headerActions.appendChild(this.statePillEl);
+    headerActions.appendChild(this.audioMuteBtn);
     headerEl.appendChild(this.titleEl);
-    headerEl.appendChild(this.statePillEl);
+    headerEl.appendChild(headerActions);
 
     this.partyEl = mkEl('div', 'cw-enc-party');
 
@@ -179,6 +198,12 @@ export class EncounterHudController {
 
   isOpen(): boolean {
     return this.open;
+  }
+
+  /** Synchronizes the in-modal audio toggle button with `#audio-toggle-btn`. */
+  setAudioMuted(muted: boolean): void {
+    this.audioMuteBtn.setAttribute('aria-pressed', String(!muted));
+    this.audioMuteBtn.textContent = muted ? 'Audio: Off' : 'Audio: On';
   }
 
   getElement(): HTMLElement {
@@ -283,7 +308,7 @@ export class EncounterHudController {
         : null;
 
     if (wasClosed) {
-      this.returnFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      this.returnFocusEl = capturePlayerDrawerOpener(this.sectionEl);
       this.itemPickerOpen = false;
       this.clearCombatLog();
       if (document.pointerLockElement) {
@@ -299,6 +324,9 @@ export class EncounterHudController {
     this.open = true;
     this.currentInput = input;
     this.sectionEl.hidden = false;
+    if (this.callbacks.isAudioMuted) {
+      this.setAudioMuted(this.callbacks.isAudioMuted());
+    }
     this.ensureValidTargetSelection(enc);
 
     const headerMap: Record<EncounterStateView['outcome'], [string, string, string]> = {
@@ -603,7 +631,9 @@ export class EncounterHudController {
     if (enc.outcome === 'victory' || enc.outcome === 'pacified') {
       if (
         ev.key === 'Escape' ||
-        ((ev.key === 'Enter' || ev.key === ' ') && activeEl !== this.logSummaryEl)
+        ((ev.key === 'Enter' || ev.key === ' ') &&
+          activeEl !== this.logSummaryEl &&
+          activeEl !== this.audioMuteBtn)
       ) {
         ev.preventDefault();
         this.callbacks.onContinueAfterVictory();

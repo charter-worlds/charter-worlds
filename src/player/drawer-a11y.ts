@@ -42,7 +42,7 @@ export interface ModalDrawerShellOptions {
 }
 
 const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]';
+  'button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), [tabindex="0"]';
 
 let lastPlayerTriggerEl: HTMLElement | null = null;
 const trackedPlayerDocs = new WeakSet<object>();

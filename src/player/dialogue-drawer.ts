@@ -13,6 +13,8 @@ export interface DialogueDrawerCallbacks {
   onClose(): void;
   onReplayVoice?(): void;
   onConfrontHostile?(): void;
+  onToggleAudioMute?(): void;
+  isAudioMuted?(): boolean;
 }
 
 export interface DialogueDrawerMeta {
@@ -45,6 +47,7 @@ export class DialogueDrawerController {
   private readonly speakerEl: HTMLHeadingElement;
   private readonly dispositionEl: HTMLSpanElement;
   private readonly confrontBtn: HTMLButtonElement;
+  private readonly audioMuteBtn: HTMLButtonElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly voiceBarEl: HTMLDivElement;
   private readonly speakingIndicatorEl: HTMLSpanElement;
@@ -101,6 +104,14 @@ export class DialogueDrawerController {
     this.confrontBtn.hidden = true;
     this.confrontBtn.addEventListener('click', () => this.callbacks.onConfrontHostile?.());
 
+    this.audioMuteBtn = document.createElement('button');
+    this.audioMuteBtn.type = 'button';
+    this.audioMuteBtn.className = 'player-btn sm cw-modal-audio-btn';
+    this.audioMuteBtn.setAttribute('aria-label', 'Toggle audio');
+    this.audioMuteBtn.hidden = !this.callbacks.onToggleAudioMute;
+    this.setAudioMuted(this.callbacks.isAudioMuted?.() ?? true);
+    this.audioMuteBtn.addEventListener('click', () => this.callbacks.onToggleAudioMute?.());
+
     this.closeBtn = document.createElement('button');
     this.closeBtn.type = 'button';
     this.closeBtn.className = 'player-btn sm cw-dialogue-close';
@@ -108,6 +119,7 @@ export class DialogueDrawerController {
     this.closeBtn.addEventListener('click', () => this.callbacks.onClose());
 
     headerActions.appendChild(this.confrontBtn);
+    headerActions.appendChild(this.audioMuteBtn);
     headerActions.appendChild(this.closeBtn);
 
     headerEl.appendChild(this.speakerEl);
@@ -181,6 +193,12 @@ export class DialogueDrawerController {
     return this.backdropEl;
   }
 
+  /** Synchronizes the in-modal audio toggle button with `#audio-toggle-btn`. */
+  setAudioMuted(muted: boolean): void {
+    this.audioMuteBtn.setAttribute('aria-pressed', String(!muted));
+    this.audioMuteBtn.textContent = muted ? 'Audio: Off' : 'Audio: On';
+  }
+
   /** Updates inline speaking indicator (`aria-hidden="true"`) and accessible `[Replay Voice]` button. */
   setVoiceState(state: { hasVoice: boolean; speaking: boolean }): void {
     this.voiceBarEl.hidden = !state.hasVoice;
@@ -209,6 +227,9 @@ export class DialogueDrawerController {
     this.open = true;
     this.currentView = view;
     this.backdropEl.hidden = false;
+    if (this.callbacks.isAudioMuted) {
+      this.setAudioMuted(this.callbacks.isAudioMuted());
+    }
     this.speakerEl.textContent = view.speakerName;
 
     if (meta?.attitude) {
