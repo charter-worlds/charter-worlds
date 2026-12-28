@@ -70,7 +70,10 @@ async function launchBrowserEngine(engine: BrowserEngine): Promise<Browser> {
     });
   }
   if (engine === 'webkit') {
-    return webkit.launch({ headless: true });
+    // On Linux CI under Xvfb (DISPLAY set), launch headed with Mesa llvmpipe software WebGL2;
+    // on macOS (or when DISPLAY is unset), continue launching headlessly.
+    const useLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
+    return webkit.launch({ headless: !useLinuxXvfb });
   }
   return chromium.launch({
     headless: true,
