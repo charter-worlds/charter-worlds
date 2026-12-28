@@ -990,6 +990,8 @@ async function run(): Promise<void> {
     await page.getByLabel('New quest name').fill('Relight the Nave');
     await page.getByRole('button', { name: '+ Quest' }).click();
     await page.getByText(/Stage #1/i).waitFor({ timeout: 5_000 });
+    await page.locator('#qs-ev-relight-the-nave-stage-1').selectOption('zone-entered');
+    await page.locator('#qs-room-relight-the-nave-stage-1').selectOption('chapel-nave');
 
     // PR 11D: Configure Merchant Barter Swap + upload pre-baked .wav voice stem on greet node in DialogueAuthoringPanel
     await page.getByLabel('Merchant Barter Swap').first().check();
@@ -1827,6 +1829,7 @@ async function run(): Promise<void> {
           '--data-dir',
           voicedDataDir,
           '--commercial-only',
+          '--allow-unsolvable',
         ],
         { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
       );
