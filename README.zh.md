@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable 3DGS &amp; Living Worlds studio — bake commercial-safe Apache-2.0 rooms locally or on Colab, populate scenes with floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves &amp; <code>-18 LUFS</code> offline-baked voices, publish a HiDPI <code>26.39 KiB</code> standalone Web Player (<a href="https://charter-worlds.github.io/charter-worlds/demo/">Play The Chapel Threshold Living Demo →</a>), and export frozen <code>cw_schema_version: "1.0"</code> packs for Godot 4, Unity 6, Unreal Engine 5, and glTF / Blender 5.3.</strong>
+  <strong>可漫游 3DGS 与鲜活世界工作室 — 在本地或 Colab 上烘焙商业安全的 Apache-2.0 房间，使用贴地 3D 角色立牌、多状态道具、策略战斗、和平谈判、5 格装备、NPC 记忆、任务、4 级沙盒存档和 <code>-18 LUFS</code> 离线烘焙语音填充场景，发布 HiDPI <code>26.39 KiB</code> 独立 Web 播放器（<a href="https://charter-worlds.github.io/charter-worlds/demo/">试玩 The Chapel Threshold 鲜活演示 →</a>），并导出面向 Godot 4、Unity 6、Unreal Engine 5 与 glTF / Blender 5.3 的冻结 <code>cw_schema_version: "1.0"</code> 资源包。</strong>
 </p>
 
 <p align="center">
@@ -154,10 +154,10 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 |---|---|---|
 | OpenSSF 最佳实践和 OSPS 基线 | #17933：通过 100% · 银牌 98% | OSPS 基线 L1 100% 和 L2 100%；评分卡：固定依赖项、模糊测试、漏洞、SAST、CI 测试、打包和连续的不可变发布 |
 | 静态分析和边界映射 | 0 CodeQL 警报 · 13 个 Atlas 模块 | 服务器、客户端、播放器、编解码器、RPG 运行时、构建器和导出器中没有发现任何开放的 CodeQL 警报；@dogfood-lab/atlas 1.29.0 检查（0 个未分配的警报） |
-| 自动单元、数学和运行时测试 | 通过 (429/429 + 26 个 Python) | 65 个 Vitest 测试套件（零 jsdom）+ 26 个 Python CPU 基准测试，涵盖 Living Showcase 路由、战斗/认知/装备/记忆、v0.9.0–v0.12.0 兼容性测试用例、审核/导入精灵 CLI、冻结的架构 1.0 导出和沙箱控制 |
+| 自动单元、数学和运行时测试 | 通过 (431/431 + 26 个 Python) | 65 个 Vitest 测试套件（零 jsdom）+ 26 个 Python CPU 基准测试，涵盖 Living Showcase 路由、战斗/认知/装备/记忆、v0.9.0–v0.12.0 兼容性测试用例、审核/导入精灵 CLI、冻结的架构 1.0 导出和沙箱控制 |
 | 基于属性的模糊测试和负载测试 | 通过 (13 个测试套件 + 7 天负载测试) | 直接的快速检查测试套件 + 每日 soak.yml（1,000 个有效负载的对抗性解析器 DoS 和 500 个会话的内存泄漏负载测试 < 32 MiB），涵盖 Living Worlds、编解码器、WalkGrid RLE、可达性、tar、zip、路径和辅助 RPC |
 | 统一的 V8 代码覆盖率门控 | >= 90% / 80% | 严格的 CI 门控（91.41% 语句、80.82% 分支、92.96% 函数、92.68% 行），涵盖共享、服务器、适配器和浏览器/播放器运行时模块 |
-| 3 浏览器 WebGL2 和 WCAG 2.1 AA CI | 0 违规 (80 次审核) | Playwright WebGL2 + axe-core，涵盖 Chromium 和 Firefox（ubuntu-24.04）和 WebKit（macos-15）；4 个运行时 stateHash + 不透明的沙盒 iframe CW1.reload；26.39 KiB 核心播放器 gz9；已验证的本机 Blender 5.3.0 导入 |
+| 3 浏览器 WebGL2 和 WCAG 2.1 AA CI | 0 违规 (86 次审核) | Playwright WebGL2 + axe-core，涵盖 Chromium 和 Firefox（ubuntu-24.04）和 WebKit（macos-15）；4 个运行时 stateHash + 不透明的沙盒 iframe CW1.reload；26.39 KiB 核心播放器 gz9；已验证的本机 Blender 5.3.0 导入 |
 | 宽松的运行时和离线 CycloneDX SBOM | 13 个宽松的依赖项 · 45 个 SBOM 节点 | 纯 MIT/Apache-2.0 运行时（0 React、0 @google/genai、0 voice-soundboard-core）；lockfile-pinned scripts/generate-prod-sbom.mjs、THIRD_PARTY_NOTICES.md、SHA-pinned dependency-review.yml |
 | 可重现的构建和证明 | REPRODUCIBLE_BUILD_OK | 跨平台构建一致性，涵盖客户端、播放器、服务器和 npm 包；Node 24 OIDC、Sigstore 溯源、SHA256SUMS 和 GitHub 不可变发布 |
 | 多组织 OpenSSF 黄金项目 | 开放里程碑 | 单个维护者组织（关键人物数量为 1）；多维护者路径记录在 GOVERNANCE.md 中 |

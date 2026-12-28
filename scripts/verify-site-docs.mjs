@@ -8,6 +8,7 @@
 // 4. 1:1 TownAuditFindingCode coverage (30/30) against live src/shared/town-audit.ts
 // 5. Live CW_Occupant_* / CW_Hotspot_* GLB extras & world.cw.json serializer key parity + banned stale-token scan
 // 6. Strict JSON.parse validation of every ```json fenced code block in site/src/content/docs/
+// 7. Benchmark license parity (bench/colab/README.md vs eval-matrix.json), v1.0.0 release metric parity, and README.*.md hero tagline localization
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
@@ -251,12 +252,15 @@ export function extractJsonFences(markdownSource) {
 
 export async function verifySiteDocs(options = {}) {
   const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
+  const releaseDocsRoot = resolve(options.releaseDocsRoot ?? repoRoot);
   const siteDir = resolve(options.siteDir ?? join(repoRoot, 'site'));
   const siteDistDir = resolve(options.siteDistDir ?? join(siteDir, 'dist'));
   const docsDir = resolve(options.docsDir ?? join(siteDir, 'src', 'content', 'docs'));
   const handbookDir = resolve(options.handbookDir ?? join(docsDir, 'handbook'));
   const astroConfigPath = resolve(options.astroConfigPath ?? join(siteDir, 'astro.config.mjs'));
-  const securityMdPath = resolve(options.securityMdPath ?? join(repoRoot, 'SECURITY.md'));
+  const securityMdPath = resolve(options.securityMdPath ?? join(releaseDocsRoot, 'SECURITY.md'));
+  const benchReadmePath = resolve(options.benchReadmePath ?? join(repoRoot, 'bench', 'colab', 'README.md'));
+  const evalMatrixPath = resolve(options.evalMatrixPath ?? join(repoRoot, 'bench', 'colab', 'eval-matrix.json'));
   const requireBuiltSite = options.requireBuiltSite ?? true;
   const basePath = options.basePath ?? SITE_BASE_PATH;
 
@@ -273,6 +277,9 @@ export async function verifySiteDocs(options = {}) {
     glbExtraKeysChecked: 0,
     worldManifestKeysChecked: 0,
     jsonFencesValidated: 0,
+    benchModelsChecked: 0,
+    releaseDocsChecked: 0,
+    readmeTranslationsChecked: 0,
   };
 
   // --- Gate 1: Built HTML DOM Link, Asset & #fragment Integrity ---
@@ -598,6 +605,104 @@ export async function verifySiteDocs(options = {}) {
     const rel = relative(repoRoot, secFile).replace(/\\/g, '/');
     if (/users\.noreply\.github\.com/i.test(content)) {
       errors.push(`[stale-token] ${rel}: contains bouncing users.noreply.github.com vulnerability contact`);
+    }
+  }
+
+  // --- Gate 7a: Benchmark license parity (bench/colab/README.md vs eval-matrix.json) ---
+  if (existsSync(evalMatrixPath) && existsSync(benchReadmePath)) {
+    const evalMatrix = JSON.parse(readFileSync(evalMatrixPath, 'utf8'));
+    const models = Array.isArray(evalMatrix?.models) ? evalMatrix.models : [];
+    stats.benchModelsChecked = models.length;
+    const nonCommercialModels = models.filter(
+      (m) => typeof m?.license === 'string' && /CC-BY-NC|non-commercial|research/i.test(m.license),
+    );
+    if (nonCommercialModels.length > 0) {
+      const benchReadme = readFileSync(benchReadmePath, 'utf8');
+      const relBenchReadme = relative(repoRoot, benchReadmePath).replace(/\\/g, '/');
+      if (/\bthree\s+Apache-2\.0\b/i.test(benchReadme)) {
+        errors.push(
+          `[bench-license] ${relBenchReadme}: claims three Apache-2.0 candidates despite non-commercial model(s) in eval-matrix.json`,
+        );
+      }
+      for (const model of nonCommercialModels) {
+        if (!benchReadme.includes(model.license)) {
+          errors.push(
+            `[bench-license] ${relBenchReadme}: missing non-commercial license notice "${model.license}" for model "${model.id}"`,
+          );
+        }
+      }
+    }
+  }
+
+  // --- Gate 7b: Release metric parity across current release docs (excluding historical CHANGELOG.md) ---
+  const translatedReadmeNames = existsSync(releaseDocsRoot)
+    ? readdirSync(releaseDocsRoot)
+        .filter((name) => /^README\.[^.]+\.md$/.test(name))
+        .sort()
+    : [];
+  const releaseMetricTargets = [
+    ...new Set(
+      [
+        join(releaseDocsRoot, 'README.md'),
+        ...translatedReadmeNames.map((name) => join(releaseDocsRoot, name)),
+        join(releaseDocsRoot, 'SHIP_GATE.md'),
+        join(releaseDocsRoot, 'SCORECARD.md'),
+        securityMdPath,
+        join(handbookDir, 'security.md'),
+      ].filter((p) => existsSync(p)),
+    ),
+  ];
+  stats.releaseDocsChecked = releaseMetricTargets.length;
+
+  const staleReleaseMetricRules = [
+    {
+      re: /(?<![0-9.])429\/429(?![0-9])/,
+      label: 'stale v1.0.0-rc.2 Vitest count "429/429" (v1.0.0 GA is 431/431)',
+    },
+    {
+      re: /(?<![0-9.])`?429`?\s+Vitest\b/i,
+      label: 'stale v1.0.0-rc.2 Vitest count "429 Vitest" (v1.0.0 GA is 431)',
+    },
+    {
+      re: /(?<![0-9.])`?80`?[\s\u00a0]+(?:dual-theme|audits?\b|auditorías|auditorias|ऑडिट|件の監査|次审核)/i,
+      label: 'stale v1.0.0-rc.2 WCAG audit count "80" (v1.0.0 GA is 86)',
+    },
+    {
+      re: /`80`\s*\(`50`\s+Studio\/Player/i,
+      label: 'stale v1.0.0-rc.2 WCAG audit breakdown "80 (50 Studio/Player...)" (v1.0.0 GA is 86 (56 Studio/Player...))',
+    },
+  ];
+
+  for (const docPath of releaseMetricTargets) {
+    const content = readFileSync(docPath, 'utf8');
+    const rel = relative(repoRoot, docPath).replace(/\\/g, '/');
+    for (const rule of staleReleaseMetricRules) {
+      if (rule.re.test(content)) {
+        errors.push(`[release-metrics] ${rel}: found ${rule.label}`);
+      }
+    }
+  }
+
+  // --- Gate 7c: README.*.md hero tagline translation parity (line 10) ---
+  const englishReadmePath = join(releaseDocsRoot, 'README.md');
+  if (existsSync(englishReadmePath) && translatedReadmeNames.length > 0) {
+    const englishHeroLine = (readFileSync(englishReadmePath, 'utf8').split(/\r?\n/)[9] ?? '').trim();
+    const requiredHeroTokens = ['3DGS', 'Apache-2.0', '-18 LUFS', '26.39 KiB', 'cw_schema_version: "1.0"'];
+    stats.readmeTranslationsChecked = translatedReadmeNames.length;
+
+    for (const name of translatedReadmeNames) {
+      const translatedPath = join(releaseDocsRoot, name);
+      const translatedHeroLine = (readFileSync(translatedPath, 'utf8').split(/\r?\n/)[9] ?? '').trim();
+      const rel = relative(repoRoot, translatedPath).replace(/\\/g, '/');
+      if (!translatedHeroLine || translatedHeroLine === englishHeroLine) {
+        errors.push(`[readme-i18n] ${rel}: line 10 hero tagline is untranslated (matches README.md:L10)`);
+        continue;
+      }
+      for (const token of requiredHeroTokens) {
+        if (!translatedHeroLine.includes(token)) {
+          errors.push(`[readme-i18n] ${rel}: line 10 hero tagline is missing required token "${token}"`);
+        }
+      }
     }
   }
 

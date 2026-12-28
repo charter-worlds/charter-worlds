@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  <strong>Walkable 3DGS &amp; Living Worlds studio — bake commercial-safe Apache-2.0 rooms locally or on Colab, populate scenes with floor-snapped 3D standees, multi-state props, tactical combat, peaceful parley, 5-slot equipment, NPC memory, quests, 4-tier sandboxed saves &amp; <code>-18 LUFS</code> offline-baked voices, publish a HiDPI <code>26.39 KiB</code> standalone Web Player (<a href="https://charter-worlds.github.io/charter-worlds/demo/">Play The Chapel Threshold Living Demo →</a>), and export frozen <code>cw_schema_version: "1.0"</code> packs for Godot 4, Unity 6, Unreal Engine 5, and glTF / Blender 5.3.</strong>
+  <strong>歩行可能な 3DGS &amp; リビングワールドスタジオ — 商用利用可能な Apache-2.0 ルームをローカルまたは Colab でベイクし、床スナップ 3D スタンディ、多状態プロップ、戦術バトル、平和的交渉、5 スロット装備、NPC の記憶、クエスト、4 層サンドボックスセーブ、<code>-18 LUFS</code> オフラインベイク音声でシーンを構築し、HiDPI <code>26.39 KiB</code> スタンドアロン Web プレイヤーを公開（<a href="https://charter-worlds.github.io/charter-worlds/demo/">The Chapel Threshold リビングデモをプレイ →</a>）、Godot 4、Unity 6、Unreal Engine 5、glTF / Blender 5.3 向けの固定 <code>cw_schema_version: "1.0"</code> パックをエクスポートします。</strong>
 </p>
 
 <p align="center">
@@ -154,10 +154,10 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 |---|---|---|
 | OpenSSF のベストプラクティスと OSPS ベースライン | #17933: 100% 達成 · シルバー 98% | OSPS ベースライン L1 100% および L2 100%。スコアカードは、ピン留めされた依存関係、ファジング、脆弱性、SAST、CI テスト、パッケージング、および連続的な不変リリースを対象としています。 |
 | 静的分析と境界マップ | 0 CodeQL アラート · 13 個の Atlas パーツ | サーバー、クライアント、プレイヤー、コーデック、RPG ランタイム、ベーカー、およびエクスポートにわたって、オープンされた CodeQL アラートはゼロ。@dogfood-lab/atlas 1.29.0 チェック (未割り当て 0)。 |
-| 自動化されたユニット、数学、およびランタイムテスト | 合格 (429/429 + 26 py) | 65 個の Vitest スイート (jsdom はゼロ) + 26 個の Python CPU ベンチテスト。対象は、Living Showcase ルート、戦闘/認知/装備/メモリ、v0.9.0–v0.12.0 互換性フィクスチャ、監査/インポートスプライト CLI、固定スキーマ 1.0 エクスポート、およびサンドボックス制御です。 |
+| 自動化されたユニット、数学、およびランタイムテスト | 合格 (431/431 + 26 py) | 65 個の Vitest スイート (jsdom はゼロ) + 26 個の Python CPU ベンチテスト。対象は、Living Showcase ルート、戦闘/認知/装備/メモリ、v0.9.0–v0.12.0 互換性フィクスチャ、監査/インポートスプライト CLI、固定スキーマ 1.0 エクスポート、およびサンドボックス制御です。 |
 | プロパティベースのファジングと負荷テスト | 合格 (13 スイート + 7 日間の負荷テスト) | 直接的な高速チェックスイート + 毎日の soak.yml (1,000 ペイロードの敵対的パーサー DoS および 500 セッションのメモリリーク負荷テスト < 32 MiB)。対象は、Living Worlds、コーデック、WalkGrid RLE、到達可能性、tar、zip、パス、およびサイドカー RPC です。 |
 | 統合された V8 コードカバレッジゲート | >= 90% / 80% | 厳格な CI ゲート (ステートメント 91.41%、ブランチ 80.82%、関数 92.96%、行 92.68%)。対象は、共有、サーバー、アダプター、およびブラウザ/プレイヤーランタイムモジュールです。 |
-| 3 つのブラウザでの WebGL2 と WCAG 2.1 AA CI | 0 件の違反 (80 件の監査) | Playwright WebGL2 + axe-core。対象は、Chromium および Firefox (ubuntu-24.04) と WebKit (macos-15)。4 つのランタイム stateHash + 不透明なサンドボックス化された iframe CW1。リロード。26.39 KiB コアプレイヤー gz9。ネイティブ Blender 5.3.0 インポートの検証済み。 |
+| 3 つのブラウザでの WebGL2 と WCAG 2.1 AA CI | 0 件の違反 (86 件の監査) | Playwright WebGL2 + axe-core。対象は、Chromium および Firefox (ubuntu-24.04) と WebKit (macos-15)。4 つのランタイム stateHash + 不透明なサンドボックス化された iframe CW1。リロード。26.39 KiB コアプレイヤー gz9。ネイティブ Blender 5.3.0 インポートの検証済み。 |
 | 許容的なランタイムとオフライン CycloneDX SBOM | 13 個の許容的な依存関係 · 45 個の SBOM ノード | 純粋な MIT/Apache-2.0 ランタイム (React 0、@google/genai 0、voice-soundboard-core 0)。ロックファイルにピン留めされた scripts/generate-prod-sbom.mjs、THIRD_PARTY_NOTICES.md、SHA にピン留めされた dependency-review.yml。 |
 | 再現可能なビルドとアテステーション | REPRODUCIBLE_BUILD_OK | クライアント、プレイヤー、サーバー、および npm パックにわたるクロスプラットフォームのビルドのパリティ。Node 24 OIDC、Sigstore プロビナンス、SHA256SUMS、および GitHub 不変リリース。 |
 | 複数の組織による OpenSSF ゴールドアイテム | オープンマイルストーン | 単一のメンテナー組織 (バスファクター 1)。複数のメンテナーのパスは、GOVERNANCE.md に記載されています。 |
