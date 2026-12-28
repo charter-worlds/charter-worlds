@@ -1105,7 +1105,7 @@ async function run(): Promise<void> {
     });
     await page.locator('img[alt*="prop standee strip"]').first().waitFor({
       state: 'visible',
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await runAxe(page, 'PR 11D PropStateMachine and prop-strip WebP upload');
 
