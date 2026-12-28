@@ -137,6 +137,17 @@ jobs:
       - name: Run headless Chromium + axe-core WCAG 2.1 AA E2E smoke
         run: npm run test:e2e
 
+      - name: Upload Chromium Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-chromium
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
+
   e2e-firefox-smoke:
     name: e2e-firefox-smoke
     runs-on: ubuntu-24.04
@@ -172,7 +183,18 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser firefox
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=firefox
+
+      - name: Upload Firefox Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-firefox
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
 
   e2e-webkit-smoke:
     name: e2e-webkit-smoke
@@ -203,4 +225,15 @@ jobs:
         run: ./node_modules/.bin/playwright install webkit
 
       - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
-        run: ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
+        run: npx playwright test --project=webkit
+
+      - name: Upload WebKit Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-webkit
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14

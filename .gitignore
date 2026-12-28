@@ -13,3 +13,5 @@ site/dist/
 site/node_modules/
 .polyglot-cache.json
 .cache/
+test-results/
+playwright-report/

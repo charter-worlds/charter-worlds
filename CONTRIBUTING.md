@@ -28,8 +28,8 @@ To run the real headless browser WebGL2 + `@axe-core/playwright` WCAG 2.1 AA E2E
 ```bash
 ./node_modules/.bin/playwright install chromium firefox webkit
 npm run test:e2e
-npx tsx test/e2e/studio-smoke.pw.ts --browser firefox
-npx tsx test/e2e/studio-smoke.pw.ts --browser webkit
+npx playwright test --project=firefox
+npx playwright test --project=webkit
 ```
 
 To verify the optional Python Track B harness offline (`$0.00` CPU-only):
