@@ -7,6 +7,19 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
+function stripTrailingDotsAndSpaces(segment: string): string {
+  let end = segment.length;
+  while (end > 0) {
+    const ch = segment.charCodeAt(end - 1);
+    if (ch === 0x2e /* '.' */ || ch === 0x20 /* ' ' */) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return end === segment.length ? segment : segment.slice(0, end);
+}
+
 const WINDOWS_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
 
 export const STUDIO_CSP =
@@ -105,7 +118,7 @@ export function resolveContainedPath(
     if (seg === '..') {
       throw new PathContainmentError(`Parent traversal segment rejected: "${relPath}"`);
     }
-    if (seg.length > 0 && WINDOWS_RESERVED_DEVICE_RE.test(seg.replace(/[. ]+$/, ''))) {
+    if (seg.length > 0 && WINDOWS_RESERVED_DEVICE_RE.test(stripTrailingDotsAndSpaces(seg))) {
       throw new PathContainmentError(`Reserved Windows device name rejected: "${relPath}"`);
     }
   }
