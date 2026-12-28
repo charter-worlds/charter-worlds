@@ -13,11 +13,14 @@ import {
   PropStateMachineSchema,
   SafeRelativeAssetPathSchema,
   SpdxAssetLicenseSchema,
+  StandeeProvenanceSchema,
   StandeeVisualSchema,
   assertNoForbiddenObjectKeys,
   inferAssetLicenseProvenance,
   isLicenseCommerciallyPermissive,
+  isNonCommercialAsset,
   validatePassthroughExtensionKeys,
+  type SpdxAssetLicense,
 } from './living-schema.js';
 
 export * from './living-schema.js';
@@ -98,7 +101,8 @@ export const AmbientSpecSchema = z.object({
   lightingPrompt: z.string().min(1),
   weatherPrompt: z.string().optional(),
   foleyAudioCues: z.array(z.string().min(1)).min(1),
-  localAmbientStem: z.string().optional(),
+  localAmbientStem: SafeRelativeAssetPathSchema.optional(),
+  ambientStemProvenance: StandeeProvenanceSchema.optional(),
 });
 export type AmbientSpec = z.infer<typeof AmbientSpecSchema>;
 
@@ -352,7 +356,13 @@ export const BundleManifestFileEntrySchema = z
     license: SpdxAssetLicenseSchema,
     commercialUseAllowed: z.boolean(),
   })
-  .strict();
+  .strict()
+  .transform((entry) => ({
+    ...entry,
+    commercialUseAllowed: isLicenseCommerciallyPermissive(entry.license)
+      ? entry.commercialUseAllowed
+      : false,
+  }));
 export type BundleManifestFileEntry = z.infer<typeof BundleManifestFileEntrySchema>;
 
 export const BundleOmittedAssetSchema = z
@@ -2284,3 +2294,205 @@ export function buildPhase2SplitExport(project: WalkWorldProject): {
     },
   };
 }
+
+export type DeclaredProjectAssetKind = 'anchor' | 'splat' | 'sprite' | 'voice' | 'ambient';
+
+export interface DeclaredProjectAsset {
+  readonly path: string;
+  readonly kind: DeclaredProjectAssetKind;
+  readonly roomId?: string;
+  readonly roomIds?: readonly string[];
+  readonly expectedSha256?: string;
+  readonly expectedByteLength?: number;
+  readonly license: SpdxAssetLicense;
+  readonly commercialUseAllowed: boolean;
+}
+
+/**
+ * Conservatively merges two provenance records that reference the same asset path.
+ * If either reference is non-commercial, the merged result preserves `commercialUseAllowed: false`
+ * and retains a non-permissive SPDX license when present.
+ */
+export function mergeProvenanceConservatively(
+  existing: { license: SpdxAssetLicense; commercialUseAllowed: boolean },
+  incoming: { license: SpdxAssetLicense; commercialUseAllowed: boolean },
+): { license: SpdxAssetLicense; commercialUseAllowed: boolean } {
+  const existingNc = isNonCommercialAsset(existing);
+  const incomingNc = isNonCommercialAsset(incoming);
+  if (!existingNc && !incomingNc) {
+    return existing;
+  }
+  if (!existingNc && incomingNc) {
+    return {
+      license: incoming.license,
+      commercialUseAllowed: false,
+    };
+  }
+  if (existingNc && !incomingNc) {
+    return {
+      license: existing.license,
+      commercialUseAllowed: false,
+    };
+  }
+  // Both are non-commercial: prefer an explicitly non-permissive license over a permissive one with commercialUseAllowed=false.
+  const license = !isLicenseCommerciallyPermissive(existing.license)
+    ? existing.license
+    : !isLicenseCommerciallyPermissive(incoming.license)
+      ? incoming.license
+      : existing.license;
+  return {
+    license,
+    commercialUseAllowed: false,
+  };
+}
+
+/**
+ * Enumerates every declared on-disk asset referenced by a Charter Worlds project
+ * (`anchors/*`, `splats/*`, `sprites/*`, `voices/*`, and room `localAmbientStem` audio)
+ * in deterministic sorted path order. Shared by server workspace auditing and Studio UI.
+ * Duplicate references to the same `relativePath` merge conservatively so non-commercial
+ * provenance can never be masked by an earlier permissive reference.
+ */
+export function enumerateDeclaredProjectAssets(project: WalkWorldProject): DeclaredProjectAsset[] {
+  const byPath = new Map<string, DeclaredProjectAsset>();
+
+  const record = (asset: DeclaredProjectAsset): void => {
+    const existing = byPath.get(asset.path);
+    if (!existing) {
+      const normalizedProv = {
+        license: asset.license,
+        commercialUseAllowed: isLicenseCommerciallyPermissive(asset.license)
+          ? asset.commercialUseAllowed
+          : false,
+      };
+      byPath.set(asset.path, {
+        ...asset,
+        ...(asset.roomId ? { roomIds: [asset.roomId] } : {}),
+        license: normalizedProv.license,
+        commercialUseAllowed: normalizedProv.commercialUseAllowed,
+      });
+      return;
+    }
+
+    const mergedProv = mergeProvenanceConservatively(existing, asset);
+    const mergedRoomIds = existing.roomIds ? [...existing.roomIds] : existing.roomId ? [existing.roomId] : [];
+    if (asset.roomId && !mergedRoomIds.includes(asset.roomId)) {
+      mergedRoomIds.push(asset.roomId);
+    }
+
+    byPath.set(asset.path, {
+      ...existing,
+      ...(mergedRoomIds.length > 0 ? { roomId: existing.roomId ?? mergedRoomIds[0], roomIds: mergedRoomIds } : {}),
+      expectedSha256: existing.expectedSha256 ?? asset.expectedSha256,
+      expectedByteLength: existing.expectedByteLength ?? asset.expectedByteLength,
+      license: mergedProv.license,
+      commercialUseAllowed: mergedProv.commercialUseAllowed,
+    });
+  };
+
+  const recordAnchor = (ref: AnchorImageRef | undefined, roomId: string): void => {
+    if (!ref) return;
+    record({
+      path: ref.relativePath,
+      kind: 'anchor',
+      roomId,
+      expectedSha256: ref.sha256,
+      expectedByteLength: ref.byteLength,
+      license: ref.provenance.license,
+      commercialUseAllowed: ref.provenance.commercialUseAllowed,
+    });
+  };
+
+  const recordSprite = (
+    vis:
+      | {
+          relativePath: string;
+          sha256: string;
+          byteLength: number;
+          provenance?: { license: SpdxAssetLicense; commercialUseAllowed: boolean };
+        }
+      | undefined,
+    roomId: string,
+  ): void => {
+    if (!vis) return;
+    const prov = vis.provenance ?? {
+      license: 'UNSPECIFIED' as SpdxAssetLicense,
+      commercialUseAllowed: false,
+    };
+    record({
+      path: vis.relativePath,
+      kind: 'sprite',
+      roomId,
+      expectedSha256: vis.sha256,
+      expectedByteLength: vis.byteLength,
+      license: prov.license,
+      commercialUseAllowed: prov.commercialUseAllowed,
+    });
+  };
+
+  for (const room of project.rooms) {
+    recordAnchor(room.neural.canonicalAnchor, room.id);
+    recordAnchor(room.neural.architecturalAnchor, room.id);
+    for (const ref of Object.values(room.neural.entryAnchors ?? {})) {
+      recordAnchor(ref, room.id);
+    }
+    for (const ref of Object.values(room.neural.variantAnchors ?? {})) {
+      recordAnchor(ref, room.id);
+    }
+
+    const splat = room.neural.bakedSplat;
+    if (splat) {
+      record({
+        path: splat.relativePath,
+        kind: 'splat',
+        roomId: room.id,
+        expectedSha256: splat.sha256,
+        expectedByteLength: splat.byteLength,
+        license: splat.provenance.license,
+        commercialUseAllowed: splat.provenance.commercialUseAllowed,
+      });
+
+      for (const anchor of Object.values(splat.occupantAnchors ?? {})) {
+        recordSprite(anchor.standeeVisual, room.id);
+      }
+      for (const pin of Object.values(splat.hotspotAnchors ?? {})) {
+        recordSprite(pin.standeeVisual, room.id);
+        for (const st of pin.propMachine?.states ?? []) {
+          recordSprite(st.standeeVisual, room.id);
+        }
+      }
+    }
+
+    if (room.ambient.localAmbientStem) {
+      const prov = room.ambient.ambientStemProvenance ?? {
+        license: 'UNSPECIFIED' as SpdxAssetLicense,
+        commercialUseAllowed: false,
+      };
+      record({
+        path: room.ambient.localAmbientStem,
+        kind: 'ambient',
+        roomId: room.id,
+        license: prov.license,
+        commercialUseAllowed: prov.commercialUseAllowed,
+      });
+    }
+  }
+
+  for (const stem of project.rpg?.voiceStems ?? []) {
+    const prov = stem.provenance ?? {
+      license: 'UNSPECIFIED' as SpdxAssetLicense,
+      commercialUseAllowed: false,
+    };
+    record({
+      path: stem.relativePath,
+      kind: 'voice',
+      expectedSha256: stem.sha256,
+      expectedByteLength: stem.byteLength,
+      license: prov.license,
+      commercialUseAllowed: prov.commercialUseAllowed,
+    });
+  }
+
+  return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
