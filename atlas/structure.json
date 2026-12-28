@@ -41,7 +41,7 @@
           "path": ".github/workflows/dependency-review.yml"
         },
         {
-          "hash": "6f9a25a35ab539bfb3b7a28ac0c90fb859d9a8b9ebdd51e46439219b6fb2b564",
+          "hash": "501f5ec8bf07575eb3c40ce7bb96f6eee0880bdc3d33e20ab3305001ca166dce",
           "path": ".github/workflows/fuzz.yml"
         },
         {
@@ -57,7 +57,7 @@
           "path": ".github/workflows/scorecard.yml"
         },
         {
-          "hash": "aa490bf5b1847165ef1d67ed47e45b59258892571402dce4ab526561b7cac0a5",
+          "hash": "7fb8d8223a06d9764ef8f2108e73be60e8c688c9d3a4c07051977c8c19146abe",
           "path": ".github/workflows/soak.yml"
         }
       ],
@@ -2609,7 +2609,7 @@
             "PromptTab",
             "WorldTab"
           ],
-          "hash": "d8d9bdc8e7281565e7827e0e0122a577741781c3ce5481b9674a3f47a9abb554",
+          "hash": "56b2578c72c2ef623ada9aaee8cfbaddcee03d1a30519424725f7c800b729c11",
           "importNames": [
             {
               "form": "import",
@@ -4196,23 +4196,23 @@
           "path": "LICENSE"
         },
         {
-          "hash": "7108258e922e0f1a3736af9af0ac0262c8974ab37487d093e59a885904ef63b6",
+          "hash": "6db951aa02c4d919290a6d645584ab354e62899c936c8ec5602ed179077f4746",
           "path": "README.es.md"
         },
         {
-          "hash": "db139d6b7000c8ce917f466f4d088c16b679188d0858384a01ee47ebe371e92f",
+          "hash": "8d05fcac891d215aca824210ae4fb33248a132d20335de3a3709d74db652afa2",
           "path": "README.fr.md"
         },
         {
-          "hash": "53449b1306f11bde87473fcbf0a48e0c2b3baaab0629cc032f2ee35483f8be30",
+          "hash": "f0d9694d27b61d99b05b0aae4d08cf36228ed0228162230cd63db60a17b903d9",
           "path": "README.hi.md"
         },
         {
-          "hash": "561a5959aafb1b2abbbb46b8c193b820dda5ad390da390a8bac786be5ef7b8de",
+          "hash": "472f17e683cd36f5bc69be977d980ae6e73e9e488bb2801b0f2ee0221cac5ebd",
           "path": "README.it.md"
         },
         {
-          "hash": "a7b6e6308efd77d93b2f73173dce15ae7583b92d149163ae81cfa31bfe484b1a",
+          "hash": "b55565c3349de96491f5638daba0ed7888de7d490503c4f3aeddead2c14bf2e6",
           "path": "README.ja.md"
         },
         {
@@ -4220,11 +4220,11 @@
           "path": "README.md"
         },
         {
-          "hash": "d251e37604cc7baba456484b1a8c9abfca222a4010d0c4150000b42029286a11",
+          "hash": "139ee2a41b2cafd0dfc02096a3d7bc395036edfa4466e463c2cc62b9a2aa0bca",
           "path": "README.pt-BR.md"
         },
         {
-          "hash": "83aa710fb2996dca721aab5a962835bb0880f4f43341ac87964b017a43ba649c",
+          "hash": "b3e75dc4ad41549ab9d041e095fce00cbe58dc4e5aca016b23e9e4d15147235f",
           "path": "README.zh.md"
         },
         {
@@ -4292,7 +4292,7 @@
           "path": "package-lock.json"
         },
         {
-          "hash": "1071819c4fe44b75da6e1f9bc5bb3ef3e1a5b2610dd153421d8afcea6009feb9",
+          "hash": "0994ebcdd5b6d1b877a618980c880333e7350b6c67dbc1037d29144fa1906049",
           "path": "package.json"
         },
         {
@@ -4409,6 +4409,29 @@
       "role": "config",
       "testedBy": 1,
       "testedByScript": true,
+      "unresolvedSites": 0
+    },
+    {
+      "dynamicReads": 0,
+      "dynamicSpawns": 0,
+      "dynamicSpawnsInTests": 0,
+      "dynamicWrites": 0,
+      "entryPoints": [],
+      "externals": 0,
+      "files": [
+        {
+          "hash": "9907578295b15afed0b915c65920311d2aae7911d3d91aa5d933618e9b2dc607",
+          "path": "schemas/canon-contract.v1.schema.json"
+        }
+      ],
+      "globs": [
+        "schemas/**"
+      ],
+      "importConfidence": "full",
+      "name": "schemas",
+      "origin": "authored",
+      "role": "config",
+      "testedBy": 0,
       "unresolvedSites": 0
     },
     {
@@ -4866,7 +4889,7 @@
       "unresolvedSites": 5
     },
     {
-      "dynamicReads": 31,
+      "dynamicReads": 33,
       "dynamicSpawns": 4,
       "dynamicSpawnsInTests": 0,
       "dynamicWrites": 21,
@@ -5423,6 +5446,155 @@
           ]
         },
         {
+          "exports": [
+            "importCanonBundle",
+            "inspectCanonInput",
+            "packCanonBundle",
+            "verifyCanonBundle"
+          ],
+          "failurePaths": [
+            {
+              "in": "packCanonBundle",
+              "kind": "throw",
+              "line": 62
+            },
+            {
+              "in": "packCanonBundle",
+              "kind": "throw",
+              "line": 69
+            },
+            {
+              "in": "packCanonBundle",
+              "kind": "throw",
+              "line": 75
+            },
+            {
+              "in": "packCanonBundle",
+              "kind": "throw",
+              "line": 82
+            },
+            {
+              "in": "packCanonBundle",
+              "kind": "throw",
+              "line": 90
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 160
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "catch",
+              "line": 169
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 172
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 178
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "catch",
+              "line": 188
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 189
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 194
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "catch",
+              "line": 203
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 204
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 219
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 225
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 232
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 240
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 252
+            },
+            {
+              "in": "verifyCanonBundle",
+              "kind": "throw",
+              "line": 258
+            },
+            {
+              "in": "inspectCanonInput",
+              "kind": "catch",
+              "line": 323
+            },
+            {
+              "in": "inspectCanonInput",
+              "kind": "throw",
+              "line": 324
+            },
+            {
+              "in": "importCanonBundle",
+              "kind": "catch",
+              "line": 379
+            },
+            {
+              "in": "importCanonBundle",
+              "kind": "throw",
+              "line": 380
+            },
+            {
+              "in": "importCanonBundle",
+              "kind": "throw",
+              "line": 396
+            }
+          ],
+          "hash": "5b43c3ff376f373b20cd3859b72c4805b902655a1fd950a5a16b7d7e3aa18f51",
+          "importOrder": [
+            "src/shared/canon-contract.ts",
+            "src/shared/schema.ts",
+            "src/server/project-store.ts",
+            "src/server/tar-bundle.ts"
+          ],
+          "importsFiles": [
+            "src/server/project-store.ts",
+            "src/server/tar-bundle.ts",
+            "src/shared/canon-contract.ts",
+            "src/shared/schema.ts"
+          ],
+          "path": "src/server/canon-bundle.ts"
+        },
+        {
           "entry": "runCli",
           "entryRule": 1,
           "exports": [
@@ -5433,6 +5605,7 @@
             "parseBakeArgs",
             "parseBakeVoicesArgs",
             "parseBundleArgs",
+            "parseCanonArgs",
             "parseCliArgs",
             "parseDoctorArgs",
             "parseExportArgs",
@@ -5448,22 +5621,17 @@
             {
               "in": "readPackageVersion",
               "kind": "catch",
-              "line": 119
+              "line": 126
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 437
+              "line": 447
             },
             {
               "in": "parseBakeVoicesArgs",
               "kind": "throw",
-              "line": 496
-            },
-            {
-              "in": "parseBakeVoicesArgs",
-              "kind": "throw",
-              "line": 510
+              "line": 506
             },
             {
               "in": "parseBakeVoicesArgs",
@@ -5478,52 +5646,52 @@
             {
               "in": "parseBakeVoicesArgs",
               "kind": "throw",
-              "line": 543
+              "line": 540
+            },
+            {
+              "in": "parseBakeVoicesArgs",
+              "kind": "throw",
+              "line": 553
             },
             {
               "in": "parseInspectArgs",
               "kind": "throw",
-              "line": 574
+              "line": 584
             },
             {
               "in": "parseInspectArgs",
               "kind": "throw",
-              "line": 595
+              "line": 605
             },
             {
               "in": "parseInspectArgs",
               "kind": "throw",
-              "line": 609
+              "line": 619
             },
             {
               "in": "parseDoctorArgs",
               "kind": "throw",
-              "line": 650
+              "line": 660
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 695
+              "line": 705
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 805
+              "line": 815
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 818
+              "line": 828
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 833
-            },
-            {
-              "in": "parseBakeArgs",
-              "kind": "throw",
-              "line": 842
+              "line": 843
             },
             {
               "in": "parseBakeArgs",
@@ -5533,7 +5701,7 @@
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 864
+              "line": 862
             },
             {
               "in": "parseBakeArgs",
@@ -5543,87 +5711,87 @@
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 889
+              "line": 884
+            },
+            {
+              "in": "parseBakeArgs",
+              "kind": "throw",
+              "line": 899
             },
             {
               "in": "parseBakeArgs",
               "kind": "catch",
-              "line": 917
+              "line": 927
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 919
+              "line": 929
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 930
+              "line": 940
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 965
+              "line": 975
             },
             {
               "in": "parseAuditArgs",
               "kind": "throw",
-              "line": 994
+              "line": 1004
             },
             {
               "in": "parseAuditArgs",
               "kind": "throw",
-              "line": 1008
+              "line": 1018
             },
             {
               "in": "parseSpdxLicenseArg",
               "kind": "throw",
-              "line": 1037
+              "line": 1047
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1074
+              "line": 1084
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1139
+              "line": 1149
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1151
+              "line": 1161
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1164
+              "line": 1174
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1176
+              "line": 1186
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1204
+              "line": 1214
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1216
+              "line": 1226
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1229
-            },
-            {
-              "in": "parseImportSpriteArgs",
-              "kind": "throw",
-              "line": 1241
+              "line": 1239
             },
             {
               "in": "parseImportSpriteArgs",
@@ -5633,52 +5801,52 @@
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1265
+              "line": 1261
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1276
+              "line": 1275
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1285
+              "line": 1286
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1294
+              "line": 1295
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1303
+              "line": 1304
+            },
+            {
+              "in": "parseImportSpriteArgs",
+              "kind": "throw",
+              "line": 1313
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1352
+              "line": 1362
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1375
+              "line": 1385
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1387
+              "line": 1397
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1410
-            },
-            {
-              "in": "parseInitArgs",
-              "kind": "throw",
-              "line": 1424
+              "line": 1420
             },
             {
               "in": "parseInitArgs",
@@ -5691,219 +5859,199 @@
               "line": 1444
             },
             {
+              "in": "parseInitArgs",
+              "kind": "throw",
+              "line": 1454
+            },
+            {
               "in": "resolveExportPlayerTarget",
               "kind": "catch",
-              "line": 1489
+              "line": 1499
             },
             {
-              "in": "parseBundleArgs",
+              "in": "parseCanonArgs",
               "kind": "throw",
-              "line": 1500
-            },
-            {
-              "in": "takeVal",
-              "kind": "throw",
-              "line": 1521
-            },
-            {
-              "in": "parseBundleArgs",
-              "kind": "throw",
-              "line": 1560
-            },
-            {
-              "in": "parseBundleArgs",
-              "kind": "throw",
-              "line": 1575
-            },
-            {
-              "in": "parseBundleArgs",
-              "kind": "throw",
-              "line": 1584
-            },
-            {
-              "in": "parseBundleArgs",
-              "kind": "throw",
-              "line": 1605
-            },
-            {
-              "in": "parseBundleArgs",
-              "kind": "throw",
-              "line": 1622
-            },
-            {
-              "in": "parseExportArgs",
-              "kind": "throw",
-              "line": 1643
+              "line": 1525
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1663
+              "line": 1543
             },
             {
-              "in": "parseExportArgs",
+              "in": "parseCanonArgs",
               "kind": "throw",
-              "line": 1703
+              "line": 1573
             },
             {
-              "in": "parseExportArgs",
+              "in": "parseCanonArgs",
               "kind": "throw",
-              "line": 1717
+              "line": 1587
             },
             {
-              "in": "parseExportArgs",
+              "in": "parseBundleArgs",
               "kind": "throw",
-              "line": 1729
-            },
-            {
-              "in": "parseExportArgs",
-              "kind": "throw",
-              "line": 1740
+              "line": 1637
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1785
+              "line": 1658
+            },
+            {
+              "in": "parseBundleArgs",
+              "kind": "throw",
+              "line": 1697
+            },
+            {
+              "in": "parseBundleArgs",
+              "kind": "throw",
+              "line": 1712
+            },
+            {
+              "in": "parseBundleArgs",
+              "kind": "throw",
+              "line": 1721
+            },
+            {
+              "in": "parseBundleArgs",
+              "kind": "throw",
+              "line": 1742
+            },
+            {
+              "in": "parseBundleArgs",
+              "kind": "throw",
+              "line": 1759
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1780
+            },
+            {
+              "in": "takeVal",
+              "kind": "throw",
+              "line": 1800
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1840
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1854
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1866
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1877
+            },
+            {
+              "in": "takeVal",
+              "kind": "throw",
+              "line": 1922
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1822
+              "line": 1959
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1833
+              "line": 1970
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1847
+              "line": 1984
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1857
+              "line": 1994
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1867
+              "line": 2004
             },
             {
               "in": "takeValue",
               "kind": "throw",
-              "line": 1902
+              "line": 2039
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 1944
+              "line": 2081
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 1955
+              "line": 2092
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 1966
+              "line": 2103
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 1976
+              "line": 2113
             },
             {
               "in": "readRegularSpriteFile",
               "kind": "throw",
-              "line": 2056
+              "line": 2193
             },
             {
               "in": "readRegularSpriteFile",
-              "kind": "throw",
-              "line": 2066
-            },
-            {
-              "in": "readFramesDirBuffers",
-              "kind": "throw",
-              "line": 2079
-            },
-            {
-              "in": "readFramesDirBuffers",
-              "kind": "throw",
-              "line": 2089
-            },
-            {
-              "in": "readFramesDirBuffers",
-              "kind": "throw",
-              "line": 2102
-            },
-            {
-              "in": "readFramesDirBuffers",
-              "kind": "throw",
-              "line": 2115
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2177
-            },
-            {
-              "in": "runCli",
-              "kind": "catch",
-              "line": 2186
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2188
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2190
-            },
-            {
-              "in": "runCli",
               "kind": "throw",
               "line": 2203
             },
             {
+              "in": "readFramesDirBuffers",
+              "kind": "throw",
+              "line": 2216
+            },
+            {
+              "in": "readFramesDirBuffers",
+              "kind": "throw",
+              "line": 2226
+            },
+            {
+              "in": "readFramesDirBuffers",
+              "kind": "throw",
+              "line": 2239
+            },
+            {
+              "in": "readFramesDirBuffers",
+              "kind": "throw",
+              "line": 2252
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2314
+            },
+            {
               "in": "runCli",
               "kind": "catch",
-              "line": 2218
+              "line": 2323
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2219
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2236
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2248
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2257
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2309
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2318
+              "line": 2325
             },
             {
               "in": "runCli",
@@ -5913,177 +6061,243 @@
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2336
+              "line": 2340
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2439
+              "line": 2355
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2441
+              "line": 2356
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2452
+              "line": 2373
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2385
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2394
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2446
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2455
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2464
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2473
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2505
+              "line": 2576
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2507
+              "line": 2578
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2518
+              "line": 2589
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2531
+              "line": 2642
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2533
+              "line": 2644
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2538
+              "line": 2655
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2624
+              "line": 2668
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2626
+              "line": 2670
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2637
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2669
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2748
+              "line": 2675
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2800
+              "line": 2761
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2802
+              "line": 2763
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2814
+              "line": 2774
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2825
+              "line": 2806
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2885
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2875
+              "line": 2937
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2877
+              "line": 2939
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2891
+              "line": 2951
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2900
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2958
+              "line": 2962
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2983
+              "line": 3012
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2985
+              "line": 3014
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2987
+              "line": 3028
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3036
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 3044
+              "line": 3092
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3046
+              "line": 3094
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3048
+              "line": 3096
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3105
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3163
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 3064
+              "line": 3188
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3066
+              "line": 3190
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3068
+              "line": 3192
+            },
+            {
+              "in": "runCli",
+              "kind": "catch",
+              "line": 3249
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3251
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3253
+            },
+            {
+              "in": "runCli",
+              "kind": "catch",
+              "line": 3269
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3271
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3273
             },
             {
               "in": "isDirectCliInvocation",
               "kind": "catch",
-              "line": 3141
+              "line": 3346
             }
           ],
-          "hash": "718795dc748d684b538818503f07c3f2f424cb253bf2d45c3e3f5cd7f13442dc",
+          "hash": "c2d1a6b3457c54f21e815a0e502529be6601f02a6475e9fde2d6abd0bb7b6a3e",
           "importsFiles": [
             "src/server/bake-runner.ts",
+            "src/server/canon-bundle.ts",
             "src/server/colab-bake.ts",
             "src/server/colmap-health.ts",
             "src/server/colmap-parser.ts",
@@ -6096,6 +6310,7 @@
             "src/server/studio-server.ts",
             "src/server/tar-bundle.ts",
             "src/server/voice-baker.ts",
+            "src/shared/canon-contract.ts",
             "src/shared/schema.ts"
           ],
           "path": "src/server/cli.ts",
@@ -6103,14 +6318,14 @@
             {
               "calls": [
                 {
-                  "line": 851,
+                  "line": 861,
                   "name": "isBakePreset",
                   "target": {
                     "file": "src/server/bake-runner.ts"
                   }
                 },
                 {
-                  "line": 903,
+                  "line": 913,
                   "name": "normalizeColabBakeConfig",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6125,7 +6340,7 @@
             {
               "calls": [
                 {
-                  "line": 1036,
+                  "line": 1046,
                   "name": "includes",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6133,7 +6348,7 @@
                 },
                 {
                   "branch": "!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…",
-                  "line": 1039,
+                  "line": 1049,
                   "name": "join",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6148,7 +6363,7 @@
             {
               "calls": [
                 {
-                  "line": 1036,
+                  "line": 1046,
                   "name": "includes",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6157,7 +6372,7 @@
                 },
                 {
                   "branch": "!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…",
-                  "line": 1039,
+                  "line": 1049,
                   "name": "join",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6173,7 +6388,7 @@
             {
               "calls": [
                 {
-                  "line": 1374,
+                  "line": 1384,
                   "name": "isInitGenreKey",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6181,14 +6396,14 @@
                 },
                 {
                   "branch": "!isInitGenreKey(raw)",
-                  "line": 1377,
+                  "line": 1387,
                   "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
                   }
                 },
                 {
-                  "line": 1386,
+                  "line": 1396,
                   "name": "isInitGenreKey",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6196,7 +6411,7 @@
                 },
                 {
                   "branch": "!isInitGenreKey(raw)",
-                  "line": 1389,
+                  "line": 1399,
                   "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6212,7 +6427,7 @@
               "calls": [
                 {
                   "branch": "sub === 'engine'",
-                  "line": 1739,
+                  "line": 1876,
                   "name": "isEngineExportTarget",
                   "target": {
                     "file": "src/server/engine-exporter.ts"
@@ -6227,7 +6442,7 @@
             {
               "calls": [
                 {
-                  "line": 2002,
+                  "line": 2139,
                   "name": "redactSecrets",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -6242,7 +6457,7 @@
             {
               "calls": [
                 {
-                  "line": 2123,
+                  "line": 2260,
                   "name": "sortDirectionalFramePaths",
                   "target": {
                     "file": "src/server/sprite-codec.ts"
@@ -6291,14 +6506,14 @@
                       "target": null
                     }
                   ],
-                  "line": 2139,
+                  "line": 2276,
                   "name": "auditProjectWorkspace",
                   "target": {
                     "file": "src/server/tar-bundle.ts"
                   }
                 },
                 {
-                  "line": 1036,
+                  "line": 1046,
                   "name": "includes",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6307,7 +6522,7 @@
                 },
                 {
                   "branch": "!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…",
-                  "line": 1039,
+                  "line": 1049,
                   "name": "join",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6316,7 +6531,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2201,
+                  "line": 2338,
                   "name": "getProject",
                   "receiver": "ProjectStore",
                   "target": {
@@ -6325,7 +6540,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2123,
+                  "line": 2260,
                   "name": "sortDirectionalFramePaths",
                   "target": {
                     "file": "src/server/sprite-codec.ts"
@@ -6334,7 +6549,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2353,
+                  "line": 2490,
                   "name": "stitchTurnaroundFramesToPng",
                   "target": {
                     "file": "src/server/sprite-codec.ts"
@@ -6342,7 +6557,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2383,
+                  "line": 2520,
                   "name": "saveOccupantSprite",
                   "receiver": "ProjectStore",
                   "target": {
@@ -6351,7 +6566,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2409,
+                  "line": 2546,
                   "name": "saveHotspotSprite",
                   "receiver": "ProjectStore",
                   "target": {
@@ -6411,7 +6626,7 @@
                       "via": "analyzeColmapPoseHealth"
                     }
                   ],
-                  "line": 2485,
+                  "line": 2622,
                   "name": "inspectColmapDir",
                   "target": {
                     "file": "src/server/colmap-health.ts"
@@ -6419,7 +6634,7 @@
                 },
                 {
                   "branch": "doctorCmd.colab",
-                  "line": 2527,
+                  "line": 2664,
                   "name": "normalizeColabBakeConfig",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6427,7 +6642,7 @@
                 },
                 {
                   "branch": "doctorCmd.colab",
-                  "line": 2540,
+                  "line": 2677,
                   "name": "runColabBakeDoctor",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6435,7 +6650,7 @@
                 },
                 {
                   "branch": "doctorCmd",
-                  "line": 2558,
+                  "line": 2695,
                   "name": "runBakeDoctor",
                   "target": {
                     "file": "src/server/bake-runner.ts"
@@ -6529,14 +6744,14 @@
                     }
                   ],
                   "innerTruncated": true,
-                  "line": 2590,
+                  "line": 2727,
                   "name": "bakeProjectVoices",
                   "target": {
                     "file": "src/server/voice-baker.ts"
                   }
                 },
                 {
-                  "line": 851,
+                  "line": 861,
                   "name": "isBakePreset",
                   "target": {
                     "file": "src/server/bake-runner.ts"
@@ -6544,7 +6759,7 @@
                   "via": "parseBakeArgs"
                 },
                 {
-                  "line": 903,
+                  "line": 913,
                   "name": "normalizeColabBakeConfig",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6619,7 +6834,7 @@
                       "via": "executeRemoteBakeInSession"
                     }
                   ],
-                  "line": 2647,
+                  "line": 2784,
                   "name": "bakeTownColab",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6701,7 +6916,7 @@
                       "via": "executeRemoteBakeInSession"
                     }
                   ],
-                  "line": 2680,
+                  "line": 2817,
                   "name": "bakeRoomColab",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6797,7 +7012,7 @@
                       "via": "bakeRoomLocal"
                     }
                   ],
-                  "line": 2721,
+                  "line": 2858,
                   "name": "bakeTownLocal",
                   "target": {
                     "file": "src/server/bake-runner.ts"
@@ -6886,14 +7101,14 @@
                       }
                     }
                   ],
-                  "line": 2759,
+                  "line": 2896,
                   "name": "bakeRoomLocal",
                   "target": {
                     "file": "src/server/bake-runner.ts"
                   }
                 },
                 {
-                  "line": 1374,
+                  "line": 1384,
                   "name": "isInitGenreKey",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6902,7 +7117,7 @@
                 },
                 {
                   "branch": "!isInitGenreKey(raw)",
-                  "line": 1377,
+                  "line": 1387,
                   "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6910,7 +7125,7 @@
                   "via": "parseInitArgs"
                 },
                 {
-                  "line": 1386,
+                  "line": 1396,
                   "name": "isInitGenreKey",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6919,7 +7134,7 @@
                 },
                 {
                   "branch": "!isInitGenreKey(raw)",
-                  "line": 1389,
+                  "line": 1399,
                   "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -7034,7 +7249,7 @@
                     }
                   ],
                   "innerTruncated": true,
-                  "line": 2832,
+                  "line": 2969,
                   "name": "initCharterWorkspace",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -12169,7 +12384,7 @@
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 45,
+      "testedBy": 46,
       "unresolvedNamed": [
         {
           "path": "src/server/stage-relay.ts",
@@ -12208,6 +12423,195 @@
           ],
           "hash": "d59f085786c98a206f1630bf9b3ac37e90fd535aca4a5a4265f703d762fc0721",
           "path": "src/shared/art-presets.ts"
+        },
+        {
+          "entry": "parseCanonContractVersion",
+          "entryRule": 1,
+          "exports": [
+            "canonicalizeCanonManifestJson",
+            "importCanonManifestToProject",
+            "isNewerSupportedCanonContractMinor",
+            "parseCanonContractVersion",
+            "parseCanonWorldManifest",
+            "utf16Compare"
+          ],
+          "failurePaths": [
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "catch",
+              "line": 333
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 334
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 342
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 352
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 358
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 364
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 375
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 384
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 394
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 402
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 409
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 420
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 427
+            },
+            {
+              "in": "parseCanonWorldManifest",
+              "kind": "throw",
+              "line": 437
+            }
+          ],
+          "hash": "943bdfbb7510ef908e0f19d8008a9ad77485020f944be1c7839cda099fd65005",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 7,
+              "names": [
+                {
+                  "name": "z"
+                }
+              ],
+              "purl": "pkg:npm/zod",
+              "specifier": "zod",
+              "typeOnly": false
+            }
+          ],
+          "importsFiles": [
+            "src/shared/art-presets.ts",
+            "src/shared/living-schema.ts",
+            "src/shared/rpg-compile.ts",
+            "src/shared/schema.ts",
+            "src/shared/sha256.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/zod"
+            }
+          ],
+          "path": "src/shared/canon-contract.ts",
+          "sequences": [
+            {
+              "calls": [
+                {
+                  "line": 332,
+                  "name": "assertNoForbiddenObjectKeys",
+                  "target": {
+                    "file": "src/shared/living-schema.ts"
+                  }
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "parseCanonWorldManifest"
+            },
+            {
+              "calls": [
+                {
+                  "line": 510,
+                  "name": "sha256Utf8",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  }
+                }
+              ],
+              "exported": false,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "deriveDeterministicSeed"
+            },
+            {
+              "calls": [
+                {
+                  "line": 332,
+                  "name": "assertNoForbiddenObjectKeys",
+                  "target": {
+                    "file": "src/shared/living-schema.ts"
+                  },
+                  "via": "parseCanonWorldManifest"
+                },
+                {
+                  "line": 555,
+                  "name": "sha256Utf8",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  }
+                },
+                {
+                  "line": 803,
+                  "name": "selectDefaultArtPreset",
+                  "target": {
+                    "file": "src/shared/art-presets.ts"
+                  }
+                },
+                {
+                  "line": 829,
+                  "name": "parseWalkWorldProject",
+                  "target": {
+                    "file": "src/shared/schema.ts"
+                  }
+                },
+                {
+                  "line": 830,
+                  "name": "compileContentPack",
+                  "target": {
+                    "file": "src/shared/rpg-compile.ts"
+                  }
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "importCanonManifestToProject"
+            }
+          ]
         },
         {
           "exports": [
@@ -12577,6 +12981,8 @@
           "path": "src/shared/rpg-combat.ts"
         },
         {
+          "entry": "compileContentPack",
+          "entryRule": 4,
           "exports": [
             "compileContentPack",
             "computeBrowserContentPackHash",
@@ -12634,7 +13040,77 @@
               "purl": "pkg:npm/%40ai-rpg-engine/equipment"
             }
           ],
-          "path": "src/shared/rpg-compile.ts"
+          "path": "src/shared/rpg-compile.ts",
+          "sequences": [
+            {
+              "calls": [
+                {
+                  "line": 731,
+                  "name": "canonicalizeSimValue",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  }
+                },
+                {
+                  "line": 731,
+                  "name": "sha256Utf8",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  }
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "computeBrowserContentPackHash"
+            },
+            {
+              "calls": [
+                {
+                  "line": 912,
+                  "name": "EQUIPMENT_SLOT_ORDER",
+                  "passed": true,
+                  "target": {
+                    "file": "src/shared/rpg-types.ts"
+                  }
+                },
+                {
+                  "line": 731,
+                  "name": "canonicalizeSimValue",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  },
+                  "via": "computeBrowserContentPackHash"
+                },
+                {
+                  "line": 731,
+                  "name": "sha256Utf8",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  },
+                  "via": "computeBrowserContentPackHash"
+                },
+                {
+                  "line": 1264,
+                  "name": "canonicalizeSimValue",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  }
+                },
+                {
+                  "line": 1264,
+                  "name": "sha256Utf8",
+                  "target": {
+                    "file": "src/shared/sha256.ts"
+                  }
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "compileContentPack"
+            }
+          ]
         },
         {
           "failurePaths": [
@@ -13008,7 +13484,7 @@
               "line": 568
             }
           ],
-          "hash": "dfabafa51a4b4df18fd12cd51539851c48fc9e3d816617e5136f0b46924d2814",
+          "hash": "923bcf8e1227b668a61d9866eafe003b32871580392ea4277075da7f640d52af",
           "importNames": [
             {
               "form": "import",
@@ -13042,7 +13518,7 @@
             {
               "calls": [
                 {
-                  "line": 746,
+                  "line": 791,
                   "name": "assertNoForbiddenObjectKeys",
                   "target": {
                     "file": "src/shared/living-schema.ts"
@@ -13057,7 +13533,7 @@
             {
               "calls": [
                 {
-                  "line": 817,
+                  "line": 862,
                   "name": "selectDefaultArtPreset",
                   "target": {
                     "file": "src/shared/art-presets.ts"
@@ -13072,7 +13548,7 @@
             {
               "calls": [
                 {
-                  "line": 1791,
+                  "line": 1836,
                   "name": "selectDefaultArtPreset",
                   "target": {
                     "file": "src/shared/art-presets.ts"
@@ -13087,6 +13563,8 @@
           ]
         },
         {
+          "entry": "computeVoiceStemContentKey",
+          "entryRule": 4,
           "exports": [
             "canonicalizeForStateHash",
             "canonicalizeSimValue",
@@ -13096,7 +13574,22 @@
             "sha256Utf8"
           ],
           "hash": "f6f895f6043daee47af63f1e67caad307863ec5b3d4b9eec5c33f25d780d255a",
-          "path": "src/shared/sha256.ts"
+          "path": "src/shared/sha256.ts",
+          "sequences": [
+            {
+              "calls": [
+                {
+                  "line": 155,
+                  "name": "toFixed",
+                  "target": null
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "computeVoiceStemContentKey"
+            }
+          ]
         },
         {
           "entry": "parseAndValidateRpgSnapshot",
@@ -14114,7 +14607,7 @@
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 63,
+      "testedBy": 64,
       "unresolvedSites": 0
     },
     {
@@ -14182,11 +14675,11 @@
           "path": "site/astro.config.mjs"
         },
         {
-          "hash": "1ba1e1316b71d8d53d7e0ff4cb72f215ad460166dd4895766bf64914963b4eed",
+          "hash": "24d0119f585b8693cae29052d981ec322d9eb75918999a843d63691e73c341c9",
           "path": "site/package-lock.json"
         },
         {
-          "hash": "5cbc2af8c6cff3874ae52654b5e74b467baf101c5ca29edfccb3cf82b4c71208",
+          "hash": "ee91627456bce453263cc199f9e8abd7c5661575b9be7335757877e8d641d994",
           "path": "site/package.json"
         },
         {
@@ -14281,7 +14774,7 @@
           "path": "site/src/content/docs/handbook/combat-and-equipment.md"
         },
         {
-          "hash": "e9d1e558a8f48ea22bd614081d41b80c7699f93224a91fc1fb8de0f293e13998",
+          "hash": "950deff1d351c2ce360a4be90da2bc1152650b0548f608f89faa1d3207e6756d",
           "path": "site/src/content/docs/handbook/contracts-and-schemas.md"
         },
         {
@@ -14289,11 +14782,11 @@
           "path": "site/src/content/docs/handbook/engine-exports.md"
         },
         {
-          "hash": "24b1760b4f2fac0b14bbd8ce123f582640ad133c48ef49d395897b5c0eedde68",
-          "path": "site/src/content/docs/handbook/getting-started.md"
+          "hash": "9f4df9efb71bf79cc2091cd07765fb7bfc0c2e592417311086d1b75dbbecaf8f",
+          "path": "site/src/content/docs/handbook/getting-started.mdx"
         },
         {
-          "hash": "4aef57caf3d6ab700a549a57ed6ef09f699bf9a97415f6ef3c7e2d20afd3b6b8",
+          "hash": "c41e0fdc584ee3b93e1b7e402e7fde0735961dc60c83cddf268df5765b7e9497",
           "path": "site/src/content/docs/handbook/index.md"
         },
         {
@@ -14305,7 +14798,7 @@
           "path": "site/src/content/docs/handbook/local-baking.md"
         },
         {
-          "hash": "df693cca7796c342ccd595fc96a8b3ecdc2586905594d8641951f87d482b73a9",
+          "hash": "115eaac560b983c884b8acede791a9c8b9ace420d183390b3870e95f8c6cf9b9",
           "path": "site/src/content/docs/handbook/reference.md"
         },
         {
@@ -14333,7 +14826,7 @@
           "path": "site/src/content/i18n/en.json"
         },
         {
-          "hash": "5e5be0b1256fac6c438ac3c00aca2fb159ccb6f9672005e6a0f4e67ba797d548",
+          "hash": "e3b65d264c8608b4603daec688db3d2f432a140756ef14ddb0a821d4415fb464",
           "importNames": [
             {
               "form": "import",
@@ -14438,7 +14931,7 @@
         },
         {
           "constantOnly": true,
-          "hash": "9d9a47a0acfdfcb2b2f3103cb6c4b48d0fb2cc7e3d4c22444eb04f4695213f36",
+          "hash": "42facab9c0b1153f7727e19e1634b9ce6eeef74f776396b7ccb938e28a95254c",
           "importNames": [
             {
               "form": "import",
@@ -14463,11 +14956,11 @@
           "path": "site/src/site-config.ts"
         },
         {
-          "hash": "4ca1bfbb04ec0a5e54e05eaafbf91a7528dea95aa3100304bd4e72eae4162bc2",
+          "hash": "4aff19b13c42ddb8ab88bf3e5854579a828369580c73ccd90b4011659884febd",
           "path": "site/src/styles/global.css"
         },
         {
-          "hash": "115429370846a70e41963093280951894af40a634ce9420aacb4970829501910",
+          "hash": "17a9625d7d9327314a060d51ed7b9025129e42ff761fd846fb00e05c1827a4fe",
           "path": "site/src/styles/starlight-custom.css"
         },
         {
@@ -14487,8 +14980,8 @@
     },
     {
       "dynamicReads": 0,
-      "dynamicSpawns": 40,
-      "dynamicSpawnsInTests": 40,
+      "dynamicSpawns": 45,
+      "dynamicSpawnsInTests": 45,
       "dynamicWrites": 0,
       "entryPoints": [],
       "externals": 0,
@@ -14600,6 +15093,47 @@
             }
           ],
           "path": "test/bake-runner.test.ts",
+          "testFramework": "vitest"
+        },
+        {
+          "hash": "e20209cd8d7d23393256c5b649cae2443f5b6f61f356dd37326a0e8ed4845e02",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 26,
+              "names": [
+                {
+                  "name": "afterEach"
+                },
+                {
+                  "name": "describe"
+                },
+                {
+                  "name": "expect"
+                },
+                {
+                  "name": "it"
+                }
+              ],
+              "purl": "pkg:npm/vitest",
+              "specifier": "vitest",
+              "typeOnly": false
+            }
+          ],
+          "importsFiles": [
+            "src/server/canon-bundle.ts",
+            "src/server/project-store.ts",
+            "src/server/tar-bundle.ts",
+            "src/shared/canon-contract.ts",
+            "src/shared/schema.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/vitest"
+            }
+          ],
+          "path": "test/canon-contract.test.ts",
           "testFramework": "vitest"
         },
         {
@@ -15667,7 +16201,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "7b0c62b73eaaebdffa4395b9c25ccb181c3b522920e0784f12f356cf02a23b56",
+          "hash": "4999bda88c0b395ea3e099be688c575ac3c76acc206ddffad828b2365b5d1029",
           "importNames": [
             {
               "form": "import",
@@ -19079,12 +19613,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -19094,7 +19628,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 67
+          "files": 68
         }
       ],
       "readers": [],
@@ -19222,6 +19756,13 @@
           "job": "build-and-test",
           "matched": true,
           "path": "test/bake-runner.test.ts",
+          "runKind": "executes",
+          "via": "vitest vitest.config.ts"
+        },
+        {
+          "job": "build-and-test",
+          "matched": true,
+          "path": "test/canon-contract.test.ts",
           "runKind": "executes",
           "via": "vitest vitest.config.ts"
         },
@@ -19745,7 +20286,7 @@
           "via": "eslint eslint.config.mjs"
         }
       ],
-      "runsCount": 80,
+      "runsCount": 81,
       "secrets": [],
       "sends": {
         "deploysPages": false,
@@ -19761,7 +20302,7 @@
       "tests": [
         {
           "config": "vitest.config.ts",
-          "files": 65,
+          "files": 66,
           "job": "build-and-test",
           "runner": "vitest",
           "step": "Verify lint, types, builds, tests, and CLI",
@@ -19773,7 +20314,7 @@
         {
           "config": "vitest.config.ts",
           "coverage": true,
-          "files": 65,
+          "files": 66,
           "job": "build-and-test",
           "runner": "vitest",
           "step": "Run Vitest coverage report",
@@ -20014,7 +20555,7 @@
             "file": "src/server/cli.ts",
             "from": "test/fuzz/importers-and-paths.fuzz.test.ts"
           },
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
@@ -20023,7 +20564,7 @@
             "file": "src/shared/prompt-compiler.ts",
             "from": "test/fuzz/importers-and-paths.fuzz.test.ts"
           },
-          "files": 23
+          "files": 24
         },
         {
           "boundary": "adapters",
@@ -20344,12 +20885,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -20715,12 +21256,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -20730,7 +21271,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 67
+          "files": 68
         }
       ],
       "readers": [],
@@ -20812,6 +21353,13 @@
           "job": "build",
           "matched": true,
           "path": "test/bake-runner.test.ts",
+          "runKind": "executes",
+          "via": "vitest vitest.config.ts"
+        },
+        {
+          "job": "build",
+          "matched": true,
+          "path": "test/canon-contract.test.ts",
           "runKind": "executes",
           "via": "vitest vitest.config.ts"
         },
@@ -21278,7 +21826,7 @@
           "via": "eslint eslint.config.mjs"
         }
       ],
-      "runsCount": 78,
+      "runsCount": 79,
       "secrets": [
         "GITHUB_TOKEN"
       ],
@@ -21307,7 +21855,7 @@
       "tests": [
         {
           "config": "vitest.config.ts",
-          "files": 65,
+          "files": 66,
           "job": "build",
           "runner": "vitest",
           "step": "Verify lint, build, types, tests, and CLI",
@@ -21712,12 +22260,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -21975,16 +22523,16 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 1,
           "enters": {
-            "file": "src/shared/schema.ts",
+            "file": "src/shared/canon-contract.ts",
             "from": "src/server/cli.ts"
           },
-          "files": 22
+          "files": 23
         },
         {
           "boundary": "adapters",
@@ -22034,6 +22582,11 @@
       "pushes": false,
       "reach": [
         {
+          "boundary": "schemas",
+          "depth": 0,
+          "files": 1
+        },
+        {
           "boundary": "server",
           "depth": 0,
           "files": 23
@@ -22041,7 +22594,7 @@
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 22
+          "files": 23
         },
         {
           "boundary": "adapters",
@@ -22056,7 +22609,15 @@
       "readers": [],
       "runs": [
         {
+          "path": "schemas/canon-contract.v1.schema.json",
+          "runKind": "executes"
+        },
+        {
           "path": "src/server/studio-server.ts",
+          "runKind": "executes"
+        },
+        {
+          "path": "src/shared/canon-contract.ts",
           "runKind": "executes"
         },
         {
@@ -22068,7 +22629,7 @@
           "runKind": "executes"
         }
       ],
-      "runsCount": 3,
+      "runsCount": 5,
       "secrets": [],
       "sends": {
         "deploysPages": false,
@@ -22217,8 +22778,8 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "63bd5e65570605d0d149a15afdce63b2a34cf6a2",
-    "tracked": 281
+    "commit": "b65e125e0315ea38a48a1ab4724e83f595af9111",
+    "tracked": 285
   },
   "landings": [
     {
@@ -23430,8 +23991,8 @@
       "manifest": "site/package.json",
       "name": "@mcptoolshop/site-theme",
       "purl": "pkg:npm/%40mcptoolshop/site-theme",
-      "range": "^2.2.0",
-      "version": "2.2.2",
+      "range": "^2.4.0",
+      "version": "2.4.0",
       "versionFrom": "site/package-lock.json"
     },
     {
@@ -23469,6 +24030,6 @@
   "packagesPublished": [],
   "submodules": [],
   "symlinks": [],
-  "testFiles": 73,
+  "testFiles": 74,
   "unassigned": []
 }
