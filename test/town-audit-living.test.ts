@@ -711,4 +711,431 @@ describe('PR 10A 5-Pass Polynomial Auditor (Living Worlds)', () => {
     expect(retryAudit.solvable).toBe(true);
     expect(retryAudit.reachableRoomIds).toEqual(['r0', 'r1']);
   });
+
+  it('Pass 1: catches consume-vs-require-item-softlock for single consumer + distinct non-consuming gate (and clears with extra supply or same-site check)', () => {
+    const r0 = makeRoom('r0', 'Market', {
+      occupants: [
+        {
+          id: 'peddler',
+          name: 'Peddler',
+          role: 'npc',
+          appearancePrompt: 'merchant',
+          waitForTrigger: true,
+          dialogueId: 'peddler-barter',
+        },
+      ],
+      interactables: [
+        { id: 'bronze-gate', name: 'Bronze Gate', visualPrompt: 'bronze door', distanceHint: 'midground', setsFlag: 'gate_opened' },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            'bronze-gate': {
+              position: [1, 1, -2],
+              rpgTrigger: { verb: 'unlock', requiresItems: ['bronze-key'] },
+            },
+          },
+        }),
+      },
+    });
+    const r1 = makeRoom('r1', 'Inner Court');
+    const makeConsumeVsRequire = (supplyCount: number) =>
+      makeLivingProject(
+        [r0, r1],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'gate',
+            visualPortalPrompt: 'bronze gate',
+            transitionLabel: 'Enter Inner Court',
+            requiresFlag: 'gate_opened',
+          },
+        ],
+        {
+          items: [
+            { id: 'bronze-key', name: 'Bronze Key', initialSupply: supplyCount },
+            { id: 'trinket', name: 'Trinket' },
+          ],
+          dialogues: [
+            {
+              id: 'peddler-barter',
+              speakers: ['peddler'],
+              entryNodeId: 'root',
+              nodes: {
+                root: {
+                  id: 'root',
+                  text: 'Trade your bronze key for a trinket?',
+                  choices: [
+                    {
+                      id: 'swap-key',
+                      text: 'Trade Bronze Key',
+                      nextNodeId: 'done',
+                      condition: { type: 'has-item', params: { itemId: 'bronze-key' } },
+                      effects: [
+                        { type: 'barter-swap', params: { takeItemId: 'bronze-key', giveItemId: 'trinket' } },
+                      ],
+                    },
+                  ],
+                },
+                done: { id: 'done', text: 'Pleasure doing business.' },
+              },
+            },
+          ],
+        },
+      );
+
+    // 1 copy of bronze-key: barter consumes it, leaving 0 for distinct non-consuming bronze-gate -> SHARED_CONSUMABLE_CONTENTION
+    const softlockAudit = auditTownReachability(makeConsumeVsRequire(1));
+    expect(
+      softlockAudit.findings.some(
+        (f) => f.code === 'SHARED_CONSUMABLE_CONTENTION' && f.itemId === 'bronze-key',
+      ),
+    ).toBe(true);
+
+    // Counter-case 1: 2 copies of bronze-key -> 1 left after barter -> no SHARED_CONSUMABLE_CONTENTION
+    const enoughSupplyAudit = auditTownReachability(makeConsumeVsRequire(2));
+    expect(
+      enoughSupplyAudit.findings.some(
+        (f) => f.code === 'SHARED_CONSUMABLE_CONTENTION' && f.itemId === 'bronze-key',
+      ),
+    ).toBe(false);
+
+    // Counter-case 2: single site that checks has-item AND consumes bronze-key with no distinct non-consuming gate -> no contention
+    const singleSiteRoom = makeRoom('r0', 'Market', {
+      occupants: r0.occupants,
+    });
+    const singleSiteProj = makeLivingProject([singleSiteRoom], [], {
+      items: [
+        { id: 'bronze-key', name: 'Bronze Key', initialSupply: 1 },
+        { id: 'trinket', name: 'Trinket' },
+      ],
+      dialogues: makeConsumeVsRequire(1).rpg!.dialogues,
+    });
+    const singleSiteAudit = auditTownReachability(singleSiteProj);
+    expect(singleSiteAudit.findings.some((f) => f.code === 'SHARED_CONSUMABLE_CONTENTION')).toBe(false);
+  });
+
+  it('Pass 3: detects not-flag-mutex-softlock (DEAD_END_CHOICE_BRANCH and CONJUNCTIVE_MUTEX_SOFTLOCK) on looping choices without false positives on self-guarding one-time choices', () => {
+    const r0 = makeRoom('r0', 'Shrine', {
+      occupants: [
+        {
+          id: 'oracle',
+          name: 'Oracle',
+          role: 'npc',
+          appearancePrompt: 'masked oracle',
+          waitForTrigger: true,
+          dialogueId: 'oath-dlg',
+        },
+      ],
+    });
+    const r1 = makeRoom('r1', 'Sanctum');
+
+    // 1. Dead-end choice branch: oath_a loops back to hub and sets oath_a, disabling oath_b (`not-flag: oath_a`) which unlocks r1
+    const deadEndProj = makeLivingProject(
+      [r0, r1],
+      [
+        {
+          id: 'r0--r1',
+          fromRoomId: 'r0',
+          toRoomId: 'r1',
+          bidirectional: true,
+          kind: 'door',
+          visualPortalPrompt: 'sanctum door',
+          transitionLabel: 'Enter Sanctum',
+          requiresFlag: 'oath_b',
+        },
+      ],
+      {
+        dialogues: [
+          {
+            id: 'oath-dlg',
+            speakers: ['oracle'],
+            entryNodeId: 'hub',
+            nodes: {
+              hub: {
+                id: 'hub',
+                text: 'Swear one oath.',
+                choices: [
+                  {
+                    id: 'oath_a',
+                    text: 'Swear Oath A',
+                    nextNodeId: 'hub',
+                    condition: { type: 'not-flag', params: { flag: 'oath_b' } },
+                    effects: [{ type: 'set-flag', params: { flag: 'oath_a' } }],
+                  },
+                  {
+                    id: 'oath_b',
+                    text: 'Swear Oath B',
+                    nextNodeId: 'hub',
+                    condition: { type: 'not-flag', params: { flag: 'oath_a' } },
+                    effects: [{ type: 'set-flag', params: { flag: 'oath_b' } }],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    );
+    const deadEndAudit = auditTownReachability(deadEndProj);
+    expect(
+      deadEndAudit.findings.some(
+        (f) =>
+          (f.code === 'DEAD_END_CHOICE_BRANCH' || f.code === 'CONJUNCTIVE_MUTEX_SOFTLOCK') &&
+          f.dialogueId === 'oath-dlg' &&
+          f.message.includes('oath_a'),
+      ),
+    ).toBe(true);
+
+    // 2. Conjunctive mutex softlock: r2 requires BOTH oath_a (r0->r1) and oath_b (r1->r2), with value===false flag check
+    const r2 = makeRoom('r2', 'Inner Sanctum');
+    const conjProj = makeLivingProject(
+      [r0, r1, r2],
+      [
+        {
+          id: 'r0--r1',
+          fromRoomId: 'r0',
+          toRoomId: 'r1',
+          bidirectional: true,
+          kind: 'door',
+          visualPortalPrompt: 'door 1',
+          transitionLabel: 'To Sanctum',
+          requiresFlag: 'oath_a',
+        },
+        {
+          id: 'r1--r2',
+          fromRoomId: 'r1',
+          toRoomId: 'r2',
+          bidirectional: true,
+          kind: 'door',
+          visualPortalPrompt: 'door 2',
+          transitionLabel: 'To Inner Sanctum',
+          requiresFlag: 'oath_b',
+        },
+      ],
+      {
+        dialogues: [
+          {
+            id: 'oath-dlg',
+            speakers: ['oracle'],
+            entryNodeId: 'hub',
+            nodes: {
+              hub: {
+                id: 'hub',
+                text: 'Swear one oath.',
+                choices: [
+                  {
+                    id: 'oath_a',
+                    text: 'Swear Oath A',
+                    nextNodeId: 'hub',
+                    condition: { type: 'has-flag', params: { flag: 'oath_b', value: false } },
+                    effects: [{ type: 'set-flag', params: { flag: 'oath_a' } }],
+                  },
+                  {
+                    id: 'oath_b',
+                    text: 'Swear Oath B',
+                    nextNodeId: 'hub',
+                    condition: { type: 'not-flag', params: { flag: 'oath_a' } },
+                    effects: [{ type: 'set-flag', params: { flag: 'oath_b' } }],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      },
+    );
+    const conjAudit = auditTownReachability(conjProj);
+    expect(conjAudit.solvable).toBe(false);
+    expect(
+      conjAudit.findings.some(
+        (f) => f.code === 'CONJUNCTIVE_MUTEX_SOFTLOCK' && f.roomId === 'r2',
+      ),
+    ).toBe(true);
+
+    // 3. Non-soft-lock counter-case: benign self-guarding one-time choice + not-flag quest trigger
+    const benignProj = makeLivingProject(
+      [r0, r1],
+      [
+        {
+          id: 'r0--r1',
+          fromRoomId: 'r0',
+          toRoomId: 'r1',
+          bidirectional: true,
+          kind: 'door',
+          visualPortalPrompt: 'door',
+          transitionLabel: 'Enter Sanctum',
+          requiresFlag: 'claimed_blessing',
+        },
+      ],
+      {
+        dialogues: [
+          {
+            id: 'oath-dlg',
+            speakers: ['oracle'],
+            entryNodeId: 'hub',
+            nodes: {
+              hub: {
+                id: 'hub',
+                text: 'Take my blessing once.',
+                choices: [
+                  {
+                    id: 'claim',
+                    text: 'Claim Blessing',
+                    nextNodeId: 'hub',
+                    condition: { type: 'not-flag', params: { flag: 'claimed_blessing' } },
+                    effects: [{ type: 'set-flag', params: { flag: 'claimed_blessing' } }],
+                  },
+                  {
+                    id: 'chat',
+                    text: 'Ask lore',
+                    nextNodeId: 'hub',
+                  },
+                ],
+              },
+            },
+          },
+        ],
+        quests: [
+          {
+            id: 'q-not-flag',
+            name: 'Unbroken Vow',
+            activeFromStart: true,
+            stages: [
+              {
+                id: 's1',
+                name: 'Receive Blessing',
+                triggers: [
+                  {
+                    event: 'flag-set',
+                    params: { flag: 'claimed_blessing' },
+                    condition: { type: 'not-flag', params: { flag: 'vow_broken' } },
+                    effect: { type: 'advance', params: {} },
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    );
+    const benignAudit = auditTownReachability(benignProj);
+    expect(benignAudit.solvable).toBe(true);
+    expect(benignAudit.findings.some((f) => f.code === 'DEAD_END_CHOICE_BRANCH')).toBe(false);
+    expect(benignAudit.findings.some((f) => f.code === 'CONJUNCTIVE_MUTEX_SOFTLOCK')).toBe(false);
+    expect(benignAudit.findings.some((f) => f.code === 'QUEST_INVALID_REF')).toBe(false);
+  });
+
+  it('Pass 4: catches tarjan-locked-escape-and-fail-sink (PROP_IRREVERSIBLE_CRITICAL_SINK on jammed lockbox) and clears when escape flag is obtainable', () => {
+    const makeLockboxTown = (includeResetProducer: boolean) => {
+      const r0 = makeRoom('r0', 'Study', {
+        interactables: [
+          { id: 'lockbox', name: 'Lockbox', visualPrompt: 'iron lockbox', distanceHint: 'midground' },
+          ...(includeResetProducer
+            ? [
+                {
+                  id: 'repair-bench',
+                  name: 'Repair Bench',
+                  visualPrompt: 'workbench',
+                  distanceHint: 'midground' as const,
+                  setsFlag: 'has_reset_tool',
+                },
+              ]
+            : [
+                {
+                  id: 'locked-note',
+                  name: 'Locked Note',
+                  visualPrompt: 'note',
+                  distanceHint: 'midground' as const,
+                  requiresFlag: 'has_reset_tool',
+                },
+              ]),
+        ],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            hotspotAnchors: {
+              lockbox: {
+                position: [0, 1, -2],
+                propMachine: {
+                  initialState: 'locked',
+                  states: [
+                    { id: 'locked', visible: true },
+                    { id: 'open', visible: true },
+                    { id: 'jammed', visible: true },
+                  ],
+                  transitions: [
+                    {
+                      id: 'pick-lockbox',
+                      fromState: 'locked',
+                      toState: 'open',
+                      toStateOnFail: 'jammed',
+                      setsFlags: ['lockbox_opened'],
+                      skillCheck: {
+                        expression: '1d20+2',
+                        dc: 14,
+                        retryable: false,
+                        toStateOnFail: 'jammed',
+                      },
+                    },
+                    {
+                      id: 'unjam-lockbox',
+                      fromState: 'jammed',
+                      toState: 'locked',
+                      requiresFlags: ['has_reset_tool'],
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        },
+      });
+      const r1 = makeRoom('r1', 'Vault');
+      return makeLivingProject(
+        [r0, r1],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'door',
+            visualPortalPrompt: 'vault door',
+            transitionLabel: 'Enter Vault',
+            requiresFlag: 'lockbox_opened',
+          },
+        ],
+      );
+    };
+
+    // Unsatisfiable escape transition -> jammed is a critical sink in addition to MISSING_FLAG_PRODUCER
+    const sinkAudit = auditTownReachability(makeLockboxTown(false));
+    expect(sinkAudit.solvable).toBe(false);
+    expect(
+      sinkAudit.findings.some(
+        (f) =>
+          f.code === 'PROP_IRREVERSIBLE_CRITICAL_SINK' &&
+          f.interactableId === 'lockbox' &&
+          f.stateId === 'jammed',
+      ),
+    ).toBe(true);
+    expect(
+      sinkAudit.findings.some(
+        (f) => f.code === 'MISSING_FLAG_PRODUCER' && f.flag === 'has_reset_tool',
+      ),
+    ).toBe(true);
+
+    // Counter-case: has_reset_tool is obtainable -> unjam-lockbox is satisfiable -> jammed is NOT a sink
+    const reversibleAudit = auditTownReachability(makeLockboxTown(true));
+    expect(
+      reversibleAudit.findings.some(
+        (f) => f.code === 'PROP_IRREVERSIBLE_CRITICAL_SINK' && f.interactableId === 'lockbox',
+      ),
+    ).toBe(false);
+  });
 });

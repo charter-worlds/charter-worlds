@@ -536,4 +536,88 @@ describe('PR 12A — Phase 12 Polynomial town-audit.ts Checks (Checks 1-5)', () 
     expect(resWall.findings.some((f) => f.code === 'UNRESOLVABLE_HOSTILE_CHOKEPOINT')).toBe(false);
     expect(resWall.findings.some((f) => f.code === 'UNREACHABLE_ATTITUDE_GATE')).toBe(false);
   });
+
+  it('Check 2 pre-encounter stats: catches circular-combat-gear-behind-hostile for OVERTUNED and MATHEMATICALLY_IMPOSSIBLE without false positives on pre-boss gear', () => {
+    // 1. Overtuned boss guards vault containing legendary sword + armor; player cannot use vault gear before beating boss
+    const circularOvertuned = makeBaseAuditTown();
+    circularOvertuned.rooms[0]!.occupants[0]!.combatStats = {
+      maxHp: 120,
+      maxStamina: 8,
+      might: 18,
+      agility: 6,
+      will: 4,
+    };
+    circularOvertuned.rpg!.items = [
+      {
+        id: 'vault-greatsword',
+        name: 'Vault Greatsword',
+        equipment: {
+          slot: 'weapon',
+          rarity: 'relic',
+          statModifiers: { might: 45, agility: 8 },
+          resourceModifiers: { maxHp: 120 },
+        },
+      },
+    ];
+    circularOvertuned.rooms[1]!.interactables = [
+      { id: 'vault-rack', name: 'Vault Weapon Rack', visualPrompt: 'rack', distanceHint: 'midground' },
+    ];
+    circularOvertuned.rooms[1]!.neural = {
+      causalRules: [],
+      bakedSplat: {
+        relativePath: 'splats/vault.spz',
+        format: 'spz',
+        sha256: 'd'.repeat(64),
+        byteLength: 512,
+        provenance: {
+          generatorId: 'local-upload',
+          bakedAt: '2026-12-13T00:00:00.000Z',
+          license: 'MIT',
+          commercialUseAllowed: true,
+        },
+        hotspotAnchors: {
+          'vault-rack': {
+            position: [0, 1, -2],
+            rpgTrigger: { verb: 'take', grantsItems: ['vault-greatsword'] },
+          },
+        },
+      },
+    };
+    const resCircOver = auditTownReachability(circularOvertuned);
+    expect(
+      resCircOver.findings.some(
+        (f) => f.code === 'OVERTUNED_MANDATORY_ENCOUNTER' && f.roomId === 'hall',
+      ),
+    ).toBe(true);
+
+    // Counter-case: moving the greatsword into startingInventory (reachable before the boss) clears OVERTUNED_MANDATORY_ENCOUNTER
+    const preBossGear = structuredClone(circularOvertuned);
+    preBossGear.rpg!.startingInventory = ['vault-greatsword'];
+    const resPreGear = auditTownReachability(preBossGear);
+    expect(resPreGear.findings.some((f) => f.code === 'OVERTUNED_MANDATORY_ENCOUNTER')).toBe(false);
+
+    // 2. Staged fixpoint: player starts with might=0 and the only weapon is locked behind the boss -> MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER
+    const circularImpossible = structuredClone(circularOvertuned);
+    circularImpossible.rpg!.playerCombatStats = {
+      maxHp: 20,
+      maxStamina: 8,
+      might: 0,
+      agility: 5,
+      will: 4,
+    };
+    const resCircImp = auditTownReachability(circularImpossible);
+    expect(resCircImp.solvable).toBe(false);
+    expect(
+      resCircImp.findings.some(
+        (f) => f.code === 'MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER' && f.occupantId === 'sentinel',
+      ),
+    ).toBe(true);
+
+    // Counter-case: same might=0 player with weapon reachable before the boss -> solvable, no MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER
+    const preBossWeapon = structuredClone(circularImpossible);
+    preBossWeapon.rpg!.startingInventory = ['vault-greatsword'];
+    const resPreWeapon = auditTownReachability(preBossWeapon);
+    expect(resPreWeapon.solvable).toBe(true);
+    expect(resPreWeapon.findings.some((f) => f.code === 'MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER')).toBe(false);
+  });
 });
