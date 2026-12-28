@@ -145,7 +145,7 @@ export class EncounterHudController {
     this.audioMuteBtn = mkBtn('player-btn sm cw-modal-audio-btn', 'Audio: Off', () =>
       this.callbacks.onToggleAudioMute?.(),
     );
-    this.audioMuteBtn.setAttribute('aria-label', 'Toggle audio');
+    this.audioMuteBtn.title = 'Toggle audio';
     this.audioMuteBtn.hidden = !this.callbacks.onToggleAudioMute;
     this.setAudioMuted(this.callbacks.isAudioMuted?.() ?? true);
     headerActions.appendChild(this.statePillEl);

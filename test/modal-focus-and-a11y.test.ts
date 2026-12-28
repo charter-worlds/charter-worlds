@@ -622,6 +622,7 @@ describe('Modal focus helpers, hidden file inputs, inert regions, and in-modal a
       expect(audioButtons.length).toBe(2);
       for (const btn of audioButtons) {
         expect(btn.hidden).toBe(false);
+        expect(btn.getAttribute('aria-label')).toBeNull();
         expect(btn.getAttribute('aria-pressed')).toBe('true');
         expect(btn.textContent).toBe('Audio: On');
       }

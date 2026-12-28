@@ -107,7 +107,7 @@ export class DialogueDrawerController {
     this.audioMuteBtn = document.createElement('button');
     this.audioMuteBtn.type = 'button';
     this.audioMuteBtn.className = 'player-btn sm cw-modal-audio-btn';
-    this.audioMuteBtn.setAttribute('aria-label', 'Toggle audio');
+    this.audioMuteBtn.title = 'Toggle audio';
     this.audioMuteBtn.hidden = !this.callbacks.onToggleAudioMute;
     this.setAudioMuted(this.callbacks.isAudioMuted?.() ?? true);
     this.audioMuteBtn.addEventListener('click', () => this.callbacks.onToggleAudioMute?.());
