@@ -40,7 +40,13 @@ import {
   type StageBackendId,
   type WorkerHelloMessage,
 } from '../shared/stage-protocol.js';
-import { logServerEvent, verifyCsrfToken, type LogLevel } from './path-guard.js';
+import {
+  LOOPBACK_HOSTS,
+  isAllowedHostHeader,
+  logServerEvent,
+  verifyCsrfToken,
+  type LogLevel,
+} from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   GENIE4_ESTIMATED_USD_PER_SEC,
@@ -184,6 +190,7 @@ export interface StageRelayOptions {
   server: Server;
   store: ProjectStore;
   csrfToken: string;
+  allowedHosts?: ReadonlySet<string>;
   ledgerPath: string;
   activeRescuePath: string;
   defaultOpenSourceWorkerUrl?: string;
@@ -641,12 +648,17 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
   };
 
   // HTTP upgrade gate for /api/stage
+  const allowedHosts = options.allowedHosts ?? LOOPBACK_HOSTS;
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (urlObj.pathname !== '/api/stage') return;
 
     const token = urlObj.searchParams.get('token');
-    if (!isLoopbackOrigin(req.headers.origin) || !verifyCsrfToken(token, options.csrfToken)) {
+    if (
+      !isAllowedHostHeader(req.headers.host, allowedHosts) ||
+      !isLoopbackOrigin(req.headers.origin) ||
+      !verifyCsrfToken(token, options.csrfToken)
+    ) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
