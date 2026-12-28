@@ -16,8 +16,7 @@ import {
   startPlayerServer,
 } from '../src/server/player-exporter.js';
 import { ProjectStore } from '../src/server/project-store.js';
-import { validatePlayerContentPack } from '../src/shared/player-state.js';
-import { compileContentPack } from '../src/shared/rpg-compile.js';
+import { compileContentPack, validatePlayerContentPack } from '../src/shared/rpg-compile.js';
 import { CharterRpgSession } from '../src/shared/rpg-session.js';
 import {
   CHARTER_CONTENT_PACK_SCHEMA_VERSION,

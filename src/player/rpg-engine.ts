@@ -5,7 +5,7 @@
 // Dynamically imported ONLY when `project.rpg && project.rpg.enabled !== false`.
 // Pure walkthrough exports (`compileContentPack(project) === null`) omit this chunk completely.
 
-import type { CompiledCharterRpgPack } from '../shared/rpg-compile.js';
+import { validatePlayerContentPack, type CompiledCharterRpgPack } from '../shared/rpg-compile.js';
 import {
   CharterRpgSession,
   type HotspotInspectResult,
@@ -189,6 +189,7 @@ export async function createLazyPlayerRpgController(params: {
   project: WalkWorldProject;
   startRoomId?: string;
   compiledPack?: CompiledCharterRpgPack;
+  contentPackUrl?: string;
   mountParent: HTMLElement;
   topbarEl?: HTMLElement | null;
   fallbackFocusEl?: HTMLElement | null;
@@ -198,9 +199,33 @@ export async function createLazyPlayerRpgController(params: {
   autosaveDebounceMs?: number;
   callbacks: LazyPlayerRpgHostCallbacks;
 }): Promise<LazyPlayerRpgController | null> {
+  let compiledPack = params.compiledPack;
+  if (!compiledPack && params.contentPackUrl && typeof fetch === 'function') {
+    try {
+      const packRes = await fetch(params.contentPackUrl);
+      if (packRes.ok) {
+        const candidate = validatePlayerContentPack(await packRes.json(), params.project.id);
+        const rpgCfg = params.project.rpg;
+        const matchesProject =
+          candidate.startingRoomId === params.project.startingRoomId &&
+          (!rpgCfg ||
+            ((rpgCfg.savePersistence === undefined || candidate.savePersistence === rpgCfg.savePersistence) &&
+              (rpgCfg.seed === undefined || candidate.seed === rpgCfg.seed) &&
+              (rpgCfg.rulesetId === undefined || candidate.rulesetId === rpgCfg.rulesetId) &&
+              (rpgCfg.playerName === undefined || candidate.playerName === rpgCfg.playerName)));
+        if (matchesProject) {
+          compiledPack = candidate;
+        }
+      }
+    } catch {
+      // Gracefully fall back to in-browser compileContentPack(project) inside CharterRpgSession.create
+      compiledPack = undefined;
+    }
+  }
+
   const initialSession = CharterRpgSession.create(params.project, {
     startRoomId: params.startRoomId,
-    compiledPack: params.compiledPack,
+    compiledPack,
   });
   if (!initialSession) return null;
 
