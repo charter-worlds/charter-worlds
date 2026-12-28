@@ -74,7 +74,12 @@ async function launchBrowserEngine(engine: BrowserEngine): Promise<Browser> {
   }
   return chromium.launch({
     headless: true,
-    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+    args: [
+      '--use-gl=angle',
+      '--use-angle=swiftshader',
+      '--enable-unsafe-swiftshader',
+      '--disable-gpu-vsync',
+    ],
   });
 }
 
@@ -966,11 +971,35 @@ async function run(): Promise<void> {
       .png()
       .toBuffer();
     const spriteFileInput = page.locator('input[aria-label*="Upload standee sprite image"]').first();
-    await spriteFileInput.setInputFiles({
-      name: 'brother-aldric-8dir.png',
-      mimeType: 'image/png',
-      buffer: standeePngBuf,
-    });
+    const [standeeSpriteUploadResp] = await Promise.all([
+      page.waitForResponse(
+        (resp) =>
+          resp.request().method() === 'POST' &&
+          resp.url().includes('/occupants/') &&
+          resp.url().includes('/sprite'),
+        { timeout: 15_000 },
+      ),
+      spriteFileInput.setInputFiles({
+        name: 'brother-aldric-8dir.png',
+        mimeType: 'image/png',
+        buffer: standeePngBuf,
+      }),
+    ]);
+    assert.equal(
+      standeeSpriteUploadResp.status(),
+      200,
+      `Expected HTTP 200 from occupant standee sprite upload, got ${standeeSpriteUploadResp.status()}`,
+    );
+    await page.waitForFunction(
+      () => {
+        const img = document.querySelector<HTMLImageElement>('img[alt*="standee sprite"]');
+        if (!img) return false;
+        const rect = img.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      },
+      undefined,
+      { polling: 100, timeout: 15_000 },
+    );
     await page.locator('img[alt*="standee sprite"]').first().waitFor({ state: 'visible', timeout: 10_000 });
     await runAxe(page, 'after uploading 8-dir WebP standee sprite');
 
@@ -1098,11 +1127,38 @@ async function run(): Promise<void> {
     })
       .png()
       .toBuffer();
-    await page.locator('input[aria-label*="Upload prop-strip sprite image"]').first().setInputFiles({
-      name: 'altar-strip.png',
-      mimeType: 'image/png',
-      buffer: propStripPngBuf,
-    });
+    const [propSpriteUploadResp] = await Promise.all([
+      page.waitForResponse(
+        (resp) =>
+          resp.request().method() === 'POST' &&
+          resp.url().includes('/hotspots/') &&
+          resp.url().includes('/sprite'),
+        { timeout: 15_000 },
+      ),
+      page.locator('input[aria-label*="Upload prop-strip sprite image"]').first().setInputFiles({
+        name: 'altar-strip.png',
+        mimeType: 'image/png',
+        buffer: propStripPngBuf,
+      }),
+    ]);
+    assert.equal(
+      propSpriteUploadResp.status(),
+      200,
+      `Expected HTTP 200 from hotspot prop-strip sprite upload, got ${propSpriteUploadResp.status()}`,
+    );
+    // Under headless Chromium + SwiftShader, Playwright's rAF-polled locator.waitFor can stall right
+    // after file-input upload + WebGL2 texture decode even when the preview <img> is already mounted
+    // and laid out. Wait via interval polling for the rendered preview <img>, then assert visibility.
+    await page.waitForFunction(
+      () => {
+        const img = document.querySelector<HTMLImageElement>('img[alt*="prop standee strip"]');
+        if (!img) return false;
+        const rect = img.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+      },
+      undefined,
+      { polling: 100, timeout: 15_000 },
+    );
     await page.locator('img[alt*="prop standee strip"]').first().waitFor({
       state: 'visible',
       timeout: 10_000,
