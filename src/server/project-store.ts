@@ -772,10 +772,8 @@ export class ProjectStore {
       throw err;
     }
 
-    const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
-    const resolvedCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+    const { license: resolvedLicense, commercialUseAllowed: resolvedCommercial } =
+      this.resolveAssetLicenseProvenance(params);
 
     const existingAnchor = splat.occupantAnchors?.[occ.id];
     const worldHeightMeters =
@@ -915,10 +913,8 @@ export class ProjectStore {
       throw err;
     }
 
-    const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
-    const resolvedCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+    const { license: resolvedLicense, commercialUseAllowed: resolvedCommercial } =
+      this.resolveAssetLicenseProvenance(params);
 
     const existingVisual = requestedStateId
       ? existingPin?.propMachine?.states.find((st) => st.id === requestedStateId)?.standeeVisual
@@ -1146,10 +1142,8 @@ export class ProjectStore {
             ext: finalInfo.ext,
           });
 
-    const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
-    const resolvedCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+    const { license: resolvedLicense, commercialUseAllowed: resolvedCommercial } =
+      this.resolveAssetLicenseProvenance(params);
 
     const existingList = [...(project.rpg.voiceStems ?? [])];
     const prevIdx = existingList.findIndex((s) => s.id === cleanStemId);
@@ -1212,5 +1206,22 @@ export class ProjectStore {
     );
     if (!diskPath) return null;
     return readFileSync(diskPath);
+  }
+
+  private resolveAssetLicenseProvenance(params: {
+    generatorId?: string;
+    license?: SpdxAssetLicense;
+    commercialUseAllowed?: boolean;
+  }): { license: SpdxAssetLicense; commercialUseAllowed: boolean } {
+    const inferred = inferAssetLicenseProvenance(params.generatorId);
+    const license: SpdxAssetLicense = params.license ?? inferred.license;
+    const permissive = isLicenseCommerciallyPermissive(license);
+    const requested =
+      params.commercialUseAllowed ??
+      (params.license !== undefined ? permissive : inferred.commercialUseAllowed);
+    return {
+      license,
+      commercialUseAllowed: permissive ? requested : false,
+    };
   }
 }

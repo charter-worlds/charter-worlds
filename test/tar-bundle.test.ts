@@ -9,6 +9,7 @@ import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
+import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CliExitError, parseBundleArgs, runCli } from '../src/server/cli.js';
 import { SECURITY_HEADERS } from '../src/server/path-guard.js';
@@ -23,6 +24,7 @@ import {
   importProjectBundle,
 } from '../src/server/tar-bundle.js';
 import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
+import { buildSilencePcm16MonoWav } from '../src/server/voice-audio.js';
 import {
   AnchorImageRefSchema,
   BakedSplatRefSchema,
@@ -306,6 +308,207 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     expect(room.neural.entryAnchors?.['harbor-tavern']?.provenance.license).toBe('MIT');
     expect(room.neural.architecturalAnchor).toBeUndefined();
     expect(room.neural.bakedSplat).toBeUndefined();
+  });
+
+  it('infers non-commercial provenance in ProjectStore sprite and voice saves and enforces --commercial-only / --strip-nc', async () => {
+    const base = createTempDir('charter-spdx-sprite-voice-');
+    const store = new ProjectStore({ worldsDir: join(base, 'worlds') });
+    const town = createStarterTownProject('License Sprite Voice Cove');
+    store.saveProject(town);
+
+    const plyBuf = Buffer.from(generateSyntheticChapelSplatPly(42));
+    await store.saveRoomSplat({
+      projectId: town.id,
+      roomId: 'market-square',
+      buffer: plyBuf,
+      formatHint: 'ply',
+      generatorId: 'lingbot-world-1', // Apache-2.0 (commercial OK)
+    });
+
+    const spritePng = await sharp({
+      create: {
+        width: 64,
+        height: 96,
+        channels: 4,
+        background: { r: 180, g: 120, b: 60, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+    const voiceWav = buildSilencePcm16MonoWav(250, 16_000);
+
+    const occSaved = await store.saveOccupantSprite({
+      projectId: town.id,
+      roomId: 'market-square',
+      occupantId: 'watch-keeper',
+      buffer: spritePng,
+      generatorId: 'flux.2-dev', // NOASSERTION (non-commercial)
+      commercialUseAllowed: true, // must be clamped to false
+    });
+    expect(occSaved.standeeVisual.provenance?.license).toBe('NOASSERTION');
+    expect(occSaved.standeeVisual.provenance?.commercialUseAllowed).toBe(false);
+
+    const hotspotSaved = await store.saveHotspotSprite({
+      projectId: town.id,
+      roomId: 'market-square',
+      interactableId: 'square-brazier',
+      buffer: spritePng,
+      generatorId: 'flashworld', // CC-BY-NC-SA-4.0 (non-commercial)
+    });
+    expect(hotspotSaved.standeeVisual.provenance?.license).toBe('CC-BY-NC-SA-4.0');
+    expect(hotspotSaved.standeeVisual.provenance?.commercialUseAllowed).toBe(false);
+
+    const ncVoiceSaved = store.saveVoiceStem({
+      projectId: town.id,
+      stemId: 'watch-keeper-nc',
+      buffer: voiceWav,
+      generatorId: 'spatiallm', // CC-BY-NC-4.0 (non-commercial)
+      commercialUseAllowed: true, // must be clamped to false
+    });
+    expect(ncVoiceSaved.voiceStem.provenance?.license).toBe('CC-BY-NC-4.0');
+    expect(ncVoiceSaved.voiceStem.provenance?.commercialUseAllowed).toBe(false);
+
+    const okVoiceSaved = store.saveVoiceStem({
+      projectId: town.id,
+      stemId: 'watch-keeper-ok',
+      buffer: voiceWav,
+      generatorId: '   ', // whitespace-only falls back to UNSPECIFIED (commercial OK)
+    });
+    expect(okVoiceSaved.voiceStem.provenance?.license).toBe('UNSPECIFIED');
+    expect(okVoiceSaved.voiceStem.provenance?.commercialUseAllowed).toBe(true);
+
+    const persisted = store.getProject(town.id)!;
+    const persistedRoom = persisted.rooms.find((r) => r.id === 'market-square')!;
+    expect(
+      persistedRoom.neural.bakedSplat?.occupantAnchors?.['watch-keeper']?.standeeVisual?.provenance,
+    ).toMatchObject({ license: 'NOASSERTION', commercialUseAllowed: false });
+    expect(
+      persistedRoom.neural.bakedSplat?.hotspotAnchors?.['square-brazier']?.standeeVisual?.provenance,
+    ).toMatchObject({ license: 'CC-BY-NC-SA-4.0', commercialUseAllowed: false });
+    expect(
+      persisted.rpg?.voiceStems?.find((s) => s.id === 'watch-keeper-nc')?.provenance,
+    ).toMatchObject({ license: 'CC-BY-NC-4.0', commercialUseAllowed: false });
+
+    try {
+      exportProjectBundle(store, town.id, { commercialOnly: true, stripNc: false });
+      expect.unreachable('Expected NON_COMMERCIAL_ASSET error');
+    } catch (err) {
+      expect(err).toBeInstanceOf(TarBundleError);
+      const te = err as TarBundleError;
+      expect(te.code).toBe('NON_COMMERCIAL_ASSET');
+      expect(te.offendingAssets?.length).toBe(3);
+    }
+
+    const stripped = exportProjectBundle(store, town.id, {
+      commercialOnly: true,
+      stripNc: true,
+      exportedAt: '2026-12-25T00:00:00.000Z',
+    });
+    expect(stripped.manifest.commercialOnly).toBe(true);
+    expect(stripped.manifest.omittedAssets).toHaveLength(3);
+    expect(stripped.manifest.files.every((f) => f.commercialUseAllowed)).toBe(true);
+
+    const destStore = new ProjectStore({ worldsDir: join(base, 'dest-worlds') });
+    const imported = importProjectBundle(destStore, stripped.tgzBuffer, {
+      projectId: 'sprite-voice-commercial',
+    });
+    const importedRoom = imported.project.rooms.find((r) => r.id === 'market-square')!;
+    expect(importedRoom.neural.bakedSplat?.provenance.license).toBe('Apache-2.0');
+    expect(
+      importedRoom.neural.bakedSplat?.occupantAnchors?.['watch-keeper']?.standeeVisual,
+    ).toBeUndefined();
+    expect(
+      importedRoom.neural.bakedSplat?.hotspotAnchors?.['square-brazier']?.standeeVisual,
+    ).toBeUndefined();
+    expect(imported.project.rpg?.voiceStems?.map((s) => s.id)).toEqual(['watch-keeper-ok']);
+  });
+
+  it('infers non-commercial license in import-sprite --dry-run to match persisted save', async () => {
+    const base = createTempDir('charter-import-sprite-dryrun-');
+    const worldsDir = join(base, 'worlds');
+    const store = new ProjectStore({ worldsDir });
+    const town = createStarterTownProject('Dry Run License Cove');
+    store.saveProject(town);
+
+    await store.saveRoomSplat({
+      projectId: town.id,
+      roomId: 'market-square',
+      buffer: Buffer.from(generateSyntheticChapelSplatPly(42)),
+      formatHint: 'ply',
+      generatorId: 'lingbot-world-1',
+    });
+
+    const sheetPath = join(base, 'keeper.png');
+    writeFileSync(
+      sheetPath,
+      await sharp({
+        create: {
+          width: 64,
+          height: 96,
+          channels: 4,
+          background: { r: 90, g: 160, b: 210, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer(),
+    );
+
+    const logs: string[] = [];
+    const logSpy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '));
+    });
+    try {
+      await runCli([
+        'import-sprite',
+        town.id,
+        '--data-dir',
+        base,
+        '--room',
+        'market-square',
+        '--occupant',
+        'watch-keeper',
+        '--sheet',
+        sheetPath,
+        '--generator',
+        'flux.2-dev',
+        '--dry-run',
+        '--json',
+      ]);
+      const dryPayload = JSON.parse(logs.join('\n')) as {
+        imported: Array<{ license: string; dryRun?: boolean }>;
+      };
+      expect(dryPayload.imported[0]?.dryRun).toBe(true);
+      expect(dryPayload.imported[0]?.license).toBe('NOASSERTION');
+
+      logs.length = 0;
+      await runCli([
+        'import-sprite',
+        town.id,
+        '--data-dir',
+        base,
+        '--room',
+        'market-square',
+        '--occupant',
+        'watch-keeper',
+        '--sheet',
+        sheetPath,
+        '--generator',
+        'flux.2-dev',
+        '--json',
+      ]);
+      const realPayload = JSON.parse(logs.join('\n')) as {
+        imported: Array<{ license: string }>;
+      };
+      expect(realPayload.imported[0]?.license).toBe('NOASSERTION');
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    const persisted = store.getProject(town.id)!;
+    const occProv = persisted.rooms
+      .find((r) => r.id === 'market-square')
+      ?.neural.bakedSplat?.occupantAnchors?.['watch-keeper']?.standeeVisual?.provenance;
+    expect(occProv).toMatchObject({ license: 'NOASSERTION', commercialUseAllowed: false });
   });
 
   it('enforces <= 3 room cap and byte budget deterministically in SplatLruCache', () => {
