@@ -494,12 +494,15 @@ export interface CanonImportResult {
 }
 
 function safeProjectSlug(raw: string): string {
-  const cleaned = raw
+  const normalized = raw
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 64);
+    .replace(/[^a-z0-9_-]+/g, '-');
+  let start = 0;
+  let end = normalized.length;
+  while (start < end && normalized.charCodeAt(start) === 45 /* '-' */) start += 1;
+  while (end > start && normalized.charCodeAt(end - 1) === 45 /* '-' */) end -= 1;
+  const cleaned = normalized.slice(start, Math.min(end, start + 64));
   return cleaned || 'canon-world';
 }
 

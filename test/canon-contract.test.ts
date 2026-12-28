@@ -344,6 +344,22 @@ describe('@charter-worlds/canon-contract v1.0.0', () => {
     expect(parsedOut.projectId).toBe('sample-world');
   });
 
+  it('normalizes projectId slugs with many repeated hyphens in linear time (no ReDoS)', () => {
+    const manifest = makeSampleManifest();
+    const trimmed = importCanonManifestToProject(manifest, { projectId: '---My World---' });
+    expect(trimmed.project.id).toBe('my-world');
+
+    const fallback = importCanonManifestToProject(manifest, { projectId: '------' });
+    expect(fallback.project.id).toBe('canon-world');
+
+    const adversarialId = `a${'-'.repeat(80_000)}a`;
+    const started = performance.now();
+    const res = importCanonManifestToProject(manifest, { projectId: adversarialId });
+    const elapsedMs = performance.now() - started;
+    expect(res.project.id).toBe(`a${'-'.repeat(63)}`);
+    expect(elapsedMs).toBeLessThan(500);
+  });
+
   it('compiles clean-room Browser consumer importing charter-worlds/canon-contract and schema.json with skipLibCheck: false', () => {
     const distDir = resolve(REPO_ROOT, 'dist');
     const schemasDir = resolve(REPO_ROOT, 'schemas');
