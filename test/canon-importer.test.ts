@@ -327,8 +327,72 @@ Body text.
   });
 
   it('throws CanonImportError on missing delimiters or missing id/type', () => {
-    expect(() => parseCanonMarkdown('# No frontmatter')).toThrow(CanonImportError);
-    expect(() => parseCanonMarkdown('---\nname: Missing ID\n---\n')).toThrow(CanonImportError);
+    expect(() => parseCanonMarkdown('')).toThrow(CanonImportError);
+    expect(() => parseCanonMarkdown('# No frontmatter', 'bad.md')).toThrow(CanonImportError);
+    expect(() => parseCanonMarkdown('---\nname: Missing ID\n---\n', 'missing.md')).toThrow(
+      CanonImportError,
+    );
+    expect(() => parseCanonMarkdown('---\n- item1\n- item2\n---\n', 'seq.md')).toThrow(
+      CanonImportError,
+    );
+    expect(() => parseCanonMarkdown('---\nnot_a_mapping_line\n---\n', 'invalid.md')).toThrow(
+      CanonImportError,
+    );
+  });
+
+  it('handles quoted escapes, comments, empty/multiline flows, block chomping, and sequence blocks', () => {
+    const md = `---
+# Leading comment
+id: edge-yaml # inline comment
+type: location
+single_quoted: 'it''s a ''test'''
+double_quoted: "line1\\nline2\\r\\t\\"quote\\"\\\\slash\\/uni\\u0041\\uZZZZ\\x"
+empty_arr: []
+empty_obj: {}
+nested_flow: { items: ['a''b', "c\\"d", [1, 2]], empty: {} }
+multiline_flow: [
+  "alpha",
+  # comment inside flow
+  'beta'
+]
+clipped_fold: >
+  First paragraph
+
+  Second paragraph
+kept_literal: |+
+  Raw line 1
+
+  Raw line 2
+
+plain_with_blank: Start plain
+  continued line
+
+  after blank
+seq_blocks:
+  - >-
+    Folded item line one
+    line two
+  -
+    nested_key: nested_val
+  - 'single''quoted'
+---
+`;
+    const rec = parseCanonMarkdown(md, 'locations/edge-yaml.md');
+    expect(rec.id).toBe('edge-yaml');
+    expect(rec.single_quoted).toBe("it's a 'test'");
+    expect(rec.double_quoted).toBe('line1\nline2\r\t"quote"\\slash/uniA\\uZZZZx');
+    expect(rec.empty_arr).toEqual([]);
+    expect(rec.empty_obj).toEqual({});
+    expect(rec.nested_flow).toEqual({ items: ["a'b", 'c"d', [1, 2]], empty: {} });
+    expect(rec.multiline_flow).toEqual(['alpha', 'beta']);
+    expect(rec.clipped_fold).toBe('First paragraph\nSecond paragraph\n');
+    expect(rec.kept_literal).toBe('Raw line 1\n\nRaw line 2\n\n');
+    expect(rec.plain_with_blank).toBe('Start plain continued line after blank');
+    expect(rec.seq_blocks).toEqual([
+      'Folded item line one line two',
+      { nested_key: 'nested_val' },
+      "single'quoted",
+    ]);
   });
 });
 
@@ -412,6 +476,184 @@ describe('Pure Charter canon importer (importFromCharterCanon)', () => {
     symlinkSync(outsideFile, join(dir, 'canon', 'locations', 'escaped.md'));
 
     expect(() => loadCanonRecordsFromDir(dir)).toThrow(PathContainmentError);
+  });
+
+  it('validates canon-loader paths, filters dotfiles/docs/non-md, and loads direct canon dirs', () => {
+    expect(() => loadCanonRecordsFromDir('')).toThrow(CanonImportError);
+    expect(() => loadCanonRecordsFromDir(join(tmpdir(), 'definitely-missing-canon-dir-xyz'))).toThrow(
+      CanonImportError,
+    );
+
+    const dir = makeTempDir('charter-direct-canon-');
+    const filePath = join(dir, 'not-a-dir.txt');
+    writeFileSync(filePath, 'hello', 'utf8');
+    expect(() => loadCanonRecordsFromDir(filePath)).toThrow(CanonImportError);
+
+    // Direct canon directory (no nested canon/ subdirectory) with root docs, hidden dirs, skipped dirs, non-md
+    const directDir = makeTempDir('charter-flat-canon-');
+    mkdirSync(join(directDir, '.hidden'), { recursive: true });
+    mkdirSync(join(directDir, 'node_modules'), { recursive: true });
+    mkdirSync(join(directDir, 'locations'), { recursive: true });
+    writeFileSync(join(directDir, 'README.md'), '# Ignored root doc\n', 'utf8');
+    writeFileSync(join(directDir, 'notes.txt'), 'ignored non-md', 'utf8');
+    writeFileSync(join(directDir, '.hidden', 'secret.md'), '---\nid: hidden\ntype: location\n---\n', 'utf8');
+    writeFileSync(join(directDir, 'node_modules', 'pkg.md'), '---\nid: pkg\ntype: location\n---\n', 'utf8');
+    writeFileSync(
+      join(directDir, 'locations', 'gate-plaza.md'),
+      '---\nid: gate-plaza\ntype: location\nname: Gate Plaza\naxis: vertical-stratum\nsituates: Entry plaza.\n---\n',
+      'utf8',
+    );
+
+    const imported = importCharterCanonFromDir(directDir);
+    expect(imported.fileCount).toBe(1);
+    expect(imported.project.rooms).toHaveLength(1);
+    expect(imported.project.rooms[0]?.id).toBe('gate-plaza');
+  });
+
+  it('covers landmark/stratum hierarchy, hazards, character/artifact placement fallbacks, roles, seeds, and invalid inputs', () => {
+    expect(() => importFromCharterCanon(null as unknown as { records: [] })).toThrow(CanonImportError);
+    expect(() =>
+      importFromCharterCanon({ records: ['bad' as unknown as { id: string; type: string }] }),
+    ).toThrow(CanonImportError);
+    expect(() =>
+      importFromCharterCanon({ records: [{ id: '', type: 'location' }] }),
+    ).toThrow(CanonImportError);
+    expect(() =>
+      importFromCharterCanon({ files: [{ path: 'bad.md', content: 123 as unknown as string }] }),
+    ).toThrow(CanonImportError);
+
+    const res = importFromCharterCanon({
+      records: [
+        {
+          id: 'main-road-stratum',
+          type: 'location',
+          name: 'Main Road Stratum',
+          axis: 'vertical-stratum',
+          hazards: ['acid-mist', 'unknown-hazard'],
+          visual: { light: 'deep night shadow' },
+          relationships: [
+            { target_id: 'main-road-stratum', edge_type: 'borders' }, // self-edge ignored
+            { target_id: 'char-reverse', edge_type: 'contains' },
+            { target_id: 'art-reverse', edge_type: 'contains' },
+            { target_id: 'gate-landmark', edge_type: 'contains' },
+          ],
+          seeds: ['seed-one'],
+        },
+        {
+          id: 'safe-zone-region',
+          type: 'location',
+          axis: 'horizontal-region',
+          situates: 'Quiet safe zone alcove.',
+        },
+        {
+          id: 'gate-landmark',
+          type: 'location',
+          axis: 'landmark',
+          stratum: 'main-road-stratum',
+          situates: 'Narrow passage beneath the iron gate.',
+        },
+        {
+          id: 'orphan-landmark',
+          type: 'location',
+          axis: 'landmark',
+          situates: 'Standalone watchtower outside any stratum.',
+        },
+        {
+          id: 'acid-mist',
+          type: 'hazard',
+          name: 'Acid Mist',
+          situates: 'Corrosive fog that pits exposed steel.',
+        },
+        {
+          id: 'salvage-guild',
+          type: 'faction',
+          name: 'Salvage Guild',
+          hazard_profile: { survivable_regions: ['safe-zone-region'] },
+        },
+        {
+          id: 'char-reverse',
+          type: 'character',
+          situates: 'Broker and merchant of salvage scrip.',
+          visual: { signature_prop: 'brass ledger' },
+          forbidden_inputs: ['chrome visor'],
+          visual_contract: { never_tokens: ['neon trim'] },
+          never: ['never smiling'],
+          relationships: [{ target_id: 'salvage-guild', edge_type: 'member-of-faction' }],
+        },
+        {
+          id: 'char-depends',
+          type: 'character',
+          name: 'Warden Kael',
+          situates: 'Strict enforcer and patrol guard.',
+          depends_on: ['gate-landmark'],
+        },
+        {
+          id: 'char-faction-fallback',
+          type: 'character',
+          lineage: 'gen-2',
+          stance_on_debate: { pole: 'cold-equation' },
+          faction_standing: [{ faction: 'salvage-guild', standing: 'ally' }],
+        },
+        {
+          id: 'char-start-fallback',
+          type: 'character',
+          situates: 'Wandering resident with no location edge.',
+        },
+        {
+          id: 'art-reverse',
+          type: 'artifact',
+          kind: 'record',
+        },
+        {
+          id: 'art-rel',
+          type: 'artifact',
+          kind: 'tool',
+          relationships: [{ target_id: 'gate-landmark', edge_type: 'located-at' }],
+        },
+        {
+          id: 'art-held-loc',
+          type: 'artifact',
+          held_by: ['safe-zone-region'],
+        },
+        {
+          id: 'art-held-char',
+          type: 'artifact',
+          held_by: ['char-depends'],
+        },
+        {
+          id: 'art-depends',
+          type: 'artifact',
+          depends_on: ['orphan-landmark'],
+        },
+        {
+          id: 'art-start-fallback',
+          type: 'artifact',
+        },
+        { id: 'evt-1', type: 'event' },
+        { id: 'evt-2', type: 'event' },
+      ],
+    });
+
+    expect(() => WalkWorldProjectSchema.parse(res.project)).not.toThrow();
+    expect(res.project.rooms).toHaveLength(4);
+    expect(res.project.districts?.find((d) => d.id === 'safe-zone-region')?.safety).toBe('safe');
+    expect(res.project.rooms.find((r) => r.id === 'gate-landmark')?.scaleKind).toBe('corridor');
+    expect(res.project.rooms.find((r) => r.id === 'gate-landmark')?.districtId).toBe('main-road-stratum');
+    expect(res.report.kept.some((k) => k.includes('hazard'))).toBe(true);
+    expect(res.report.dropped.some((d) => d.includes('event (2 canon records'))).toBe(true);
+    expect(res.report.dropped.some((d) => d.includes('seeds (1'))).toBe(true);
+
+    const allOccupants = res.project.rooms.flatMap((r) => r.occupants);
+    expect(allOccupants.find((o) => o.id === 'char-reverse')?.role).toBe('merchant');
+    expect(allOccupants.find((o) => o.id === 'char-reverse')?.faction).toBe('Salvage Guild');
+    expect(allOccupants.find((o) => o.id === 'char-depends')?.role).toBe('guard');
+    expect(allOccupants.find((o) => o.id === 'char-faction-fallback')?.role).toBe('guard');
+    expect(allOccupants.find((o) => o.id === 'char-start-fallback')?.role).toBe('npc');
+
+    const allInteractables = res.project.rooms.flatMap((r) => r.interactables);
+    expect(allInteractables.find((i) => i.id === 'art-reverse')?.iconKind).toBe('clue');
+    expect(allInteractables.find((i) => i.id === 'art-rel')?.iconKind).toBe('inspect');
+    expect(allInteractables).toHaveLength(6);
   });
 
   it('imports real Hesperia canon repository when present with zero audit errors', () => {
