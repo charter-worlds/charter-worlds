@@ -15,6 +15,7 @@ Usage:
   charter-worlds init <dir> [--demo] [--living] [--town] [--genre <gothic|frontier|scifi|noir>] [--name <title>] [--force] [--pretty] [--human] [--json]
   charter-worlds audit <project-id | init-dir> [--data-dir <dir>] [--commercial-only] [--strict] [--json]
   charter-worlds import-sprite <project-id | init-dir> [--data-dir <dir>] (--room <id> (--occupant <id> | --hotspot <id> [--state <id>]) (--sheet <file> | --frames-dir <dir>) | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>] [--attribution <text>] [--generator <id>] [--dry-run] [--json]
+  charter-worlds bridge-starter-pack <world-dir> [--anchors <file>] [--out <manifest.json>] [--placeholders-dir <dir>] [--json]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>] [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
   charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--colab-shape <standard|high-mem>] [--json]
@@ -47,6 +48,7 @@ Usage:
 | **`init`** | `--demo` (3-room MIT walkthrough), `--living` (with `--demo`, *The Chapel Threshold* Living Showcase), `--town` (solvable 3-room starter town), `--genre <gothic\|frontier\|scifi\|noir>`, `--name <title>`, `--pretty` / `--human` (human-readable summary), `--force`, `--json` |
 | **`audit`** | `--data-dir <dir>`, `--commercial-only`, `--strict` (exit `1` on warnings), `--json` |
 | **`import-sprite`** | `--data-dir <dir>`, `--room <id>`, `--occupant <id>`, `--hotspot <id>`, `--state <id>`, `--sheet <file>`, `--frames-dir <dir>`, `--manifest <batch.json>`, `--kind <cutout-1dir\|turnaround-4dir\|turnaround-8dir\|prop-strip>`, `--frame-count <1..8>`, `--license <SPDX>`, `--attribution <text>`, `--generator <id>`, `--dry-run`, `--json` |
+| **`bridge-starter-pack`** | `--anchors <file>`, `--out <manifest.json>`, `--placeholders-dir <dir>`, `--json` |
 | **`inspect colmap`** | `--json` |
 | **`doctor`** | `--bake`, `--colab`, `--colab-gpu <T4\|auto\|L4,T4>`, `--colab-shape <standard\|high-mem>`, `--json` |
 | **`bake` (Local)** | `--room <id>`, `--project <id>`, `--data-dir <dir>`, `--preset fast-5k\|balanced-10k`, `--max-splats <1000..1000000>`, `--timeout-s <sec>`, `--batch <roomId=framesDir>`, `--dry-run`, `--force-collapse`, `--json` |
