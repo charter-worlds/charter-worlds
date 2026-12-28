@@ -42,8 +42,11 @@ jobs:
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
 
-      - name: Verify lint, types, builds, tests, and CLI
+      - name: Verify lint, types, builds, tests, notices, and CLI
         run: npm run verify
+
+      - name: Verify third-party notices and SBOM parity
+        run: npm run verify:notices
 
       - name: Run Vitest coverage report
         if: matrix.node-version == 22
