@@ -13,6 +13,7 @@ import {
   ProjectRpgConfigSchema,
   PropStateMachineSchema,
   RpgItemUsableSpecSchema,
+  RpgRecordProvenanceSchema,
   RpgScalarValueSchema,
   SafeRelativeAssetPathSchema,
   SkillCheckSpecSchema,
@@ -609,6 +610,16 @@ export const WalkWorldProjectSchema = z
           simplified: z.array(z.string()),
           dropped: z.array(z.string()),
         }),
+        provenance: z
+          .object({
+            exits: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            buildings: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            hubs: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            roomAmbient: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            roomInteractables: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            roomLandmarks: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+          })
+          .optional(),
       })
       .optional(),
   })
