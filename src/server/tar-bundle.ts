@@ -11,14 +11,27 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   BundleManifestSchema,
   WalkWorldProjectSchema,
+  enumerateDeclaredProjectAssets,
+  isLicenseCommerciallyPermissive,
+  isNonCommercialAsset,
+  mergeProvenanceConservatively,
   parseWalkWorldProject,
   type AnchorImageRef,
+  type BundleAuditSummary,
   type BundleManifest,
   type BundleManifestFileEntry,
   type BundleOmittedAsset,
+  type DeclaredProjectAsset,
+  type DeclaredProjectAssetKind,
   type SpdxAssetLicense,
   type WalkWorldProject,
 } from '../shared/schema.js';
+export {
+  enumerateDeclaredProjectAssets,
+  isNonCommercialAsset,
+  type DeclaredProjectAsset,
+  type DeclaredProjectAssetKind,
+};
 import {
   auditTownReachability,
   type TownAuditFinding,
@@ -34,11 +47,13 @@ export const BUNDLE_MAX_ENTRIES = 1024;
 const TAR_BLOCK_SIZE = 512;
 const SAFE_PROJECT_ID_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ALLOWED_BUNDLE_ASSET_RE =
-  /^(?:project\.charter\.json|anchors\/[a-z0-9][a-z0-9._-]{0,127}\.jpg|splats\/[a-z0-9][a-z0-9._-]{0,127}\.(?:ply|spz)|sprites\/[a-z0-9][a-z0-9._-]{0,127}\.(?:webp|png)|voices\/[a-z0-9][a-z0-9._-]{0,127}\.(?:mp3|wav))$/;
+  /^(?:project\.charter\.json|anchors\/[a-z0-9][a-z0-9._-]{0,127}\.jpg|splats\/[a-z0-9][a-z0-9._-]{0,127}\.(?:ply|spz)|sprites\/[a-z0-9][a-z0-9._-]{0,127}\.(?:webp|png)|voices\/[a-z0-9][a-z0-9._-]{0,127}\.(?:mp3|wav)|ambient\/[a-z0-9][a-z0-9._-]{0,127}\.(?:mp3|wav|ogg))$/;
 
 export type TarBundleErrorCode =
   | 'PROJECT_NOT_FOUND'
   | 'NON_COMMERCIAL_ASSET'
+  | 'MISSING_ASSET'
+  | 'UNSOLVABLE_WORLD'
   | 'PAYLOAD_TOO_LARGE'
   | 'INVALID_GZIP'
   | 'GZIP_BOMB'
@@ -56,16 +71,19 @@ export type TarBundleErrorCode =
 export class TarBundleError extends Error {
   readonly code: TarBundleErrorCode;
   readonly offendingAssets?: readonly BundleOmittedAsset[];
+  readonly auditFindings?: readonly TownAuditFinding[];
 
   constructor(
     code: TarBundleErrorCode,
     message: string,
     offendingAssets?: readonly BundleOmittedAsset[],
+    auditFindings?: readonly TownAuditFinding[],
   ) {
     super(message);
     this.name = 'TarBundleError';
     this.code = code;
     this.offendingAssets = offendingAssets;
+    this.auditFindings = auditFindings;
   }
 }
 
@@ -77,7 +95,17 @@ export interface TarEntryInput {
 export interface ExportBundleOptions {
   commercialOnly?: boolean;
   stripNc?: boolean;
+  allowUnsolvable?: boolean;
   exportedAt?: string;
+}
+
+export interface ExportPreflightOptions {
+  allowUnsolvable?: boolean;
+}
+
+export interface ExportPreflightResult {
+  audit: TownReachabilityAudit;
+  auditSummary: BundleAuditSummary;
 }
 
 export interface ExportBundleResult {
@@ -376,29 +404,6 @@ export function decodeSafeUstar(tarBuf: Buffer): Map<string, Buffer> {
   return files;
 }
 
-export function isNonCommercialAsset(prov: {
-  license: SpdxAssetLicense;
-  commercialUseAllowed: boolean;
-}): boolean {
-  return (
-    !prov.commercialUseAllowed ||
-    prov.license === 'CC-BY-NC-SA-4.0' ||
-    prov.license === 'NOASSERTION'
-  );
-}
-
-export type DeclaredProjectAssetKind = 'anchor' | 'splat' | 'sprite' | 'voice';
-
-export interface DeclaredProjectAsset {
-  readonly path: string;
-  readonly kind: DeclaredProjectAssetKind;
-  readonly roomId?: string;
-  readonly expectedSha256: string;
-  readonly expectedByteLength: number;
-  readonly license: SpdxAssetLicense;
-  readonly commercialUseAllowed: boolean;
-}
-
 export interface AuditProjectWorkspaceOptions {
   readonly commercialOnly?: boolean;
   readonly strict?: boolean;
@@ -442,113 +447,8 @@ export interface ProjectWorkspaceAuditResult {
 }
 
 /**
- * Enumerates every declared on-disk asset referenced by a Charter Worlds project
- * (`anchors/*`, `splats/*`, `sprites/*`, `voices/*`) in deterministic sorted path order.
- */
-export function enumerateDeclaredProjectAssets(project: WalkWorldProject): DeclaredProjectAsset[] {
-  const byPath = new Map<string, DeclaredProjectAsset>();
-
-  const record = (asset: DeclaredProjectAsset): void => {
-    if (!byPath.has(asset.path)) {
-      byPath.set(asset.path, asset);
-    }
-  };
-
-  const recordAnchor = (ref: AnchorImageRef | undefined, roomId: string): void => {
-    if (!ref) return;
-    record({
-      path: ref.relativePath,
-      kind: 'anchor',
-      roomId,
-      expectedSha256: ref.sha256,
-      expectedByteLength: ref.byteLength,
-      license: ref.provenance.license,
-      commercialUseAllowed: ref.provenance.commercialUseAllowed,
-    });
-  };
-
-  const recordSprite = (
-    vis:
-      | {
-          relativePath: string;
-          sha256: string;
-          byteLength: number;
-          provenance?: { license: SpdxAssetLicense; commercialUseAllowed: boolean };
-        }
-      | undefined,
-    roomId: string,
-  ): void => {
-    if (!vis) return;
-    const prov = vis.provenance ?? {
-      license: 'UNSPECIFIED' as SpdxAssetLicense,
-      commercialUseAllowed: true,
-    };
-    record({
-      path: vis.relativePath,
-      kind: 'sprite',
-      roomId,
-      expectedSha256: vis.sha256,
-      expectedByteLength: vis.byteLength,
-      license: prov.license,
-      commercialUseAllowed: prov.commercialUseAllowed,
-    });
-  };
-
-  for (const room of project.rooms) {
-    recordAnchor(room.neural.canonicalAnchor, room.id);
-    recordAnchor(room.neural.architecturalAnchor, room.id);
-    for (const ref of Object.values(room.neural.entryAnchors ?? {})) {
-      recordAnchor(ref, room.id);
-    }
-    for (const ref of Object.values(room.neural.variantAnchors ?? {})) {
-      recordAnchor(ref, room.id);
-    }
-
-    const splat = room.neural.bakedSplat;
-    if (splat) {
-      record({
-        path: splat.relativePath,
-        kind: 'splat',
-        roomId: room.id,
-        expectedSha256: splat.sha256,
-        expectedByteLength: splat.byteLength,
-        license: splat.provenance.license,
-        commercialUseAllowed: splat.provenance.commercialUseAllowed,
-      });
-
-      for (const anchor of Object.values(splat.occupantAnchors ?? {})) {
-        recordSprite(anchor.standeeVisual, room.id);
-      }
-      for (const pin of Object.values(splat.hotspotAnchors ?? {})) {
-        recordSprite(pin.standeeVisual, room.id);
-        for (const st of pin.propMachine?.states ?? []) {
-          recordSprite(st.standeeVisual, room.id);
-        }
-      }
-    }
-  }
-
-  for (const stem of project.rpg?.voiceStems ?? []) {
-    const prov = stem.provenance ?? {
-      license: 'UNSPECIFIED' as SpdxAssetLicense,
-      commercialUseAllowed: true,
-    };
-    record({
-      path: stem.relativePath,
-      kind: 'voice',
-      expectedSha256: stem.sha256,
-      expectedByteLength: stem.byteLength,
-      license: prov.license,
-      commercialUseAllowed: prov.commercialUseAllowed,
-    });
-  }
-
-  return [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
-}
-
-/**
  * Read-only workspace auditor: runs the 5-pass `auditTownReachability` check, inspects SPDX
- * commercial readiness across all declared anchors/splats/sprites/voices, and verifies on-disk
+ * commercial readiness across all declared anchors/splats/sprites/voices/ambient stems, and verifies on-disk
  * existence, byteLength, and SHA-256 integrity for every referenced asset without packing a bundle.
  */
 export function auditProjectWorkspace(
@@ -584,6 +484,8 @@ export function auditProjectWorkspace(
       buf = store.readSpriteBuffer(project.id, asset.path.slice('sprites/'.length));
     } else if (asset.kind === 'voice' && asset.path.startsWith('voices/')) {
       buf = store.readVoiceBuffer(project.id, asset.path.slice('voices/'.length));
+    } else if (asset.kind === 'ambient') {
+      buf = store.readProjectAssetBuffer(project.id, asset.path);
     }
 
     if (!buf) {
@@ -593,12 +495,16 @@ export function auditProjectWorkspace(
 
     const actualByteLength = buf.byteLength;
     const actualSha256 = sha256Hex(buf);
-    if (actualByteLength !== asset.expectedByteLength || actualSha256 !== asset.expectedSha256) {
+    const byteLengthMismatch =
+      asset.expectedByteLength !== undefined && actualByteLength !== asset.expectedByteLength;
+    const sha256Mismatch =
+      asset.expectedSha256 !== undefined && actualSha256 !== asset.expectedSha256;
+    if (byteLengthMismatch || sha256Mismatch) {
       const reasons: string[] = [];
-      if (actualByteLength !== asset.expectedByteLength) {
+      if (byteLengthMismatch) {
         reasons.push(`byteLength mismatch (expected=${asset.expectedByteLength}, actual=${actualByteLength})`);
       }
-      if (actualSha256 !== asset.expectedSha256) {
+      if (sha256Mismatch) {
         reasons.push(`sha256 mismatch (expected=${asset.expectedSha256}, actual=${actualSha256})`);
       }
       corruptAssets.push({
@@ -671,7 +577,20 @@ export function collectExportProjectAssets(
   const omittedAssets: BundleOmittedAsset[] = [];
   const omittedPathSet = new Set<string>();
   const nonCommercialViolations: BundleOmittedAsset[] = [];
+  const missingAssets: BundleOmittedAsset[] = [];
+  const missingPathSet = new Set<string>();
   const assetEntries = new Map<string, CollectedProjectAsset>();
+
+  const recordMissingAsset = (
+    path: string,
+    license: SpdxAssetLicense,
+    reason: string,
+  ): void => {
+    if (!missingPathSet.has(path)) {
+      missingPathSet.add(path);
+      missingAssets.push({ path, reason, license });
+    }
+  };
 
   const recordViolationOrStrip = (path: string, license: SpdxAssetLicense): boolean => {
     if (!commercialOnly) return false;
@@ -696,6 +615,37 @@ export function collectExportProjectAssets(
     return true;
   };
 
+  const upsertAssetEntry = (
+    relPath: string,
+    readBuffer: () => Buffer | null,
+    prov: { license: SpdxAssetLicense; commercialUseAllowed: boolean },
+    missingReason: string,
+  ): void => {
+    const normalized = {
+      license: prov.license,
+      commercialUseAllowed: isLicenseCommerciallyPermissive(prov.license)
+        ? prov.commercialUseAllowed
+        : false,
+    };
+    const existing = assetEntries.get(relPath);
+    if (existing) {
+      const merged = mergeProvenanceConservatively(existing, normalized);
+      existing.license = merged.license;
+      existing.commercialUseAllowed = merged.commercialUseAllowed;
+      return;
+    }
+    const buf = readBuffer();
+    if (buf) {
+      assetEntries.set(relPath, {
+        data: buf,
+        license: normalized.license,
+        commercialUseAllowed: normalized.commercialUseAllowed,
+      });
+    } else {
+      recordMissingAsset(relPath, normalized.license, missingReason);
+    }
+  };
+
   const includeAnchor = (ref: AnchorImageRef | undefined): AnchorImageRef | undefined => {
     if (!ref) return undefined;
     const relPath = ref.relativePath;
@@ -703,17 +653,12 @@ export function collectExportProjectAssets(
       const stripped = recordViolationOrStrip(relPath, ref.provenance.license);
       if (stripped) return undefined;
     }
-    if (!assetEntries.has(relPath)) {
-      const filename = relPath.replace(/^anchors\//, '');
-      const buf = store.readAnchorBuffer(source.id, filename);
-      if (buf) {
-        assetEntries.set(relPath, {
-          data: buf,
-          license: ref.provenance.license,
-          commercialUseAllowed: ref.provenance.commercialUseAllowed,
-        });
-      }
-    }
+    upsertAssetEntry(
+      relPath,
+      () => store.readAnchorBuffer(source.id, relPath.replace(/^anchors\//, '')),
+      ref.provenance,
+      'Referenced anchor image file is missing on disk',
+    );
     return ref;
   };
 
@@ -739,6 +684,30 @@ export function collectExportProjectAssets(
       room.neural.variantAnchors = Object.keys(nextVariants).length > 0 ? nextVariants : undefined;
     }
 
+    if (room.ambient.localAmbientStem) {
+      const ambientPath = room.ambient.localAmbientStem;
+      const prov = room.ambient.ambientStemProvenance ?? {
+        license: 'UNSPECIFIED' as SpdxAssetLicense,
+        commercialUseAllowed: false,
+      };
+      let stripped = false;
+      if (isNonCommercialAsset(prov)) {
+        stripped = recordViolationOrStrip(ambientPath, prov.license);
+        if (stripped) {
+          delete room.ambient.localAmbientStem;
+          delete room.ambient.ambientStemProvenance;
+        }
+      }
+      if (!stripped) {
+        upsertAssetEntry(
+          ambientPath,
+          () => store.readProjectAssetBuffer(source.id, ambientPath),
+          prov,
+          'Referenced ambient audio stem file is missing on disk',
+        );
+      }
+    }
+
     if (room.neural.bakedSplat) {
       const splat = room.neural.bakedSplat;
       if (isNonCommercialAsset(splat.provenance)) {
@@ -748,16 +717,12 @@ export function collectExportProjectAssets(
           continue;
         }
       }
-      if (!assetEntries.has(splat.relativePath)) {
-        const loaded = store.readRoomSplatBuffer(source.id, room.id);
-        if (loaded) {
-          assetEntries.set(splat.relativePath, {
-            data: loaded.buffer,
-            license: splat.provenance.license,
-            commercialUseAllowed: splat.provenance.commercialUseAllowed,
-          });
-        }
-      }
+      upsertAssetEntry(
+        splat.relativePath,
+        () => store.readRoomSplatBuffer(source.id, room.id)?.buffer ?? null,
+        splat.provenance,
+        'Referenced baked splat file is missing on disk',
+      );
 
       const includeStandeeSprite = (
         vis:
@@ -770,22 +735,20 @@ export function collectExportProjectAssets(
         if (!vis) return true;
         const prov = vis.provenance ?? {
           license: 'UNSPECIFIED' as SpdxAssetLicense,
-          commercialUseAllowed: true,
+          commercialUseAllowed: false,
         };
         if (isNonCommercialAsset(prov)) {
           const stripped = recordViolationOrStrip(vis.relativePath, prov.license);
           if (stripped) return false;
         }
-        if (vis.relativePath.startsWith('sprites/') && !assetEntries.has(vis.relativePath)) {
+        if (vis.relativePath.startsWith('sprites/')) {
           const filename = vis.relativePath.slice('sprites/'.length);
-          const buf = store.readSpriteBuffer(source.id, filename);
-          if (buf) {
-            assetEntries.set(vis.relativePath, {
-              data: buf,
-              license: prov.license,
-              commercialUseAllowed: prov.commercialUseAllowed,
-            });
-          }
+          upsertAssetEntry(
+            vis.relativePath,
+            () => store.readSpriteBuffer(source.id, filename),
+            prov,
+            'Referenced standee sprite file is missing on disk',
+          );
         }
         return true;
       };
@@ -822,7 +785,7 @@ export function collectExportProjectAssets(
     for (const stem of cloned.rpg.voiceStems) {
       const prov = stem.provenance ?? {
         license: 'UNSPECIFIED' as SpdxAssetLicense,
-        commercialUseAllowed: true,
+        commercialUseAllowed: false,
       };
       if (isNonCommercialAsset(prov)) {
         const stripped = recordViolationOrStrip(stem.relativePath, prov.license);
@@ -831,16 +794,14 @@ export function collectExportProjectAssets(
           continue;
         }
       }
-      if (stem.relativePath.startsWith('voices/') && !assetEntries.has(stem.relativePath)) {
+      if (stem.relativePath.startsWith('voices/')) {
         const filename = stem.relativePath.slice('voices/'.length);
-        const buf = store.readVoiceBuffer(source.id, filename);
-        if (buf) {
-          assetEntries.set(stem.relativePath, {
-            data: buf,
-            license: prov.license,
-            commercialUseAllowed: prov.commercialUseAllowed,
-          });
-        }
+        upsertAssetEntry(
+          stem.relativePath,
+          () => store.readVoiceBuffer(source.id, filename),
+          prov,
+          'Referenced voice stem file is missing on disk',
+        );
       }
       keptVoiceStems.push(stem);
     }
@@ -866,6 +827,16 @@ export function collectExportProjectAssets(
     );
   }
 
+  if (missingAssets.length > 0) {
+    missingAssets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const summary = missingAssets.map((m) => m.path).join(', ');
+    throw new TarBundleError(
+      'MISSING_ASSET',
+      `Refusing export: ${missingAssets.length} referenced asset file(s) missing on disk (${summary}).`,
+      missingAssets,
+    );
+  }
+
   const normalizedProject = WalkWorldProjectSchema.parse(cloned);
   const projectBuf = Buffer.from(JSON.stringify(normalizedProject, null, 2) + '\n', 'utf8');
 
@@ -874,7 +845,7 @@ export function collectExportProjectAssets(
       path: 'project.charter.json',
       sha256: sha256Hex(projectBuf),
       byteLength: projectBuf.byteLength,
-      license: 'UNSPECIFIED',
+      license: 'MIT',
       commercialUseAllowed: true,
     },
   ];
@@ -920,8 +891,48 @@ export function collectExportProjectAssets(
 }
 
 /**
+ * Shared server-side export preflight gate: runs `auditTownReachability` on the post-strip
+ * cloned project and fails closed with `TarBundleError('UNSOLVABLE_WORLD')` when
+ * `audit.solvable === false`, unless the caller explicitly sets `allowUnsolvable: true`.
+ */
+export function runExportPreflightGate(
+  project: WalkWorldProject,
+  options?: ExportPreflightOptions,
+): ExportPreflightResult {
+  const audit = auditTownReachability(project);
+  const errorFindings = audit.findings.filter((f) => f.severity === 'error');
+  const warningCount = audit.findings.filter((f) => f.severity === 'warning').length;
+  const bakedRoomCount = project.rooms.filter((r) => Boolean(r.neural.bakedSplat)).length;
+  const auditSummary: BundleAuditSummary = {
+    solvable: audit.solvable,
+    roomCount: project.rooms.length,
+    bakedRoomCount,
+    reachableRoomCount: audit.reachableRoomIds.length,
+    discoverableCount: audit.discoverableCount,
+    errorCount: errorFindings.length,
+    warningCount,
+  };
+
+  if (!audit.solvable && !options?.allowUnsolvable) {
+    const details = errorFindings
+      .slice(0, 5)
+      .map((f) => `${f.code}: ${f.message}`)
+      .join('; ');
+    const suffix = errorFindings.length > 5 ? ` (+${errorFindings.length - 5} more)` : '';
+    throw new TarBundleError(
+      'UNSOLVABLE_WORLD',
+      `Refusing export: reachability audit reported solvable=false with ${errorFindings.length} error(s)${details ? ` (${details}${suffix})` : ''}. Fix the audit findings or re-run with --allow-unsolvable.`,
+      undefined,
+      errorFindings,
+    );
+  }
+
+  return { audit, auditSummary };
+}
+
+/**
  * Exports a Charter Worlds project and all referenced anchors/splats into a deterministic
- * `.cwbundle.tgz` archive with SHA-256 manifest and commercial-license gate enforcement.
+ * `.cwbundle.tgz` archive with SHA-256 manifest, reachability preflight, and commercial-license gate enforcement.
  */
 export function exportProjectBundle(
   store: ProjectStore,
@@ -929,11 +940,22 @@ export function exportProjectBundle(
   options?: ExportBundleOptions,
 ): ExportBundleResult {
   const collected = collectExportProjectAssets(store, projectId, options);
-  const tarBuf = encodeDeterministicUstar(collected.entries);
+  const { auditSummary } = runExportPreflightGate(collected.project, {
+    allowUnsolvable: options?.allowUnsolvable,
+  });
+  const manifest = BundleManifestSchema.parse({
+    ...collected.manifest,
+    auditSummary,
+  });
+  const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  const entries = collected.entries.map((entry) =>
+    entry.path === 'bundle-manifest.json' ? { path: entry.path, data: manifestBuf } : entry,
+  );
+  const tarBuf = encodeDeterministicUstar(entries);
   const tgzBuffer = gzipDeterministic(tarBuf);
   return {
     tgzBuffer,
-    manifest: collected.manifest,
+    manifest,
     sha256: sha256Hex(tgzBuffer),
   };
 }
@@ -1082,7 +1104,7 @@ export function inspectProjectBundle(
   const reachabilityAudit = auditTownReachability(decoded.project);
   const anchorCount = decoded.manifest.files.filter((f) => f.path.startsWith('anchors/')).length;
   const nonCommercialAssets = decoded.manifest.files
-    .filter((f) => isNonCommercialAsset(f))
+    .filter((f) => f.path !== 'project.charter.json' && isNonCommercialAsset(f))
     .map((f) => ({ path: f.path, license: f.license }));
 
   return {

@@ -62,6 +62,8 @@ export interface CharterRpgSnapshotV1 {
   kind: typeof SNAPSHOT_KIND;
   worldId: string;
   contentPackHash: string;
+  /** Optional additive 64-char SHA-256 hex digest covering contentPackHash + Charter side-tables. */
+  runtimeContractHash?: string;
   savedAt: string;
   roomId: string;
   pose: CharterRpgSnapshotPose;
@@ -85,6 +87,8 @@ export interface ValidateRpgSnapshotOptions {
   expectedWorldId?: string;
   /** Expected canonical content-pack hash; mismatch throws `SNAPSHOT_PACK_MISMATCH`. */
   expectedContentPackHash?: string;
+  /** Expected additive runtime-contract hash; mismatch throws `SNAPSHOT_PACK_MISMATCH` when snapshot carries one. */
+  expectedRuntimeContractHash?: string;
   /** Optional set of valid room IDs in the loaded project. */
   validRoomIds?: ReadonlySet<string>;
   /** Optional decoded WalkGrid for `snapshot.roomId` to safe-snap blocked or out-of-bounds poses. */
@@ -337,6 +341,7 @@ export function safeSnapPose(
 export function serializeRpgSnapshot(input: {
   worldId: string;
   contentPackHash: string;
+  runtimeContractHash?: string;
   roomId: string;
   pose: CharterRpgSnapshotPose;
   engineState: Record<string, unknown>;
@@ -348,6 +353,14 @@ export function serializeRpgSnapshot(input: {
     throw new SnapshotValidationError(
       'SNAPSHOT_SCHEMA_INVALID',
       'worldId, contentPackHash, and roomId must be non-empty strings.',
+    );
+  }
+  const normalizedRuntimeContractHash =
+    input.runtimeContractHash !== undefined ? input.runtimeContractHash.trim() : undefined;
+  if (input.runtimeContractHash !== undefined && !normalizedRuntimeContractHash) {
+    throw new SnapshotValidationError(
+      'SNAPSHOT_SCHEMA_INVALID',
+      'runtimeContractHash must be a non-empty string when provided.',
     );
   }
   if (
@@ -397,6 +410,7 @@ export function serializeRpgSnapshot(input: {
     kind: SNAPSHOT_KIND,
     worldId: input.worldId.trim(),
     contentPackHash: input.contentPackHash.trim(),
+    ...(normalizedRuntimeContractHash ? { runtimeContractHash: normalizedRuntimeContractHash } : {}),
     savedAt: input.savedAt ?? new Date().toISOString(),
     roomId: input.roomId.trim(),
     pose: {
@@ -498,6 +512,17 @@ export function parseAndValidateRpgSnapshot(
     );
   }
 
+  let runtimeContractHash: string | undefined;
+  if (parsed.runtimeContractHash !== undefined) {
+    if (typeof parsed.runtimeContractHash !== 'string' || !parsed.runtimeContractHash.trim()) {
+      throw new SnapshotValidationError(
+        'SNAPSHOT_SCHEMA_INVALID',
+        'Snapshot runtimeContractHash must be a non-empty string when present.',
+      );
+    }
+    runtimeContractHash = parsed.runtimeContractHash.trim();
+  }
+
   if (options.expectedWorldId && worldId !== options.expectedWorldId) {
     throw new SnapshotValidationError(
       'SNAPSHOT_WORLD_MISMATCH',
@@ -509,6 +534,17 @@ export function parseAndValidateRpgSnapshot(
     throw new SnapshotValidationError(
       'SNAPSHOT_PACK_MISMATCH',
       `Snapshot contentPackHash "${contentPackHash}" does not match loaded pack "${options.expectedContentPackHash}".`,
+    );
+  }
+
+  if (
+    options.expectedRuntimeContractHash &&
+    runtimeContractHash !== undefined &&
+    runtimeContractHash !== options.expectedRuntimeContractHash
+  ) {
+    throw new SnapshotValidationError(
+      'SNAPSHOT_PACK_MISMATCH',
+      `Snapshot runtimeContractHash "${runtimeContractHash}" does not match loaded pack "${options.expectedRuntimeContractHash}".`,
     );
   }
 
@@ -608,6 +644,7 @@ export function parseAndValidateRpgSnapshot(
     kind: SNAPSHOT_KIND,
     worldId,
     contentPackHash,
+    ...(runtimeContractHash ? { runtimeContractHash } : {}),
     savedAt,
     roomId,
     pose: snappedResult.pose,
@@ -754,6 +791,7 @@ export async function encodeClipboardSaveCode(snapshot: CharterRpgSnapshotV1): P
   const { json } = serializeRpgSnapshot({
     worldId: snapshot.worldId,
     contentPackHash: snapshot.contentPackHash,
+    runtimeContractHash: snapshot.runtimeContractHash,
     roomId: snapshot.roomId,
     pose: snapshot.pose,
     engineState: snapshot.engineState,

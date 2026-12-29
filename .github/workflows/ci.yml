@@ -42,11 +42,13 @@ jobs:
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
 
-      - name: Verify lint, types, builds, tests, and CLI
+      - name: Verify lint, types, builds, tests, notices, and CLI
         run: npm run verify
 
+      - name: Verify third-party notices and SBOM parity
+        run: npm run verify:notices
+
       - name: Run Vitest coverage report
-        if: matrix.node-version == 22
         run: npm run test:coverage
 
       - name: Verify cross-platform reproducible build
@@ -55,7 +57,7 @@ jobs:
 
       - name: Verify Atlas architectural boundary map
         if: matrix.node-version == 24
-        run: npx --yes @dogfood-lab/atlas@1.29.0 check
+        run: npx --no-install atlas check
 
       - name: Client & player bundle secret & server-import check
         run: |
@@ -137,6 +139,17 @@ jobs:
       - name: Run headless Chromium + axe-core WCAG 2.1 AA E2E smoke
         run: npm run test:e2e
 
+      - name: Upload Chromium Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-chromium
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
+
   e2e-firefox-smoke:
     name: e2e-firefox-smoke
     runs-on: ubuntu-24.04
@@ -172,12 +185,23 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser firefox
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=firefox
+
+      - name: Upload Firefox Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-firefox
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
 
   e2e-webkit-smoke:
     name: e2e-webkit-smoke
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     permissions:
       contents: read
 
@@ -199,8 +223,25 @@ jobs:
       - name: Build client, player, and server bundles
         run: npm run build
 
-      - name: Install Playwright WebKit
-        run: ./node_modules/.bin/playwright install webkit
+      - name: Install Playwright WebKit, Xvfb, and Mesa software WebGL2 libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+          ./node_modules/.bin/playwright install --with-deps webkit
 
       - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
-        run: ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=webkit
+
+      - name: Upload WebKit Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-artifacts-webkit
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
