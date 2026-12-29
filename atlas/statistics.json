@@ -211,7 +211,7 @@
       "confidence": "full",
       "highWater": null,
       "name": "server",
-      "qualifyingSourceCommits": 56,
+      "qualifyingSourceCommits": 57,
       "rebaseline": null
     },
     {
@@ -235,7 +235,7 @@
       "confidence": "full",
       "highWater": null,
       "name": "shared",
-      "qualifyingSourceCommits": 51,
+      "qualifyingSourceCommits": 50,
       "rebaseline": null
     },
     {
@@ -269,7 +269,7 @@
       "confidence": "full",
       "highWater": null,
       "name": "test",
-      "qualifyingSourceCommits": 82,
+      "qualifyingSourceCommits": 81,
       "rebaseline": null
     }
   ],
@@ -442,28 +442,28 @@
         "path": "THIRD_PARTY_NOTICES.md"
       },
       {
-        "commits": 9,
-        "lines": 471,
+        "commits": 10,
+        "lines": 554,
         "path": "atlas/README.md"
       },
       {
-        "commits": 3,
-        "lines": 112,
+        "commits": 4,
+        "lines": 116,
         "path": "atlas/boundaries.yaml"
       },
       {
-        "commits": 9,
-        "lines": 3638,
+        "commits": 10,
+        "lines": 4022,
         "path": "atlas/page.json"
       },
       {
-        "commits": 9,
-        "lines": 12174,
+        "commits": 10,
+        "lines": 12898,
         "path": "atlas/statistics.json"
       },
       {
-        "commits": 9,
-        "lines": 53444,
+        "commits": 10,
+        "lines": 58676,
         "path": "atlas/structure.json"
       },
       {
@@ -547,6 +547,11 @@
         "path": "docs/research/phase0-genie4-spike-report.md"
       },
       {
+        "commits": 1,
+        "lines": 54,
+        "path": "docs/starter-pack-contract.md"
+      },
+      {
         "commits": 3,
         "lines": 62,
         "path": "eslint.config.mjs"
@@ -573,12 +578,12 @@
       },
       {
         "commits": 35,
-        "lines": 259,
+        "lines": 265,
         "path": "package.json"
       },
       {
-        "commits": 1,
-        "lines": 421,
+        "commits": 2,
+        "lines": 842,
         "path": "schemas/canon-contract.v1.schema.json"
       },
       {
@@ -677,8 +682,8 @@
         "path": "site/src/content/docs/handbook/combat-and-equipment.md"
       },
       {
-        "commits": 2,
-        "lines": 155,
+        "commits": 3,
+        "lines": 208,
         "path": "site/src/content/docs/handbook/contracts-and-schemas.md"
       },
       {
@@ -712,8 +717,8 @@
         "path": "site/src/content/docs/handbook/local-baking.md"
       },
       {
-        "commits": 18,
-        "lines": 513,
+        "commits": 19,
+        "lines": 519,
         "path": "site/src/content/docs/handbook/reference.md"
       },
       {
@@ -927,8 +932,8 @@
         "path": "src/client/components/inspector/CastRulesTab.tsx"
       },
       {
-        "commits": 5,
-        "lines": 558,
+        "commits": 6,
+        "lines": 582,
         "path": "src/client/components/inspector/PromptWorldTab.tsx"
       },
       {
@@ -1122,13 +1127,13 @@
         "path": "src/server/bake-runner.ts"
       },
       {
-        "commits": 1,
-        "lines": 404,
+        "commits": 2,
+        "lines": 808,
         "path": "src/server/canon-bundle.ts"
       },
       {
-        "commits": 27,
-        "lines": 6232,
+        "commits": 28,
+        "lines": 6601,
         "path": "src/server/cli.ts"
       },
       {
@@ -1242,6 +1247,11 @@
         "path": "src/server/stage-relay.ts"
       },
       {
+        "commits": 1,
+        "lines": 672,
+        "path": "src/server/starter-pack-bridge.ts"
+      },
+      {
         "commits": 32,
         "lines": 3752,
         "path": "src/server/studio-server.ts"
@@ -1288,7 +1298,7 @@
       },
       {
         "commits": 2,
-        "lines": 847,
+        "lines": 1678,
         "path": "src/shared/canon-contract.ts"
       },
       {
@@ -1343,7 +1353,7 @@
       },
       {
         "commits": 30,
-        "lines": 6402,
+        "lines": 6453,
         "path": "src/shared/schema.ts"
       },
       {
@@ -1423,7 +1433,7 @@
       },
       {
         "commits": 2,
-        "lines": 435,
+        "lines": 870,
         "path": "test/canon-contract.test.ts"
       },
       {
@@ -1483,7 +1493,7 @@
       },
       {
         "commits": 41,
-        "lines": 6303,
+        "lines": 6381,
         "path": "test/e2e/studio-smoke.pw.ts"
       },
       {
@@ -1797,6 +1807,11 @@
         "path": "test/standee-renderer-and-collision.test.ts"
       },
       {
+        "commits": 1,
+        "lines": 402,
+        "path": "test/starter-pack-bridge.test.ts"
+      },
+      {
         "commits": 3,
         "lines": 59,
         "path": "test/stub-adapter.test.ts"
@@ -1897,9 +1912,9 @@
     "level": "low",
     "reason": "fewer than 25 source files reach 10 revisions in the window"
   },
-  "generatedAt": "2026-12-29T05:02:23.216Z",
+  "generatedAt": "2026-12-29T05:11:47.176Z",
   "generatedFrom": {
-    "commit": "1cd98350839d197bdeea9d9be0928235c3b03e5e"
+    "commit": "f8b2f744619067bf89efc9286ed5ce9f80e3fbc6"
   },
   "packageImports": {
     "filesWithLeftOutImports": 0,
@@ -2018,9 +2033,9 @@
     {
       "a": "CHANGELOG.md",
       "b": "site/src/content/docs/handbook/reference.md",
-      "either": 21,
+      "either": 22,
       "shared": 12,
-      "strength": 0.571429
+      "strength": 0.545455
     },
     {
       "a": "CHANGELOG.md",
@@ -2704,9 +2719,9 @@
     {
       "a": "SECURITY.md",
       "b": "site/src/content/docs/handbook/reference.md",
-      "either": 20,
+      "either": 21,
       "shared": 11,
-      "strength": 0.55
+      "strength": 0.52381
     },
     {
       "a": "SECURITY.md",
@@ -2893,9 +2908,9 @@
     {
       "a": "site/src/content/docs/handbook/architecture.md",
       "b": "site/src/content/docs/handbook/reference.md",
-      "either": 16,
+      "either": 17,
       "shared": 12,
-      "strength": 0.75
+      "strength": 0.705882
     },
     {
       "a": "site/src/content/docs/handbook/architecture.md",
@@ -2928,9 +2943,9 @@
     {
       "a": "site/src/content/docs/handbook/getting-started.md",
       "b": "site/src/content/docs/handbook/reference.md",
-      "either": 20,
+      "either": 21,
       "shared": 11,
-      "strength": 0.55
+      "strength": 0.52381
     },
     {
       "a": "site/src/content/docs/handbook/getting-started.md",
@@ -2956,9 +2971,9 @@
     {
       "a": "site/src/content/docs/handbook/index.md",
       "b": "site/src/content/docs/handbook/reference.md",
-      "either": 18,
+      "either": 19,
       "shared": 12,
-      "strength": 0.666667
+      "strength": 0.631579
     },
     {
       "a": "site/src/content/docs/handbook/index.md",
@@ -2984,23 +2999,23 @@
     {
       "a": "site/src/content/docs/handbook/reference.md",
       "b": "site/src/content/docs/handbook/security.md",
-      "either": 19,
+      "either": 20,
       "shared": 12,
-      "strength": 0.631579
+      "strength": 0.6
     },
     {
       "a": "site/src/content/docs/handbook/reference.md",
       "b": "site/src/content/docs/handbook/usage.md",
-      "either": 16,
+      "either": 17,
       "shared": 12,
-      "strength": 0.75
+      "strength": 0.705882
     },
     {
       "a": "site/src/content/docs/handbook/reference.md",
       "b": "site/src/site-config.ts",
-      "either": 22,
+      "either": 23,
       "shared": 12,
-      "strength": 0.545455
+      "strength": 0.521739
     },
     {
       "a": "site/src/content/docs/handbook/security.md",
@@ -3125,16 +3140,16 @@
     "floor": "fallen",
     "floorHeld": true,
     "floorTrigger": "revision-depth",
-    "headDate": "2026-12-29T00:01:46-05:00",
-    "inScopeFiles": 307,
+    "headDate": "2026-12-29T00:10:48-05:00",
+    "inScopeFiles": 310,
     "pinnedStart": null,
     "priorFloor": "fallen",
-    "qualifyingCommits": 137,
+    "qualifyingCommits": 135,
     "qualifyingMinimum": 30,
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-07-02T05:01:46.000Z",
+    "since": "2026-07-02T05:10:48.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",

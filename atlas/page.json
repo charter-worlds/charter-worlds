@@ -125,144 +125,54 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 17,
+      "added": 3,
       "assigned": 0,
-      "changed": 76,
+      "changed": 2,
       "moved": 0,
-      "parts": 10,
+      "parts": 4,
       "removed": 0,
       "unassigned": 0
     },
     "items": [
       {
         "kind": "door",
-        "sentence": "CI now also runs scripts/verify-notices.mjs, test/bake-runner-branches.test.ts, test/colmap-parser.test.ts and 14 more.",
+        "sentence": "CI now also runs test/starter-pack-bridge.test.ts.",
         "subjects": [
           ".github/workflows/ci.yml",
-          "scripts/verify-notices.mjs",
-          "test/bake-runner-branches.test.ts",
-          "test/colmap-parser.test.ts",
-          "test/commercial-only-gates.test.ts",
-          "test/content-pack-contract.test.ts",
-          "test/export-preflight-and-manifest.test.ts",
-          "test/fuzz/colmap-parser.fuzz.test.ts",
-          "test/fuzz/image-codecs.fuzz.test.ts",
-          "test/fuzz/splat-stream-ingest.fuzz.test.ts",
-          "test/fuzz/stage-relay.fuzz.test.ts",
-          "test/fuzz/voice-audio.fuzz.test.ts",
-          "test/host-header-guard.test.ts",
-          "test/modal-focus-and-a11y.test.ts",
-          "test/splat-stream-ingest-branches.test.ts",
-          "test/stage-relay-branches.test.ts",
-          "test/walk-grid-and-rpg-compile-branches.test.ts",
-          "test/webkit-linux-ci-soak.test.ts"
+          "test/starter-pack-bridge.test.ts"
         ]
       },
       {
         "kind": "door",
-        "sentence": "Fuzz now also runs test/fuzz/colmap-parser.fuzz.test.ts, test/fuzz/image-codecs.fuzz.test.ts, test/fuzz/splat-stream-ingest.fuzz.test.ts and 2 more.",
-        "subjects": [
-          ".github/workflows/fuzz.yml",
-          "test/fuzz/colmap-parser.fuzz.test.ts",
-          "test/fuzz/image-codecs.fuzz.test.ts",
-          "test/fuzz/splat-stream-ingest.fuzz.test.ts",
-          "test/fuzz/stage-relay.fuzz.test.ts",
-          "test/fuzz/voice-audio.fuzz.test.ts"
-        ]
-      },
-      {
-        "kind": "door",
-        "sentence": "Release now also runs scripts/verify-notices.mjs, test/bake-runner-branches.test.ts, test/colmap-parser.test.ts and 14 more.",
+        "sentence": "Release now also runs test/starter-pack-bridge.test.ts.",
         "subjects": [
           ".github/workflows/release.yml",
-          "scripts/verify-notices.mjs",
-          "test/bake-runner-branches.test.ts",
-          "test/colmap-parser.test.ts",
-          "test/commercial-only-gates.test.ts",
-          "test/content-pack-contract.test.ts",
-          "test/export-preflight-and-manifest.test.ts",
-          "test/fuzz/colmap-parser.fuzz.test.ts",
-          "test/fuzz/image-codecs.fuzz.test.ts",
-          "test/fuzz/splat-stream-ingest.fuzz.test.ts",
-          "test/fuzz/stage-relay.fuzz.test.ts",
-          "test/fuzz/voice-audio.fuzz.test.ts",
-          "test/host-header-guard.test.ts",
-          "test/modal-focus-and-a11y.test.ts",
-          "test/splat-stream-ingest-branches.test.ts",
-          "test/stage-relay-branches.test.ts",
-          "test/walk-grid-and-rpg-compile-branches.test.ts",
-          "test/webkit-linux-ci-soak.test.ts"
+          "test/starter-pack-bridge.test.ts"
         ]
-      },
-      {
-        "kind": "door",
-        "sentence": "And 1 more change to a door.",
-        "subjects": []
-      },
-      {
-        "kind": "landing",
-        "sentence": ".github/workflows/ci.yml is now read by test/webkit-linux-ci-soak.test.ts.",
-        "subjects": [
-          ".github/workflows/ci.yml",
-          "test/webkit-linux-ci-soak.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": ".github/workflows/soak.yml is now read by test/webkit-linux-ci-soak.test.ts.",
-        "subjects": [
-          ".github/workflows/soak.yml",
-          "test/webkit-linux-ci-soak.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "bench/colab/ws_worker.py is now also read by bench/colab/test_bench_cpu.py.",
-        "subjects": [
-          "bench/colab/ws_worker.py",
-          "bench/colab/test_bench_cpu.py"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "And 9 more new writers and readers of places.",
-        "subjects": []
       },
       {
         "kind": "sequence",
-        "sentence": "In src/server/cli.ts, `runCli` gained a step, `inferAssetLicenseProvenance`, before `saveOccupantSprite`.",
+        "sentence": "In src/server/cli.ts, `runCli` gained a step, `bridgeStarterPack`, before `includes`.",
         "subjects": [
           "src/server/cli.ts"
         ]
       },
       {
         "kind": "sequence",
-        "sentence": "In src/server/cli.ts, `runCli` lost a step, `initCharterWorkspace`.",
+        "sentence": "In src/server/cli.ts, `runCli` lost a step, `join`.",
         "subjects": [
           "src/server/cli.ts"
         ]
-      },
-      {
-        "kind": "sequence",
-        "sentence": "In src/server/tar-bundle.ts, `auditProjectWorkspace` gained a step, `enumerateDeclaredProjectAssets`, before `isNonCommercialAsset`.",
-        "subjects": [
-          "src/server/tar-bundle.ts"
-        ]
-      },
-      {
-        "kind": "sequence",
-        "sentence": "And 2 more changes to the order of work.",
-        "subjects": []
       },
       {
         "kind": "counts",
-        "sentence": "17 files added and 76 changed content, across 10 parts.",
+        "sentence": "3 files added and 2 changed content, across 4 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "b65e125e0315ea38a48a1ab4724e83f595af9111",
-      "generatedAt": "2026-12-28T22:31:21.704Z"
+      "commit": "1cd98350839d197bdeea9d9be0928235c3b03e5e",
+      "generatedAt": "2026-12-29T05:02:23.216Z"
     },
     "unchanged": false
   },
@@ -348,9 +258,9 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "1cd98350839d197bdeea9d9be0928235c3b03e5e",
+  "commit": "f8b2f744619067bf89efc9286ed5ce9f80e3fbc6",
   "defaultBranch": "main",
-  "derived": "14 parts, mostly TypeScript (201 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
+  "derived": "14 parts, mostly TypeScript (203 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
     {
       "checks": [
@@ -403,7 +313,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -418,7 +328,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 84
+          "files": 85
         }
       ],
       "runs": [
@@ -502,6 +412,7 @@
         "test/stage-relay-branches.test.ts",
         "test/stage-relay.test.ts",
         "test/standee-renderer-and-collision.test.ts",
+        "test/starter-pack-bridge.test.ts",
         "test/stub-adapter.test.ts",
         "test/studio-server.test.ts",
         "test/tar-bundle.test.ts",
@@ -517,8 +428,8 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 94,
-      "runsMore": 202,
+      "runsCount": 95,
+      "runsMore": 204,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -573,7 +484,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -588,7 +499,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 84
+          "files": 85
         }
       ],
       "runs": [
@@ -670,6 +581,7 @@
         "test/stage-relay-branches.test.ts",
         "test/stage-relay.test.ts",
         "test/standee-renderer-and-collision.test.ts",
+        "test/starter-pack-bridge.test.ts",
         "test/stub-adapter.test.ts",
         "test/studio-server.test.ts",
         "test/tar-bundle.test.ts",
@@ -685,8 +597,8 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 92,
-      "runsMore": 200,
+      "runsCount": 93,
+      "runsMore": 202,
       "sends": [
         "publishes a package to npm, chosen by the tag",
         "creates a GitHub release",
@@ -739,7 +651,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -787,7 +699,7 @@
         "vite.player.config.ts"
       ],
       "runsCount": 27,
-      "runsMore": 135,
+      "runsMore": 136,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -833,7 +745,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -857,7 +769,7 @@
         "vite.player.config.ts"
       ],
       "runsCount": 8,
-      "runsMore": 116,
+      "runsMore": 117,
       "sends": [
         "deploys the site on main"
       ],
@@ -885,7 +797,7 @@
         {
           "boundary": "server",
           "depth": 1,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -1055,7 +967,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -1152,15 +1064,15 @@
       "writers": []
     }
   ],
-  "generatedAt": "2026-12-29T05:02:23.216Z",
+  "generatedAt": "2026-12-29T05:11:47.176Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
-    "21 writes and 43 reads use paths built at run time and are not named here.",
-    "75 writes and 120 reads go to a path their caller passes, not to this repository.",
+    "21 writes and 45 reads use paths built at run time and are not named here.",
+    "79 writes and 127 reads go to a path their caller passes, not to this repository.",
     "11 writes and 24 reads go to a temporary directory, not to this repository.",
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
     "8 reads go to the directory the command is run in, not to this repository.",
-    "71 commands are built at run time and not followed, 58 of them in tests.",
+    "72 commands are built at run time and not followed, 59 of them in tests.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -1299,12 +1211,6 @@
         },
         {
           "steps": [
-            {
-              "name": "join",
-              "part": "server",
-              "partLabel": "server",
-              "phrase": "`join`"
-            },
             {
               "name": "join",
               "part": "server",
@@ -1507,6 +1413,12 @@
           "phrase": "`auditProjectWorkspace`"
         },
         {
+          "name": "bridgeStarterPack",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`bridgeStarterPack`"
+        },
+        {
           "name": "includes",
           "part": "shared",
           "partLabel": "shared",
@@ -1669,15 +1581,15 @@
   ],
   "summary": "Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter",
   "summaryFrom": "person",
-  "testFiles": 90,
+  "testFiles": 91,
   "testedBy": {
     "adapters": 32,
     "bench": 1,
     "client": 13,
     "player": 7,
     "scripts": 2,
-    "server": 59,
-    "shared": 79
+    "server": 60,
+    "shared": 80
   },
   "testedCodeParts": 7,
   "unnamedWrites": 21,
