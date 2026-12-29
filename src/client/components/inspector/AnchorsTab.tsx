@@ -10,6 +10,7 @@ import {
 } from '../../../shared/anchor-resolver.js';
 import {
   ANCHOR_MAX_BYTES,
+  isNonCommercialAsset,
   type ExitEdge,
   type RoomNode,
   type SpdxAssetLicense,
@@ -40,11 +41,8 @@ function getLicensePillInfo(prov: {
   license: SpdxAssetLicense;
   commercialUseAllowed: boolean;
 }): { label: string; className: string } {
-  if (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0') {
+  if (isNonCommercialAsset(prov)) {
     return { label: `NC — Non-Commercial (${prov.license})`, className: 'pill warn' };
-  }
-  if (prov.license === 'UNSPECIFIED') {
-    return { label: 'Unspecified', className: 'pill' };
   }
   if (prov.license === 'PROPRIETARY') {
     return { label: 'Proprietary', className: 'pill sky' };

@@ -47,6 +47,7 @@ import {
   createStarterTownProject,
   inferAssetLicenseProvenance,
   isLicenseCommerciallyPermissive,
+  isSafeRelativeAssetPath,
   parseWalkWorldProject,
   selectStarterTownTemplateForGenre,
   slugifyId,
@@ -413,11 +414,10 @@ export class ProjectStore {
 
     const inferredLicense = inferAssetLicenseProvenance(params.providerId);
     const resolvedLicense = params.license ?? inferredLicense.license;
-    const resolvedCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined
-        ? isLicenseCommerciallyPermissive(params.license)
-        : inferredLicense.commercialUseAllowed);
+    const resolvedCommercial = isLicenseCommerciallyPermissive(resolvedLicense)
+      ? (params.commercialUseAllowed ??
+        (params.license !== undefined ? true : inferredLicense.commercialUseAllowed))
+      : false;
 
     const anchorRef: AnchorImageRef = {
       relativePath: `anchors/${filename}`,
@@ -610,11 +610,10 @@ export class ProjectStore {
     const resolvedGeneratorId = (params.generatorId ?? 'manual-upload').trim() || 'manual-upload';
     const inferredSplatLicense = inferAssetLicenseProvenance(resolvedGeneratorId);
     const resolvedSplatLicense = params.license ?? inferredSplatLicense.license;
-    const resolvedSplatCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined
-        ? isLicenseCommerciallyPermissive(params.license)
-        : inferredSplatLicense.commercialUseAllowed);
+    const resolvedSplatCommercial = isLicenseCommerciallyPermissive(resolvedSplatLicense)
+      ? (params.commercialUseAllowed ??
+        (params.license !== undefined ? true : inferredSplatLicense.commercialUseAllowed))
+      : false;
 
     const resolvedTransform = params.transform ?? prevSplat?.transform;
     const resolvedPortalAnchors = params.portalAnchors ?? prevSplat?.portalAnchors;
@@ -778,9 +777,9 @@ export class ProjectStore {
     }
 
     const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
-    const resolvedCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+    const resolvedCommercial = isLicenseCommerciallyPermissive(resolvedLicense)
+      ? (params.commercialUseAllowed ?? true)
+      : false;
 
     const existingAnchor = splat.occupantAnchors?.[occ.id];
     const worldHeightMeters =
@@ -921,9 +920,9 @@ export class ProjectStore {
     }
 
     const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
-    const resolvedCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+    const resolvedCommercial = isLicenseCommerciallyPermissive(resolvedLicense)
+      ? (params.commercialUseAllowed ?? true)
+      : false;
 
     const existingVisual = requestedStateId
       ? existingPin?.propMachine?.states.find((st) => st.id === requestedStateId)?.standeeVisual
@@ -1152,9 +1151,9 @@ export class ProjectStore {
           });
 
     const resolvedLicense: SpdxAssetLicense = params.license ?? 'UNSPECIFIED';
-    const resolvedCommercial =
-      params.commercialUseAllowed ??
-      (params.license !== undefined ? isLicenseCommerciallyPermissive(params.license) : true);
+    const resolvedCommercial = isLicenseCommerciallyPermissive(resolvedLicense)
+      ? (params.commercialUseAllowed ?? true)
+      : false;
 
     const existingList = [...(project.rpg.voiceStems ?? [])];
     const prevIdx = existingList.findIndex((s) => s.id === cleanStemId);
@@ -1217,5 +1216,20 @@ export class ProjectStore {
     );
     if (!diskPath) return null;
     return readFileSync(diskPath);
+  }
+
+  readProjectAssetBuffer(projectId: string, relativePath: string): Buffer | null {
+    if (!SAFE_ID_RE.test(projectId) || !isSafeRelativeAssetPath(relativePath)) return null;
+    try {
+      const diskPath = resolveContainedPath(
+        this.worldsDirReal,
+        `${projectId}/${relativePath}`,
+        { mustExist: true },
+      );
+      if (!diskPath || !statSync(diskPath).isFile()) return null;
+      return readFileSync(diskPath);
+    } catch {
+      return null;
+    }
   }
 }

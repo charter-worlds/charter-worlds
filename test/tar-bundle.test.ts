@@ -122,7 +122,7 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     });
     expect(inferAssetLicenseProvenance('manual-upload')).toEqual({
       license: 'UNSPECIFIED',
-      commercialUseAllowed: true,
+      commercialUseAllowed: false,
     });
 
     // Legacy v0.2.0 BakedSplatRef JSON lacking license/commercialUseAllowed parses cleanly
@@ -215,11 +215,11 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     ['iris-5b', 'Apache-2.0', true],
     ['abot-world-0.5', 'Apache-2.0', true],
     ['genie-4', 'PROPRIETARY', true],
-    ['amazing', 'UNSPECIFIED', true],
-    ['osiris', 'UNSPECIFIED', true],
-    ['chatbot', 'UNSPECIFIED', true],
-    ['hygienic', 'UNSPECIFIED', true],
-    ['manual-upload', 'UNSPECIFIED', true],
+    ['amazing', 'UNSPECIFIED', false],
+    ['osiris', 'UNSPECIFIED', false],
+    ['chatbot', 'UNSPECIFIED', false],
+    ['hygienic', 'UNSPECIFIED', false],
+    ['manual-upload', 'UNSPECIFIED', false],
   ])(
     'classifies SPDX license provenance for %s -> %s (commercial=%s)',
     (generatorId, license, commercialUseAllowed) => {

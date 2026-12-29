@@ -263,6 +263,12 @@ describe('PR 4A-1 Filesystem Containment & Traversal Hardening (Real FS & HTTP)'
       PathContainmentError,
     );
     expect(() => resolveContainedPath(clientDir, 'escaped-dir/new-file.txt')).toThrow(PathContainmentError);
+    expect(() => resolveContainedPath(clientDir, 'CON. ')).toThrow(PathContainmentError);
+    expect(() => resolveContainedPath(clientDir, 'nul...   ')).toThrow(PathContainmentError);
+    expect(() => resolveContainedPath(clientDir, 'sub/LPT1.txt')).toThrow(PathContainmentError);
+    const t0 = performance.now();
+    expect(resolveContainedPath(clientDir, `${' '.repeat(60_000)}a`, { mustExist: true })).toBeNull();
+    expect(performance.now() - t0).toBeLessThan(250);
 
     const srv = await createStudioServer({
       host: '127.0.0.1',
