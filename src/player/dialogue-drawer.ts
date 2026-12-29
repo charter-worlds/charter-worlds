@@ -5,7 +5,7 @@
 // keyboard-accessible Dialogue Drawer for the lazy `rpg-engine` Web Player chunk.
 
 import type { ActiveDialogueView, NpcAttitudeView } from '../shared/rpg-types.js';
-import { capturePlayerDrawerOpener, installPlayerFocusTracker } from './drawer-a11y.js';
+import { capturePlayerDrawerOpener, installPlayerFocusTracker, mkBtn, mkEl } from './drawer-a11y.js';
 
 export interface DialogueDrawerCallbacks {
   onChoose(choiceId: string): void;
@@ -72,51 +72,39 @@ export class DialogueDrawerController {
     this.fallbackFocusEl = fallbackFocusEl ?? null;
     installPlayerFocusTracker();
 
-    this.backdropEl = document.createElement('div');
+    this.backdropEl = mkEl('div', 'cw-dialogue-backdrop');
     this.backdropEl.id = 'rpg-dialogue-drawer';
-    this.backdropEl.className = 'cw-dialogue-backdrop';
     this.backdropEl.setAttribute('role', 'dialog');
     this.backdropEl.setAttribute('aria-modal', 'true');
     this.backdropEl.setAttribute('aria-labelledby', 'cw-dialogue-speaker');
     this.backdropEl.hidden = true;
 
-    this.cardEl = document.createElement('div');
-    this.cardEl.className = 'cw-dialogue-card';
+    this.cardEl = mkEl('div', 'cw-dialogue-card');
+    const headerEl = mkEl('div', 'cw-dialogue-header');
 
-    const headerEl = document.createElement('div');
-    headerEl.className = 'cw-dialogue-header';
-
-    this.speakerEl = document.createElement('h2');
+    this.speakerEl = mkEl('h2', 'cw-dialogue-speaker');
     this.speakerEl.id = 'cw-dialogue-speaker';
-    this.speakerEl.className = 'cw-dialogue-speaker';
 
-    this.dispositionEl = document.createElement('span');
-    this.dispositionEl.className = 'cw-disposition-pill neutral';
+    this.dispositionEl = mkEl('span', 'cw-disposition-pill neutral');
     this.dispositionEl.hidden = true;
 
-    const headerActions = document.createElement('div');
-    headerActions.className = 'cw-dialogue-header-actions';
+    const headerActions = mkEl('div', 'cw-dialogue-header-actions');
 
-    this.confrontBtn = document.createElement('button');
-    this.confrontBtn.type = 'button';
-    this.confrontBtn.className = 'player-btn sm cw-dialogue-confront';
-    this.confrontBtn.textContent = 'Confront';
+    this.confrontBtn = mkBtn('player-btn sm cw-dialogue-confront', 'Confront', () =>
+      this.callbacks.onConfrontHostile?.(),
+    );
     this.confrontBtn.hidden = true;
-    this.confrontBtn.addEventListener('click', () => this.callbacks.onConfrontHostile?.());
 
-    this.audioMuteBtn = document.createElement('button');
-    this.audioMuteBtn.type = 'button';
-    this.audioMuteBtn.className = 'player-btn sm cw-modal-audio-btn';
+    this.audioMuteBtn = mkBtn('player-btn sm cw-modal-audio-btn', 'Audio: Off', () =>
+      this.callbacks.onToggleAudioMute?.(),
+    );
     this.audioMuteBtn.title = 'Toggle audio';
     this.audioMuteBtn.hidden = !this.callbacks.onToggleAudioMute;
     this.setAudioMuted(this.callbacks.isAudioMuted?.() ?? true);
-    this.audioMuteBtn.addEventListener('click', () => this.callbacks.onToggleAudioMute?.());
 
-    this.closeBtn = document.createElement('button');
-    this.closeBtn.type = 'button';
-    this.closeBtn.className = 'player-btn sm cw-dialogue-close';
-    this.closeBtn.textContent = 'Close (Esc)';
-    this.closeBtn.addEventListener('click', () => this.callbacks.onClose());
+    this.closeBtn = mkBtn('player-btn sm cw-dialogue-close', 'Close (Esc)', () =>
+      this.callbacks.onClose(),
+    );
 
     headerActions.appendChild(this.confrontBtn);
     headerActions.appendChild(this.audioMuteBtn);
@@ -126,45 +114,35 @@ export class DialogueDrawerController {
     headerEl.appendChild(this.dispositionEl);
     headerEl.appendChild(headerActions);
 
-    // Inline voice status row (strictly zero aria-live duplication — linesEl already announces stripped text)
-    this.voiceBarEl = document.createElement('div');
-    this.voiceBarEl.className = 'cw-dialogue-voice-bar';
+    this.voiceBarEl = mkEl('div', 'cw-dialogue-voice-bar');
     this.voiceBarEl.hidden = true;
 
-    this.speakingIndicatorEl = document.createElement('span');
-    this.speakingIndicatorEl.className = 'cw-dialogue-speaking';
+    this.speakingIndicatorEl = mkEl('span', 'cw-dialogue-speaking', 'Speaking…');
     this.speakingIndicatorEl.setAttribute('aria-hidden', 'true');
-    this.speakingIndicatorEl.textContent = 'Speaking…';
     this.speakingIndicatorEl.hidden = true;
 
-    this.replayBtn = document.createElement('button');
-    this.replayBtn.type = 'button';
-    this.replayBtn.className = 'player-btn sm cw-dialogue-replay';
-    this.replayBtn.textContent = 'Replay Voice';
+    this.replayBtn = mkBtn('player-btn sm cw-dialogue-replay', 'Replay Voice', () =>
+      this.callbacks.onReplayVoice?.(),
+    );
     this.replayBtn.setAttribute('aria-label', 'Replay voice line');
-    this.replayBtn.addEventListener('click', () => this.callbacks.onReplayVoice?.());
 
     this.voiceBarEl.appendChild(this.speakingIndicatorEl);
     this.voiceBarEl.appendChild(this.replayBtn);
 
-    this.linesEl = document.createElement('div');
-    this.linesEl.className = 'cw-dialogue-lines';
+    this.linesEl = mkEl('div', 'cw-dialogue-lines');
     this.linesEl.setAttribute('aria-live', 'polite');
     this.linesEl.setAttribute('aria-atomic', 'true');
 
-    this.checkEl = document.createElement('div');
-    this.checkEl.className = 'cw-dialogue-check';
+    this.checkEl = mkEl('div', 'cw-dialogue-check');
     this.checkEl.setAttribute('role', 'status');
     this.checkEl.setAttribute('aria-live', 'polite');
     this.checkEl.hidden = true;
 
-    this.noticeEl = document.createElement('div');
-    this.noticeEl.className = 'cw-dialogue-notice';
+    this.noticeEl = mkEl('div', 'cw-dialogue-notice');
     this.noticeEl.setAttribute('role', 'status');
     this.noticeEl.hidden = true;
 
-    this.choicesEl = document.createElement('div');
-    this.choicesEl.className = 'cw-dialogue-choices';
+    this.choicesEl = mkEl('div', 'cw-dialogue-choices');
     this.choicesEl.setAttribute('role', 'group');
     this.choicesEl.setAttribute('aria-label', 'Dialogue choices');
 
@@ -248,14 +226,10 @@ export class DialogueDrawerController {
       this.confrontBtn.setAttribute('aria-label', `Confront ${view.speakerName}`);
     }
 
-    // Render condition-filtered lines using strict textContent only
     this.linesEl.textContent = '';
     const lines = view.lines.length > 0 ? view.lines : ['…'];
     for (const line of lines) {
-      const p = document.createElement('p');
-      p.className = 'cw-dialogue-line';
-      p.textContent = line;
-      this.linesEl.appendChild(p);
+      this.linesEl.appendChild(mkEl('p', 'cw-dialogue-line', line));
     }
 
     // Skill-check outcome badge
@@ -292,9 +266,9 @@ export class DialogueDrawerController {
 
     if (view.choices.length > 0) {
       for (const ch of view.choices) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'cw-dialogue-choice';
+        const btn = mkBtn('cw-dialogue-choice', '', () => {
+          if (!btn.disabled) this.callbacks.onChoose(ch.id);
+        });
         btn.dataset.choiceId = ch.id;
         btn.dataset.choiceIndex = String(ch.index);
         const disabled = Boolean(
@@ -304,66 +278,50 @@ export class DialogueDrawerController {
         );
         btn.disabled = disabled;
 
-        const kbd = document.createElement('span');
-        kbd.className = 'cw-dialogue-kbd';
-        kbd.textContent = String(ch.index + 1);
-        btn.appendChild(kbd);
-
-        const label = document.createElement('span');
-        label.className = 'cw-dialogue-choice-label';
-        label.textContent = ch.text;
-        btn.appendChild(label);
+        btn.appendChild(mkEl('span', 'cw-dialogue-kbd', String(ch.index + 1)));
+        btn.appendChild(mkEl('span', 'cw-dialogue-choice-label', ch.text));
 
         if (ch.blockedEquippedOnly) {
-          const eqPill = document.createElement('span');
-          eqPill.className = 'cw-dialogue-skill spent';
-          eqPill.textContent = ch.blockedReason || '(Equipped — unequip in Bag [I] first)';
-          btn.appendChild(eqPill);
+          btn.appendChild(
+            mkEl(
+              'span',
+              'cw-dialogue-skill spent',
+              ch.blockedReason || '(Equipped — unequip in Bag [I] first)',
+            ),
+          );
         } else if (ch.soldOut) {
-          const stockPill = document.createElement('span');
-          stockPill.className = 'cw-dialogue-skill spent';
-          stockPill.textContent = '[Sold out]';
-          btn.appendChild(stockPill);
+          btn.appendChild(mkEl('span', 'cw-dialogue-skill spent', '[Sold out]'));
         } else if (ch.remainingStock !== undefined) {
-          const stockPill = document.createElement('span');
-          stockPill.className = 'cw-dialogue-skill';
-          stockPill.textContent = `[${ch.remainingStock} left]`;
-          btn.appendChild(stockPill);
+          btn.appendChild(mkEl('span', 'cw-dialogue-skill', `[${ch.remainingStock} left]`));
         }
 
         if (ch.skillCheck) {
-          const pill = document.createElement('span');
-          pill.className = disabled ? 'cw-dialogue-skill spent' : 'cw-dialogue-skill';
-          pill.textContent = disabled
-            ? `[${ch.skillCheck.expression} DC ${ch.skillCheck.dc} · Failed]`
-            : `[${ch.skillCheck.expression} vs DC ${ch.skillCheck.dc}]`;
-          btn.appendChild(pill);
+          btn.appendChild(
+            mkEl(
+              'span',
+              disabled ? 'cw-dialogue-skill spent' : 'cw-dialogue-skill',
+              disabled
+                ? `[${ch.skillCheck.expression} DC ${ch.skillCheck.dc} · Failed]`
+                : `[${ch.skillCheck.expression} vs DC ${ch.skillCheck.dc}]`,
+            ),
+          );
         }
 
-        btn.addEventListener('click', () => {
-          if (!btn.disabled) {
-            this.callbacks.onChoose(ch.id);
-          }
-        });
         this.choicesEl.appendChild(btn);
         if (!firstFocusable && !disabled) {
           firstFocusable = btn;
         }
       }
     } else if (view.canContinue) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'cw-dialogue-choice cw-dialogue-continue';
-      btn.textContent = 'Continue (Enter)';
-      btn.addEventListener('click', () => this.callbacks.onContinue());
+      const btn = mkBtn('cw-dialogue-choice cw-dialogue-continue', 'Continue (Enter)', () =>
+        this.callbacks.onContinue(),
+      );
       this.choicesEl.appendChild(btn);
       firstFocusable = btn;
     } else {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'cw-dialogue-choice cw-dialogue-done';
-      btn.textContent = 'End Conversation (Esc)';
-      btn.addEventListener('click', () => this.callbacks.onClose());
+      const btn = mkBtn('cw-dialogue-choice cw-dialogue-done', 'End Conversation (Esc)', () =>
+        this.callbacks.onClose(),
+      );
       this.choicesEl.appendChild(btn);
       firstFocusable = btn;
     }
