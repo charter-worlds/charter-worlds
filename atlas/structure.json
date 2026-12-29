@@ -147,8 +147,36 @@
       "externals": 0,
       "files": [
         {
-          "hash": "fbbb1b126758abbd62a0a954a9a22e25149840e432944eb0e43b1f56966937cc",
+          "hash": "4154a328a8f83357de232e44a41dbdfa8165afdc692de0e77200c42a87d0e918",
           "path": "bench/colab/README.md"
+        },
+        {
+          "hash": "fb0d2e8b65c7814de67e1fce971962532e67822db94d49728e92f63bc99e5e79",
+          "path": "bench/colab/__pycache__/flash_attn_shim.cpython-315.pyc"
+        },
+        {
+          "hash": "881483d7ef74893fb34865d72fa367922ac48badbb8d65aac2ecdac3769f9e4f",
+          "path": "bench/colab/__pycache__/gpu_flashworld.cpython-315.pyc"
+        },
+        {
+          "hash": "aa76d482fefa1e633c648a3db7071728690dfd3d461ce91e48e3bfb0c9208ce5",
+          "path": "bench/colab/__pycache__/run_eval.cpython-315.pyc"
+        },
+        {
+          "hash": "50d6d8839a0eda9645881d67c653e67a58839ee4175e85b71fcab93f1123ff3f",
+          "path": "bench/colab/__pycache__/test_bench_cpu.cpython-315.pyc"
+        },
+        {
+          "hash": "fda34fc3cf871a52efff73e19dca422dd435a572d6e87060209e35f3fbff0aa4",
+          "path": "bench/colab/__pycache__/vitals_monitor.cpython-315.pyc"
+        },
+        {
+          "hash": "bfee52dda699bb71ce4d713c66ee787d412eb2357a9f3816a95ad55b08010966",
+          "path": "bench/colab/__pycache__/ws_worker.cpython-315.pyc"
+        },
+        {
+          "hash": "2c35a2344329d6cf198da5295e5ce5ab25c5022ed09ec0b4f27209866811e5b4",
+          "path": "bench/colab/__pycache__/zing_optim.cpython-315.pyc"
         },
         {
           "hash": "ad127dc16aaff1c2580d6e6ec8264b2c6b066a21cca3e866f949f3a491865ae6",
@@ -4266,35 +4294,35 @@
           "path": "LICENSE"
         },
         {
-          "hash": "6db951aa02c4d919290a6d645584ab354e62899c936c8ec5602ed179077f4746",
+          "hash": "b8d62593e447f7c4268cb5fad0cb8e4e5eae722f4ad3c6d337eaf45ae226d398",
           "path": "README.es.md"
         },
         {
-          "hash": "8d05fcac891d215aca824210ae4fb33248a132d20335de3a3709d74db652afa2",
+          "hash": "fb294cbed1f9c1501bea6782189127acc0a02fed628a8da3933c5db35e962891",
           "path": "README.fr.md"
         },
         {
-          "hash": "f0d9694d27b61d99b05b0aae4d08cf36228ed0228162230cd63db60a17b903d9",
+          "hash": "6833dd17cdb29474bac29f873ef0fea018e834988945e2960c24dfd4b1eb0bcb",
           "path": "README.hi.md"
         },
         {
-          "hash": "472f17e683cd36f5bc69be977d980ae6e73e9e488bb2801b0f2ee0221cac5ebd",
+          "hash": "dae2c00c3ddfab867cae291264bf2b316d769aa452e9584b8694df3ce287dd86",
           "path": "README.it.md"
         },
         {
-          "hash": "b55565c3349de96491f5638daba0ed7888de7d490503c4f3aeddead2c14bf2e6",
+          "hash": "1a5d460ccd75acb4ba8282a5029a077c82d5a6ec52305d1c8e0e0957b0d315bd",
           "path": "README.ja.md"
         },
         {
-          "hash": "4ea7e0f2996b70ada415fe180a4234940891e64b8fb507455fca9857338cd2f4",
+          "hash": "1331c51ec6f9eb7e04fe8268c23204f4d3df4855e5a3f446ce57a1e47f90cc46",
           "path": "README.md"
         },
         {
-          "hash": "139ee2a41b2cafd0dfc02096a3d7bc395036edfa4466e463c2cc62b9a2aa0bca",
+          "hash": "a1d450fc37a505d2133eec8438348e76b3398b9eb72b49f956ac439d53d65499",
           "path": "README.pt-BR.md"
         },
         {
-          "hash": "b3e75dc4ad41549ab9d041e095fce00cbe58dc4e5aca016b23e9e4d15147235f",
+          "hash": "22b0fd1512342b4d032bc0a23ee32e6a2567758d0f339091910aaccf6ae7e257",
           "path": "README.zh.md"
         },
         {
@@ -4302,15 +4330,15 @@
           "path": "ROADMAP.md"
         },
         {
-          "hash": "27ece79f2b072ec175410f7fca5ab533ec16dc5d1ef077f048a00e9c3b96e232",
+          "hash": "ae0d34184daffb179f67857911ab77f29fdb13b34f330fa3516ffbc8901832ea",
           "path": "SCORECARD.md"
         },
         {
-          "hash": "bb7480db8be3a9ddeee62fac8288d9496a4ebdfaba12007f47ff4261c068fb2e",
+          "hash": "dcc566b3a6bc9c376ffc5037162b1a9084b26494972ed55a86bad33bd93eb733",
           "path": "SECURITY.md"
         },
         {
-          "hash": "81c2dd7c6fe1d9b390f192b40acd720a25fdaf4f5f4b98786f884c48f76beafd",
+          "hash": "253fed8d94d204de9876a9c680aa00f5d8fcbe18be5846eb1e6bf938bb1e067a",
           "path": "SHIP_GATE.md"
         },
         {
@@ -4529,7 +4557,7 @@
       "unresolvedSites": 0
     },
     {
-      "dynamicReads": 10,
+      "dynamicReads": 13,
       "dynamicSpawns": 9,
       "dynamicSpawnsInTests": 0,
       "dynamicWrites": 0,
@@ -4899,59 +4927,112 @@
           "entryRule": 1,
           "exports": [
             "extractCanonicalTownAuditCodes",
+            "extractCliTokensFromHelp",
+            "extractCliTokensFromReference",
+            "extractDocMetrics",
+            "extractDocVersionClaims",
+            "extractEngineExportDocKeys",
             "extractJsonFences",
             "extractSidebarSlugs",
+            "stripJsoncComments",
             "verifySiteDocs"
           ],
           "failurePaths": [
             {
               "in": "parseGlbJsonChunk",
               "kind": "throw",
-              "line": 200
+              "line": 210
             },
             {
               "in": "parseGlbJsonChunk",
               "kind": "throw",
-              "line": 205
+              "line": 215
             },
             {
               "in": "extractCanonicalTownAuditCodes",
               "kind": "throw",
-              "line": 213
+              "line": 223
+            },
+            {
+              "in": "stripJsoncComments",
+              "kind": "throw",
+              "line": 474
             },
             {
               "in": "verifySiteDocs",
               "kind": "catch",
-              "line": 313
+              "line": 704
             },
             {
               "in": "verifySiteDocs",
               "kind": "catch",
-              "line": 321
+              "line": 712
             },
             {
               "in": "verifySiteDocs",
               "kind": "catch",
-              "line": 346
+              "line": 737
             },
             {
               "in": "verifySiteDocs",
               "kind": "catch",
-              "line": 617
+              "line": 1321
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 644
+              "line": 1348
             },
             {
               "kind": "catch",
-              "line": 662
+              "line": 1366
             }
           ],
-          "hash": "ffe31ef7ef6fd74a7e04fdbf17861fd7a8dfbe24c324dc715050309890294d0b",
+          "hash": "711b5df4a491d07322ffad2fd9fe79a1da383a99957ad6f30d77e7a3adf74453",
           "path": "scripts/verify-site-docs.mjs",
-          "sequences": []
+          "sequences": [
+            {
+              "calls": [
+                {
+                  "line": 358,
+                  "name": "exec",
+                  "target": null
+                }
+              ],
+              "exported": false,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "sliceMarkdownSection"
+            },
+            {
+              "calls": [
+                {
+                  "line": 358,
+                  "name": "exec",
+                  "target": null,
+                  "via": "sliceMarkdownSection"
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "extractEngineExportDocKeys"
+            },
+            {
+              "calls": [
+                {
+                  "line": 358,
+                  "name": "exec",
+                  "target": null,
+                  "via": "sliceMarkdownSection"
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": true,
+              "isDefaultExport": false,
+              "name": "verifySiteDocs"
+            }
+          ]
         }
       ],
       "globs": [
@@ -4962,7 +5043,7 @@
       "origin": "authored",
       "outsidePlaces": [
         {
-          "reads": 32,
+          "reads": 49,
           "where": [
             "caller"
           ],
@@ -4994,11 +5075,11 @@
           "where": [
             "temp"
           ],
-          "writes": 6
+          "writes": 8
         }
       ],
-      "outsideReads": 39,
-      "outsideWrites": 12,
+      "outsideReads": 56,
+      "outsideWrites": 14,
       "role": "code",
       "testRunners": [
         "vitest"
@@ -15123,7 +15204,7 @@
           "path": "site/src/content.config.ts"
         },
         {
-          "hash": "b4c06c7d8ff6f4fefdf75a3af7658ef7fcafe180ab5b7228fb210468a6e28219",
+          "hash": "0710935dd1a8fdebcd7414c93869e6e1c0f9a68bf191aede7e48b15b5bae8b34",
           "path": "site/src/content/docs/handbook/architecture.md"
         },
         {
@@ -15159,7 +15240,7 @@
           "path": "site/src/content/docs/handbook/reference.md"
         },
         {
-          "hash": "c7625963e5af9b1bd6fd53bc22dbddb3c4f2c387dcb95c5ec96355d28f6e05d8",
+          "hash": "7846643526c6c020e6f538b78cd24e3ac76f3e7889387c3c52da1e04159700d7",
           "path": "site/src/content/docs/handbook/security.md"
         },
         {
@@ -18523,7 +18604,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "81266f69858ce467b4a09e7a78e484655d8afcc112fea9f3330f04a7694fbdbe",
+          "hash": "056d84b4dc853f4119e394e917bbd2b5c2c321fd59255a25d0be1209eb9f9467",
           "importNames": [
             {
               "form": "import",
@@ -24221,8 +24302,8 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "2541356cd231858668b69816f1e6b5bf4d5b8f08",
-    "tracked": 315
+    "commit": "138b0307485c26d05b744b6c7fe6ea7ac3d47623",
+    "tracked": 322
   },
   "landings": [
     {
@@ -24264,12 +24345,182 @@
     {
       "readers": [
         {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "CHANGELOG.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.es.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.fr.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.hi.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.it.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.ja.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "literal",
+          "confidence": "ast"
+        },
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.pt-BR.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "README.zh.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "literal",
+          "confidence": "ast"
+        },
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "SCORECARD.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "SECURITY.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "SHIP_GATE.md",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
           "by": "bench/colab/run_eval.py",
           "call": "read_text",
           "confidence": "ast"
         }
       ],
       "target": "bench/colab",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "existsSync",
+          "confidence": "ast"
+        },
+        {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "readFileSync",
+          "confidence": "ast"
+        }
+      ],
+      "target": "bench/colab/README.md",
       "writers": []
     },
     {
@@ -24332,6 +24583,16 @@
           "call": "literal",
           "confidence": "ast",
           "fromTests": true
+        },
+        {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "existsSync",
+          "confidence": "ast"
+        },
+        {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "readFileSync",
+          "confidence": "ast"
         }
       ],
       "target": "bench/colab/eval-matrix.json",
@@ -24531,6 +24792,16 @@
           "confidence": "config"
         },
         {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "existsSync",
+          "confidence": "ast"
+        },
+        {
+          "by": "scripts/verify-site-docs.mjs",
+          "call": "readFileSync",
+          "confidence": "ast"
+        },
+        {
           "by": "src/server/cli.ts",
           "call": "readFileSync",
           "confidence": "ast"
@@ -24544,6 +24815,12 @@
           "by": "src/server/studio-server.ts",
           "call": "readFileSync",
           "confidence": "ast"
+        },
+        {
+          "by": "test/pr13b-site-docs-gate.test.ts",
+          "call": "literal",
+          "confidence": "ast",
+          "fromTests": true
         },
         {
           "by": "test/v1-public-types-and-contracts.test.ts",

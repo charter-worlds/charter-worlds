@@ -1,6 +1,6 @@
 # charter-worlds: how it works
 
-Mapped at 2026-12-29 from commit 2541356 by Atlas 1.29.0.
+Mapped at 2026-12-29 from commit 138b030 by Atlas 1.29.0.
 
 ## What this is
 
@@ -8,15 +8,13 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 14 parts, mostly TypeScript (213 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2026-12-29 (f8b2f74)
+## What changed since 2026-12-29 (2541356)
 
-- CI now also checks playwright.config.ts.
-- CI no longer runs test/e2e/studio-smoke.pw.ts.
-- Release now also checks playwright.config.ts.
-- And 1 more change to a door.
-- playwright.config.ts is now read by test/webkit-linux-ci-soak.test.ts.
-- test/e2e/ is now read by playwright.config.ts.
-- 11 files added, 1 removed and 9 changed content, across 3 parts.
+- CHANGELOG.md is now read by test/pr13b-site-docs-gate.test.ts.
+- README.es.md is now read by test/pr13b-site-docs-gate.test.ts.
+- README.fr.md is now read by test/pr13b-site-docs-gate.test.ts.
+- And 12 more new writers and readers of places.
+- 7 files added and 16 changed content, across 5 parts.
 
 ## What comes in
 
@@ -89,7 +87,7 @@ CI writes nothing this map can see.
 - **player** is imported by 1 part (client), and by 1 more only from tests, is run as a child process by 1 part (scripts), and sits on the path of 4 doors.
 - **the repository root** is run as a child process by 1 part (scripts) and sits on the path of 4 doors.
 - **scripts** is imported only from tests, by 1 part (test), and sits on the path of 4 doors.
-- **bench/colab/eval-matrix.json** is written by bench and read by .github and bench, and by 1 test; a hand edit reaches every reader.
+- **bench/colab/eval-matrix.json** is written by bench and read by .github, bench and scripts, and by 1 test; a hand edit reaches every reader.
 
 ## What tends to change together
 
@@ -133,9 +131,9 @@ Read those in order to follow one pull request end to end.
 ## What this map cannot see
 
 - 10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.
-- 21 writes and 45 reads use paths built at run time and are not named here.
-- 79 writes and 127 reads go to a path their caller passes, not to this repository.
-- 11 writes and 24 reads go to a temporary directory, not to this repository.
+- 21 writes and 48 reads use paths built at run time and are not named here.
+- 79 writes and 144 reads go to a path their caller passes, not to this repository.
+- 13 writes and 24 reads go to a temporary directory, not to this repository.
 - 15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.
 - 8 reads go to the directory the command is run in, not to this repository.
 - 75 commands are built at run time and not followed, 62 of them in tests.
