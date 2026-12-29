@@ -9,12 +9,13 @@ import type {
   PropStateMachine,
   PropStateTransition,
 } from '../../shared/living-schema.js';
-import type {
-  HotspotAnchor3D,
-  RoomInteractable,
-  RoomNode,
-  SpdxAssetLicense,
-  WalkWorldProject,
+import {
+  isNonCommercialAsset,
+  type HotspotAnchor3D,
+  type RoomInteractable,
+  type RoomNode,
+  type SpdxAssetLicense,
+  type WalkWorldProject,
 } from '../../shared/schema.js';
 import { spriteAssetUrl } from '../api.js';
 import { StandeeTurntablePreview } from './StandeeTurntablePreview.js';
@@ -221,8 +222,7 @@ export const PropMachineAuthoringPanel: React.FC<PropMachineAuthoringPanelProps>
             {vis.provenance && (
               <span
                 className={`pill ${
-                  !vis.provenance.commercialUseAllowed ||
-                  vis.provenance.license === 'CC-BY-NC-SA-4.0'
+                  isNonCommercialAsset(vis.provenance)
                     ? 'warn'
                     : 'sky'
                 }`}
