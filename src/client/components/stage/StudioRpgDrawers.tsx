@@ -14,7 +14,11 @@ import type {
 } from '../../../shared/rpg-types.js';
 import { SNAPSHOT_MAX_JSON_BYTES } from '../../../shared/snapshot-codec.js';
 import type { StudioRpgLoadMismatch } from '../../api.js';
-import { captureStudioModalOpener } from '../../modal-focus.js';
+import {
+  captureStudioModalOpener,
+  getStudioFocusableElements,
+  STUDIO_FOCUSABLE_SELECTOR,
+} from '../../modal-focus.js';
 
 export type StudioRpgDrawerKind = 'none' | 'bag' | 'quests' | 'saves';
 
@@ -117,9 +121,7 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
     if (visibleKind !== 'none' && prev === 'none') {
       returnFocusRef.current = captureStudioModalOpener(cardRef.current);
       if (cardRef.current) {
-        const firstFocusable = cardRef.current.querySelector<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)',
-        );
+        const firstFocusable = cardRef.current.querySelector<HTMLElement>(STUDIO_FOCUSABLE_SELECTOR);
         firstFocusable?.focus();
       }
     } else if (visibleKind === 'none' && prev !== 'none') {
@@ -147,11 +149,7 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
 
       const card = cardRef.current;
       if (!card) return;
-      const focusables = Array.from(
-        card.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), textarea:not(:disabled)',
-        ),
-      );
+      const focusables = getStudioFocusableElements(card);
       if (ev.key === 'Tab' && focusables.length > 0) {
         const idx = focusables.indexOf(document.activeElement as HTMLElement);
         const nextIdx = ev.shiftKey
@@ -697,6 +695,8 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
                 type="file"
                 accept=".json,.cwsave.json,application/json"
                 className="sr-only"
+                tabIndex={-1}
+                aria-hidden="true"
                 aria-label="Import .cwsave.json checkpoint file"
                 onChange={(ev) => {
                   const file = ev.target.files?.[0];

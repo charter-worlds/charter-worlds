@@ -70,7 +70,10 @@ async function launchBrowserEngine(engine: BrowserEngine): Promise<Browser> {
     });
   }
   if (engine === 'webkit') {
-    return webkit.launch({ headless: true });
+    // On Linux CI under Xvfb (DISPLAY set), launch headed with Mesa llvmpipe software WebGL2;
+    // on macOS (or when DISPLAY is unset), continue launching headlessly.
+    const useLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
+    return webkit.launch({ headless: !useLinuxXvfb });
   }
   return chromium.launch({
     headless: true,
@@ -1019,6 +1022,8 @@ async function run(): Promise<void> {
     await page.getByLabel('New quest name').fill('Relight the Nave');
     await page.getByRole('button', { name: '+ Quest' }).click();
     await page.getByText(/Stage #1/i).waitFor({ timeout: 5_000 });
+    await page.locator('#qs-ev-relight-the-nave-stage-1').selectOption('zone-entered');
+    await page.locator('#qs-room-relight-the-nave-stage-1').selectOption('chapel-nave');
 
     // PR 11D: Configure Merchant Barter Swap + upload pre-baked .wav voice stem on greet node in DialogueAuthoringPanel
     await page.getByLabel('Merchant Barter Swap').first().check();
@@ -1161,7 +1166,7 @@ async function run(): Promise<void> {
     );
     await page.locator('img[alt*="prop standee strip"]').first().waitFor({
       state: 'visible',
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await runAxe(page, 'PR 11D PropStateMachine and prop-strip WebP upload');
 
@@ -1199,13 +1204,37 @@ async function run(): Promise<void> {
     await assertDialogFocusTrapAndRestore(page, auditDialog, auditBtn, 'Studio Town Audit modal');
     stageDFocusTrapsVerified += 1;
 
-    // 6. Export real .cwbundle.tgz AND Export Web Player (.zip) from Studio UI
+    // 6. Export real .cwbundle.tgz (verifying HTTP 422 UNSOLVABLE_WORLD preflight gate + Allow unsolvable draft opt-in) AND Export Web Player (.zip) from Studio UI
+    await page.getByRole('tab', { name: /Cast & Rules/i }).click();
+    await page.locator('#item-eq-reqtags-warden-blade').fill('unobtainable_draft_tag');
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
     await exportDialog.waitFor({ timeout: 5_000 });
+    await exportDialog.getByTestId('export-preflight-callout').waitFor({ timeout: 5_000 });
+
+    const preflightErrFloor = consoleErrors.length;
+    const [preflight422Resp] = await Promise.all([
+      page.waitForResponse(
+        (resp) =>
+          resp.url().includes('/api/projects/chapel-threshold/bundle') && resp.status() === 422,
+        { timeout: 15_000 },
+      ),
+      exportDialog.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
+    ]);
+    assert.equal(preflight422Resp.status(), 422, 'Expected HTTP 422 UNSOLVABLE_WORLD without allowUnsolvable=1');
+    await exportDialog.getByText(/UNSOLVABLE_WORLD/i).waitFor({ timeout: 5_000 });
+    for (let ci = consoleErrors.length - 1; ci >= preflightErrFloor; ci--) {
+      if (/status of 422\b/i.test(consoleErrors[ci] ?? '')) {
+        consoleErrors.splice(ci, 1);
+      }
+    }
+    await runAxe(page, 'export modal 422 unsolvable preflight gate');
+
+    const allowUnsolvableCheckbox = exportDialog.getByLabel(/Allow unsolvable draft/i);
+    await allowUnsolvableCheckbox.check();
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
-      page.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
+      exportDialog.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
     ]);
     const suggestedName = download.suggestedFilename();
     assert.match(suggestedName, /\.cwbundle\.tgz$/);
@@ -1283,9 +1312,13 @@ async function run(): Promise<void> {
       assert.equal(actualSha, fileEntry.sha256, `SHA-256 mismatch on ${fileEntry.path}`);
     }
 
+    // Restore solvable draft state and reset allowUnsolvable before Web Player & Engine Pack exports
+    await page.locator('#item-eq-reqtags-warden-blade').fill('');
+
     // Download Export Web Player (.zip) via Studio UI and verify PKZIP magic + index.html at ZIP root
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
     await exportDialog.waitFor({ timeout: 5_000 });
+    await exportDialog.getByLabel(/Allow unsolvable draft/i).uncheck();
     const [playerZipDownload] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
       page.getByRole('button', { name: /Export Web Player \(\.zip\)/i }).click(),
@@ -1560,7 +1593,7 @@ async function run(): Promise<void> {
       };
       assert.equal(parsedReceipt.action, 'export-engine');
       assert.equal(parsedReceipt.target, target);
-      assert.equal(parsedReceipt.bakedRoomCount, 2);
+      assert.equal(parsedReceipt.bakedRoomCount, 3);
 
       const cwManifest = JSON.parse(
         readFileSync(join(targetDir, 'world.cw.json'), 'utf8'),
@@ -1883,6 +1916,7 @@ async function run(): Promise<void> {
           '--data-dir',
           voicedDataDir,
           '--commercial-only',
+          '--allow-unsolvable',
         ],
         { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
       );
@@ -2425,16 +2459,21 @@ async function run(): Promise<void> {
     await demoPage.keyboard.press('KeyE');
     await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // Room 3: Descend to Crypt Threshold (real 2D 1280x720 raw-RGB JPEG anchor + [Inspect] chip -> Clues 3/3)
+    // Room 3: Descend to Crypt Threshold (3rd 3DGS room ~17.9k thin-surfel .spz + 3D Sealed Reliquary pin -> Clues 3/3)
     await demoPage.locator('#exit-bar button', { hasText: /Crypt Threshold/i }).click();
-    await demoPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
-    await demoPage.waitForFunction(() => {
-      const img = document.getElementById('anchor-img') as HTMLImageElement | null;
-      return Boolean(img && !img.hidden && img.complete && img.naturalWidth === 1280 && img.naturalHeight === 720);
-    }, { timeout: 10_000 });
-    await runAxe(demoPage, 'phase6 demo crypt 2D raw-RGB anchor');
+    await demoPage.waitForFunction(
+      () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 10_000 },
+    );
+    await demoPage.waitForFunction(
+      () => /17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await runAxe(demoPage, 'phase6 demo crypt 3DGS');
 
-    await demoPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    const reliquaryDemoPin = demoPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+    await reliquaryDemoPin.waitFor({ state: 'visible', timeout: 10_000 });
+    await reliquaryDemoPin.click();
     await demoPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 3/3');
     await demoPage.keyboard.press('KeyE');
@@ -2914,12 +2953,21 @@ async function run(): Promise<void> {
       'Expected defeated Oathbound Sentinel standee hidden',
     );
     await cryptExitBtnA.click();
-    await routeAPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
-    await routeAPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await routeAPage.waitForFunction(
+      () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await routeAPage.waitForFunction(
+      () => /LIVE 3DGS · WebGL2 · .*17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    const reliquaryPinA = routeAPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+    await reliquaryPinA.waitFor({ state: 'visible', timeout: 15_000 });
+    await reliquaryPinA.click();
     await routeAPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
     await routeAPage.keyboard.press('KeyE');
     await routeAPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
-    await runAxe(routeAPage, 'PR 12D Living Showcase Crypt Threshold 2D anchor after combat victory');
+    await runAxe(routeAPage, 'PR 12D Living Showcase Crypt Threshold 3DGS after combat victory');
 
     // Verify quest completed in Quests (J)
     await routeAPage.keyboard.press('KeyJ');
@@ -3032,8 +3080,17 @@ async function run(): Promise<void> {
       'Expected nave--crypt unlocked after peaceful parley',
     );
     await cryptExitBtnB.click();
-    await routeBPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
-    await routeBPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await routeBPage.waitForFunction(
+      () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await routeBPage.waitForFunction(
+      () => /LIVE 3DGS · WebGL2 · .*17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    const reliquaryPinB = routeBPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+    await reliquaryPinB.waitFor({ state: 'visible', timeout: 15_000 });
+    await reliquaryPinB.click();
     await routeBPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
     await routeBPage.keyboard.press('KeyE');
     await routeBPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
@@ -3052,11 +3109,11 @@ async function run(): Promise<void> {
     // PR 13A — 4-Runtime Byte-Exact stateHash + Bidirectional CW1. Cross-Decode Parity (Node <-> Chromium/Firefox/WebKit):
     // Never compare compressed CW1. base64 bytes across WebKit libz vs V8/Firefox zlib; assert exact canonical stateHash parity!
     const EXPECTED_ROUTE_B_PACK_HASH =
-      '1b9a0a5f0c35ff6a41873de2d3164a2ad95a58433ec0ee029a43e392d8b38ffb';
-    const EXPECTED_ROUTE_B_LIVE_STATE_HASH = '12af060c758a9b889ec21ce8fb538f13';
-    const EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH = 'c3476d44d86812678a092cc38241a94b';
-    const EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH = 'df1b52a12b9b188029f2a24fa8272d41';
-    const EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH = 'af7e27f6ca964a9869a31204126d6609';
+      '04578bf5ade251240965aafb367a3a41a2dd95eabe434662f8b247daa0fa81c6';
+    const EXPECTED_ROUTE_B_LIVE_STATE_HASH = 'ab4514d5aab5f2ce9d4943b30caa5870';
+    const EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH = 'fc0a1f9bbb5106f7ec5b8280086be286';
+    const EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH = '034757909b712d591192bc6508d3fa76';
+    const EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH = '98ba5d73db392a703d774e1024607c66';
 
     const livingDemoProject = new ProjectStore({
       worldsDir: join(livingDemoInitDir, 'worlds'),

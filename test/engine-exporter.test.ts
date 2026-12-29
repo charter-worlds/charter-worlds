@@ -145,7 +145,7 @@ describe('PR 7C Multi-Engine CLI Export (Godot · Unity · UE5 · glTF) & Python
       expect(receipt.action).toBe('export-engine');
       expect(receipt.target).toBe(target);
       expect(receipt.projectId).toBe(DEMO_PROJECT_ID);
-      expect(receipt.bakedRoomCount).toBe(2);
+      expect(receipt.bakedRoomCount).toBe(3);
       expect(receipt.commercialOnly).toBe(true);
 
       // Verify ZIP archive integrity with real Python zipfile.ZipFile.testzip()
@@ -161,7 +161,7 @@ describe('PR 7C Multi-Engine CLI Export (Godot · Unity · UE5 · glTF) & Python
       expect(manifest.formatVersion).toBe(1);
       expect(manifest.target).toBe(target);
       expect(manifest.auditSummary.solvable).toBe(true);
-      expect(manifest.auditSummary.bakedRoomCount).toBe(2);
+      expect(manifest.auditSummary.bakedRoomCount).toBe(3);
 
       const courtyard = manifest.rooms.find((r) => r.id === 'cloister-courtyard')!;
       const nave = manifest.rooms.find((r) => r.id === 'chapel-nave')!;
