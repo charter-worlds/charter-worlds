@@ -3520,6 +3520,10 @@
         {
           "hash": "ebc25f22379bf43db4fb4c96c60468451312caeae9fecc9f8da8acede532c245",
           "path": "docs/research/phase0-genie4-spike-report.md"
+        },
+        {
+          "hash": "9b0bc285c88592fa5daf3733d3574a98304fa3d20805fa9efd28ab5ca3817384",
+          "path": "docs/starter-pack-contract.md"
         }
       ],
       "globs": [
@@ -4996,7 +5000,7 @@
       "unresolvedSites": 5
     },
     {
-      "dynamicReads": 33,
+      "dynamicReads": 35,
       "dynamicSpawns": 4,
       "dynamicSpawnsInTests": 0,
       "dynamicWrites": 21,
@@ -5711,6 +5715,7 @@
             "parseAuditArgs",
             "parseBakeArgs",
             "parseBakeVoicesArgs",
+            "parseBridgeStarterPackArgs",
             "parseBundleArgs",
             "parseCanonArgs",
             "parseCliArgs",
@@ -5728,332 +5733,322 @@
             {
               "in": "readPackageVersion",
               "kind": "catch",
-              "line": 127
+              "line": 132
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 452
+              "line": 459
             },
             {
               "in": "parseBakeVoicesArgs",
               "kind": "throw",
-              "line": 511
+              "line": 518
             },
             {
               "in": "parseBakeVoicesArgs",
               "kind": "throw",
-              "line": 525
+              "line": 532
             },
             {
               "in": "parseBakeVoicesArgs",
               "kind": "throw",
-              "line": 535
+              "line": 542
             },
             {
               "in": "parseBakeVoicesArgs",
               "kind": "throw",
-              "line": 545
+              "line": 552
             },
             {
               "in": "parseBakeVoicesArgs",
               "kind": "throw",
-              "line": 558
+              "line": 565
             },
             {
               "in": "parseInspectArgs",
               "kind": "throw",
-              "line": 589
+              "line": 596
             },
             {
               "in": "parseInspectArgs",
               "kind": "throw",
-              "line": 610
+              "line": 617
             },
             {
               "in": "parseInspectArgs",
               "kind": "throw",
-              "line": 624
+              "line": 631
             },
             {
               "in": "parseDoctorArgs",
               "kind": "throw",
-              "line": 665
+              "line": 672
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 710
+              "line": 717
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 820
+              "line": 827
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 833
+              "line": 840
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 848
+              "line": 855
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 857
+              "line": 864
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 867
+              "line": 874
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 879
+              "line": 886
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 889
+              "line": 896
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 904
+              "line": 911
             },
             {
               "in": "parseBakeArgs",
               "kind": "catch",
-              "line": 932
+              "line": 939
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 934
+              "line": 941
             },
             {
               "in": "parseBakeArgs",
               "kind": "throw",
-              "line": 945
+              "line": 952
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 980
+              "line": 987
             },
             {
               "in": "parseAuditArgs",
               "kind": "throw",
-              "line": 1009
+              "line": 1016
             },
             {
               "in": "parseAuditArgs",
               "kind": "throw",
-              "line": 1023
+              "line": 1030
             },
             {
               "in": "parseSpdxLicenseArg",
               "kind": "throw",
-              "line": 1052
+              "line": 1059
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1089
+              "line": 1096
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1154
+              "line": 1161
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1166
+              "line": 1173
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1179
+              "line": 1186
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1191
+              "line": 1198
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1219
+              "line": 1226
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1231
+              "line": 1238
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1244
+              "line": 1251
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1256
+              "line": 1263
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1266
+              "line": 1273
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1280
+              "line": 1287
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1291
+              "line": 1298
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1300
+              "line": 1307
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1309
+              "line": 1316
             },
             {
               "in": "parseImportSpriteArgs",
               "kind": "throw",
-              "line": 1318
+              "line": 1325
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1367
+              "line": 1382
+            },
+            {
+              "in": "parseBridgeStarterPackArgs",
+              "kind": "throw",
+              "line": 1417
+            },
+            {
+              "in": "parseBridgeStarterPackArgs",
+              "kind": "throw",
+              "line": 1431
+            },
+            {
+              "in": "takeVal",
+              "kind": "throw",
+              "line": 1467
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1390
+              "line": 1490
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1402
+              "line": 1502
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1425
+              "line": 1525
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1439
+              "line": 1539
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1449
+              "line": 1549
             },
             {
               "in": "parseInitArgs",
               "kind": "throw",
-              "line": 1459
+              "line": 1559
             },
             {
               "in": "resolveExportPlayerTarget",
               "kind": "catch",
-              "line": 1504
+              "line": 1604
             },
             {
               "in": "parseCanonArgs",
               "kind": "throw",
-              "line": 1530
+              "line": 1630
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1548
+              "line": 1648
             },
             {
               "in": "parseCanonArgs",
               "kind": "throw",
-              "line": 1578
+              "line": 1678
             },
             {
               "in": "parseCanonArgs",
               "kind": "throw",
-              "line": 1592
+              "line": 1692
             },
             {
               "in": "parseBundleArgs",
               "kind": "throw",
-              "line": 1642
+              "line": 1742
             },
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1664
+              "line": 1764
             },
             {
               "in": "parseBundleArgs",
               "kind": "throw",
-              "line": 1705
+              "line": 1805
             },
             {
               "in": "parseBundleArgs",
               "kind": "throw",
-              "line": 1720
+              "line": 1820
             },
             {
               "in": "parseBundleArgs",
               "kind": "throw",
-              "line": 1729
+              "line": 1829
             },
             {
               "in": "parseBundleArgs",
               "kind": "throw",
-              "line": 1751
+              "line": 1851
             },
             {
               "in": "parseBundleArgs",
               "kind": "throw",
-              "line": 1768
-            },
-            {
-              "in": "parseExportArgs",
-              "kind": "throw",
-              "line": 1789
-            },
-            {
-              "in": "takeVal",
-              "kind": "throw",
-              "line": 1810
-            },
-            {
-              "in": "parseExportArgs",
-              "kind": "throw",
-              "line": 1852
-            },
-            {
-              "in": "parseExportArgs",
-              "kind": "throw",
-              "line": 1866
-            },
-            {
-              "in": "parseExportArgs",
-              "kind": "throw",
-              "line": 1878
+              "line": 1868
             },
             {
               "in": "parseExportArgs",
@@ -6063,345 +6058,385 @@
             {
               "in": "takeVal",
               "kind": "throw",
-              "line": 1936
+              "line": 1910
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1952
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1966
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1978
+            },
+            {
+              "in": "parseExportArgs",
+              "kind": "throw",
+              "line": 1989
+            },
+            {
+              "in": "takeVal",
+              "kind": "throw",
+              "line": 2036
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1973
+              "line": 2073
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1984
+              "line": 2084
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 1998
+              "line": 2098
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 2008
+              "line": 2108
             },
             {
               "in": "parsePlayArgs",
               "kind": "throw",
-              "line": 2018
+              "line": 2118
             },
             {
               "in": "takeValue",
               "kind": "throw",
-              "line": 2053
+              "line": 2153
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 2095
+              "line": 2195
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 2106
+              "line": 2206
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 2117
+              "line": 2217
             },
             {
               "in": "parseCliArgs",
               "kind": "throw",
-              "line": 2127
+              "line": 2227
             },
             {
               "in": "readRegularSpriteFile",
               "kind": "throw",
-              "line": 2214
+              "line": 2317
             },
             {
               "in": "readRegularSpriteFile",
               "kind": "throw",
-              "line": 2224
+              "line": 2327
             },
             {
               "in": "readFramesDirBuffers",
               "kind": "throw",
-              "line": 2237
+              "line": 2340
             },
             {
               "in": "readFramesDirBuffers",
               "kind": "throw",
-              "line": 2247
+              "line": 2350
             },
             {
               "in": "readFramesDirBuffers",
               "kind": "throw",
-              "line": 2260
+              "line": 2363
             },
             {
               "in": "readFramesDirBuffers",
               "kind": "throw",
-              "line": 2273
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2335
-            },
-            {
-              "in": "runCli",
-              "kind": "catch",
-              "line": 2344
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2346
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2348
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2361
-            },
-            {
-              "in": "runCli",
-              "kind": "catch",
               "line": 2376
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2377
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2394
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2406
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2415
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2467
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2476
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2485
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2494
+              "line": 2438
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2599
+              "line": 2447
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2601
+              "line": 2449
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2612
+              "line": 2451
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2665
+              "line": 2487
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2667
+              "line": 2489
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2678
+              "line": 2500
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2513
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2691
+              "line": 2528
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2693
+              "line": 2529
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2698
+              "line": 2546
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2558
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2567
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2628
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2637
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2646
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2655
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2784
+              "line": 2763
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2786
+              "line": 2765
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2797
+              "line": 2776
             },
             {
               "in": "runCli",
-              "kind": "throw",
+              "kind": "catch",
               "line": 2829
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2908
+              "line": 2831
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 2842
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 2960
+              "line": 2855
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2962
+              "line": 2857
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 2974
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 2985
+              "line": 2862
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 3035
+              "line": 2948
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3037
+              "line": 2950
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3051
+              "line": 2961
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3059
+              "line": 2993
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3072
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 3115
+              "line": 3124
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3117
+              "line": 3126
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3119
+              "line": 3138
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3128
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 3187
+              "line": 3149
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 3212
+              "line": 3199
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3214
+              "line": 3201
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3216
+              "line": 3215
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3223
             },
             {
               "in": "runCli",
               "kind": "catch",
-              "line": 3275
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
-              "line": 3277
-            },
-            {
-              "in": "runCli",
-              "kind": "throw",
               "line": 3279
             },
             {
               "in": "runCli",
+              "kind": "throw",
+              "line": 3281
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3283
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3292
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3351
+            },
+            {
+              "in": "runCli",
               "kind": "catch",
-              "line": 3296
+              "line": 3376
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3298
+              "line": 3378
             },
             {
               "in": "runCli",
               "kind": "throw",
-              "line": 3300
+              "line": 3380
+            },
+            {
+              "in": "runCli",
+              "kind": "catch",
+              "line": 3439
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3441
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3443
+            },
+            {
+              "in": "runCli",
+              "kind": "catch",
+              "line": 3460
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3462
+            },
+            {
+              "in": "runCli",
+              "kind": "throw",
+              "line": 3464
             },
             {
               "in": "isDirectCliInvocation",
               "kind": "catch",
-              "line": 3373
+              "line": 3537
             }
           ],
-          "hash": "582c315332c250549817e10ab1a3736d9fb895ce098dad88ca0f338b1cd4457f",
+          "hash": "f8cc600f62dafcb5608901da907e7f5ed922754e3bda834ea2b921023c819fed",
           "importsFiles": [
             "src/server/bake-runner.ts",
             "src/server/canon-bundle.ts",
@@ -6414,6 +6449,7 @@
             "src/server/project-init.ts",
             "src/server/project-store.ts",
             "src/server/sprite-codec.ts",
+            "src/server/starter-pack-bridge.ts",
             "src/server/studio-server.ts",
             "src/server/tar-bundle.ts",
             "src/server/voice-baker.ts",
@@ -6425,14 +6461,14 @@
             {
               "calls": [
                 {
-                  "line": 866,
+                  "line": 873,
                   "name": "isBakePreset",
                   "target": {
                     "file": "src/server/bake-runner.ts"
                   }
                 },
                 {
-                  "line": 918,
+                  "line": 925,
                   "name": "normalizeColabBakeConfig",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6447,7 +6483,7 @@
             {
               "calls": [
                 {
-                  "line": 1051,
+                  "line": 1058,
                   "name": "includes",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6455,7 +6491,7 @@
                 },
                 {
                   "branch": "!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…",
-                  "line": 1054,
+                  "line": 1061,
                   "name": "join",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6470,7 +6506,7 @@
             {
               "calls": [
                 {
-                  "line": 1051,
+                  "line": 1058,
                   "name": "includes",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6479,7 +6515,7 @@
                 },
                 {
                   "branch": "!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…",
-                  "line": 1054,
+                  "line": 1061,
                   "name": "join",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6495,7 +6531,7 @@
             {
               "calls": [
                 {
-                  "line": 1389,
+                  "line": 1489,
                   "name": "isInitGenreKey",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6503,14 +6539,14 @@
                 },
                 {
                   "branch": "!isInitGenreKey(raw)",
-                  "line": 1392,
+                  "line": 1492,
                   "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
                   }
                 },
                 {
-                  "line": 1401,
+                  "line": 1501,
                   "name": "isInitGenreKey",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6518,7 +6554,7 @@
                 },
                 {
                   "branch": "!isInitGenreKey(raw)",
-                  "line": 1404,
+                  "line": 1504,
                   "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -6534,7 +6570,7 @@
               "calls": [
                 {
                   "branch": "sub === 'engine'",
-                  "line": 1888,
+                  "line": 1988,
                   "name": "isEngineExportTarget",
                   "target": {
                     "file": "src/server/engine-exporter.ts"
@@ -6549,7 +6585,7 @@
             {
               "calls": [
                 {
-                  "line": 2153,
+                  "line": 2253,
                   "name": "redactSecrets",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -6564,7 +6600,7 @@
             {
               "calls": [
                 {
-                  "line": 2281,
+                  "line": 2384,
                   "name": "sortDirectionalFramePaths",
                   "target": {
                     "file": "src/server/sprite-codec.ts"
@@ -6632,14 +6668,40 @@
                       "target": null
                     }
                   ],
-                  "line": 2297,
+                  "line": 2400,
                   "name": "auditProjectWorkspace",
                   "target": {
                     "file": "src/server/tar-bundle.ts"
                   }
                 },
                 {
-                  "line": 1051,
+                  "inner": [
+                    {
+                      "line": 203,
+                      "name": "includes",
+                      "target": {
+                        "file": "src/shared/schema.ts"
+                      },
+                      "via": "parseSpdxLicense"
+                    },
+                    {
+                      "branch": "typeof raw !== 'string' || !(SPDX_ASSET_LICENSES as readonl…",
+                      "line": 206,
+                      "name": "join",
+                      "target": {
+                        "file": "src/shared/schema.ts"
+                      },
+                      "via": "parseSpdxLicense"
+                    }
+                  ],
+                  "line": 2458,
+                  "name": "bridgeStarterPack",
+                  "target": {
+                    "file": "src/server/starter-pack-bridge.ts"
+                  }
+                },
+                {
+                  "line": 1058,
                   "name": "includes",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6648,7 +6710,7 @@
                 },
                 {
                   "branch": "!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…",
-                  "line": 1054,
+                  "line": 1061,
                   "name": "join",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6657,7 +6719,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2359,
+                  "line": 2511,
                   "name": "getProject",
                   "receiver": "ProjectStore",
                   "target": {
@@ -6666,7 +6728,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2281,
+                  "line": 2384,
                   "name": "sortDirectionalFramePaths",
                   "target": {
                     "file": "src/server/sprite-codec.ts"
@@ -6675,7 +6737,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2511,
+                  "line": 2672,
                   "name": "stitchTurnaroundFramesToPng",
                   "target": {
                     "file": "src/server/sprite-codec.ts"
@@ -6683,7 +6745,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2535,
+                  "line": 2696,
                   "name": "inferAssetLicenseProvenance",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -6691,7 +6753,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2543,
+                  "line": 2707,
                   "name": "saveOccupantSprite",
                   "receiver": "ProjectStore",
                   "target": {
@@ -6700,7 +6762,7 @@
                 },
                 {
                   "branch": "importSpriteCmd",
-                  "line": 2569,
+                  "line": 2733,
                   "name": "saveHotspotSprite",
                   "receiver": "ProjectStore",
                   "target": {
@@ -6760,7 +6822,7 @@
                       "via": "analyzeColmapPoseHealth"
                     }
                   ],
-                  "line": 2645,
+                  "line": 2809,
                   "name": "inspectColmapDir",
                   "target": {
                     "file": "src/server/colmap-health.ts"
@@ -6768,7 +6830,7 @@
                 },
                 {
                   "branch": "doctorCmd.colab",
-                  "line": 2687,
+                  "line": 2851,
                   "name": "normalizeColabBakeConfig",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6776,7 +6838,7 @@
                 },
                 {
                   "branch": "doctorCmd.colab",
-                  "line": 2700,
+                  "line": 2864,
                   "name": "runColabBakeDoctor",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6784,7 +6846,7 @@
                 },
                 {
                   "branch": "doctorCmd",
-                  "line": 2718,
+                  "line": 2882,
                   "name": "runBakeDoctor",
                   "target": {
                     "file": "src/server/bake-runner.ts"
@@ -6878,14 +6940,14 @@
                     }
                   ],
                   "innerTruncated": true,
-                  "line": 2750,
+                  "line": 2914,
                   "name": "bakeProjectVoices",
                   "target": {
                     "file": "src/server/voice-baker.ts"
                   }
                 },
                 {
-                  "line": 866,
+                  "line": 873,
                   "name": "isBakePreset",
                   "target": {
                     "file": "src/server/bake-runner.ts"
@@ -6893,7 +6955,7 @@
                   "via": "parseBakeArgs"
                 },
                 {
-                  "line": 918,
+                  "line": 925,
                   "name": "normalizeColabBakeConfig",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -6968,7 +7030,7 @@
                       "via": "executeRemoteBakeInSession"
                     }
                   ],
-                  "line": 2807,
+                  "line": 2971,
                   "name": "bakeTownColab",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -7050,7 +7112,7 @@
                       "via": "executeRemoteBakeInSession"
                     }
                   ],
-                  "line": 2840,
+                  "line": 3004,
                   "name": "bakeRoomColab",
                   "target": {
                     "file": "src/server/colab-bake.ts"
@@ -7146,7 +7208,7 @@
                       "via": "bakeRoomLocal"
                     }
                   ],
-                  "line": 2881,
+                  "line": 3045,
                   "name": "bakeTownLocal",
                   "target": {
                     "file": "src/server/bake-runner.ts"
@@ -7235,14 +7297,14 @@
                       }
                     }
                   ],
-                  "line": 2919,
+                  "line": 3083,
                   "name": "bakeRoomLocal",
                   "target": {
                     "file": "src/server/bake-runner.ts"
                   }
                 },
                 {
-                  "line": 1389,
+                  "line": 1489,
                   "name": "isInitGenreKey",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -7251,7 +7313,7 @@
                 },
                 {
                   "branch": "!isInitGenreKey(raw)",
-                  "line": 1392,
+                  "line": 1492,
                   "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
@@ -7259,17 +7321,8 @@
                   "via": "parseInitArgs"
                 },
                 {
-                  "line": 1401,
+                  "line": 1501,
                   "name": "isInitGenreKey",
-                  "target": {
-                    "file": "src/server/project-init.ts"
-                  },
-                  "via": "parseInitArgs"
-                },
-                {
-                  "branch": "!isInitGenreKey(raw)",
-                  "line": 1404,
-                  "name": "join",
                   "target": {
                     "file": "src/server/project-init.ts"
                   },
@@ -10574,6 +10627,229 @@
           "path": "src/server/stage-relay.ts"
         },
         {
+          "entry": "parseStarterPackAnchors",
+          "entryRule": 4,
+          "exports": [
+            "bridgeStarterPack",
+            "discoverApprovedSdlabRecords",
+            "parseStarterPackAnchors",
+            "synthesizePlaceholderSheetPng"
+          ],
+          "failurePaths": [
+            {
+              "in": "validateSafeRelativePath",
+              "kind": "throw",
+              "line": 155
+            },
+            {
+              "in": "validateSafeRelativePath",
+              "kind": "throw",
+              "line": 163
+            },
+            {
+              "in": "validateSafeRelativePath",
+              "kind": "throw",
+              "line": 171
+            },
+            {
+              "in": "validateSafeRelativePath",
+              "kind": "throw",
+              "line": 181
+            },
+            {
+              "in": "validateSafeRelativePath",
+              "kind": "throw",
+              "line": 192
+            },
+            {
+              "in": "parseSpdxLicense",
+              "kind": "throw",
+              "line": 204
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 215
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 223
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 230
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 237
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 244
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 267
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 279
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 286
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 296
+            },
+            {
+              "in": "parseStarterPackAnchors",
+              "kind": "throw",
+              "line": 308
+            },
+            {
+              "in": "discoverApprovedSdlabRecords",
+              "kind": "catch",
+              "line": 396
+            },
+            {
+              "in": "bridgeStarterPack",
+              "kind": "throw",
+              "line": 518
+            },
+            {
+              "in": "bridgeStarterPack",
+              "kind": "throw",
+              "line": 529
+            },
+            {
+              "in": "bridgeStarterPack",
+              "kind": "catch",
+              "line": 539
+            },
+            {
+              "in": "bridgeStarterPack",
+              "kind": "throw",
+              "line": 540
+            },
+            {
+              "in": "bridgeStarterPack",
+              "kind": "throw",
+              "line": 564
+            }
+          ],
+          "hash": "3c4d64dd511d564d8426919f0209c0469882cb0211481ca10ea1caec6d7091e3",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 18,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/sharp",
+              "specifier": "sharp",
+              "typeOnly": false
+            }
+          ],
+          "importsFiles": [
+            "src/server/sprite-codec.ts",
+            "src/shared/schema.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/sharp"
+            }
+          ],
+          "path": "src/server/starter-pack-bridge.ts",
+          "sequences": [
+            {
+              "calls": [
+                {
+                  "line": 203,
+                  "name": "includes",
+                  "target": {
+                    "file": "src/shared/schema.ts"
+                  }
+                },
+                {
+                  "branch": "typeof raw !== 'string' || !(SPDX_ASSET_LICENSES as readonl…",
+                  "line": 206,
+                  "name": "join",
+                  "target": {
+                    "file": "src/shared/schema.ts"
+                  }
+                }
+              ],
+              "exported": false,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "parseSpdxLicense"
+            },
+            {
+              "calls": [
+                {
+                  "line": 203,
+                  "name": "includes",
+                  "target": {
+                    "file": "src/shared/schema.ts"
+                  },
+                  "via": "parseSpdxLicense"
+                },
+                {
+                  "branch": "typeof raw !== 'string' || !(SPDX_ASSET_LICENSES as readonl…",
+                  "line": 206,
+                  "name": "join",
+                  "target": {
+                    "file": "src/shared/schema.ts"
+                  },
+                  "via": "parseSpdxLicense"
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "parseStarterPackAnchors"
+            },
+            {
+              "calls": [
+                {
+                  "line": 203,
+                  "name": "includes",
+                  "target": {
+                    "file": "src/shared/schema.ts"
+                  },
+                  "via": "parseSpdxLicense"
+                },
+                {
+                  "branch": "typeof raw !== 'string' || !(SPDX_ASSET_LICENSES as readonl…",
+                  "line": 206,
+                  "name": "join",
+                  "target": {
+                    "file": "src/shared/schema.ts"
+                  },
+                  "via": "parseSpdxLicense"
+                }
+              ],
+              "exported": true,
+              "invokedAtTopLevel": false,
+              "isDefaultExport": false,
+              "name": "bridgeStarterPack"
+            }
+          ]
+        },
+        {
           "entry": "createStudioServer",
           "entryRule": 4,
           "exports": [
@@ -12642,11 +12918,11 @@
       "origin": "authored",
       "outsidePlaces": [
         {
-          "reads": 54,
+          "reads": 61,
           "where": [
             "caller"
           ],
-          "writes": 36
+          "writes": 40
         },
         {
           "reads": 2,
@@ -12663,13 +12939,13 @@
           "writes": 5
         }
       ],
-      "outsideReads": 78,
-      "outsideWrites": 41,
+      "outsideReads": 85,
+      "outsideWrites": 45,
       "role": "code",
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 59,
+      "testedBy": 60,
       "unresolvedNamed": [
         {
           "path": "src/server/stage-relay.ts",
@@ -15046,7 +15322,7 @@
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 79,
+      "testedBy": 80,
       "unresolvedSites": 0
     },
     {
@@ -15237,7 +15513,7 @@
           "path": "site/src/content/docs/handbook/local-baking.md"
         },
         {
-          "hash": "302e514f16726bea41a62cb7d10e60579e61b5c797fd55f3f7cb4548c1a7b06b",
+          "hash": "76c44b9a72fb5dcde00fd28ca5dd107b232b7485fbdd1311066d8ca90de35ef8",
           "path": "site/src/content/docs/handbook/reference.md"
         },
         {
@@ -15419,8 +15695,8 @@
     },
     {
       "dynamicReads": 0,
-      "dynamicSpawns": 58,
-      "dynamicSpawnsInTests": 58,
+      "dynamicSpawns": 59,
+      "dynamicSpawnsInTests": 59,
       "dynamicWrites": 0,
       "entryPoints": [],
       "externals": 0,
@@ -19807,6 +20083,61 @@
           "testFramework": "vitest"
         },
         {
+          "hash": "f64a6f4f8e5698476f793ac2830fe871d5c111a188511fb89c81cc67e6327dae",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 9,
+              "names": [
+                {
+                  "name": "default"
+                }
+              ],
+              "purl": "pkg:npm/sharp",
+              "specifier": "sharp",
+              "typeOnly": false
+            },
+            {
+              "form": "import",
+              "line": 10,
+              "names": [
+                {
+                  "name": "afterEach"
+                },
+                {
+                  "name": "describe"
+                },
+                {
+                  "name": "expect"
+                },
+                {
+                  "name": "it"
+                }
+              ],
+              "purl": "pkg:npm/vitest",
+              "specifier": "vitest",
+              "typeOnly": false
+            }
+          ],
+          "importsFiles": [
+            "src/server/cli.ts",
+            "src/server/project-store.ts",
+            "src/server/starter-pack-bridge.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/sharp"
+            },
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/vitest"
+            }
+          ],
+          "path": "test/starter-pack-bridge.test.ts",
+          "testFramework": "vitest"
+        },
+        {
           "hash": "3eb148bb8065e66bd9b96db6255e65279349449acd4dbd603b0c8a8eab09249d",
           "importNames": [
             {
@@ -20853,7 +21184,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -20868,7 +21199,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 84
+          "files": 85
         }
       ],
       "readers": [],
@@ -21498,6 +21829,13 @@
         {
           "job": "build-and-test",
           "matched": true,
+          "path": "test/starter-pack-bridge.test.ts",
+          "runKind": "executes",
+          "via": "vitest vitest.config.ts"
+        },
+        {
+          "job": "build-and-test",
+          "matched": true,
           "path": "test/stub-adapter.test.ts",
           "runKind": "executes",
           "via": "vitest vitest.config.ts"
@@ -21643,7 +21981,7 @@
           "via": "eslint eslint.config.mjs"
         }
       ],
-      "runsCount": 98,
+      "runsCount": 99,
       "secrets": [],
       "sends": {
         "deploysPages": false,
@@ -21659,7 +21997,7 @@
       "tests": [
         {
           "config": "vitest.config.ts",
-          "files": 82,
+          "files": 83,
           "job": "build-and-test",
           "runner": "vitest",
           "step": "Verify lint, types, builds, tests, notices, and CLI",
@@ -21671,7 +22009,7 @@
         {
           "config": "vitest.config.ts",
           "coverage": true,
-          "files": 82,
+          "files": 83,
           "job": "build-and-test",
           "runner": "vitest",
           "step": "Run Vitest coverage report",
@@ -21912,7 +22250,7 @@
             "file": "src/server/colmap-parser.ts",
             "from": "test/fuzz/colmap-parser.fuzz.test.ts"
           },
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -22277,7 +22615,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -22656,7 +22994,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -22671,7 +23009,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 84
+          "files": 85
         }
       ],
       "readers": [],
@@ -23240,6 +23578,13 @@
         {
           "job": "build",
           "matched": true,
+          "path": "test/starter-pack-bridge.test.ts",
+          "runKind": "executes",
+          "via": "vitest vitest.config.ts"
+        },
+        {
+          "job": "build",
+          "matched": true,
           "path": "test/stub-adapter.test.ts",
           "runKind": "executes",
           "via": "vitest vitest.config.ts"
@@ -23343,7 +23688,7 @@
           "via": "eslint eslint.config.mjs"
         }
       ],
-      "runsCount": 96,
+      "runsCount": 97,
       "secrets": [
         "GITHUB_TOKEN"
       ],
@@ -23372,7 +23717,7 @@
       "tests": [
         {
           "config": "vitest.config.ts",
-          "files": 82,
+          "files": 83,
           "job": "build",
           "runner": "vitest",
           "step": "Verify lint, build, types, tests, notices, and CLI",
@@ -23873,7 +24218,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -24198,7 +24543,7 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 32
+          "files": 33
         },
         {
           "boundary": "shared",
@@ -24453,8 +24798,8 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "1cd98350839d197bdeea9d9be0928235c3b03e5e",
-    "tracked": 302
+    "commit": "f8b2f744619067bf89efc9286ed5ce9f80e3fbc6",
+    "tracked": 305
   },
   "landings": [
     {
@@ -25845,6 +26190,6 @@
   "packagesPublished": [],
   "submodules": [],
   "symlinks": [],
-  "testFiles": 90,
+  "testFiles": 91,
   "unassigned": []
 }

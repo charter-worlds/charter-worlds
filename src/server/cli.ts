@@ -61,6 +61,11 @@ import {
 } from './project-init.js';
 import { ProjectStore } from './project-store.js';
 import {
+  StarterPackBridgeError,
+  bridgeStarterPack,
+  type BridgedSpriteSourceKind,
+} from './starter-pack-bridge.js';
+import {
   SpriteCodecError,
   sortDirectionalFramePaths,
   stitchTurnaroundFramesToPng,
@@ -166,6 +171,8 @@ Usage:
     (--room <id> (--occupant <id> | --hotspot <id> [--state <id>]) (--sheet <file> | --frames-dir <dir>)
     | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>]
     [--attribution <text>] [--generator <id>] [--dry-run] [--json]
+  charter-worlds bridge-starter-pack <world-dir> [--anchors <file>] [--out <manifest.json>]
+    [--placeholders-dir <dir>] [--json]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>]
     [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
@@ -1348,6 +1355,99 @@ export function parseImportSpriteArgs(argv: readonly string[]): ImportSpriteCliC
   };
 }
 
+export interface BridgeStarterPackCliCommand {
+  readonly kind: 'bridge-starter-pack';
+  readonly worldDir: string;
+  readonly anchorsPath?: string;
+  readonly outManifestPath: string;
+  readonly placeholdersDir?: string;
+  readonly json: boolean;
+}
+
+export function parseBridgeStarterPackArgs(
+  argv: readonly string[],
+): BridgeStarterPackCliCommand | null {
+  if (argv[0] !== 'bridge-starter-pack') return null;
+
+  let anchorsPath: string | undefined;
+  let outManifestPath: string | undefined;
+  let placeholdersDir: string | undefined;
+  let json = false;
+  const positionals: string[] = [];
+  let endOfOpts = false;
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (next === undefined) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `${flag} requires a value.`,
+        hint: 'Run "charter-worlds --help" to see valid bridge-starter-pack flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (!endOfOpts && arg === '--') {
+      endOfOpts = true;
+      continue;
+    }
+    if (!endOfOpts && arg === '--json') {
+      json = true;
+    } else if (!endOfOpts && arg === '--anchors') {
+      anchorsPath = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--anchors=')) {
+      anchorsPath = resolve(arg.slice('--anchors='.length));
+    } else if (!endOfOpts && arg === '--out') {
+      outManifestPath = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--out=')) {
+      outManifestPath = resolve(arg.slice('--out='.length));
+    } else if (!endOfOpts && arg === '--placeholders-dir') {
+      placeholdersDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--placeholders-dir=')) {
+      placeholdersDir = resolve(arg.slice('--placeholders-dir='.length));
+    } else if (!endOfOpts && arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown bridge-starter-pack flag: ${arg}`,
+        hint: 'Run "charter-worlds --help" to see valid bridge-starter-pack flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const rawWorldDir = positionals[0];
+  if (!rawWorldDir) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_WORLD_DIR',
+      message: 'bridge-starter-pack requires a <world-dir> path.',
+      hint: 'Example: charter-worlds bridge-starter-pack ../hesperia --out ./hesperia-manifest.json',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  const worldDir = resolve(rawWorldDir);
+  return {
+    kind: 'bridge-starter-pack',
+    worldDir,
+    ...(anchorsPath ? { anchorsPath } : {}),
+    outManifestPath: outManifestPath ?? resolve(process.cwd(), 'starter-pack-manifest.json'),
+    ...(placeholdersDir ? { placeholdersDir } : {}),
+    json,
+  };
+}
+
 export function parseInitArgs(argv: readonly string[]): InitCliCommand | null {
   if (argv[0] !== 'init') return null;
 
@@ -2207,6 +2307,9 @@ interface SpriteImportManifestItem {
   generator?: string;
   worldHeightMeters?: number;
   worldWidthMeters?: number;
+  placeholder?: boolean;
+  sourceKind?: BridgedSpriteSourceKind;
+  sdlabRecordId?: string;
 }
 
 function readRegularSpriteFile(filePath: string): Buffer {
@@ -2349,6 +2452,55 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     }
   }
 
+  const bridgeCmd = parseBridgeStarterPackArgs(argv);
+  if (bridgeCmd) {
+    try {
+      const result = await bridgeStarterPack({
+        worldDir: bridgeCmd.worldDir,
+        anchorsPath: bridgeCmd.anchorsPath,
+        outManifestPath: bridgeCmd.outManifestPath,
+        placeholdersDir: bridgeCmd.placeholdersDir,
+      });
+      const payload = {
+        action: 'bridge-starter-pack',
+        worldId: result.manifest.worldId,
+        worldTitle: result.manifest.worldTitle,
+        manifestPath: result.manifestPath,
+        placeholdersDir: result.placeholdersDir,
+        summary: result.manifest.summary,
+        sprites: result.manifest.sprites,
+      };
+      if (bridgeCmd.json) {
+        console.log(JSON.stringify(payload, null, 2));
+      } else {
+        const s = result.manifest.summary;
+        console.log(
+          [
+            `Bridged starter pack "${result.manifest.worldTitle}" (${result.manifest.worldId}):`,
+            `  Manifest:     ${result.manifestPath}`,
+            `  Total:        ${s.totalSprites} sprite(s) (${s.approvedPlateCount} approved plate(s), ${s.placeholderCount} placeholder(s))`,
+            ...(s.hasPlaceholders ? [`  Placeholders: ${result.placeholdersDir}`] : []),
+          ].join('\n'),
+        );
+      }
+      return;
+    } catch (err) {
+      if (err instanceof StarterPackBridgeError) {
+        throw new CliExitError(
+          {
+            code: err.code,
+            message: err.message,
+            hint: err.hint,
+            retryable: false,
+            exitCode: 1,
+          },
+          err,
+        );
+      }
+      throw err;
+    }
+  }
+
   const importSpriteCmd = parseImportSpriteArgs(argv);
   if (importSpriteCmd) {
     const resolvedTarget = resolveExportPlayerTarget(
@@ -2438,6 +2590,15 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           generator: entry.generator ?? importSpriteCmd.generatorId,
           worldHeightMeters: entry.worldHeightMeters ?? importSpriteCmd.worldHeightMeters,
           worldWidthMeters: entry.worldWidthMeters ?? importSpriteCmd.worldWidthMeters,
+          placeholder: typeof entry.placeholder === 'boolean' ? entry.placeholder : undefined,
+          sourceKind:
+            entry.sourceKind === 'approved-plate' || entry.sourceKind === 'placeholder'
+              ? entry.sourceKind
+              : undefined,
+          sdlabRecordId:
+            typeof entry.sdlabRecordId === 'string' && entry.sdlabRecordId.trim()
+              ? entry.sdlabRecordId.trim()
+              : undefined,
         });
       }
     } else {
@@ -2534,6 +2695,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
               item.license ??
               inferAssetLicenseProvenance(item.generator ?? 'cli-import-sprite').license,
             ...(sourceFrames ? { orderedFrames: sourceFrames } : { sheetPath: item.sheet }),
+            ...(item.placeholder !== undefined ? { placeholder: item.placeholder } : {}),
+            ...(item.sourceKind ? { sourceKind: item.sourceKind } : {}),
+            ...(item.sdlabRecordId ? { sdlabRecordId: item.sdlabRecordId } : {}),
             dryRun: true,
           });
           continue;
