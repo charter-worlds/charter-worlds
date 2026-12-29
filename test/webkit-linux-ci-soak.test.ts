@@ -3,7 +3,7 @@
 // test/webkit-linux-ci-soak.test.ts
 // Verifies that PR CI runs WebKit on ubuntu-24.04 with Xvfb + Mesa llvmpipe (zero macos-15
 // dependency), that soak.yml runs a required Linux WebKit leg alongside an isolated native
-// macOS Metal leg with distinct step-summary reporting, and that studio-smoke.pw.ts launches
+// macOS Metal leg with distinct step-summary reporting, and that playwright.config.ts launches
 // WebKit cleanly under Linux Xvfb while remaining headless on macOS.
 
 import { readFileSync } from 'node:fs';
@@ -37,7 +37,7 @@ describe('WebKit Linux CI & macOS Soak configuration', () => {
     expect(webkitJob).toContain("LIBGL_ALWAYS_SOFTWARE: '1'");
     expect(webkitJob).toContain('GALLIUM_DRIVER: llvmpipe');
     expect(webkitJob).toContain(
-      "xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit",
+      "xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=webkit",
     );
   });
 
@@ -53,7 +53,7 @@ describe('WebKit Linux CI & macOS Soak configuration', () => {
     expect(fourRuntimeJob).toContain("LIBGL_ALWAYS_SOFTWARE: '1'");
     expect(fourRuntimeJob).toContain('GALLIUM_DRIVER: llvmpipe');
     expect(fourRuntimeJob).toContain(
-      "xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit",
+      "xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=webkit",
     );
 
     const macosJob = extractJobSection(soakYml, 'webkit-macos-metal-soak');
@@ -63,7 +63,7 @@ describe('WebKit Linux CI & macOS Soak configuration', () => {
     expect(macosJob).toContain('runner_acquired:');
     expect(macosJob).toContain('test_outcome:');
     expect(macosJob).toContain('./node_modules/.bin/playwright install webkit');
-    expect(macosJob).toContain('./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit');
+    expect(macosJob).toContain('npx playwright test --project=webkit');
 
     const summaryJob = extractJobSection(soakYml, 'webkit-soak-summary');
     expect(summaryJob).toContain('runs-on: ubuntu-24.04');
@@ -74,14 +74,15 @@ describe('WebKit Linux CI & macOS Soak configuration', () => {
     expect(summaryJob).toContain('WebKit (macOS · Apple Metal)');
   });
 
-  it('launches WebKit under Linux Xvfb when DISPLAY is set while keeping macOS headless in studio-smoke.pw.ts', () => {
-    const e2eSrc = readFileSync(resolve(REPO_ROOT, 'test/e2e/studio-smoke.pw.ts'), 'utf8').replace(/\r\n/g, '\n');
-    const launchFnMatch = /async function launchBrowserEngine[\s\S]*?\n\}/.exec(e2eSrc);
-    expect(launchFnMatch).not.toBeNull();
-    const launchFn = launchFnMatch?.[0] ?? '';
+  it('launches WebKit under Linux Xvfb when DISPLAY is set while keeping macOS headless in playwright.config.ts', () => {
+    const configSrc = readFileSync(resolve(REPO_ROOT, 'playwright.config.ts'), 'utf8').replace(/\r\n/g, '\n');
 
-    expect(launchFn).toContain("if (engine === 'webkit')");
-    expect(launchFn).toContain("process.platform === 'linux' && Boolean(process.env.DISPLAY)");
-    expect(launchFn).toContain('webkit.launch({ headless: !useLinuxXvfb })');
+    expect(configSrc).toContain("process.platform === 'linux' && Boolean(process.env.DISPLAY)");
+    const webkitProjectMatch = /name:\s*'webkit'[\s\S]*?\n\s*\},/.exec(configSrc);
+    expect(webkitProjectMatch).not.toBeNull();
+    const webkitProject = webkitProjectMatch?.[0] ?? '';
+
+    expect(webkitProject).toContain("browserName: 'webkit'");
+    expect(webkitProject).toContain('headless: !useLinuxXvfb');
   });
 });

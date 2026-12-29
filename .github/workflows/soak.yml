@@ -202,7 +202,7 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser firefox
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=firefox
 
       - name: Install Playwright WebKit, Xvfb, and Mesa software WebGL2 libraries
         if: matrix.browser == 'webkit-linux'
@@ -217,7 +217,18 @@ jobs:
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           GALLIUM_DRIVER: llvmpipe
-        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=webkit
+
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-e2e-artifacts-${{ matrix.browser }}
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Clean-room published npm tarball smoke test
         id: npm-smoke
@@ -355,7 +366,18 @@ jobs:
 
       - name: Run headless WebKit (macOS Metal) WebGL2 + axe-core WCAG 2.1 AA E2E smoke
         id: e2e-webkit-macos
-        run: ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
+        run: npx playwright test --project=webkit
+
+      - name: Upload macOS WebKit Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-e2e-artifacts-${{ matrix.browser }}
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Write macOS Metal WebKit soak summary
         if: ${{ !cancelled() }}

@@ -23,13 +23,13 @@ npm run test:coverage
 node scripts/verify-reproducible-build.mjs
 ```
 
-To run the real headless browser WebGL2 + `@axe-core/playwright` WCAG 2.1 AA E2E smoke locally (CI runs all three engines — Chromium & Firefox on `ubuntu-24.04`, WebKit on `macos-15`):
+To run the real headless browser WebGL2 + `@axe-core/playwright` WCAG 2.1 AA E2E smoke locally (PR CI runs all three engines — Chromium, Firefox & WebKit — on `ubuntu-24.04`, with native `macos-15` Metal WebKit in weekly/manual soak):
 
 ```bash
 ./node_modules/.bin/playwright install chromium firefox webkit
 npm run test:e2e
-npx tsx test/e2e/studio-smoke.pw.ts --browser firefox
-npx tsx test/e2e/studio-smoke.pw.ts --browser webkit
+npx playwright test --project=firefox
+npx playwright test --project=webkit
 ```
 
 To verify the optional Python Track B harness offline (`$0.00` CPU-only):
@@ -69,7 +69,7 @@ Signed-off-by: Your Name <you@example.com>
 Looking for a well-scoped first contribution? These three self-contained specs are ready to pick up:
 
 1. **`.cwbundle.tgz` CLI inspection command (`charter-worlds bundle inspect <file>`):** Read `bundle-manifest.json` using `decodeSafeUstar()` in `src/server/tar-bundle.ts` without extracting to disk, and print a structured JSON or table summary of rooms, byte lengths, SHA-256 digests, and asset licenses (`Commercial OK` vs `CC-BY-NC-SA-4.0`). Add unit tests in `test/tar-bundle.test.ts`.
-2. **Keyboard shortcut help sheet in Studio (`?` toggle):** Add an accessible `role="dialog"` cheat sheet in `src/client/App.tsx` documenting `WASD`, mouse look, `KeyR` spawn reset, `Escape` modal dismissal, and graph node `Enter`/`Space` navigation, verified with `@axe-core/playwright` in `test/e2e/studio-smoke.pw.ts`.
+2. **Keyboard shortcut help sheet in Studio (`?` toggle):** Add an accessible `role="dialog"` cheat sheet in `src/client/App.tsx` documenting `WASD`, mouse look, `KeyR` spawn reset, `Escape` modal dismissal, and graph node `Enter`/`Space` navigation, verified with `@axe-core/playwright` in `test/e2e/studio-authoring.spec.ts`.
 3. **SPZ v1/v2 fixture round-trip fuzz generator (`test/fuzz/splat-codec.fuzz.test.ts`):** Extend the existing `fast-check` suite with structured valid SPZ v2 binary headers (varied `fractionalBits` and SH degrees) asserting deterministic `inspectSplatBytes()` + `decodeSplatBytes()` invariants across decimation budgets.
 
 ---

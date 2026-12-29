@@ -125,54 +125,69 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 3,
+      "added": 11,
       "assigned": 0,
-      "changed": 2,
+      "changed": 9,
       "moved": 0,
-      "parts": 4,
-      "removed": 0,
+      "parts": 3,
+      "removed": 1,
       "unassigned": 0
     },
     "items": [
       {
         "kind": "door",
-        "sentence": "CI now also runs test/starter-pack-bridge.test.ts.",
+        "sentence": "CI now also checks playwright.config.ts.",
         "subjects": [
           ".github/workflows/ci.yml",
-          "test/starter-pack-bridge.test.ts"
+          "playwright.config.ts"
         ]
       },
       {
         "kind": "door",
-        "sentence": "Release now also runs test/starter-pack-bridge.test.ts.",
+        "sentence": "CI no longer runs test/e2e/studio-smoke.pw.ts.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "test/e2e/studio-smoke.pw.ts"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "Release now also checks playwright.config.ts.",
         "subjects": [
           ".github/workflows/release.yml",
-          "test/starter-pack-bridge.test.ts"
+          "playwright.config.ts"
         ]
       },
       {
-        "kind": "sequence",
-        "sentence": "In src/server/cli.ts, `runCli` gained a step, `bridgeStarterPack`, before `includes`.",
+        "kind": "door",
+        "sentence": "And 1 more change to a door.",
+        "subjects": []
+      },
+      {
+        "kind": "landing",
+        "sentence": "playwright.config.ts is now read by test/webkit-linux-ci-soak.test.ts.",
         "subjects": [
-          "src/server/cli.ts"
+          "playwright.config.ts",
+          "test/webkit-linux-ci-soak.test.ts"
         ]
       },
       {
-        "kind": "sequence",
-        "sentence": "In src/server/cli.ts, `runCli` lost a step, `join`.",
+        "kind": "landing",
+        "sentence": "test/e2e/ is now read by playwright.config.ts.",
         "subjects": [
-          "src/server/cli.ts"
+          "test/e2e/",
+          "playwright.config.ts"
         ]
       },
       {
         "kind": "counts",
-        "sentence": "3 files added and 2 changed content, across 4 parts.",
+        "sentence": "11 files added, 1 removed and 9 changed content, across 3 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "1cd98350839d197bdeea9d9be0928235c3b03e5e",
-      "generatedAt": "2026-12-29T05:02:23.216Z"
+      "commit": "f8b2f744619067bf89efc9286ed5ce9f80e3fbc6",
+      "generatedAt": "2026-12-29T05:11:47.176Z"
     },
     "unchanged": false
   },
@@ -258,19 +273,20 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "f8b2f744619067bf89efc9286ed5ce9f80e3fbc6",
+  "commit": "2541356cd231858668b69816f1e6b5bf4d5b8f08",
   "defaultBranch": "main",
-  "derived": "14 parts, mostly TypeScript (203 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
+  "derived": "14 parts, mostly TypeScript (213 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
     {
       "checks": [
         "eslint.config.mjs",
+        "playwright.config.ts",
         "scripts/",
         "test/",
         "vitest.config.ts"
       ],
-      "checksCount": 4,
-      "checksMore": 1,
+      "checksCount": 5,
+      "checksMore": 95,
       "file": ".github/workflows/ci.yml",
       "id": ".github/workflows/ci.yml",
       "landings": [],
@@ -303,7 +319,7 @@
         {
           "boundary": "root",
           "depth": 0,
-          "files": 4
+          "files": 5
         },
         {
           "boundary": "scripts",
@@ -328,7 +344,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 85
+          "files": 94
         }
       ],
       "runs": [
@@ -337,7 +353,6 @@
         "scripts/verify-reproducible-build.mjs",
         "scripts/verify-site-docs.mjs",
         "src/server/cli.ts",
-        "test/e2e/studio-smoke.pw.ts",
         "bench/colab/test_bench_cpu.py",
         "site/astro.config.mjs",
         "site/src/",
@@ -428,8 +443,8 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 95,
-      "runsMore": 204,
+      "runsCount": 94,
+      "runsMore": 203,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -441,12 +456,13 @@
     {
       "checks": [
         "eslint.config.mjs",
+        "playwright.config.ts",
         "scripts/",
         "test/",
         "vitest.config.ts"
       ],
-      "checksCount": 4,
-      "checksMore": 1,
+      "checksCount": 5,
+      "checksMore": 95,
       "file": ".github/workflows/release.yml",
       "id": ".github/workflows/release.yml",
       "landings": [],
@@ -474,7 +490,7 @@
         {
           "boundary": "root",
           "depth": 0,
-          "files": 4
+          "files": 5
         },
         {
           "boundary": "scripts",
@@ -499,7 +515,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 85
+          "files": 94
         }
       ],
       "runs": [
@@ -666,14 +682,13 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 20
+          "files": 19
         }
       ],
       "runs": [
         "scripts/run-soak-checks.mjs",
         "scripts/verify-reproducible-build.mjs",
         "scripts/verify-site-docs.mjs",
-        "test/e2e/studio-smoke.pw.ts",
         "site/astro.config.mjs",
         "site/src/",
         "src/",
@@ -698,8 +713,8 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 27,
-      "runsMore": 136,
+      "runsCount": 26,
+      "runsMore": 135,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -1064,7 +1079,7 @@
       "writers": []
     }
   ],
-  "generatedAt": "2026-12-29T05:11:47.176Z",
+  "generatedAt": "2026-12-29T05:26:45.851Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
     "21 writes and 45 reads use paths built at run time and are not named here.",
@@ -1072,7 +1087,7 @@
     "11 writes and 24 reads go to a temporary directory, not to this repository.",
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
     "8 reads go to the directory the command is run in, not to this repository.",
-    "72 commands are built at run time and not followed, 59 of them in tests.",
+    "75 commands are built at run time and not followed, 62 of them in tests.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -1467,108 +1482,6 @@
           "phrase": "`isInitGenreKey`"
         }
       ]
-    },
-    {
-      "entry": "run",
-      "file": "test/e2e/studio-smoke.pw.ts",
-      "inner": [
-        {
-          "file": "src/shared/snapshot-codec.ts",
-          "name": "decodeClipboardSaveCode",
-          "part": "shared",
-          "partLabel": "shared",
-          "phrase": "`decodeClipboardSaveCode`",
-          "steps": [
-            {
-              "name": "computeCanonicalStateHash",
-              "part": "shared",
-              "partLabel": "shared",
-              "phrase": "`computeCanonicalStateHash`"
-            },
-            {
-              "name": "sampleWalkGridFloorY",
-              "part": "shared",
-              "partLabel": "shared",
-              "phrase": "`sampleWalkGridFloorY`"
-            }
-          ]
-        },
-        {
-          "file": "src/shared/snapshot-codec.ts",
-          "name": "decodeClipboardSaveCode",
-          "part": "shared",
-          "partLabel": "shared",
-          "phrase": "`decodeClipboardSaveCode`",
-          "steps": [
-            {
-              "name": "computeCanonicalStateHash",
-              "part": "shared",
-              "partLabel": "shared",
-              "phrase": "`computeCanonicalStateHash`"
-            },
-            {
-              "name": "sampleWalkGridFloorY",
-              "part": "shared",
-              "partLabel": "shared",
-              "phrase": "`sampleWalkGridFloorY`"
-            }
-          ]
-        }
-      ],
-      "part": "test",
-      "partLabel": "test",
-      "phrase": "`run`",
-      "steps": [
-        {
-          "name": "synthesizeDeterministicSpeechWav",
-          "part": "server",
-          "partLabel": "server",
-          "phrase": "`synthesizeDeterministicSpeechWav`"
-        },
-        {
-          "name": "decodeSafeUstar",
-          "part": "server",
-          "partLabel": "server",
-          "phrase": "`decodeSafeUstar`"
-        },
-        {
-          "name": "synthesizeDeterministicSpeechWav",
-          "part": "server",
-          "partLabel": "server",
-          "phrase": "`synthesizeDeterministicSpeechWav`"
-        },
-        {
-          "name": "saveVoiceStem",
-          "part": "server",
-          "partLabel": "server",
-          "phrase": "`saveVoiceStem`",
-          "receiver": "ProjectStore"
-        },
-        {
-          "name": "decodeClipboardSaveCode",
-          "part": "shared",
-          "partLabel": "shared",
-          "phrase": "`decodeClipboardSaveCode`"
-        },
-        {
-          "name": "create",
-          "part": "shared",
-          "partLabel": "shared",
-          "phrase": "`create`"
-        },
-        {
-          "name": "decodeClipboardSaveCode",
-          "part": "shared",
-          "partLabel": "shared",
-          "phrase": "`decodeClipboardSaveCode`"
-        },
-        {
-          "name": "create",
-          "part": "shared",
-          "partLabel": "shared",
-          "phrase": "`create`"
-        }
-      ]
     }
   ],
   "startDoor": ".github/workflows/ci.yml",
@@ -1581,15 +1494,15 @@
   ],
   "summary": "Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter",
   "summaryFrom": "person",
-  "testFiles": 91,
+  "testFiles": 100,
   "testedBy": {
     "adapters": 32,
     "bench": 1,
     "client": 13,
     "player": 7,
     "scripts": 2,
-    "server": 60,
-    "shared": 80
+    "server": 69,
+    "shared": 82
   },
   "testedCodeParts": 7,
   "unnamedWrites": 21,
