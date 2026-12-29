@@ -709,7 +709,7 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
     }
   });
 
-  it('emits zero @google/genai, @mcptoolshop/voice-soundboard-core, or react references in dist/**/*.d.ts and omits all from production CycloneDX SBOM', () => {
+  it('emits zero @google/genai, @mcptoolshop/voice-soundboard-core, or react references in dist/**/*.d.ts and generates an accurate production CycloneDX SBOM', () => {
     const distDir = resolve(process.cwd(), 'dist');
     if (existsSync(distDir)) {
       const dtsFiles = collectFilesRecursive(distDir, new Set(['.ts'])).filter((f) =>
@@ -737,41 +737,73 @@ describe('PR 4A-1 Secret/Identity Leak Scan & Zero Non-Loopback Offline Sockets'
     );
 
     const sbom = JSON.parse(sbomRaw) as {
-      components?: Array<{ name?: string; group?: string; purl?: string }>;
+      specVersion?: string;
+      metadata?: { component?: { name?: string; version?: string } };
+      components?: Array<{
+        name?: string;
+        group?: string;
+        version?: string;
+        purl?: string;
+        licenses?: Array<{ license?: { id?: string }; expression?: string }>;
+        hashes?: Array<{ alg?: string; content?: string }>;
+      }>;
       dependencies?: Array<{ ref?: string; dependsOn?: string[] }>;
     };
+    expect(sbom.specVersion).toBe('1.5');
+    expect(sbom.metadata?.component?.name).toBe('charter-worlds');
+
     const components = sbom.components ?? [];
     expect(components.length).toBeGreaterThan(0);
 
     const leaked = components.filter((c) => {
       const id = `${c.group ?? ''}/${c.name ?? ''} ${c.purl ?? ''}`;
       return (
-        c.name === 'react' ||
-        c.name === 'react-dom' ||
         (c.group === '@google' && c.name === 'genai') ||
         (c.group === '@mcptoolshop' && c.name === 'voice-soundboard-core') ||
+        (!c.group && (c.name === 'vitest' || c.name === 'eslint' || c.name === 'playwright')) ||
         id.includes('pkg:npm/%40google/genai') ||
-        id.includes('pkg:npm/%40mcptoolshop/voice-soundboard-core') ||
-        id.includes('pkg:npm/react@') ||
-        id.includes('pkg:npm/react-dom@')
+        id.includes('pkg:npm/%40mcptoolshop/voice-soundboard-core')
       );
     });
     expect(leaked, `Unexpected dev/peer components in production SBOM: ${JSON.stringify(leaked)}`).toEqual([]);
 
-    const componentNames = new Set(components.map((c) => (c.group ? `${c.group}/${c.name}` : c.name)));
-    for (const required of ['sharp', 'ws', 'zod', 'semver']) {
-      expect(componentNames.has(required), `Missing required prod component "${required}" in SBOM`).toBe(true);
+    const componentsByName = new Map(
+      components.map((c) => [c.group ? `${c.group}/${c.name}` : (c.name ?? ''), c]),
+    );
+    for (const required of ['sharp', 'ws', 'zod', 'semver', 'react', 'react-dom', 'scheduler']) {
+      expect(componentsByName.has(required), `Missing required prod/bundled component "${required}" in SBOM`).toBe(
+        true,
+      );
+    }
+
+    for (const bundledName of ['react', 'react-dom', 'scheduler']) {
+      const comp = componentsByName.get(bundledName);
+      expect(comp?.version, `Missing version for bundled component ${bundledName}`).toBeTruthy();
+      expect(comp?.purl, `Missing purl for bundled component ${bundledName}`).toContain(
+        `pkg:npm/${bundledName}@`,
+      );
+      expect(
+        comp?.hashes?.some((h) => h.alg === 'SHA-512' && Boolean(h.content)),
+        `Missing SHA-512 integrity hash for bundled component ${bundledName}`,
+      ).toBe(true);
     }
 
     const rootDepEntry = (sbom.dependencies ?? []).find((d) => d.ref?.startsWith('charter-worlds@'));
     expect(rootDepEntry, 'Missing charter-worlds root entry in SBOM dependencies').toBeDefined();
     const rootDependsOn = rootDepEntry?.dependsOn ?? [];
-    for (const directPrefix of ['sharp@', 'ws@', 'zod@']) {
+    for (const directPrefix of ['sharp@', 'ws@', 'zod@', 'react@', 'react-dom@']) {
       expect(
         rootDependsOn.some((dep) => dep.startsWith(directPrefix)),
         `Expected charter-worlds dependsOn to include ${directPrefix}*; got ${JSON.stringify(rootDependsOn)}`,
       ).toBe(true);
     }
+
+    const reactDomDepEntry = (sbom.dependencies ?? []).find((d) => d.ref?.startsWith('react-dom@'));
+    expect(reactDomDepEntry, 'Missing react-dom entry in SBOM dependencies').toBeDefined();
+    expect(
+      (reactDomDepEntry?.dependsOn ?? []).some((dep) => dep.startsWith('scheduler@')),
+      `Expected react-dom dependsOn to include scheduler@*; got ${JSON.stringify(reactDomDepEntry?.dependsOn)}`,
+    ).toBe(true);
   });
 
   it('enforces CLI-only hard isolation for src/server/voice-baker.ts and preserves strict Web Player CSP', () => {
