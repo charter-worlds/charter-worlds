@@ -11,6 +11,7 @@ import {
   PROJECT_UNKNOWN_KEYS_MAX_BYTES,
   ProjectRpgConfigSchema,
   PropStateMachineSchema,
+  RpgRecordProvenanceSchema,
   SafeRelativeAssetPathSchema,
   SpdxAssetLicenseSchema,
   StandeeProvenanceSchema,
@@ -614,6 +615,16 @@ export const WalkWorldProjectSchema = z
           simplified: z.array(z.string()),
           dropped: z.array(z.string()),
         }),
+        provenance: z
+          .object({
+            exits: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            buildings: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            hubs: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            roomAmbient: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            roomInteractables: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+            roomLandmarks: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
+          })
+          .optional(),
       })
       .optional(),
   })

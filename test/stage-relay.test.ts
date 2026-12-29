@@ -861,4 +861,108 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
       else process.env.GEMINI_API_KEY = prevKey;
     }
   });
+
+  it('sends Authorization Bearer header (and no Origin header) to Open-Source WS Worker when CHARTER_OS_WORKER_TOKEN is set', async () => {
+    const prevToken = process.env.CHARTER_OS_WORKER_TOKEN;
+    process.env.CHARTER_OS_WORKER_TOKEN = 'test-worker-shared-secret';
+
+    try {
+      const paths = createTempPaths();
+      const srv = await createStudioServer({
+        host: '127.0.0.1',
+        port: 0,
+        ...paths,
+      });
+      runningServers.push(srv);
+
+      const seenHeaders: Array<{ authorization: string | undefined; origin: string | undefined }> = [];
+      const workerWss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+      mockWorkers.push(workerWss);
+      await new Promise<void>((res) => workerWss.once('listening', () => res()));
+      const workerAddr = workerWss.address();
+      const workerPort = typeof workerAddr === 'object' && workerAddr ? workerAddr.port : 0;
+
+      workerWss.on('connection', (w, req) => {
+        seenHeaders.push({
+          authorization: req.headers.authorization,
+          origin: req.headers.origin,
+        });
+        w.send(
+          JSON.stringify({
+            type: 'worker.hello',
+            modelId: 'mock-open-source-worker',
+            nativeWidth: 832,
+            nativeHeight: 480,
+            targetFps: 24,
+            gpuName: 'Local Mock CPU',
+            capabilities: {
+              requiresSeedImage: false,
+              supportsMidSessionTextSteering: true,
+              nativeAudioOutput: false,
+            },
+          }),
+        );
+      });
+
+      const workerUrl = `ws://127.0.0.1:${workerPort}`;
+
+      // 1) Probe connection (probeOpenSourceWorker)
+      const probeRes = await fetch(
+        `${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent(workerUrl)}`,
+      );
+      expect(probeRes.status).toBe(200);
+      const probeJson = (await probeRes.json()) as { online: boolean; busy: boolean };
+      expect(probeJson.online).toBe(true);
+      expect(seenHeaders).toHaveLength(1);
+      expect(seenHeaders[0]).toEqual({
+        authorization: 'Bearer test-worker-shared-secret',
+        origin: undefined,
+      });
+
+      // 2) Session connection (stage.start with open-source-ws)
+      const wsBase = srv.url.replace('http://', 'ws://');
+      const client = new WebSocket(`${wsBase}/api/stage?token=${encodeURIComponent(srv.csrfToken)}`);
+      const msgs: ServerStageMessage[] = [];
+      client.on('message', (d, isBin) => {
+        if (!isBin) msgs.push(JSON.parse(d.toString('utf8')) as ServerStageMessage);
+      });
+      await new Promise<void>((res, rej) => {
+        client.once('open', () => res());
+        client.once('error', rej);
+      });
+
+      client.send(
+        JSON.stringify({
+          type: 'stage.start',
+          projectId: 'harbor-crossing',
+          roomId: 'market-square',
+          backendId: 'open-source-ws',
+          workerUrl,
+          burstDurationSec: 5,
+          useAnchor: false,
+        }),
+      );
+
+      const start = Date.now();
+      while (!msgs.some((m) => m.type === 'stage.live') && Date.now() - start < 3000) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      expect(msgs.some((m) => m.type === 'stage.live')).toBe(true);
+      expect(seenHeaders).toHaveLength(2);
+      expect(seenHeaders[1]).toEqual({
+        authorization: 'Bearer test-worker-shared-secret',
+        origin: undefined,
+      });
+
+      client.send(JSON.stringify({ type: 'stage.freeze', reason: 'user_freeze' }));
+      const freezeStart = Date.now();
+      while (!msgs.some((m) => m.type === 'stage.frozen') && Date.now() - freezeStart < 3000) {
+        await new Promise((r) => setTimeout(r, 15));
+      }
+      client.close();
+    } finally {
+      if (prevToken === undefined) delete process.env.CHARTER_OS_WORKER_TOKEN;
+      else process.env.CHARTER_OS_WORKER_TOKEN = prevToken;
+    }
+  });
 });

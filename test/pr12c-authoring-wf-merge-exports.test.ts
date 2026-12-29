@@ -611,6 +611,206 @@ describe('PR 12C world-forge Combat/Equipment Import & 3-Way baseSha256 Non-Dest
     expect(brute.aiProfile).toBe('calculating');
     expect(brute.lootItemIds).toEqual(['iron-club']);
   });
+
+  it('3-way merges room interactables, landmarks, ambient, and top-level exits, buildings, and hubs without losing Studio edits or Studio additions between WF rooms', () => {
+    const wfV1 = {
+      id: 'harbor-ward',
+      name: 'Harbor Ward',
+      schemaVersion: '5.3.0',
+      zones: [
+        {
+          id: 'wharf',
+          name: 'Old Wharf',
+          gridX: 0,
+          gridY: 0,
+          gridWidth: 8,
+          gridHeight: 8,
+          light: 8,
+          interactables: [
+            { name: 'mooring-post', type: 'inspect', description: 'tarred timber post' },
+            { name: 'cargo-crane', type: 'use', description: 'iron pulley crane' },
+            { name: 'harbor-ledger', type: 'read', description: 'salt-stained ledger' },
+          ],
+        },
+        {
+          id: 'customs-house',
+          name: 'Customs House',
+          gridX: 8,
+          gridY: 0,
+          gridWidth: 6,
+          gridHeight: 6,
+          light: 5,
+        },
+      ],
+      connections: [
+        { id: 'wharf--customs-house', fromZoneId: 'wharf', toZoneId: 'customs-house', kind: 'door', bidirectional: true },
+        { id: 'wharf--customs-alley', fromZoneId: 'wharf', toZoneId: 'customs-house', kind: 'street', bidirectional: true },
+      ],
+      landmarks: [
+        { id: 'lm-bell', zoneId: 'wharf', name: 'Fog Bell', description: 'verdigris bronze bell' },
+        { id: 'lm-statue', zoneId: 'wharf', name: 'Mariner Statue', description: 'weathered granite' },
+      ],
+      buildings: [
+        {
+          id: 'customs-bldg',
+          name: 'Customs Office',
+          zoneId: 'wharf',
+          interiorZoneId: 'customs-house',
+          buildingType: 'office',
+        },
+      ],
+      hubs: [
+        { id: 'wharf-hub', name: 'Wharf Services', zoneId: 'wharf', serviceTypes: ['trade'] },
+      ],
+    };
+
+    const { project: v1 } = importFromWorldForge(wfV1);
+    expect(v1.importedFrom?.provenance?.exits?.['wharf--customs-house']?.source).toBe('world-forge');
+    expect(v1.importedFrom?.provenance?.roomAmbient?.['wharf']?.source).toBe('world-forge');
+
+    const studio = structuredClone(v1);
+    const studioWharf = studio.rooms.find((r) => r.id === 'wharf')!;
+
+    // 1. Studio edits ambient on wharf (upstream unchanged -> preserved silently)
+    studioWharf.ambient.lightingPrompt = 'Studio-tuned golden morning harbour haze';
+
+    // 2. Studio edits interactable `mooring-post` (upstream unchanged -> preserved silently),
+    //    edits `cargo-crane` (upstream ALSO edits -> Studio wins + conflict!),
+    //    leaves `harbor-ledger` untouched (upstream edits -> fast-forwards!),
+    //    and adds a Studio-only interactable `studio-lantern`.
+    const studioPost = studioWharf.interactables.find((i) => i.engineInteractableId === 'mooring-post')!;
+    studioPost.inspectText = 'Carved with sailor knots in Studio.';
+    const studioCrane = studioWharf.interactables.find((i) => i.engineInteractableId === 'cargo-crane')!;
+    studioCrane.actionLabel = 'Hoist Studio Crate';
+    studioWharf.interactables.push({
+      id: 'studio-lantern',
+      name: 'Studio Lantern',
+      visualPrompt: 'a brass storm lantern',
+      distanceHint: 'midground',
+    });
+
+    // 3. Studio edits landmark `lm-bell` (upstream unchanged -> preserved silently),
+    //    leaves `lm-statue` untouched (upstream updates -> fast-forwards!),
+    //    and adds a Studio landmark `studio-obelisk`.
+    const studioBell = studioWharf.landmarks.find((l) => l.id === 'lm-bell')!;
+    studioBell.visualPrompt = 'Studio-detailed verdigris fog bell with frayed rope';
+    studioWharf.landmarks.push({
+      id: 'studio-obelisk',
+      name: 'Tide Obelisk',
+      visualPrompt: 'barnacle-encrusted tidal marker',
+      distanceHint: 'far',
+    });
+
+    // 4. Studio adds an exit, a building, and a hub strictly between surviving World Forge rooms!
+    studio.exits.push({
+      id: 'studio-secret-tunnel',
+      fromRoomId: 'wharf',
+      toRoomId: 'customs-house',
+      bidirectional: true,
+      kind: 'secret',
+      visualPortalPrompt: 'a hidden brick smuggling tunnel',
+      transitionLabel: 'Slip through smuggling tunnel',
+    });
+    studio.buildings.push({
+      id: 'studio-boathouse',
+      name: 'Studio Boathouse',
+      exteriorRoomId: 'wharf',
+      interiorRoomId: 'customs-house',
+      entryExitId: 'studio-secret-tunnel',
+      facadeVisualPrompt: 'weathered cedar boathouse',
+    });
+    studio.hubs.push({
+      id: 'studio-guild-hub',
+      name: 'Studio Guild Post',
+      roomId: 'customs-house',
+      services: ['craft', 'rest'],
+    });
+
+    // 5. Studio also edits WF hub `wharf-hub` concurrently with upstream -> conflict!
+    const studioWharfHub = studio.hubs.find((h) => h.id === 'wharf-hub')!;
+    studioWharfHub.services = ['trade', 'inn'];
+
+    // Upstream v2:
+    const wfV2 = structuredClone(wfV1);
+    // - Updates `cargo-crane` (conflicts with Studio) and `harbor-ledger` (fast-forwards)
+    wfV2.zones[0]!.interactables![1]!.description = 'heavy rusted iron crane';
+    wfV2.zones[0]!.interactables![2]!.description = 'updated customs manifest ledger';
+    // - Updates `lm-statue` (fast-forwards)
+    wfV2.landmarks[1]!.description = 'carved granite mariner holding a sextant';
+    // - Removes untouched WF exit `wharf--customs-alley` (should drop cleanly!)
+    wfV2.connections = wfV2.connections.filter((c) => c.id !== 'wharf--customs-alley');
+    // - Updates `wharf-hub` concurrently with Studio -> conflict!
+    wfV2.hubs[0]!.serviceTypes = ['trade', 'repair'];
+    // - Updates untouched ambient on `customs-house` (light 5 -> 9, should fast-forward to 'day')
+    wfV2.zones[1]!.light = 9;
+
+    const merged = mergeWorldForgeReimport(studio, wfV2);
+    expect(() => WalkWorldProjectSchema.parse(merged.project)).not.toThrow();
+
+    const mergedWharf = merged.project.rooms.find((r) => r.id === 'wharf')!;
+    const mergedCustoms = merged.project.rooms.find((r) => r.id === 'customs-house')!;
+
+    // Ambient: Studio edit on wharf preserved; untouched customs-house fast-forwarded to 'day'
+    expect(mergedWharf.ambient.lightingPrompt).toBe('Studio-tuned golden morning harbour haze');
+    expect(mergedCustoms.ambient.timeOfDay).toBe('day');
+
+    // Interactables: Studio-only edit preserved, Studio-added kept, untouched fast-forwarded, conflict kept Studio
+    expect(
+      mergedWharf.interactables.find((i) => i.engineInteractableId === 'mooring-post')?.inspectText,
+    ).toBe('Carved with sailor knots in Studio.');
+    expect(
+      mergedWharf.interactables.find((i) => i.engineInteractableId === 'cargo-crane')?.actionLabel,
+    ).toBe('Hoist Studio Crate');
+    expect(
+      mergedWharf.interactables.find((i) => i.engineInteractableId === 'harbor-ledger')
+        ?.visualPrompt,
+    ).toContain('updated customs manifest ledger');
+    expect(mergedWharf.interactables.some((i) => i.id === 'studio-lantern')).toBe(true);
+
+    // Landmarks: Studio edit preserved, Studio-added kept, untouched fast-forwarded
+    expect(mergedWharf.landmarks.find((l) => l.id === 'lm-bell')?.visualPrompt).toBe(
+      'Studio-detailed verdigris fog bell with frayed rope',
+    );
+    expect(mergedWharf.landmarks.find((l) => l.id === 'lm-statue')?.visualPrompt).toContain(
+      'holding a sextant',
+    );
+    expect(mergedWharf.landmarks.some((l) => l.id === 'studio-obelisk')).toBe(true);
+
+    // Exits, buildings, hubs: Studio additions between WF rooms survive; untouched deleted WF exit drops cleanly
+    expect(merged.project.exits.some((e) => e.id === 'studio-secret-tunnel')).toBe(true);
+    expect(merged.project.exits.some((e) => e.id === 'wharf--customs-alley')).toBe(false);
+    expect(merged.project.buildings.some((b) => b.id === 'studio-boathouse')).toBe(true);
+    expect(merged.project.hubs.some((h) => h.id === 'studio-guild-hub')).toBe(true);
+    expect(merged.project.hubs.find((h) => h.id === 'wharf-hub')?.services).toEqual([
+      'trade',
+      'inn',
+    ]);
+
+    // Conflicts recorded for concurrent edits on interactable and hub
+    expect(merged.mergeConflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: 'interactable',
+          id: studioCrane.id,
+          resolution: 'kept-studio',
+        }),
+        expect.objectContaining({
+          kind: 'hub',
+          id: 'wharf-hub',
+          resolution: 'kept-studio',
+        }),
+      ]),
+    );
+
+    // Backward compatibility: legacy saved project without `importedFrom.provenance` parses and merges cleanly
+    const legacyStudio = structuredClone(studio);
+    delete legacyStudio.importedFrom!.provenance;
+    expect(() => WalkWorldProjectSchema.parse(legacyStudio)).not.toThrow();
+    const legacyMerged = mergeWorldForgeReimport(legacyStudio, wfV1);
+    expect(legacyMerged.project.exits.some((e) => e.id === 'studio-secret-tunnel')).toBe(true);
+    expect(legacyMerged.project.buildings.some((b) => b.id === 'studio-boathouse')).toBe(true);
+    expect(legacyMerged.project.hubs.some((h) => h.id === 'studio-guild-hub')).toBe(true);
+  });
 });
 
 describe('PR 12C Additive cw_schema_version: "1.0" 5-Target Multi-Engine Export Parity & SPDX', () => {
