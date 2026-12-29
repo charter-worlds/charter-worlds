@@ -3060,6 +3060,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         target: playCmd.target,
         host: playCmd.host,
         port: playCmd.port,
+        allowNonLoopback: playCmd.allowNonLoopback,
         dataDir: playCmd.dataDir,
         logLevel: playCmd.logLevel,
         version,

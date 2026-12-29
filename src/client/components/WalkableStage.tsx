@@ -17,7 +17,13 @@ import type {
   RpgSessionState,
   RpgVisualBeat,
 } from '../../shared/rpg-types.js';
-import type { ExitEdge, RoomNode, SpdxAssetLicense, WalkWorldProject } from '../../shared/schema.js';
+import {
+  isNonCommercialAsset,
+  type ExitEdge,
+  type RoomNode,
+  type SpdxAssetLicense,
+  type WalkWorldProject,
+} from '../../shared/schema.js';
 import type { SplatSpawnPose } from '../../shared/splat-math.js';
 import type { StageBackendId } from '../../shared/stage-protocol.js';
 import { anchorImageUrl, type ClientAnchorSlot, type StudioRpgLoadMismatch } from '../api.js';
@@ -40,18 +46,11 @@ function formatLicenseBadge(prov: {
   license: SpdxAssetLicense;
   commercialUseAllowed: boolean;
 }): { label: string; color: string; title: string } {
-  if (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0') {
+  if (isNonCommercialAsset(prov)) {
     return {
       label: `NC (${prov.license})`,
       color: '#f4c663',
       title: `Non-commercial license (${prov.license}): excluded or rejected under --commercial-only bundle export`,
-    };
-  }
-  if (prov.license === 'UNSPECIFIED') {
-    return {
-      label: 'Unspecified',
-      color: '#b4c1d6',
-      title: 'License not explicitly specified',
     };
   }
   if (prov.license === 'PROPRIETARY') {

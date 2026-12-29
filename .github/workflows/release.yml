@@ -100,8 +100,11 @@ jobs:
       - name: Dependency vulnerability audit
         run: npm audit --audit-level=high
 
-      - name: Verify lint, build, types, tests, and CLI
+      - name: Verify lint, build, types, tests, notices, and CLI
         run: npm run verify
+
+      - name: Verify third-party notices and SBOM parity
+        run: npm run verify:notices
 
       - name: Build landing page & Starlight handbook
         working-directory: site

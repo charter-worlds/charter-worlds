@@ -124,7 +124,7 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     });
     expect(inferAssetLicenseProvenance('manual-upload')).toEqual({
       license: 'UNSPECIFIED',
-      commercialUseAllowed: true,
+      commercialUseAllowed: false,
     });
 
     // Legacy v0.2.0 BakedSplatRef JSON lacking license/commercialUseAllowed parses cleanly
@@ -217,11 +217,11 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     ['iris-5b', 'Apache-2.0', true],
     ['abot-world-0.5', 'Apache-2.0', true],
     ['genie-4', 'PROPRIETARY', true],
-    ['amazing', 'UNSPECIFIED', true],
-    ['osiris', 'UNSPECIFIED', true],
-    ['chatbot', 'UNSPECIFIED', true],
-    ['hygienic', 'UNSPECIFIED', true],
-    ['manual-upload', 'UNSPECIFIED', true],
+    ['amazing', 'UNSPECIFIED', false],
+    ['osiris', 'UNSPECIFIED', false],
+    ['chatbot', 'UNSPECIFIED', false],
+    ['hygienic', 'UNSPECIFIED', false],
+    ['manual-upload', 'UNSPECIFIED', false],
   ])(
     'classifies SPDX license provenance for %s -> %s (commercial=%s)',
     (generatorId, license, commercialUseAllowed) => {
@@ -368,13 +368,22 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     expect(ncVoiceSaved.voiceStem.provenance?.license).toBe('CC-BY-NC-4.0');
     expect(ncVoiceSaved.voiceStem.provenance?.commercialUseAllowed).toBe(false);
 
+    const unspecVoiceSaved = store.saveVoiceStem({
+      projectId: town.id,
+      stemId: 'watch-keeper-unspec',
+      buffer: voiceWav,
+      generatorId: '   ', // whitespace-only falls back to fail-closed UNSPECIFIED
+    });
+    expect(unspecVoiceSaved.voiceStem.provenance?.license).toBe('UNSPECIFIED');
+    expect(unspecVoiceSaved.voiceStem.provenance?.commercialUseAllowed).toBe(false);
+
     const okVoiceSaved = store.saveVoiceStem({
       projectId: town.id,
       stemId: 'watch-keeper-ok',
       buffer: voiceWav,
-      generatorId: '   ', // whitespace-only falls back to UNSPECIFIED (commercial OK)
+      generatorId: 'spatialgen', // MIT (commercial OK)
     });
-    expect(okVoiceSaved.voiceStem.provenance?.license).toBe('UNSPECIFIED');
+    expect(okVoiceSaved.voiceStem.provenance?.license).toBe('MIT');
     expect(okVoiceSaved.voiceStem.provenance?.commercialUseAllowed).toBe(true);
 
     const persisted = store.getProject(town.id)!;
@@ -388,6 +397,9 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
     expect(
       persisted.rpg?.voiceStems?.find((s) => s.id === 'watch-keeper-nc')?.provenance,
     ).toMatchObject({ license: 'CC-BY-NC-4.0', commercialUseAllowed: false });
+    expect(
+      persisted.rpg?.voiceStems?.find((s) => s.id === 'watch-keeper-unspec')?.provenance,
+    ).toMatchObject({ license: 'UNSPECIFIED', commercialUseAllowed: false });
 
     try {
       exportProjectBundle(store, town.id, { commercialOnly: true, stripNc: false });
@@ -396,7 +408,7 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
       expect(err).toBeInstanceOf(TarBundleError);
       const te = err as TarBundleError;
       expect(te.code).toBe('NON_COMMERCIAL_ASSET');
-      expect(te.offendingAssets?.length).toBe(3);
+      expect(te.offendingAssets?.length).toBe(4);
     }
 
     const stripped = exportProjectBundle(store, town.id, {
@@ -405,7 +417,7 @@ describe('PR 4B Schema License Provenance, Entry Poses & SplatLruCache', () => {
       exportedAt: '2026-12-25T00:00:00.000Z',
     });
     expect(stripped.manifest.commercialOnly).toBe(true);
-    expect(stripped.manifest.omittedAssets).toHaveLength(3);
+    expect(stripped.manifest.omittedAssets).toHaveLength(4);
     expect(stripped.manifest.files.every((f) => f.commercialUseAllowed)).toBe(true);
 
     const destStore = new ProjectStore({ worldsDir: join(base, 'dest-worlds') });

@@ -40,7 +40,13 @@ import {
   type StageBackendId,
   type WorkerHelloMessage,
 } from '../shared/stage-protocol.js';
-import { logServerEvent, verifyCsrfToken, type LogLevel } from './path-guard.js';
+import {
+  LOOPBACK_HOSTS,
+  isAllowedHostHeader,
+  logServerEvent,
+  verifyCsrfToken,
+  type LogLevel,
+} from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   GENIE4_ESTIMATED_USD_PER_SEC,
@@ -54,16 +60,371 @@ import {
 
 const BACKPRESSURE_DROP_BYTES = 512_000;
 const MAX_PACER_QUEUE = 8;
-const STAGE_WS_MAX_PAYLOAD_BYTES = 256 * 1024; // 256 KiB cap on inbound client control frames
+export const STAGE_WS_MAX_PAYLOAD_BYTES = 256 * 1024; // 256 KiB cap on inbound client control frames
 
-function isValidPinSlot(
-  slot: unknown,
-): slot is 'canonical' | 'architectural' | `entry:${string}` | `variant:${string}` {
+export type PinSlot = 'canonical' | 'architectural' | `entry:${string}` | `variant:${string}`;
+
+export function isValidPinSlot(slot: unknown): slot is PinSlot {
   if (typeof slot !== 'string') return false;
   if (slot === 'canonical' || slot === 'architectural') return true;
   if (slot.startsWith('entry:')) return slot.length > 'entry:'.length && slot.length <= 128;
   if (slot.startsWith('variant:')) return slot.length > 'variant:'.length && slot.length <= 128;
   return false;
+}
+
+export type StageFrameErrorCode =
+  | 'PAYLOAD_TOO_LARGE'
+  | 'BAD_JSON'
+  | 'INVALID_MESSAGE'
+  | 'INVALID_CONTROL'
+  | 'INVALID_SLOT'
+  | 'INVALID_IMPULSE'
+  | 'INVALID_START'
+  | 'UNKNOWN_MESSAGE_TYPE'
+  | 'TRUNCATED_BINARY_FRAME'
+  | 'UNKNOWN_BINARY_PREFIX'
+  | 'INVALID_WORKER_JSON'
+  | 'UNKNOWN_WORKER_MESSAGE';
+
+export class StageFrameParseError extends Error {
+  readonly code: StageFrameErrorCode;
+
+  constructor(code: StageFrameErrorCode, message: string) {
+    super(message);
+    this.name = 'StageFrameParseError';
+    this.code = code;
+  }
+}
+
+export type StageRawFrameInput = string | Buffer | ArrayBuffer | Uint8Array | readonly Buffer[];
+
+export type ParsedClientStageControlResult =
+  | { readonly ok: true; readonly message: ClientStageMessage & { projectId?: string; roomId?: string } }
+  | { readonly ok: false; readonly code: StageFrameErrorCode; readonly message: string };
+
+export type ParsedWorkerFrameResult =
+  | { readonly kind: 'jpeg'; readonly payload: Buffer }
+  | { readonly kind: 'pcm16'; readonly payload: Buffer }
+  | { readonly kind: 'hello'; readonly message: WorkerHelloMessage }
+  | { readonly kind: 'error'; readonly message: string }
+  | { readonly kind: 'ignore'; readonly reason: StageFrameErrorCode; readonly message: string };
+
+const ALLOWED_IMPULSE_KINDS = new Set<string>(['environment', 'interaction', 'npc_speech']);
+const ALLOWED_BACKEND_IDS = new Set<string>(['stub', 'open-source-ws', 'baked-splat-3d', 'genie-4-cloud']);
+
+function hasOwn(obj: Record<string, unknown>, key: string): boolean {
+  return Object.prototype.hasOwnProperty.call(obj, key);
+}
+
+function rawInputToBuffer(raw: unknown): Buffer | null {
+  if (typeof raw === 'string') return Buffer.from(raw, 'utf8');
+  if (Buffer.isBuffer(raw)) return raw;
+  if (Array.isArray(raw) && raw.every((chunk) => Buffer.isBuffer(chunk))) {
+    return Buffer.concat(raw as Buffer[]);
+  }
+  if (raw instanceof Uint8Array) return Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+  if (raw instanceof ArrayBuffer) return Buffer.from(raw);
+  return null;
+}
+
+/**
+ * Pure, prototype-pollution-safe parser and validator for inbound browser -> relay JSON frames.
+ * Enforces `STAGE_WS_MAX_PAYLOAD_BYTES` (256 KiB) and validates `stage.control`, `stage.pin_frame`,
+ * `stage.impulse`, `stage.freeze`, and `stage.start` without throwing unhandled exceptions.
+ */
+export function parseClientStageControlFrame(
+  raw: StageRawFrameInput,
+  options?: { maxPayloadBytes?: number },
+): ParsedClientStageControlResult {
+  const maxBytes = options?.maxPayloadBytes ?? STAGE_WS_MAX_PAYLOAD_BYTES;
+  const buf = rawInputToBuffer(raw);
+  if (!buf) {
+    return {
+      ok: false,
+      code: 'INVALID_MESSAGE',
+      message: 'Unsupported raw stage control frame type.',
+    };
+  }
+  if (buf.byteLength > maxBytes) {
+    return {
+      ok: false,
+      code: 'PAYLOAD_TOO_LARGE',
+      message: `Inbound stage control frame (${buf.byteLength} bytes) exceeds ${maxBytes}-byte limit.`,
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch {
+    return { ok: false, code: 'BAD_JSON', message: 'Invalid JSON message' };
+  }
+
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {
+      ok: false,
+      code: 'INVALID_MESSAGE',
+      message: 'Stage control message must be a JSON object.',
+    };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (!hasOwn(record, 'type') || typeof record.type !== 'string') {
+    return {
+      ok: false,
+      code: 'INVALID_MESSAGE',
+      message: 'Stage control message missing own string "type" field.',
+    };
+  }
+
+  const msgType = record.type;
+
+  if (msgType === 'stage.control') {
+    const control = hasOwn(record, 'control') ? record.control : undefined;
+    const state = hasOwn(record, 'state') ? record.state : undefined;
+    if (
+      typeof control !== 'string' ||
+      !Object.prototype.hasOwnProperty.call(CONTROL_TO_GENIE_KEY, control) ||
+      (state !== 'down' && state !== 'up')
+    ) {
+      return {
+        ok: false,
+        code: 'INVALID_CONTROL',
+        message:
+          'Invalid stage.control payload: expected an allowed locomotion control and state ("down" or "up").',
+      };
+    }
+    return {
+      ok: true,
+      message: {
+        type: 'stage.control',
+        control: control as LocomotionControl,
+        state,
+      },
+    };
+  }
+
+  if (msgType === 'stage.pin_frame') {
+    const slot = hasOwn(record, 'slot') ? record.slot : undefined;
+    if (!isValidPinSlot(slot)) {
+      return {
+        ok: false,
+        code: 'INVALID_SLOT',
+        message:
+          'Invalid stage.pin_frame slot: expected "canonical", "architectural", "entry:<id>", or "variant:<key>".',
+      };
+    }
+    const projectId = hasOwn(record, 'projectId') && typeof record.projectId === 'string' ? record.projectId : undefined;
+    const roomId = hasOwn(record, 'roomId') && typeof record.roomId === 'string' ? record.roomId : undefined;
+    return {
+      ok: true,
+      message: {
+        type: 'stage.pin_frame',
+        slot,
+        ...(projectId !== undefined ? { projectId } : {}),
+        ...(roomId !== undefined ? { roomId } : {}),
+      },
+    };
+  }
+
+  if (msgType === 'stage.impulse') {
+    const kind = hasOwn(record, 'kind') ? record.kind : undefined;
+    const text = hasOwn(record, 'text') ? record.text : undefined;
+    const speaker = hasOwn(record, 'speaker') ? record.speaker : undefined;
+    if (
+      typeof kind !== 'string' ||
+      !ALLOWED_IMPULSE_KINDS.has(kind) ||
+      typeof text !== 'string' ||
+      (speaker !== undefined && typeof speaker !== 'string')
+    ) {
+      return {
+        ok: false,
+        code: 'INVALID_IMPULSE',
+        message: 'Invalid stage.impulse payload: expected valid kind and string text.',
+      };
+    }
+    return {
+      ok: true,
+      message: {
+        type: 'stage.impulse',
+        kind: kind as 'environment' | 'interaction' | 'npc_speech',
+        text,
+        ...(speaker !== undefined ? { speaker } : {}),
+      },
+    };
+  }
+
+  if (msgType === 'stage.freeze') {
+    const reason = hasOwn(record, 'reason') && typeof record.reason === 'string' ? record.reason : 'user_freeze';
+    return {
+      ok: true,
+      message: {
+        type: 'stage.freeze',
+        reason: reason as TerminationReason,
+      },
+    };
+  }
+
+  if (msgType === 'stage.start') {
+    const projectId = hasOwn(record, 'projectId') ? record.projectId : undefined;
+    const roomId = hasOwn(record, 'roomId') ? record.roomId : undefined;
+    const backendId = hasOwn(record, 'backendId') ? record.backendId : undefined;
+    const rawBurst = hasOwn(record, 'burstDurationSec') ? record.burstDurationSec : undefined;
+    const burstDurationSec = rawBurst === undefined ? 30 : rawBurst;
+    if (
+      typeof projectId !== 'string' ||
+      projectId.length === 0 ||
+      typeof roomId !== 'string' ||
+      roomId.length === 0 ||
+      typeof backendId !== 'string' ||
+      !ALLOWED_BACKEND_IDS.has(backendId) ||
+      typeof burstDurationSec !== 'number' ||
+      !Number.isFinite(burstDurationSec)
+    ) {
+      return {
+        ok: false,
+        code: 'INVALID_START',
+        message: 'Invalid stage.start payload: expected projectId, roomId, backendId, and finite burstDurationSec.',
+      };
+    }
+    return {
+      ok: true,
+      message: {
+        type: 'stage.start',
+        projectId,
+        roomId,
+        backendId: backendId as StageBackendId,
+        burstDurationSec,
+        freshEntry: Boolean(hasOwn(record, 'freshEntry') ? record.freshEntry : false),
+        useAnchor: Boolean(hasOwn(record, 'useAnchor') ? record.useAnchor : false),
+        ...(hasOwn(record, 'ttffMode') && (record.ttffMode === 'dev' || record.ttffMode === 'rehearsal')
+          ? { ttffMode: record.ttffMode }
+          : {}),
+        ...(hasOwn(record, 'narration') && typeof record.narration === 'string'
+          ? { narration: record.narration }
+          : {}),
+        ...(hasOwn(record, 'workerUrl') && typeof record.workerUrl === 'string'
+          ? { workerUrl: record.workerUrl }
+          : {}),
+        ...(hasOwn(record, 'confirmPaidSpend') && typeof record.confirmPaidSpend === 'boolean'
+          ? { confirmPaidSpend: record.confirmPaidSpend }
+          : {}),
+        ...(hasOwn(record, 'fromRoomId') && typeof record.fromRoomId === 'string'
+          ? { fromRoomId: record.fromRoomId }
+          : {}),
+        ...(hasOwn(record, 'roomVisualKey') && typeof record.roomVisualKey === 'string'
+          ? { roomVisualKey: record.roomVisualKey }
+          : {}),
+        ...(hasOwn(record, 'presentEntityIds') &&
+        Array.isArray(record.presentEntityIds) &&
+        record.presentEntityIds.every((id) => typeof id === 'string')
+          ? { presentEntityIds: record.presentEntityIds as string[] }
+          : {}),
+      },
+    };
+  }
+
+  return {
+    ok: false,
+    code: 'UNKNOWN_MESSAGE_TYPE',
+    message: `Unsupported stage message type "${msgType.slice(0, 64)}".`,
+  };
+}
+
+/**
+ * Pure parser and router for inbound upstream worker WebSocket frames (binary 0x01 JPEG / 0x02 PCM16
+ * and text `worker.hello` / `worker.error` control messages). Never throws on malformed input.
+ */
+export function parseWorkerFrame(
+  data: StageRawFrameInput | unknown,
+  isBinary: boolean,
+  options?: { maxPayloadBytes?: number },
+): ParsedWorkerFrameResult {
+  const buf = rawInputToBuffer(data);
+  if (!buf) {
+    return {
+      kind: 'ignore',
+      reason: isBinary ? 'TRUNCATED_BINARY_FRAME' : 'INVALID_WORKER_JSON',
+      message: 'Unsupported raw worker frame type.',
+    };
+  }
+
+  if (isBinary) {
+    if (buf.byteLength < 2) {
+      return {
+        kind: 'ignore',
+        reason: 'TRUNCATED_BINARY_FRAME',
+        message: 'Binary worker frame shorter than 2 bytes.',
+      };
+    }
+    const prefix = buf[0];
+    const payload = buf.subarray(1);
+    if (prefix === STAGE_BIN_JPEG) {
+      return { kind: 'jpeg', payload };
+    }
+    if (prefix === STAGE_BIN_PCM16) {
+      return { kind: 'pcm16', payload };
+    }
+    return {
+      kind: 'ignore',
+      reason: 'UNKNOWN_BINARY_PREFIX',
+      message: `Unknown binary worker frame prefix 0x${(prefix ?? 0).toString(16).padStart(2, '0')}.`,
+    };
+  }
+
+  const maxBytes = options?.maxPayloadBytes ?? STAGE_WS_MAX_PAYLOAD_BYTES;
+  if (buf.byteLength > maxBytes) {
+    return {
+      kind: 'ignore',
+      reason: 'PAYLOAD_TOO_LARGE',
+      message: `Worker text frame (${buf.byteLength} bytes) exceeds ${maxBytes}-byte limit.`,
+    };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(buf.toString('utf8'));
+  } catch {
+    return {
+      kind: 'ignore',
+      reason: 'INVALID_WORKER_JSON',
+      message: 'Malformed JSON from upstream worker.',
+    };
+  }
+
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return {
+      kind: 'ignore',
+      reason: 'INVALID_WORKER_JSON',
+      message: 'Worker text frame must be a JSON object.',
+    };
+  }
+
+  const record = parsed as Record<string, unknown>;
+  if (!hasOwn(record, 'type') || typeof record.type !== 'string') {
+    return {
+      kind: 'ignore',
+      reason: 'UNKNOWN_WORKER_MESSAGE',
+      message: 'Worker text frame missing own string "type" field.',
+    };
+  }
+
+  if (record.type === 'worker.hello') {
+    return { kind: 'hello', message: parsed as WorkerHelloMessage };
+  }
+  if (record.type === 'worker.error') {
+    const errMsg =
+      hasOwn(record, 'message') && typeof record.message === 'string'
+        ? record.message
+        : 'Open-source worker error';
+    return { kind: 'error', message: errMsg };
+  }
+
+  return {
+    kind: 'ignore',
+    reason: 'UNKNOWN_WORKER_MESSAGE',
+    message: `Unsupported worker message type "${record.type.slice(0, 64)}".`,
+  };
 }
 
 const CONTROL_TO_GENIE_KEY: Record<LocomotionControl, string> = {
@@ -184,9 +545,11 @@ export interface StageRelayOptions {
   server: Server;
   store: ProjectStore;
   csrfToken: string;
+  allowedHosts?: ReadonlySet<string>;
   ledgerPath: string;
   activeRescuePath: string;
   defaultOpenSourceWorkerUrl?: string;
+  openSourceWorkerToken?: string;
   maxCumulativeSpendUsd?: number;
   dailyRpdLimit?: number;
   maxBurstSeconds?: number;
@@ -332,6 +695,10 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     options.defaultOpenSourceWorkerUrl ??
     process.env.CHARTER_OS_WORKER_URL ??
     'ws://127.0.0.1:8090';
+  const getWorkerWsOptions = (): { headers: Record<string, string> } | undefined => {
+    const token = (options.openSourceWorkerToken ?? process.env.CHARTER_OS_WORKER_TOKEN)?.trim();
+    return token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
+  };
   const maxCumulativeSpendUsd = options.maxCumulativeSpendUsd ?? 18.0;
   const dailyRpdLimit = options.dailyRpdLimit ?? 50;
   const maxBurstSeconds = options.maxBurstSeconds ?? 30;
@@ -491,7 +858,8 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
     return new Promise<WorkerProbeResult>((resolveProbe) => {
       let settled = false;
-      const ws = new WebSocket(targetUrl);
+      const wsOpts = getWorkerWsOptions();
+      const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
       const finish = (result: WorkerProbeResult) => {
         if (settled) return;
         settled = true;
@@ -641,12 +1009,17 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
   };
 
   // HTTP upgrade gate for /api/stage
+  const allowedHosts = options.allowedHosts ?? LOOPBACK_HOSTS;
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (urlObj.pathname !== '/api/stage') return;
 
     const token = urlObj.searchParams.get('token');
-    if (!isLoopbackOrigin(req.headers.origin) || !verifyCsrfToken(token, options.csrfToken)) {
+    if (
+      !isAllowedHostHeader(req.headers.host, allowedHosts) ||
+      !isLoopbackOrigin(req.headers.origin) ||
+      !verifyCsrfToken(token, options.csrfToken)
+    ) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -728,29 +1101,19 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
     clientWs.on('message', async (raw, isBinary) => {
       if (isBinary) return;
-      let msg: ClientStageMessage;
-      try {
-        msg = JSON.parse(raw.toString('utf8')) as ClientStageMessage;
-      } catch {
-        sendJson(clientWs, { type: 'stage.error', code: 'BAD_JSON', message: 'Invalid JSON message' });
+      const parsedFrame = parseClientStageControlFrame(raw);
+      if (!parsedFrame.ok) {
+        sendJson(clientWs, {
+          type: 'stage.error',
+          code: parsedFrame.code,
+          message: parsedFrame.message,
+        });
         return;
       }
+      const msg = parsedFrame.message;
 
       try {
         if (msg.type === 'stage.control') {
-          if (
-            typeof msg.control !== 'string' ||
-            !Object.prototype.hasOwnProperty.call(CONTROL_TO_GENIE_KEY, msg.control) ||
-            (msg.state !== 'down' && msg.state !== 'up')
-          ) {
-            sendJson(clientWs, {
-              type: 'stage.error',
-              code: 'INVALID_CONTROL',
-              message:
-                'Invalid stage.control payload: expected an allowed locomotion control and state ("down" or "up").',
-            });
-            return;
-          }
           if (ownedSession) {
             await ownedSession.sendControl(msg.control, msg.state);
           }
@@ -789,22 +1152,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
         }
 
         if (msg.type === 'stage.pin_frame') {
-          const reqPin = msg as {
-            type: 'stage.pin_frame';
-            slot?: unknown;
-            projectId?: string;
-            roomId?: string;
-          };
-          if (!isValidPinSlot(reqPin.slot)) {
-            sendJson(clientWs, {
-              type: 'stage.error',
-              code: 'INVALID_SLOT',
-              message:
-                'Invalid stage.pin_frame slot: expected "canonical", "architectural", "entry:<id>", or "variant:<key>".',
-            });
-            return;
-          }
-          const validatedSlot = reqPin.slot;
+          const validatedSlot = msg.slot;
           const activeFrame: FinishedStageFrame | null =
             ownedSession && ownedSession.latestJpegBuffer
               ? {
@@ -819,9 +1167,9 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
               : lastFinishedFrame;
 
           const expectedProjectId =
-            reqPin.projectId ?? ownedSession?.projectId ?? activeScope?.projectId;
+            msg.projectId ?? ownedSession?.projectId ?? activeScope?.projectId;
           const expectedRoomId =
-            reqPin.roomId ?? ownedSession?.roomId ?? activeScope?.roomId;
+            msg.roomId ?? ownedSession?.roomId ?? activeScope?.roomId;
 
           if (
             !activeFrame ||
@@ -1109,7 +1457,8 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
               let connectSettled = false;
               try {
                 workerWs = await new Promise<WebSocket>((resolveWs, rejectWs) => {
-                  const ws = new WebSocket(targetUrl);
+                  const wsOpts = getWorkerWsOptions();
+                  const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
                   // Buffer messages arriving immediately upon connect (e.g., worker.hello) BEFORE open resolves!
                   ws.on('message', (data, isBin) => {
                     if (workerMsgHandler) {
@@ -1300,34 +1649,21 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
               workerMsgHandler = (data, isBin) => {
                 if (ended) return;
-                if (isBin) {
-                  const buf = Buffer.isBuffer(data) ? data : Buffer.from(data as ArrayBuffer);
-                  if (buf.byteLength < 2) return;
-                  const prefix = buf[0];
-                  const payload = buf.subarray(1);
-                  if (prefix === STAGE_BIN_JPEG) {
-                    emitLiveOnce();
-                    pacer?.push(payload);
-                  } else if (prefix === STAGE_BIN_PCM16) {
-                    sendBinaryPcm(clientWs, payload);
-                  }
-                  return;
-                }
-                try {
-                  const text = typeof data === 'string' ? data : Buffer.isBuffer(data) ? data.toString('utf8') : Buffer.from(data as ArrayBuffer).toString('utf8');
-                  const parsed = JSON.parse(text) as WorkerHelloMessage | { type?: string; message?: string };
-                  if (parsed.type === 'worker.hello') {
-                    hello = parsed as WorkerHelloMessage;
-                    emitLiveOnce();
-                  } else if (parsed.type === 'worker.error') {
-                    sendJson(clientWs, {
-                      type: 'stage.error',
-                      code: 'WORKER_ERROR',
-                      message: (parsed as { message?: string }).message ?? 'Open-source worker error',
-                    });
-                  }
-                } catch {
-                  // ignore malformed text
+                const frame = parseWorkerFrame(data, isBin);
+                if (frame.kind === 'jpeg') {
+                  emitLiveOnce();
+                  pacer?.push(frame.payload);
+                } else if (frame.kind === 'pcm16') {
+                  sendBinaryPcm(clientWs, frame.payload);
+                } else if (frame.kind === 'hello') {
+                  hello = frame.message;
+                  emitLiveOnce();
+                } else if (frame.kind === 'error') {
+                  sendJson(clientWs, {
+                    type: 'stage.error',
+                    code: 'WORKER_ERROR',
+                    message: frame.message,
+                  });
                 }
               };
 
