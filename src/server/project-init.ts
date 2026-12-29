@@ -19,7 +19,9 @@ import {
 import {
   generateDemoCourtyardSpz,
   generateDemoNaveSpz,
+  generateStarterTownRoomSpz,
   generateSyntheticCryptAnchorJpeg,
+  type StarterTownRoomRole,
 } from './demo-splats.js';
 import { selectDefaultArtPreset } from '../shared/art-presets.js';
 import {
@@ -28,8 +30,12 @@ import {
   WalkWorldProjectSchema,
   createBlankRoomProject,
   createStarterTownProject,
+  selectStarterTownTemplateForGenre,
   slugifyId,
   type AmbientSpec,
+  type BakedSplatRef,
+  type HotspotAnchor3D,
+  type PortalAnchor3D,
   type WalkWorldProject,
 } from '../shared/schema.js';
 import { auditTownReachability } from '../shared/town-audit.js';
@@ -764,7 +770,130 @@ export async function initCharterWorkspace(
   const preset = selectDefaultArtPreset(template.genreLabel, template.tonesHint);
 
   if (town) {
-    const baseTown = createStarterTownProject(resolvedNonDemoName, template.genreLabel);
+    const templateId = selectStarterTownTemplateForGenre(template.genreLabel);
+    const baseTown = createStarterTownProject(resolvedNonDemoName, template.genreLabel, templateId);
+    const exteriorRoom =
+      baseTown.rooms.find((r) => r.id === baseTown.startingRoomId) ?? baseTown.rooms[0]!;
+    const interiorRooms = baseTown.rooms.filter((r) => r.id !== exteriorRoom.id);
+
+    const bakedRooms = baseTown.rooms.map((r, idx) => {
+      const isExterior = r.id === exteriorRoom.id;
+      const interiorIndex = isExterior ? -1 : interiorRooms.findIndex((ir) => ir.id === r.id);
+      const role: StarterTownRoomRole = isExterior
+        ? 'exterior'
+        : interiorIndex === 0
+          ? 'interior-primary'
+          : 'interior-secondary';
+
+      const { spz, cloud, atmosphere } = generateStarterTownRoomSpz(templateId, role);
+      const splatRelPath = `splats/${r.id}.spz`;
+      writeContained(`worlds/${resolvedNonDemoId}/${splatRelPath}`, spz);
+
+      const spawnPose: NonNullable<BakedSplatRef['spawnPose']> = isExterior
+        ? { position: [0, 1.6, 3.2], yawDeg: 0, moveRadiusMeters: 4.4 }
+        : { position: [0, 1.6, 2.8], yawDeg: 0, moveRadiusMeters: 3.9 };
+
+      const entryPoses: Record<string, NonNullable<BakedSplatRef['spawnPose']>> = {};
+      const portalAnchors: Record<string, PortalAnchor3D> = {};
+
+      if (isExterior) {
+        const portalXSlots = [-2.2, 2.2];
+        const connectedExits = baseTown.exits.filter(
+          (e) => e.fromRoomId === r.id || (e.bidirectional && e.toRoomId === r.id),
+        );
+        connectedExits.forEach((exit, exitIdx) => {
+          const otherRoomId = exit.fromRoomId === r.id ? exit.toRoomId : exit.fromRoomId;
+          const slotX = portalXSlots[exitIdx] ?? (exitIdx % 2 === 0 ? -2.2 : 2.2);
+          entryPoses[otherRoomId] = {
+            position: [slotX, 1.6, -2.9],
+            yawDeg: 180,
+            moveRadiusMeters: 4.4,
+          };
+          portalAnchors[exit.id] = {
+            position: [slotX, 1.55, -4.25],
+            label: exit.transitionLabel,
+            triggerRadiusMeters: 0.9,
+            walkThroughEnabled: true,
+          };
+        });
+      } else {
+        const connectedExits = baseTown.exits.filter(
+          (e) => e.fromRoomId === r.id || (e.bidirectional && e.toRoomId === r.id),
+        );
+        for (const exit of connectedExits) {
+          const otherRoomId = exit.fromRoomId === r.id ? exit.toRoomId : exit.fromRoomId;
+          const otherRoom = baseTown.rooms.find((cand) => cand.id === otherRoomId);
+          entryPoses[otherRoomId] = {
+            position: [0, 1.6, 2.8],
+            yawDeg: 0,
+            moveRadiusMeters: 3.9,
+          };
+          portalAnchors[exit.id] = {
+            position: [0, 1.5, 3.85],
+            label: otherRoom ? `Return to ${otherRoom.name}` : exit.transitionLabel,
+            triggerRadiusMeters: 0.9,
+            walkThroughEnabled: true,
+          };
+        }
+      }
+
+      const hotspotAnchors: Record<string, HotspotAnchor3D> = {};
+      r.interactables.forEach((ia, iaIdx) => {
+        hotspotAnchors[ia.id] = {
+          position: isExterior
+            ? [1.55 + iaIdx * 0.4, 1.35, -1.35]
+            : [0.3 + iaIdx * 0.4, 1.3, -3.1],
+        };
+      });
+
+      const walkGrid = extractWalkGrid(cloud, {
+        spawnPose,
+        entryPoses,
+        portalAnchors,
+      }).walkGrid;
+
+      const roomWithAmbient =
+        idx === 0
+          ? {
+              ...r,
+              ambient: {
+                ...r.ambient,
+                timeOfDay: template.timeOfDay,
+                lightingPrompt: template.townLightingPrompt,
+                ...(template.townWeatherPrompt ? { weatherPrompt: template.townWeatherPrompt } : {}),
+                foleyAudioCues: [...template.townFoleyCues],
+              },
+            }
+          : r;
+
+      return {
+        ...roomWithAmbient,
+        neural: {
+          ...roomWithAmbient.neural,
+          bakedSplat: {
+            relativePath: splatRelPath,
+            format: 'spz' as const,
+            byteLength: spz.byteLength,
+            sha256: sha256Hex(spz),
+            gaussianCount: cloud.originalCount,
+            spawnPose,
+            entryPoses,
+            portalAnchors,
+            hotspotAnchors,
+            walkGrid,
+            atmosphere,
+            provenance: {
+              generatorId: 'charter-synthetic-starter-town',
+              bakedAt: DEMO_FIXED_TIMESTAMP,
+              license: 'MIT' as const,
+              commercialUseAllowed: true,
+              attribution: `Procedural MIT 3DGS ${r.name} (${templateId}) generated by Charter Worlds`,
+            },
+          },
+        },
+      };
+    });
+
     const townProject = WalkWorldProjectSchema.parse({
       ...baseTown,
       schemaVersion: '1.0.0',
@@ -785,20 +914,7 @@ export async function initCharterWorkspace(
             }
           : d,
       ),
-      rooms: baseTown.rooms.map((r, idx) =>
-        idx === 0
-          ? {
-              ...r,
-              ambient: {
-                ...r.ambient,
-                timeOfDay: template.timeOfDay,
-                lightingPrompt: template.townLightingPrompt,
-                ...(template.townWeatherPrompt ? { weatherPrompt: template.townWeatherPrompt } : {}),
-                foleyAudioCues: [...template.townFoleyCues],
-              },
-            }
-          : r,
-      ),
+      rooms: bakedRooms,
     });
     const audit = auditTownReachability(townProject);
     if (!audit.solvable || audit.findings.some((f) => f.severity === 'error')) {
@@ -820,7 +936,7 @@ export async function initCharterWorkspace(
       projectName: townProject.name,
       projectJsonPath,
       roomCount: townProject.rooms.length,
-      splatCount: 0,
+      splatCount: townProject.rooms.length,
       anchorCount: 0,
       discoverableCount: audit.discoverableCount,
       solvable: audit.solvable,

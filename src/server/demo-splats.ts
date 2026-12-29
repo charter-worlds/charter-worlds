@@ -6,7 +6,12 @@
 // NEVER imported by `src/player/` or `src/client/`.
 
 import sharp from 'sharp';
-import { ANCHOR_HEIGHT, ANCHOR_WIDTH } from '../shared/schema.js';
+import {
+  ANCHOR_HEIGHT,
+  ANCHOR_WIDTH,
+  type SplatAtmosphere,
+  type StarterTownTemplateId,
+} from '../shared/schema.js';
 import type { DecodedSplatCloud } from '../shared/splat-codec.js';
 import { encodeAnchorJpeg, type EncodedAnchorResult } from './anchor-codec.js';
 import { encodeBakedSpzV3 } from './splat-baker.js';
@@ -986,6 +991,652 @@ export function generateDemoNaveSpz(seed = 42): {
 } {
   const cloud = buildDemoNaveCloud(seed);
   return { spz: encodeBakedSpzV3(cloud, 12), cloud };
+}
+
+export type StarterTownRoomRole = 'exterior' | 'interior-primary' | 'interior-secondary';
+
+interface StarterTownThemePalette {
+  readonly floorA: readonly [number, number, number];
+  readonly floorB: readonly [number, number, number];
+  readonly pathColor: readonly [number, number, number];
+  readonly wallColor: readonly [number, number, number];
+  readonly trimColor: readonly [number, number, number];
+  readonly accentGlow: readonly [number, number, number];
+  readonly doorColor: readonly [number, number, number];
+  readonly skyOrCeiling: readonly [number, number, number];
+  readonly propPrimary: readonly [number, number, number];
+  readonly propSecondary: readonly [number, number, number];
+  readonly exteriorAtmosphere: SplatAtmosphere;
+  readonly interiorPrimaryAtmosphere: SplatAtmosphere;
+  readonly interiorSecondaryAtmosphere: SplatAtmosphere;
+}
+
+const STARTER_TOWN_PALETTES: Readonly<Record<StarterTownTemplateId, StarterTownThemePalette>> = {
+  'harbor-frontier': {
+    floorA: [0.24, 0.25, 0.29],
+    floorB: [0.18, 0.2, 0.24],
+    pathColor: [0.32, 0.31, 0.34],
+    wallColor: [0.36, 0.24, 0.2],
+    trimColor: [0.26, 0.19, 0.14],
+    accentGlow: [0.98, 0.68, 0.26],
+    doorColor: [0.28, 0.18, 0.11],
+    skyOrCeiling: [0.16, 0.2, 0.3],
+    propPrimary: [0.42, 0.44, 0.48],
+    propSecondary: [0.76, 0.56, 0.24],
+    exteriorAtmosphere: {
+      exposure: 1.04,
+      tint: [1.0, 0.99, 0.97],
+      fogColor: [0.08, 0.1, 0.15],
+      fogDensity: 0.026,
+    },
+    interiorPrimaryAtmosphere: {
+      exposure: 1.06,
+      tint: [1.05, 0.99, 0.92],
+      fogColor: [0.1, 0.07, 0.05],
+      fogDensity: 0.018,
+    },
+    interiorSecondaryAtmosphere: {
+      exposure: 1.04,
+      tint: [0.98, 1.02, 0.96],
+      fogColor: [0.06, 0.08, 0.07],
+      fogDensity: 0.018,
+    },
+  },
+  'scifi-outpost': {
+    floorA: [0.22, 0.25, 0.29],
+    floorB: [0.16, 0.19, 0.23],
+    pathColor: [0.29, 0.33, 0.38],
+    wallColor: [0.32, 0.36, 0.42],
+    trimColor: [0.19, 0.22, 0.27],
+    accentGlow: [0.28, 0.84, 0.96],
+    doorColor: [0.24, 0.28, 0.33],
+    skyOrCeiling: [0.07, 0.1, 0.16],
+    propPrimary: [0.95, 0.64, 0.2],
+    propSecondary: [0.24, 0.58, 0.34],
+    exteriorAtmosphere: {
+      exposure: 1.05,
+      tint: [0.96, 1.0, 1.05],
+      fogColor: [0.04, 0.07, 0.11],
+      fogDensity: 0.02,
+    },
+    interiorPrimaryAtmosphere: {
+      exposure: 1.08,
+      tint: [1.02, 1.03, 0.98],
+      fogColor: [0.06, 0.1, 0.08],
+      fogDensity: 0.016,
+    },
+    interiorSecondaryAtmosphere: {
+      exposure: 1.03,
+      tint: [0.95, 1.0, 1.06],
+      fogColor: [0.04, 0.07, 0.1],
+      fogDensity: 0.018,
+    },
+  },
+  'noir-district': {
+    floorA: [0.14, 0.15, 0.18],
+    floorB: [0.1, 0.11, 0.14],
+    pathColor: [0.2, 0.2, 0.23],
+    wallColor: [0.23, 0.17, 0.16],
+    trimColor: [0.15, 0.14, 0.16],
+    accentGlow: [0.96, 0.72, 0.32],
+    doorColor: [0.22, 0.15, 0.11],
+    skyOrCeiling: [0.06, 0.07, 0.11],
+    propPrimary: [0.18, 0.28, 0.42],
+    propSecondary: [0.72, 0.76, 0.8],
+    exteriorAtmosphere: {
+      exposure: 1.02,
+      tint: [0.96, 0.97, 1.02],
+      fogColor: [0.04, 0.05, 0.08],
+      fogDensity: 0.03,
+    },
+    interiorPrimaryAtmosphere: {
+      exposure: 1.04,
+      tint: [1.02, 1.0, 0.94],
+      fogColor: [0.06, 0.06, 0.05],
+      fogDensity: 0.02,
+    },
+    interiorSecondaryAtmosphere: {
+      exposure: 1.06,
+      tint: [1.05, 0.99, 0.92],
+      fogColor: [0.08, 0.06, 0.05],
+      fogDensity: 0.016,
+    },
+  },
+  'desert-frontier': {
+    floorA: [0.62, 0.5, 0.36],
+    floorB: [0.54, 0.42, 0.29],
+    pathColor: [0.7, 0.58, 0.42],
+    wallColor: [0.74, 0.58, 0.4],
+    trimColor: [0.22, 0.3, 0.48],
+    accentGlow: [0.98, 0.78, 0.38],
+    doorColor: [0.38, 0.25, 0.15],
+    skyOrCeiling: [0.46, 0.62, 0.82],
+    propPrimary: [0.24, 0.54, 0.52],
+    propSecondary: [0.78, 0.54, 0.24],
+    exteriorAtmosphere: {
+      exposure: 1.05,
+      tint: [1.04, 1.0, 0.94],
+      fogColor: [0.28, 0.22, 0.16],
+      fogDensity: 0.014,
+    },
+    interiorPrimaryAtmosphere: {
+      exposure: 1.04,
+      tint: [1.05, 0.98, 0.9],
+      fogColor: [0.14, 0.1, 0.07],
+      fogDensity: 0.016,
+    },
+    interiorSecondaryAtmosphere: {
+      exposure: 1.03,
+      tint: [0.96, 1.02, 1.04],
+      fogColor: [0.08, 0.12, 0.14],
+      fogDensity: 0.016,
+    },
+  },
+};
+
+const STARTER_TOWN_BASE_SEEDS: Readonly<Record<StarterTownTemplateId, number>> = {
+  'harbor-frontier': 3101,
+  'scifi-outpost': 4201,
+  'noir-district': 5301,
+  'desert-frontier': 6401,
+};
+
+/**
+ * Deterministic MIT procedural thin-surfel exterior plaza/street cloud for starter towns
+ * (~11k micro-splats). Keeps wide walkable floor lanes around the central landmark and
+ * opens two north building doorways at x = -2.2 and x = +2.2 (z = -4.85).
+ */
+export function buildStarterTownExteriorCloud(
+  templateId: StarterTownTemplateId,
+  seed: number = STARTER_TOWN_BASE_SEEDS[templateId],
+): DecodedSplatCloud {
+  const pal = STARTER_TOWN_PALETTES[templateId];
+  const b = createDemoSplatBuilder(seed, 14_000);
+  const { push, rand } = b;
+
+  const hotspotX = 1.55;
+  const hotspotZ = -1.35;
+
+  // 1. Exterior Plaza / Street Floor ([-4.68, 4.68]^2, 13 cm grid -> ~5,329 thin surfels)
+  for (let gx = -36; gx <= 36; gx++) {
+    for (let gz = -36; gz <= 36; gz++) {
+      const x = gx * 0.13 + (rand() - 0.5) * 0.008;
+      const z = gz * 0.13 + (rand() - 0.5) * 0.008;
+      const onWalkway =
+        Math.abs(x) < 1.15 ||
+        (z < -1.5 && (Math.abs(x + 2.2) < 0.9 || Math.abs(x - 2.2) < 0.9));
+      const { mortar, stoneVar } = ashlarShade(x + 6, z + 6, 0.56, 0.44);
+      const dGlowA = Math.hypot(x - hotspotX, z - hotspotZ);
+      const dGlowB = Math.hypot(x + 2.2, z + 4.25);
+      const dGlowC = Math.hypot(x - 2.2, z + 4.25);
+      const warm =
+        0.24 / (1 + dGlowA * dGlowA * 0.65) +
+        0.16 / (1 + dGlowB * dGlowB * 0.75) +
+        0.16 / (1 + dGlowC * dGlowC * 0.75);
+      const checker = ((gx + gz) & 1) === 0;
+      const base = onWalkway ? pal.pathColor : checker ? pal.floorA : pal.floorB;
+      push(
+        x,
+        0.0,
+        z,
+        0.068,
+        0.012,
+        0.068,
+        base[0] + mortar * 0.65 + stoneVar + warm * pal.accentGlow[0],
+        base[1] + mortar * 0.65 + stoneVar + warm * pal.accentGlow[1],
+        base[2] + mortar * 0.65 + stoneVar + warm * pal.accentGlow[2],
+        0.98,
+      );
+    }
+  }
+
+  // 2. North Twin-Building Facade with Doorway Portals at x = -2.2 and x = +2.2 (z = -4.85)
+  for (let ix = -32; ix <= 32; ix++) {
+    const x = ix * 0.15;
+    for (let iy = 0; iy <= 24; iy++) {
+      const y = iy * 0.15 + 0.09;
+      const inLeftDoor = Math.abs(x + 2.2) < 0.78 && y < 2.45;
+      const inRightDoor = Math.abs(x - 2.2) < 0.78 && y < 2.45;
+      if (inLeftDoor || inRightDoor) {
+        const doorCenter = inLeftDoor ? -2.2 : 2.2;
+        const seam = Math.abs(x - doorCenter) < 0.08 ? 0.25 : 0;
+        push(
+          x,
+          y,
+          -4.96,
+          0.072,
+          0.072,
+          0.018,
+          pal.doorColor[0] + seam * pal.accentGlow[0],
+          pal.doorColor[1] + seam * pal.accentGlow[1],
+          pal.doorColor[2] + seam * pal.accentGlow[2],
+          0.98,
+        );
+        continue;
+      }
+      const { mortar, stoneVar } = ashlarShade(x + 6, y, 0.6, 0.3);
+      const isTrim = iy === 24 || Math.abs(y - 2.6) < 0.12;
+      const base = isTrim ? pal.trimColor : pal.wallColor;
+      push(
+        x,
+        y,
+        -4.82,
+        0.072,
+        0.072,
+        0.02,
+        base[0] + mortar * 0.6 + stoneVar,
+        base[1] + mortar * 0.6 + stoneVar,
+        base[2] + mortar * 0.6 + stoneVar,
+        0.98,
+      );
+    }
+  }
+
+  // Glowing lintel beacons above both north building doorways
+  for (const dx of [-2.2, 2.2]) {
+    for (let s = -4; s <= 4; s++) {
+      push(
+        dx + s * 0.12,
+        2.62,
+        -4.68,
+        0.055,
+        0.032,
+        0.03,
+        pal.accentGlow[0],
+        pal.accentGlow[1],
+        pal.accentGlow[2],
+        0.96,
+        0.01,
+      );
+    }
+  }
+
+  // 3. West & East Perimeter Facades (x = ±4.85) + South Low Wall behind Spawn (z = 4.65)
+  for (const side of [-1, 1]) {
+    const wx = side * 4.85;
+    for (let iz = -30; iz <= 30; iz++) {
+      const z = iz * 0.16;
+      for (let iy = 0; iy <= 20; iy++) {
+        const y = iy * 0.16 + 0.09;
+        const { mortar, stoneVar } = ashlarShade(z + 6, y, 0.62, 0.32);
+        const isCoping = iy === 20;
+        const base = isCoping ? pal.trimColor : pal.wallColor;
+        push(
+          wx,
+          y,
+          z,
+          0.02,
+          0.078,
+          0.078,
+          base[0] + mortar * 0.6 + stoneVar,
+          base[1] + mortar * 0.6 + stoneVar,
+          base[2] + mortar * 0.6 + stoneVar,
+          0.97,
+        );
+      }
+    }
+  }
+  for (let ix = -30; ix <= 30; ix++) {
+    const x = ix * 0.16;
+    for (let iy = 0; iy <= 9; iy++) {
+      const y = iy * 0.15 + 0.08;
+      const base = iy === 9 ? pal.trimColor : pal.wallColor;
+      push(x, y, 4.68, 0.078, 0.072, 0.032, base[0], base[1], base[2], 0.97);
+    }
+  }
+
+  // 4. Central Plaza Landmark (fountain / beacon pylon / lamp post / sunwell basin at [0, 0..1.5, -0.4])
+  for (let ring = 0; ring < 9; ring++) {
+    const y = 0.09 + ring * 0.12;
+    const radius = ring < 5 ? 0.56 : 0.22;
+    const segs = ring < 5 ? 24 : 14;
+    for (let s = 0; s < segs; s++) {
+      const ang = (s / segs) * Math.PI * 2;
+      const c = ring < 5 ? pal.propPrimary : pal.trimColor;
+      push(
+        Math.cos(ang) * radius,
+        y,
+        -0.4 + Math.sin(ang) * radius,
+        0.048,
+        0.056,
+        0.048,
+        c[0],
+        c[1],
+        c[2],
+        0.98,
+      );
+    }
+  }
+  // Glowing crown accent on central landmark
+  for (let s = 0; s < 12; s++) {
+    const ang = (s / 12) * Math.PI * 2;
+    push(
+      Math.cos(ang) * 0.16,
+      1.35,
+      -0.4 + Math.sin(ang) * 0.16,
+      0.042,
+      0.06,
+      0.042,
+      pal.accentGlow[0],
+      pal.accentGlow[1],
+      pal.accentGlow[2],
+      0.95,
+      0.01,
+    );
+  }
+
+  // 5. Interactable Prop Pedestal at [1.55, 0..1.35, -1.35]
+  for (let iy = 0; iy < 10; iy++) {
+    const y = 0.1 + iy * 0.11;
+    for (let s = 0; s < 10; s++) {
+      const ang = (s / 10) * Math.PI * 2;
+      push(
+        hotspotX + Math.cos(ang) * 0.14,
+        y,
+        hotspotZ + Math.sin(ang) * 0.14,
+        0.032,
+        0.05,
+        0.032,
+        pal.propSecondary[0],
+        pal.propSecondary[1],
+        pal.propSecondary[2],
+        0.98,
+      );
+    }
+  }
+  push(
+    hotspotX,
+    1.32,
+    hotspotZ,
+    0.055,
+    0.065,
+    0.055,
+    pal.accentGlow[0],
+    pal.accentGlow[1],
+    pal.accentGlow[2],
+    0.98,
+    0.008,
+  );
+
+  // 6. High Overhead Sky / Canopy Accents (strictly y >= 5.2, ceiling-immune)
+  for (let i = 0; i < 160; i++) {
+    const ang = rand() * Math.PI * 2;
+    const rad = 1.4 + rand() * 7.5;
+    const sy = 5.4 + rand() * 3.0;
+    const sz = 0.04 + rand() * 0.04;
+    push(
+      Math.cos(ang) * rad,
+      sy,
+      Math.sin(ang) * rad,
+      sz,
+      sz,
+      sz,
+      pal.skyOrCeiling[0] + 0.35,
+      pal.skyOrCeiling[1] + 0.35,
+      pal.skyOrCeiling[2] + 0.35,
+      0.86,
+      0.02,
+    );
+  }
+
+  return b.build();
+}
+
+/**
+ * Deterministic MIT procedural thin-surfel interior room cloud for starter towns
+ * (~9.5k micro-splats). Provides a spacious walkable floor, framed south return doorway
+ * at [0, 0..2.4, 4.25], high ceiling (y >= 3.8), and a themed north focal fixture.
+ */
+export function buildStarterTownInteriorCloud(
+  templateId: StarterTownTemplateId,
+  variant: 'primary' | 'secondary',
+  seed: number = STARTER_TOWN_BASE_SEEDS[templateId] + (variant === 'primary' ? 17 : 37),
+): DecodedSplatCloud {
+  const pal = STARTER_TOWN_PALETTES[templateId];
+  const b = createDemoSplatBuilder(seed, 12_000);
+  const { push, rand } = b;
+
+  const focalColor = variant === 'primary' ? pal.propSecondary : pal.propPrimary;
+  const wallTint = variant === 'primary' ? 1.0 : 0.88;
+
+  // 1. Interior Floor ([-3.9, 3.9] x [-4.42, 4.03], 13 cm grid -> ~4,026 thin surfels)
+  for (let gx = -30; gx <= 30; gx++) {
+    for (let gz = -34; gz <= 31; gz++) {
+      const x = gx * 0.13 + (rand() - 0.5) * 0.008;
+      const z = gz * 0.13 + (rand() - 0.5) * 0.008;
+      const onRunner = Math.abs(x) < 0.85 && z > -3.1 && z < 3.6;
+      const checker = ((Math.floor((x + 6) / 0.52) + Math.floor((z + 6) / 0.52)) & 1) === 0;
+      const { mortar, stoneVar } = ashlarShade(x + 6, z + 6, 0.52, 0.52);
+      const dFocal = Math.hypot(x, z + 3.6);
+      const warm = 0.26 / (1 + dFocal * dFocal * 0.45);
+      const base = onRunner
+        ? variant === 'primary'
+          ? pal.pathColor
+          : pal.floorA
+        : checker
+          ? pal.floorA
+          : pal.floorB;
+      push(
+        x,
+        0.0,
+        z,
+        0.068,
+        0.012,
+        0.068,
+        base[0] * wallTint + mortar * 0.55 + stoneVar + warm * pal.accentGlow[0],
+        base[1] * wallTint + mortar * 0.55 + stoneVar + warm * pal.accentGlow[1],
+        base[2] * wallTint + mortar * 0.55 + stoneVar + warm * pal.accentGlow[2],
+        0.98,
+      );
+    }
+  }
+
+  // 2. Left & Right Interior Walls (x = ±4.05)
+  for (const side of [-1, 1]) {
+    const wx = side * 4.05;
+    for (let iz = -29; iz <= 27; iz++) {
+      const z = iz * 0.155;
+      for (let iy = 0; iy <= 23; iy++) {
+        const y = iy * 0.16 + 0.08;
+        const { mortar, stoneVar } = ashlarShade(z + 6, y, 0.58, 0.3);
+        const isWainscot = y < 1.1;
+        const base = isWainscot ? pal.trimColor : pal.wallColor;
+        push(
+          wx,
+          y,
+          z,
+          0.02,
+          0.076,
+          0.076,
+          base[0] * wallTint + mortar * 0.5 + stoneVar,
+          base[1] * wallTint + mortar * 0.5 + stoneVar,
+          base[2] * wallTint + mortar * 0.5 + stoneVar,
+          0.98,
+        );
+      }
+    }
+  }
+
+  // 3. North Back Wall (z = -4.65)
+  for (let ix = -26; ix <= 26; ix++) {
+    const x = ix * 0.155;
+    for (let iy = 0; iy <= 23; iy++) {
+      const y = iy * 0.16 + 0.08;
+      const { mortar, stoneVar } = ashlarShade(x + 6, y, 0.58, 0.3);
+      const isWindowBand = Math.abs(x) < 1.4 && y > 2.0 && y < 3.1;
+      if (isWindowBand) {
+        push(
+          x,
+          y,
+          -4.62,
+          0.07,
+          0.07,
+          0.016,
+          pal.accentGlow[0] * 0.72,
+          pal.accentGlow[1] * 0.72,
+          pal.accentGlow[2] * 0.72,
+          0.94,
+        );
+      } else {
+        const base = y < 1.1 ? pal.trimColor : pal.wallColor;
+        push(
+          x,
+          y,
+          -4.65,
+          0.076,
+          0.076,
+          0.02,
+          base[0] * wallTint + mortar * 0.5 + stoneVar,
+          base[1] * wallTint + mortar * 0.5 + stoneVar,
+          base[2] * wallTint + mortar * 0.5 + stoneVar,
+          0.98,
+        );
+      }
+    }
+  }
+
+  // 4. South Return Wall (z = 4.25) with Recessed Return Doorway at x = 0
+  for (let ix = -26; ix <= 26; ix++) {
+    const x = ix * 0.155;
+    for (let iy = 0; iy <= 23; iy++) {
+      const y = iy * 0.16 + 0.08;
+      const inDoor = Math.abs(x) < 0.82 && y < 2.45;
+      if (inDoor) {
+        push(
+          x,
+          y,
+          4.35,
+          0.076,
+          0.076,
+          0.018,
+          pal.doorColor[0],
+          pal.doorColor[1],
+          pal.doorColor[2],
+          0.98,
+        );
+      } else {
+        const base = y < 1.1 ? pal.trimColor : pal.wallColor;
+        push(
+          x,
+          y,
+          4.25,
+          0.076,
+          0.076,
+          0.02,
+          base[0] * wallTint,
+          base[1] * wallTint,
+          base[2] * wallTint,
+          0.98,
+        );
+      }
+    }
+  }
+
+  // 5. High Vaulted Ceiling Canopy (strictly y >= 3.85, ceiling-immune in extractWalkGrid)
+  for (let iz = -15; iz <= 14; iz++) {
+    const z = iz * 0.29;
+    for (let s = 0; s <= 18; s++) {
+      const ang = (s / 18) * Math.PI;
+      const x = Math.cos(ang) * 4.0;
+      const y = 3.85 + Math.sin(ang) * 0.95;
+      push(
+        x,
+        y,
+        z,
+        0.14,
+        0.048,
+        0.14,
+        pal.skyOrCeiling[0],
+        pal.skyOrCeiling[1],
+        pal.skyOrCeiling[2],
+        0.96,
+      );
+    }
+  }
+
+  // 6. North Focal Fixture / Workbench / Hearth / Console (z in [-4.1, -3.45], clear of open walk area)
+  for (let ix = -12; ix <= 12; ix++) {
+    const x = ix * 0.12;
+    for (let iy = 0; iy < 7; iy++) {
+      push(
+        x,
+        0.12 + iy * 0.13,
+        -3.75,
+        0.06,
+        0.06,
+        0.05,
+        focalColor[0],
+        focalColor[1],
+        focalColor[2],
+        0.99,
+      );
+    }
+    for (let iz = -2; iz <= 2; iz++) {
+      push(
+        x,
+        1.02,
+        -3.85 + iz * 0.12,
+        0.06,
+        0.025,
+        0.06,
+        pal.trimColor[0] + 0.12,
+        pal.trimColor[1] + 0.12,
+        pal.trimColor[2] + 0.12,
+        0.99,
+      );
+    }
+  }
+  // Glowing practical lamp/indicator above focal fixture near hotspot [0.3, 1.3, -3.1]
+  push(
+    0.3,
+    1.28,
+    -3.55,
+    0.065,
+    0.075,
+    0.065,
+    pal.accentGlow[0],
+    pal.accentGlow[1],
+    pal.accentGlow[2],
+    0.98,
+    0.008,
+  );
+
+  return b.build();
+}
+
+/**
+ * Deterministic `.spz` v3 generator for any room of the four starter town templates.
+ * Isolated to `src/server/` so `dist/player/` never bundles procedural generators.
+ */
+export function generateStarterTownRoomSpz(
+  templateId: StarterTownTemplateId,
+  role: StarterTownRoomRole,
+  seed?: number,
+): {
+  spz: Buffer;
+  cloud: DecodedSplatCloud;
+  atmosphere: SplatAtmosphere;
+} {
+  const pal = STARTER_TOWN_PALETTES[templateId];
+  const cloud =
+    role === 'exterior'
+      ? buildStarterTownExteriorCloud(templateId, seed)
+      : buildStarterTownInteriorCloud(
+          templateId,
+          role === 'interior-primary' ? 'primary' : 'secondary',
+          seed,
+        );
+  const atmosphere =
+    role === 'exterior'
+      ? pal.exteriorAtmosphere
+      : role === 'interior-primary'
+        ? pal.interiorPrimaryAtmosphere
+        : pal.interiorSecondaryAtmosphere;
+  return {
+    spz: encodeBakedSpzV3(cloud, 12),
+    cloud,
+    atmosphere,
+  };
 }
 
 /**
