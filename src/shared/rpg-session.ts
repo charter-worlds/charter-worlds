@@ -302,6 +302,12 @@ function collectKnownUserFlagKeys(
       const entityId = occ.engineEntityId ?? occ.id;
       add(`defeated:${entityId}`);
       add(`pacified:${entityId}`);
+      add(`slain:${entityId}`);
+      if (occ.id !== entityId) {
+        add(`defeated:${occ.id}`);
+        add(`pacified:${occ.id}`);
+        add(`slain:${occ.id}`);
+      }
       add(occ.defeatSetsFlag);
     }
     for (const ia of room.interactables) {
@@ -808,11 +814,21 @@ export class CharterRpgSession {
         world.globals[defKey] = true;
         flagsAdded.push(defKey);
       }
+      const slainKey = `slain:${entityId}`;
+      if (world.globals[slainKey] !== true) {
+        world.globals[slainKey] = true;
+        flagsAdded.push(slainKey);
+      }
       if (meta.occupantId !== entityId) {
         const occDefKey = `defeated:${meta.occupantId}`;
         if (world.globals[occDefKey] !== true) {
           world.globals[occDefKey] = true;
           flagsAdded.push(occDefKey);
+        }
+        const occSlainKey = `slain:${meta.occupantId}`;
+        if (world.globals[occSlainKey] !== true) {
+          world.globals[occSlainKey] = true;
+          flagsAdded.push(occSlainKey);
         }
       }
       if (meta.defeatSetsFlag && world.globals[meta.defeatSetsFlag] !== true) {

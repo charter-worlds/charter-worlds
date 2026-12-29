@@ -21,11 +21,14 @@ import {
 } from '../src/server/project-init.js';
 import {
   generateDemoCourtyardSpz,
+  generateDemoCryptSpz,
   generateDemoNaveSpz,
   generateSyntheticCourtyardSplatPly,
   generateSyntheticCryptAnchorJpeg,
   generateSyntheticCryptAnchorRgb,
 } from '../src/server/demo-splats.js';
+import { exportEnginePack } from '../src/server/engine-exporter.js';
+import { ProjectStore } from '../src/server/project-store.js';
 import { inferRoomAcousticProfile } from '../src/shared/player-state.js';
 import { WalkWorldProjectSchema } from '../src/shared/schema.js';
 import {
@@ -80,6 +83,17 @@ describe('PR 6C Isolated Procedural MIT Demo Generators', () => {
     expect(decodedNv.originalCount).toBeGreaterThanOrEqual(20_000);
     expect(decodedNv.originalCount).toBeLessThanOrEqual(25_000);
     expect(sha256(cyA.spz)).not.toBe(sha256(nvA.spz));
+
+    const crA = generateDemoCryptSpz(77);
+    const crB = generateDemoCryptSpz(77);
+    expect(sha256(crA.spz)).toBe(sha256(crB.spz));
+    expect(crA.spz.byteLength).toBeLessThan(260_000);
+    const decodedCr = await decodeSplatBytes(crA.spz, 'spz');
+    expect(decodedCr.format).toBe('spz');
+    expect(decodedCr.originalCount).toBeGreaterThanOrEqual(15_000);
+    expect(decodedCr.originalCount).toBeLessThanOrEqual(25_000);
+    expect(sha256(crA.spz)).not.toBe(sha256(nvA.spz));
+    expect(sha256(crA.spz)).not.toBe(sha256(cyA.spz));
 
     // Legacy PLY wrapper stays deterministic and distinct from the small codec fixture
     const plyA = generateSyntheticCourtyardSplatPly(2026);
@@ -141,9 +155,14 @@ describe('PR 6C CLI-Only initCharterWorkspace & 3-Room MIT Demo Reachability', (
 
     expect(courtyard.neural.bakedSplat?.format).toBe('spz');
     expect(nave.neural.bakedSplat?.format).toBe('spz');
+    expect(crypt.neural.bakedSplat?.format).toBe('spz');
     expect(courtyard.neural.bakedSplat?.provenance.license).toBe('MIT');
     expect(nave.neural.bakedSplat?.provenance.license).toBe('MIT');
-    expect(crypt.neural.bakedSplat).toBeUndefined();
+    expect(crypt.neural.bakedSplat?.provenance.license).toBe('MIT');
+    expect(crypt.neural.bakedSplat?.relativePath).toBe('splats/crypt-threshold.spz');
+    expect(crypt.neural.bakedSplat?.walkGrid?.reachableCellCount).toBeGreaterThan(0);
+    expect(crypt.neural.bakedSplat?.portalAnchors?.['nave--crypt']).toBeDefined();
+    expect(crypt.neural.bakedSplat?.hotspotAnchors?.['sealed-reliquary']).toBeDefined();
     expect(crypt.neural.canonicalAnchor?.provenance.license).toBe('MIT');
     expect(crypt.neural.canonicalAnchor?.byteLength).toBeLessThanOrEqual(20_000);
 
@@ -152,6 +171,7 @@ describe('PR 6C CLI-Only initCharterWorkspace & 3-Room MIT Demo Reachability', (
     expect(audit.discoverableCount).toBe(3);
     expect(audit.reachableRoomIds).toEqual(['chapel-nave', 'cloister-courtyard', 'crypt-threshold']);
     expect(audit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+    expect(audit.findings.filter((f) => f.severity === 'warning')).toHaveLength(0);
     expect(audit.findings.filter((f) => f.code === 'ORPHAN_HOTSPOT_ANCHOR')).toHaveLength(0);
   });
 
@@ -161,7 +181,20 @@ describe('PR 6C CLI-Only initCharterWorkspace & 3-Room MIT Demo Reachability', (
     expect(first.mode).toBe('demo');
     expect(first.projectId).toBe(DEMO_PROJECT_ID);
     expect(first.solvable).toBe(true);
-    expect(first.filesWritten).toHaveLength(4);
+    expect(first.splatCount).toBe(3);
+    expect(first.filesWritten).toHaveLength(5);
+
+    const engineOutDir = makeTempDir('cw-init-engine-');
+    const store = new ProjectStore({ worldsDir: join(dir, 'worlds') });
+    const exported = await exportEnginePack(store, DEMO_PROJECT_ID, {
+      target: 'gltf',
+      outDir: engineOutDir,
+      commercialOnly: true,
+    });
+    expect(exported.bakedRoomCount).toBe(3);
+    const exportedCrypt = exported.manifest.rooms.find((r) => r.id === 'crypt-threshold');
+    expect(exportedCrypt?.hotspots.some((h) => h.interactableId === 'sealed-reliquary')).toBe(true);
+    expect(exportedCrypt?.portals.some((p) => p.exitId === 'nave--crypt')).toBe(true);
 
     await expect(initCharterWorkspace({ targetDir: dir, demo: true })).rejects.toThrow(
       ProjectInitError,
@@ -210,6 +243,7 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     expect(existsSync(join(outDir, 'project.charter.json'))).toBe(true);
     expect(existsSync(join(outDir, 'splats/cloister-courtyard.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'splats/chapel-nave.spz'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/crypt-threshold.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
   });
 
@@ -291,6 +325,7 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     expect(existsSync(join(outDir, 'project.charter.json'))).toBe(true);
     expect(existsSync(join(outDir, 'splats/cloister-courtyard.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'splats/chapel-nave.spz'))).toBe(true);
+    expect(existsSync(join(outDir, 'splats/crypt-threshold.spz'))).toBe(true);
     expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
   });
 
