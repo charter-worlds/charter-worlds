@@ -82,7 +82,7 @@ const PLY_TYPE_SIZES: Record<string, number> = {
 };
 
 function clamp01(v: number): number {
-  return v < 0 ? 0 : v > 1 ? 1 : v;
+  return v >= 0 ? (v > 1 ? 1 : v) : 0;
 }
 
 function sigmoid(x: number): number {
@@ -1230,11 +1230,11 @@ export function generateSyntheticChapelSplatPly(seed = 42): Uint8Array {
   const stride = 14 * 4;
   const out = new Uint8Array(headerBytes.byteLength + splats.length * stride);
   out.set(headerBytes, 0);
-  const view = new DataView(out.buffer, headerBytes.byteLength);
+  const view = new DataView(out.buffer);
 
   for (let i = 0; i < splats.length; i++) {
     const s = splats[i]!;
-    const o = i * stride;
+    const o = headerBytes.byteLength + i * stride;
     view.setFloat32(o + 0, s.x, true);
     view.setFloat32(o + 4, s.y, true);
     view.setFloat32(o + 8, s.z, true);
