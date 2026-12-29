@@ -92,6 +92,7 @@ async function seedWorldWithAnchorAndSplat(
       imageBuffer: anchorBuf,
       provenanceKind: 'manual-upload',
       providerId: 'local-upload',
+      license: 'MIT',
     });
     const s2 = await store.saveRoomSplat({
       projectId: town.id,
@@ -118,6 +119,7 @@ async function seedWorldWithAnchorAndSplat(
     imageBuffer: anchorBuf,
     provenanceKind: 'manual-upload',
     providerId: 'local-upload',
+    license: 'MIT',
   });
   await store.saveRoomSplat({
     projectId: proj.id,
@@ -573,6 +575,7 @@ describe('PR 5C CLI Parsers & Built dist/server/cli.js Real-Boundary Commands', 
       zipPath: resolve('./out.zip'),
       commercialOnly: true,
       stripNc: true,
+      allowUnsolvable: false,
       dataDir: resolve('./data-x'),
     });
     expect(

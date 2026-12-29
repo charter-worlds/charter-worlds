@@ -21,6 +21,7 @@ import {
 } from '../shared/canon-contract.js';
 import {
   SPDX_ASSET_LICENSES,
+  inferAssetLicenseProvenance,
   type SpdxAssetLicense,
 } from '../shared/schema.js';
 import {
@@ -177,11 +178,11 @@ Usage:
   charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>]
     [voice-bake-options] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>]
-    [--commercial-only] [--strip-nc]
+    [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf>
-    [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
+    [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz>
-    [--commercial-only] [--strip-nc]
+    [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
   charter-worlds canon import <file.cwcanon.tgz | world-manifest.json>
@@ -260,6 +261,7 @@ Bundle, Player & Engine Export Options:
   --zip <file.zip>         Output deterministic PKZIP archive for export player or export engine
   --commercial-only        Fail export or audit if any non-commercial (CC-BY-NC-SA-4.0 / NOASSERTION) asset is present
   --strip-nc               With --commercial-only, omit NC assets and record them in omittedAssets[]
+  --allow-unsolvable       Allow exporting a draft world even if reachability auditing reports solvable=false
   --project-id <id>        Target project ID for bundle import (defaults to unique ID from bundle)
   --overwrite              Allow bundle import to replace an existing project with --project-id
 
@@ -286,6 +288,7 @@ export type BundleCliCommand =
       outPath: string;
       commercialOnly: boolean;
       stripNc: boolean;
+      allowUnsolvable: boolean;
       dataDir: string;
     }
   | {
@@ -308,6 +311,7 @@ export interface ExportPlayerCliCommand {
   zipPath?: string;
   commercialOnly: boolean;
   stripNc: boolean;
+  allowUnsolvable: boolean;
   dataDir: string;
 }
 
@@ -319,6 +323,7 @@ export interface ExportEngineCliCommand {
   zipPath?: string;
   commercialOnly: boolean;
   stripNc: boolean;
+  allowUnsolvable: boolean;
   dataDir: string;
 }
 
@@ -1647,6 +1652,7 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
   let outPath = '';
   let commercialOnly = false;
   let stripNc = false;
+  let allowUnsolvable = false;
   let projectId: string | undefined;
   let overwrite = false;
   let json = false;
@@ -1672,6 +1678,8 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
       commercialOnly = true;
     } else if (arg === '--strip-nc') {
       stripNc = true;
+    } else if (arg === '--allow-unsolvable') {
+      allowUnsolvable = true;
     } else if (arg === '--overwrite') {
       overwrite = true;
     } else if (arg === '--json') {
@@ -1732,6 +1740,7 @@ export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | nul
       outPath,
       commercialOnly,
       stripNc,
+      allowUnsolvable,
       dataDir,
     };
   }
@@ -1792,6 +1801,7 @@ export function parseExportArgs(argv: readonly string[]): ExportCliCommand | nul
   let targetRaw: string | undefined;
   let commercialOnly = false;
   let stripNc = false;
+  let allowUnsolvable = false;
   const positionals: string[] = [];
 
   const takeVal = (idx: number, flag: string): string => {
@@ -1814,6 +1824,8 @@ export function parseExportArgs(argv: readonly string[]): ExportCliCommand | nul
       commercialOnly = true;
     } else if (arg === '--strip-nc') {
       stripNc = true;
+    } else if (arg === '--allow-unsolvable') {
+      allowUnsolvable = true;
     } else if (arg === '--debug') {
       // handled at top-level error formatting
     } else if (arg === '--out') {
@@ -1890,6 +1902,7 @@ export function parseExportArgs(argv: readonly string[]): ExportCliCommand | nul
       zipPath,
       commercialOnly,
       stripNc,
+      allowUnsolvable,
       dataDir,
     };
   }
@@ -1901,6 +1914,7 @@ export function parseExportArgs(argv: readonly string[]): ExportCliCommand | nul
     zipPath,
     commercialOnly,
     stripNc,
+    allowUnsolvable,
     dataDir,
   };
 }
@@ -2147,14 +2161,21 @@ export function formatStructuredError(err: unknown, debug: boolean): { exitCode:
 }
 
 function mapTarBundleErrorToCli(err: TarBundleError): CliExitError {
+  let hint = 'Verify the bundle file integrity and project ID.';
+  if (err.code === 'NON_COMMERCIAL_ASSET') {
+    hint = 'Pass --strip-nc alongside --commercial-only to omit non-commercial assets.';
+  } else if (err.code === 'MISSING_ASSET') {
+    hint =
+      'Restore or re-bake the missing asset files on disk, or remove stale asset references before exporting.';
+  } else if (err.code === 'UNSOLVABLE_WORLD') {
+    hint =
+      'Run "charter-worlds audit" to inspect and fix reachability errors, or pass --allow-unsolvable to export a draft anyway.';
+  }
   return new CliExitError(
     {
       code: err.code,
       message: err.message,
-      hint:
-        err.code === 'NON_COMMERCIAL_ASSET'
-          ? 'Pass --strip-nc alongside --commercial-only to omit non-commercial assets.'
-          : 'Verify the bundle file integrity and project ID.',
+      hint,
       retryable: false,
       exitCode: 1,
     },
@@ -2509,7 +2530,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             ...(item.state ? { stateId: item.state } : {}),
             kind: resolvedKind ?? (item.hotspot ? 'prop-strip' : 'cutout-1dir'),
             frameCount: resolvedFrameCount ?? (resolvedKind === 'turnaround-8dir' ? 8 : resolvedKind === 'turnaround-4dir' ? 4 : 1),
-            license: item.license ?? 'UNSPECIFIED',
+            license:
+              item.license ??
+              inferAssetLicenseProvenance(item.generator ?? 'cli-import-sprite').license,
             ...(sourceFrames ? { orderedFrames: sourceFrames } : { sheetPath: item.sheet }),
             dryRun: true,
           });
@@ -3141,6 +3164,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         const exported = exportProjectBundle(store, bundleCmd.projectId, {
           commercialOnly: bundleCmd.commercialOnly,
           stripNc: bundleCmd.stripNc,
+          allowUnsolvable: bundleCmd.allowUnsolvable,
         });
         mkdirSync(dirname(bundleCmd.outPath), { recursive: true });
         writeFileSync(bundleCmd.outPath, exported.tgzBuffer);
@@ -3205,6 +3229,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           zipPath: exportCmd.zipPath,
           commercialOnly: exportCmd.commercialOnly,
           stripNc: exportCmd.stripNc,
+          allowUnsolvable: exportCmd.allowUnsolvable,
         });
         console.log(
           JSON.stringify({
@@ -3230,6 +3255,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         zipPath: exportCmd.zipPath,
         commercialOnly: exportCmd.commercialOnly,
         stripNc: exportCmd.stripNc,
+        allowUnsolvable: exportCmd.allowUnsolvable,
       });
       console.log(
         JSON.stringify({
@@ -3262,6 +3288,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
         target: playCmd.target,
         host: playCmd.host,
         port: playCmd.port,
+        allowNonLoopback: playCmd.allowNonLoopback,
         dataDir: playCmd.dataDir,
         logLevel: playCmd.logLevel,
         version,

@@ -858,7 +858,11 @@ describe('Wave 11 — in-process runCli across audit, import-sprite, init, help,
       (r) => Boolean(r.neural.bakedSplat) && r.interactables.length > 0,
     )!;
     const targetHotspot = roomWithHotspot.interactables[0]!;
-    const unbakedRoom = demoProj.rooms.find((r) => !r.neural.bakedSplat)!;
+    const townStore = new ProjectStore({ worldsDir: join(prettyTownDir, 'worlds') });
+    const townProj = townStore.getProject('redrock-crossing')!;
+    const unbakedRoom = townProj.rooms.find((r) => r.interactables.length > 0)!;
+    delete unbakedRoom.neural.bakedSplat;
+    townStore.saveProject(townProj);
 
     const assetsDir = join(workRoot, 'sprite-inputs');
     const framesDir = join(assetsDir, 'warden-4dir');
@@ -1017,7 +1021,7 @@ describe('Wave 11 — in-process runCli across audit, import-sprite, init, help,
       captureConsole(() =>
         runCli([
           'import-sprite',
-          demoDir,
+          prettyTownDir,
           '--room',
           unbakedRoom.id,
           '--hotspot',
@@ -1112,6 +1116,7 @@ describe('Wave 11 — in-process runCli across audit, import-sprite, init, help,
         '--out',
         bundlePath,
         '--commercial-only',
+        '--allow-unsolvable',
       ]),
     );
     expect(existsSync(bundlePath)).toBe(true);
@@ -1143,7 +1148,7 @@ describe('Wave 11 — in-process runCli across audit, import-sprite, init, help,
     // 7. export player & export engine
     const engineOut = join(workRoot, 'godot-out');
     const expEngine = await captureConsole(() =>
-      runCli(['export', 'engine', demoDir, '--target', 'godot', '--out', engineOut]),
+      runCli(['export', 'engine', demoDir, '--target', 'godot', '--out', engineOut, '--allow-unsolvable']),
     );
     expect(JSON.parse(expEngine.stdout.join('\n')).target).toBe('godot');
 

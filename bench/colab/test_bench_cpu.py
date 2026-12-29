@@ -7,7 +7,10 @@ Runs with Python stdlib `unittest` even when heavy GPU/CV deps (`torch`, `cv2`,
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import base64
+import http
 import importlib
 import importlib.util
 import json
@@ -297,6 +300,263 @@ class TestWsWorkerProtocol(unittest.TestCase):
         a = ws_worker.render_mock_hud_jpeg(frame_index=3, fps=24.0, held_keys={"w"}, prompt="Vault", latest_impulse="fog")
         b = ws_worker.render_mock_hud_jpeg(frame_index=3, fps=24.0, held_keys={"w"}, prompt="Vault", latest_impulse="fog")
         self.assertEqual(a, b)
+
+
+class _FakeV14Headers:
+    """Minimal case-insensitive multi-value header stub mimicking websockets v13/v14 Headers."""
+
+    def __init__(self, pairs: list[tuple[str, str]]) -> None:
+        self._pairs = list(pairs)
+
+    def get_all(self, name: str) -> list[str]:
+        target = name.lower()
+        return [v for k, v in self._pairs if k.lower() == target]
+
+
+class _FakeV14Response:
+    def __init__(self, status: http.HTTPStatus, body: str) -> None:
+        self.status_code = int(status)
+        self.status = status
+        self.body = body
+        self.headers: dict[str, str] = {}
+
+
+class _FakeV14Connection:
+    def respond(self, status: http.HTTPStatus, body: str) -> _FakeV14Response:
+        return _FakeV14Response(status, body)
+
+
+class _FakeWebSocket:
+    """Async WebSocket connection stub for testing ws_worker.run_server handle() without websockets installed."""
+
+    def __init__(self) -> None:
+        self.sent: list[bytes | str] = []
+        self.closed_code: int | None = None
+        self.closed_reason: str | None = None
+        self._incoming: asyncio.Queue[bytes | str | None] = asyncio.Queue()
+        self.hello_received = asyncio.Event()
+
+    async def send(self, payload: bytes | str) -> None:
+        self.sent.append(payload)
+        if isinstance(payload, str):
+            try:
+                if json.loads(payload).get("type") == "worker.hello":
+                    self.hello_received.set()
+            except Exception:
+                pass
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        self.closed_code = code
+        self.closed_reason = reason
+        await self._incoming.put(None)
+
+    def finish_client(self) -> None:
+        self._incoming.put_nowait(None)
+
+    def __aiter__(self) -> _FakeWebSocket:
+        return self
+
+    async def __anext__(self) -> bytes | str:
+        item = await self._incoming.get()
+        if item is None:
+            raise StopAsyncIteration
+        return item
+
+
+class TestWsWorkerSecurityAndConcurrency(unittest.TestCase):
+    def test_process_request_origin_validation_legacy_and_v14(self) -> None:
+        hook = ws_worker._build_process_request(frozenset(), "")
+        conn = _FakeV14Connection()
+
+        async def _run() -> None:
+            # Untrusted Origin rejected with HTTP 403 on legacy (path, headers) API
+            legacy_res = await hook("/", {"Origin": "https://untrusted-origin.invalid"})
+            self.assertIsNotNone(legacy_res)
+            self.assertEqual(int(legacy_res[0]), 403)
+
+            # Untrusted Origin rejected with HTTP 403 on v13/v14 (connection, request) API
+            v14_req = types.SimpleNamespace(headers=_FakeV14Headers([("Origin", "https://untrusted-origin.invalid")]))
+            v14_res = await hook(conn, v14_req)
+            self.assertIsNotNone(v14_res)
+            self.assertEqual(v14_res.status_code, 403)
+
+            # Duplicate Origin headers rejected with HTTP 403
+            dup_req = types.SimpleNamespace(
+                headers=_FakeV14Headers([("Origin", "http://127.0.0.1:5173"), ("Origin", "https://evil.invalid")])
+            )
+            dup_res = await hook(conn, dup_req)
+            self.assertIsNotNone(dup_res)
+            self.assertEqual(dup_res.status_code, 403)
+
+            # Non-browser loopback client omitting Origin succeeds on both APIs
+            self.assertIsNone(await hook("/", {}))
+            self.assertIsNone(await hook(conn, types.SimpleNamespace(headers=_FakeV14Headers([]))))
+
+            # Explicit --allow-origin opt-in accepts listed origin and rejects others
+            allow_hook = ws_worker._build_process_request(frozenset({"http://127.0.0.1:5173"}), "")
+            self.assertIsNone(
+                await allow_hook(conn, types.SimpleNamespace(headers=_FakeV14Headers([("Origin", "http://127.0.0.1:5173")])))
+            )
+            denied = await allow_hook(
+                conn, types.SimpleNamespace(headers=_FakeV14Headers([("Origin", "https://untrusted-origin.invalid")]))
+            )
+            self.assertIsNotNone(denied)
+            self.assertEqual(denied.status_code, 403)
+            self.assertIsNone(await allow_hook("/", {}))
+
+        asyncio.run(_run())
+
+    def test_process_request_bearer_token_auth(self) -> None:
+        hook = ws_worker._build_process_request(frozenset(), "secret-worker-token-42")
+        conn = _FakeV14Connection()
+
+        async def _run() -> None:
+            # Missing Authorization header -> 401
+            missing = await hook(conn, types.SimpleNamespace(headers=_FakeV14Headers([])))
+            self.assertIsNotNone(missing)
+            self.assertEqual(missing.status_code, 401)
+            self.assertEqual(missing.headers.get("WWW-Authenticate"), "Bearer")
+
+            # Invalid token -> 401 (legacy API)
+            wrong = await hook("/", {"Authorization": "Bearer wrong-token"})
+            self.assertIsNotNone(wrong)
+            self.assertEqual(int(wrong[0]), 401)
+
+            # Wrong scheme -> 401
+            basic = await hook("/", {"Authorization": "Basic dXNlcjpwYXNz"})
+            self.assertIsNotNone(basic)
+            self.assertEqual(int(basic[0]), 401)
+
+            # Valid token without Origin -> allowed
+            self.assertIsNone(
+                await hook(conn, types.SimpleNamespace(headers=_FakeV14Headers([("Authorization", "Bearer secret-worker-token-42")])))
+            )
+            self.assertIsNone(await hook("/", {"authorization": "Bearer secret-worker-token-42"}))
+
+            # Untrusted Origin with valid token -> still rejected with 403
+            bad_origin = await hook(
+                conn,
+                types.SimpleNamespace(
+                    headers=_FakeV14Headers(
+                        [
+                            ("Origin", "https://untrusted-origin.invalid"),
+                            ("Authorization", "Bearer secret-worker-token-42"),
+                        ]
+                    )
+                ),
+            )
+            self.assertIsNotNone(bad_origin)
+            self.assertEqual(bad_origin.status_code, 403)
+
+        asyncio.run(_run())
+
+    def test_run_server_enforces_origins_auth_and_session_cap(self) -> None:
+        captured: dict[str, object] = {}
+        server_ready = asyncio.Event()
+
+        class _FakeServeCtx:
+            def __init__(self, handler: object, host: str, port: int, **kwargs: object) -> None:
+                captured["handler"] = handler
+                captured["host"] = host
+                captured["port"] = port
+                captured["kwargs"] = kwargs
+
+            async def __aenter__(self) -> _FakeServeCtx:
+                server_ready.set()
+                return self
+
+            async def __aexit__(self, *_exc: object) -> None:
+                return None
+
+        fake_ws_mod = types.ModuleType("websockets")
+        fake_ws_mod.serve = lambda handler, host, port, **kwargs: _FakeServeCtx(handler, host, port, **kwargs)
+
+        async def _run() -> None:
+            args = argparse.Namespace(
+                host="127.0.0.1",
+                port=8090,
+                backend="mock",
+                zing_repo="",
+                model_dir="",
+                precision="auto",
+                local_attn_size=33,
+                sink_size=5,
+                memory_fraction=0.86,
+                frames_per_block=1,
+                allow_origin=[],
+                auth_token="",
+                max_sessions=1,
+            )
+            with mock.patch.dict(sys.modules, {"websockets": fake_ws_mod}), mock.patch.dict(
+                ws_worker.os.environ, {"CHARTER_OS_WORKER_TOKEN": "env-shared-secret"}, clear=False
+            ):
+                server_task = asyncio.create_task(ws_worker.run_server(args))
+                try:
+                    await asyncio.wait_for(server_ready.wait(), timeout=2.0)
+                    kwargs = captured["kwargs"]
+                    assert isinstance(kwargs, dict)
+                    self.assertEqual(kwargs["origins"], [None])
+                    proc = kwargs["process_request"]
+                    self.assertTrue(callable(proc))
+
+                    # Verify env token + Origin enforcement through run_server's wired process_request
+                    bad_origin = await proc("/", {"Origin": "https://untrusted-origin.invalid"})
+                    self.assertEqual(int(bad_origin[0]), 403)
+                    bad_auth = await proc("/", {"Authorization": "Bearer wrong"})
+                    self.assertEqual(int(bad_auth[0]), 401)
+                    self.assertIsNone(await proc("/", {"Authorization": "Bearer env-shared-secret"}))
+
+                    handler = captured["handler"]
+                    assert callable(handler)
+
+                    # 1st active session acquires the single slot and receives worker.hello
+                    ws1 = _FakeWebSocket()
+                    t1 = asyncio.create_task(handler(ws1))
+                    await asyncio.wait_for(ws1.hello_received.wait(), timeout=2.0)
+
+                    # 2nd concurrent session is immediately rejected with 1013 and no worker.hello
+                    ws2 = _FakeWebSocket()
+                    await handler(ws2)
+                    self.assertEqual(ws2.closed_code, 1013)
+                    self.assertEqual(ws2.sent, [])
+
+                    # Close 1st session -> releases slot
+                    ws1.finish_client()
+                    await asyncio.wait_for(t1, timeout=2.0)
+
+                    # Probe connection closes immediately after worker.hello -> must not leak slot
+                    ws_probe = _FakeWebSocket()
+                    t_probe = asyncio.create_task(handler(ws_probe))
+                    await asyncio.wait_for(ws_probe.hello_received.wait(), timeout=2.0)
+                    ws_probe.finish_client()
+                    await asyncio.wait_for(t_probe, timeout=2.0)
+
+                    # Subsequent session succeeds after probe disconnects
+                    ws3 = _FakeWebSocket()
+                    t3 = asyncio.create_task(handler(ws3))
+                    await asyncio.wait_for(ws3.hello_received.wait(), timeout=2.0)
+                    self.assertIsNone(ws3.closed_code)
+                    ws3.finish_client()
+                    await asyncio.wait_for(t3, timeout=2.0)
+                finally:
+                    server_task.cancel()
+                    try:
+                        await server_task
+                    except asyncio.CancelledError:
+                        pass
+
+        asyncio.run(_run())
+
+    def test_cli_rejects_invalid_max_sessions(self) -> None:
+        script = BENCH_DIR / "ws_worker.py"
+        proc = subprocess.run(
+            [sys.executable, str(script), "--max-sessions", "0"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(proc.returncode, 2)
+        self.assertIn("--max-sessions", proc.stderr)
 
 
 class TestVitalsMonitor(unittest.TestCase):

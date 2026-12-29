@@ -97,7 +97,8 @@
     "dev:client": "vite",
     "start": "node dist/server/cli.js",
     "verify:docs": "node scripts/verify-site-docs.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run build && npm test && node dist/server/cli.js --help"
+    "verify:notices": "node scripts/verify-notices.mjs",
+    "verify": "npm run lint && npm run typecheck && npm run build && npm test && npm run verify:notices && node dist/server/cli.js --help"
   },
   "dependencies": {
     "@ai-rpg-engine/audio-director": "^4.1.0",
@@ -128,6 +129,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
+    "@dogfood-lab/atlas": "1.29.0",
     "@eslint/js": "^10.0.1",
     "@google/genai": "^3.8.0",
     "@mcptoolshop/voice-soundboard-core": "^1.2.0",

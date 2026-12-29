@@ -56,6 +56,8 @@ import {
 import {
   PathContainmentError,
   SECURITY_HEADERS,
+  buildAllowedHostSet,
+  isAllowedHostHeader,
   logServerEvent,
   resolveContainedPath,
   verifyCsrfToken,
@@ -90,6 +92,10 @@ const TAR_BUNDLE_PUBLIC_MESSAGES: Record<TarBundleErrorCode, string> = {
   PROJECT_NOT_FOUND: 'Requested project was not found.',
   NON_COMMERCIAL_ASSET:
     'Refusing commercial-only export because non-commercial assets are present. Retry with stripNc=1 to omit them.',
+  MISSING_ASSET:
+    'Refusing export because one or more referenced asset files are missing on disk. Restore or re-bake the missing assets before exporting.',
+  UNSOLVABLE_WORLD:
+    'Refusing export because reachability auditing reported an unsolvable world. Fix the audit findings or retry with allowUnsolvable=1.',
   PAYLOAD_TOO_LARGE: 'Compressed bundle exceeds maximum allowed upload size.',
   INVALID_GZIP: 'Bundle payload is not a valid gzip archive.',
   GZIP_BOMB: 'Decompressed bundle exceeds maximum safety size ceiling.',
@@ -166,6 +172,7 @@ export interface StudioServerOptions {
   host?: string;
   port?: number;
   allowNonLoopback?: boolean;
+  allowedHosts?: readonly string[];
   worldsDir: string;
   ledgerPath: string;
   activeRescuePath?: string;
@@ -325,6 +332,11 @@ export async function createStudioServer(
     );
   }
   const urlHost = host.includes(':') ? `[${host}]` : host;
+  const allowedHosts = buildAllowedHostSet({
+    bindHost: host,
+    allowNonLoopback: options.allowNonLoopback,
+    allowedHosts: options.allowedHosts,
+  });
 
   const csrfToken = randomBytes(32).toString('hex');
   const stubAdapter = new StubWorldModelAdapter();
@@ -383,6 +395,14 @@ export async function createStudioServer(
 
   const server = createServer(async (req, res) => {
     try {
+      if (!isAllowedHostHeader(req.headers.host, allowedHosts)) {
+        logServerEvent(options.logLevel, 'verbose', 'studio-server', 'forbidden_host', {
+          host: Array.isArray(req.headers.host) ? req.headers.host.join(', ') : (req.headers.host ?? null),
+        });
+        sendJson(res, 403, { error: 'FORBIDDEN_HOST', message: 'Host header rejected' });
+        return;
+      }
+
       const method = req.method ?? 'GET';
       const rawReqUrl = req.url ?? '/';
       const rawPathPart = rawReqUrl.split('?')[0] ?? '/';
@@ -626,7 +646,14 @@ export async function createStudioServer(
         const stripNc =
           urlObj.searchParams.get('stripNc') === '1' ||
           urlObj.searchParams.get('stripNc') === 'true';
-        const exported = exportProjectBundle(store, projectId, { commercialOnly, stripNc });
+        const allowUnsolvable =
+          urlObj.searchParams.get('allowUnsolvable') === '1' ||
+          urlObj.searchParams.get('allowUnsolvable') === 'true';
+        const exported = exportProjectBundle(store, projectId, {
+          commercialOnly,
+          stripNc,
+          allowUnsolvable,
+        });
         res.writeHead(200, {
           ...SECURITY_HEADERS,
           'Content-Type': 'application/gzip',
@@ -699,10 +726,14 @@ export async function createStudioServer(
         const stripNc =
           urlObj.searchParams.get('stripNc') === '1' ||
           urlObj.searchParams.get('stripNc') === 'true';
+        const allowUnsolvable =
+          urlObj.searchParams.get('allowUnsolvable') === '1' ||
+          urlObj.searchParams.get('allowUnsolvable') === 'true';
         const exported = exportStaticPlayer(store, projectId, {
           returnZipBuffer: true,
           commercialOnly,
           stripNc,
+          allowUnsolvable,
           playerDistDir: options.staticPlayerDir,
         });
         const zipBuf = exported.zipBuffer!;
@@ -738,11 +769,15 @@ export async function createStudioServer(
         const stripNc =
           urlObj.searchParams.get('stripNc') === '1' ||
           urlObj.searchParams.get('stripNc') === 'true';
+        const allowUnsolvable =
+          urlObj.searchParams.get('allowUnsolvable') === '1' ||
+          urlObj.searchParams.get('allowUnsolvable') === 'true';
         const exported = exportEnginePack(store, projectId, {
           target: rawTarget,
           returnZipBuffer: true,
           commercialOnly,
           stripNc,
+          allowUnsolvable,
         });
         const zipBuf = exported.zipBuffer!;
         res.writeHead(200, {
@@ -1924,11 +1959,14 @@ export async function createStudioServer(
               ? 413
               : err.code === 'NON_COMMERCIAL_ASSET' || err.code === 'PROJECT_ALREADY_EXISTS'
                 ? 409
-                : 400;
+                : err.code === 'MISSING_ASSET' || err.code === 'UNSOLVABLE_WORLD'
+                  ? 422
+                  : 400;
         sendJson(res, status, {
           error: err.code,
           message: TAR_BUNDLE_PUBLIC_MESSAGES[err.code] ?? 'Bundle operation failed.',
           ...(err.offendingAssets ? { offendingAssets: err.offendingAssets } : {}),
+          ...(err.auditFindings ? { auditFindings: err.auditFindings } : {}),
         });
         return;
       }
@@ -2000,6 +2038,7 @@ export async function createStudioServer(
     server,
     store,
     csrfToken,
+    allowedHosts,
     ledgerPath: options.ledgerPath,
     activeRescuePath:
       options.activeRescuePath ?? resolve(options.worldsDir, '../active-genie4-session.json'),
