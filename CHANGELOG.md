@@ -5,6 +5,17 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-29
+
+### Added
+- **Canon Contract Subpath & Starter-Pack Bridge (`#75`, `#73`):** Added `@charter-worlds/canon-contract` (`v1.0.0`) subpath exports on root `charter-worlds` (manifest schema, bundle verifier, and `import-canon` CLI) alongside `bridge-starter-pack` CLI for sdlab placeholder sprite bridging.
+- **Hardened World Forge Importer, Starter Towns & 32-Code Town Audit (`#67`, `#68`, `#69`, `#70`, `#76`):** Upgraded `wf-importer` to World Forge `5.3.0`, added procedural starter town templates & splats, fixpoint + Tarjan SCC reachability analysis, `32` `TownAuditFindingCode` checks, and `CharterContentPackSchema` with `runtimeContractHash`.
+- **Parser Fuzz Suites, Soak Harness & Modular `@playwright/test` E2E (`#74`, `#81`, `#82`, `#83`):** Added 18 `fast-check` fuzz suites + soak harness, tiered Vitest coverage thresholds (`559/559` tests across `83` suites, `89.61%` statements / `80.65%` branches), Linux Xvfb+llvmpipe WebKit coverage, and migrated E2E verification to an 8-spec `@playwright/test` suite with failure artifacts.
+
+### Fixed
+- **Security, Licensing & Export Preflight Hardening (`#61`, `#62`, `#63`, `#79`, `#80`):** Enforced HTTP `Host` header validation and Node 22 `DataView`/NaN `clamp01` guards, added WebSocket worker `Origin` and session-cap enforcement, made `--commercial-only` gates fail closed, reconciled SPDX license inference (`UNSPECIFIED = false`), and added Export Modal HTTP `422 UNSOLVABLE_WORLD` preflight gating with explicit `allowUnsolvable=1` opt-in.
+- **Player Accessibility, Procedural Crypt Splat, SBOM & Site Anti-Drift (`#65`, `#66`, `#72`, `#77`, `#78`):** Fixed WCAG 2.5.3 `aria-label` parity in `dialogue-drawer.ts` and `encounter-hud.ts` + unified modal focus/inert/mute controls while keeping core player bundle at `27,115 B` gz9 (`<= 27,500 B`), replaced committed crypt splat with procedural `crypt-threshold.spz`, aligned Pages on Node 24 + `@dogfood-lab/atlas@1.29.0`, reconciled `verify-notices.mjs` SBOM parity (`48` components), and calibrated `verify-site-docs` anti-drift checks across all 8 localized READMEs and handbook pages.
+
 ## [1.0.0] - 2026-12-25
 
 ### Changed

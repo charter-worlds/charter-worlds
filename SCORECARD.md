@@ -2,7 +2,7 @@
 
 **Repo:** `charter-worlds/charter-worlds`
 **Date:** `2026-12-25`
-**Version:** `1.0.0` (`@latest`)
+**Version:** `1.1.0` (`@latest`)
 **Type tags:** `[all]` `[npm]` `[cli]`
 
 ## Pre-Remediation Assessment (v0.1.0 Baseline)
