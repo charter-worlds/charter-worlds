@@ -5,9 +5,10 @@
 import { defineConfig } from '@playwright/test';
 
 const isCi = Boolean(process.env.CI);
-// On Linux CI, native Firefox headless disables GLX/WebGL2; running under Xvfb (DISPLAY set)
-// with headless: false + Mesa llvmpipe exercises real Firefox WebGL2 #version 300 es shaders.
-const useFirefoxLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
+// On Linux CI under Xvfb (DISPLAY set), launch Firefox and WebKit headed with Mesa llvmpipe
+// software WebGL2 so real #version 300 es shaders execute; on macOS (or when DISPLAY is unset),
+// continue launching headlessly.
+const useLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
 
 export default defineConfig({
   testDir: './test/e2e',
@@ -47,7 +48,7 @@ export default defineConfig({
       name: 'firefox',
       use: {
         browserName: 'firefox',
-        headless: !useFirefoxLinuxXvfb,
+        headless: !useLinuxXvfb,
         launchOptions: {
           firefoxUserPrefs: {
             'webgl.force-enabled': true,
@@ -63,7 +64,7 @@ export default defineConfig({
       name: 'webkit',
       use: {
         browserName: 'webkit',
-        headless: true,
+        headless: !useLinuxXvfb,
       },
     },
   ],

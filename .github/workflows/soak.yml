@@ -152,8 +152,8 @@ jobs:
             os: ubuntu-24.04
           - browser: firefox
             os: ubuntu-24.04
-          - browser: webkit
-            os: macos-15
+          - browser: webkit-linux
+            os: ubuntu-24.04
 
     steps:
       - name: Checkout repository
@@ -204,14 +204,20 @@ jobs:
           GALLIUM_DRIVER: llvmpipe
         run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=firefox
 
-      - name: Install Playwright WebKit
-        if: matrix.browser == 'webkit'
-        run: ./node_modules/.bin/playwright install webkit
+      - name: Install Playwright WebKit, Xvfb, and Mesa software WebGL2 libraries
+        if: matrix.browser == 'webkit-linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+          ./node_modules/.bin/playwright install --with-deps webkit
 
-      - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
-        id: e2e-webkit
-        if: matrix.browser == 'webkit'
-        run: npx playwright test --project=webkit
+      - name: Run headless WebKit (Linux) WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        id: e2e-webkit-linux
+        if: matrix.browser == 'webkit-linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' npx playwright test --project=webkit
 
       - name: Upload Playwright failure artifacts
         if: failure()
@@ -280,7 +286,7 @@ jobs:
           MATRIX_OS: ${{ matrix.os }}
           E2E_CHROMIUM: ${{ steps.e2e-chromium.outcome }}
           E2E_FIREFOX: ${{ steps.e2e-firefox.outcome }}
-          E2E_WEBKIT: ${{ steps.e2e-webkit.outcome }}
+          E2E_WEBKIT_LINUX: ${{ steps.e2e-webkit-linux.outcome }}
           NPM_SMOKE: ${{ steps.npm-smoke.outcome }}
           LIVE_PAGES: ${{ steps.live-pages.outcome }}
         run: |
@@ -288,7 +294,11 @@ jobs:
             const fs = require("node:fs");
             const browser = process.env.BROWSER || "unknown";
             const statusLabel = (o) => (o === "success" ? "PASS" : o === "skipped" ? "SKIPPED" : "FAIL");
-            const titles = { chromium: "Chromium", firefox: "Firefox", webkit: "WebKit" };
+            const titles = {
+              chromium: "Chromium",
+              firefox: "Firefox",
+              "webkit-linux": "WebKit (Linux · Mesa llvmpipe)",
+            };
             const title = titles[browser] || browser;
             const lines = [
               `### 4-Runtime & Live Surface Soak (${title})`,
@@ -306,8 +316,137 @@ jobs:
             } else if (browser === "firefox") {
               lines.push(`| Firefox WebGL2 + axe-core E2E smoke | ${statusLabel(process.env.E2E_FIREFOX)} | \`${process.env.MATRIX_OS || "ubuntu-24.04"}\` |`);
             } else {
-              lines.push(`| WebKit WebGL2 + axe-core E2E smoke | ${statusLabel(process.env.E2E_WEBKIT)} | \`${process.env.MATRIX_OS || "macos-15"}\` |`);
+              lines.push(`| WebKit (Linux) WebGL2 + axe-core E2E smoke | ${statusLabel(process.env.E2E_WEBKIT_LINUX)} | \`${process.env.MATRIX_OS || "ubuntu-24.04"}\` (Mesa \`llvmpipe\`, required) |`);
             }
             lines.push("");
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '
+
+  webkit-macos-metal-soak:
+    name: webkit-macos-metal-soak (${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - browser: webkit-macos
+            os: macos-15
+    outputs:
+      runner_acquired: ${{ steps.runner-acquired.outputs.acquired }}
+      test_outcome: ${{ steps.e2e-webkit-macos.outcome }}
+
+    steps:
+      - name: Mark hosted macOS runner acquired
+        id: runner-acquired
+        run: echo "acquired=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 24
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build client, player, and server bundles
+        run: npm run build
+
+      - name: Install Playwright WebKit
+        run: ./node_modules/.bin/playwright install webkit
+
+      - name: Run headless WebKit (macOS Metal) WebGL2 + axe-core WCAG 2.1 AA E2E smoke
+        id: e2e-webkit-macos
+        run: npx playwright test --project=webkit
+
+      - name: Upload macOS WebKit Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: soak-e2e-artifacts-${{ matrix.browser }}
+          path: |
+            test-results/
+            playwright-report/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Write macOS Metal WebKit soak summary
+        if: ${{ !cancelled() }}
+        env:
+          MATRIX_OS: ${{ matrix.os }}
+          E2E_WEBKIT_MACOS: ${{ steps.e2e-webkit-macos.outcome }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const statusLabel = (o) => (o === "success" ? "PASS" : o === "skipped" ? "SKIPPED" : "FAIL");
+            const lines = [
+              "### WebKit Native Metal Soak (macOS)",
+              "",
+              "| Check | Result | Detail |",
+              "| :--- | :--- | :--- |",
+              `| WebKit (macOS Metal) WebGL2 + axe-core E2E smoke | ${statusLabel(process.env.E2E_WEBKIT_MACOS)} | \`${process.env.MATRIX_OS || "macos-15"}\` (Apple Metal, isolated) |`,
+              "",
+            ];
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
+          '
+
+  webkit-soak-summary:
+    name: webkit-soak-summary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    needs: [four-runtime-and-live-surface-soak, webkit-macos-metal-soak]
+    if: always()
+
+    steps:
+      - name: Write consolidated WebKit Linux vs macOS Metal soak summary
+        env:
+          LINUX_SOAK_RESULT: ${{ needs.four-runtime-and-live-surface-soak.result }}
+          MACOS_JOB_RESULT: ${{ needs.webkit-macos-metal-soak.result }}
+          MACOS_RUNNER_ACQUIRED: ${{ needs.webkit-macos-metal-soak.outputs.runner_acquired }}
+          MACOS_TEST_OUTCOME: ${{ needs.webkit-macos-metal-soak.outputs.test_outcome }}
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const linuxResult = process.env.LINUX_SOAK_RESULT || "unknown";
+            const linuxLabel =
+              linuxResult === "success" ? "PASS" :
+              linuxResult === "cancelled" ? "CANCELLED" :
+              linuxResult === "skipped" ? "SKIPPED" : "FAIL";
+            const macAcquired = process.env.MACOS_RUNNER_ACQUIRED === "true";
+            const macOutcome = process.env.MACOS_TEST_OUTCOME || "";
+            let macLabel;
+            let macDetail;
+            if (!macAcquired) {
+              macLabel = "QUEUE_TIMEOUT";
+              macDetail = "`macos-15` (isolated; hosted arm64 runner not acquired — non-blocking)";
+            } else if (macOutcome === "success") {
+              macLabel = "PASS";
+              macDetail = "`macos-15` (Apple Metal, isolated)";
+            } else if (macOutcome === "failure") {
+              macLabel = "FAIL";
+              macDetail = "`macos-15` (Apple Metal test regression — inspect `webkit-macos-metal-soak` logs)";
+            } else {
+              macLabel = "FAIL";
+              macDetail = `\`macos-15\` (setup/build failed before WebKit test; outcome=\`${macOutcome || "none"}\`, job=\`${process.env.MACOS_JOB_RESULT || "unknown"}\`)`;
+            }
+            const lines = [
+              "### WebKit Cross-Platform Soak Summary",
+              "",
+              "| Target | Result | Detail |",
+              "| :--- | :--- | :--- |",
+              `| WebKit (Linux · Mesa llvmpipe) | ${linuxLabel} | \`ubuntu-24.04\` (required leg in \`four-runtime-and-live-surface-soak\`) |`,
+              `| WebKit (macOS · Apple Metal) | ${macLabel} | ${macDetail} |`,
+              "",
+            ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
           '
