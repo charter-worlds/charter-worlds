@@ -29,7 +29,7 @@
           "path": ".github/dependabot.yml"
         },
         {
-          "hash": "20f7e657b7ade4771ab21372b110fb61fca98bf737c11f7357b60bdede2391cc",
+          "hash": "be8c43b92c94006add7ded663e0ec5c6092af6559cd550a9737f8371ebc6d5ca",
           "path": ".github/workflows/ci.yml"
         },
         {
@@ -57,7 +57,7 @@
           "path": ".github/workflows/scorecard.yml"
         },
         {
-          "hash": "f052f437e9964a313d307ffebcc9342509cfc3f119e18649542a4f026b5c8af0",
+          "hash": "d077295a649d801030f4c35ae333338540898ede78fa25883d05d0fe747c4cdf",
           "path": ".github/workflows/soak.yml"
         }
       ],
@@ -4242,7 +4242,7 @@
           "path": ".env.example"
         },
         {
-          "hash": "62bdfd63120a22b976a7ad2a228011b2842a5248fd84cf3ca72ad4ea2317c2ab",
+          "hash": "cf8ac5d64b060248cc94cd27ae8e39ad9f60645a7e35d8834d30d56da008b165",
           "path": ".gitignore"
         },
         {
@@ -4254,7 +4254,7 @@
           "path": "CODE_OF_CONDUCT.md"
         },
         {
-          "hash": "1f29e334dde7c0b5cc5a746f2e9b08a0dbe2ba60722ce425494cb80045e330be",
+          "hash": "9f6e8566c37e3d4fb113244fc2cb3946242f02e4433060314be0041a875d9a6e",
           "path": "CONTRIBUTING.md"
         },
         {
@@ -4318,7 +4318,7 @@
           "path": "THIRD_PARTY_NOTICES.md"
         },
         {
-          "hash": "70cb9d5ac8ab4c932657f18c058c59f82510eb1da2de458b9dbf91ca195fa299",
+          "hash": "cd9091ef85753eecc8f646cf29740540c948110df2c420b0bc1cb937162c3219",
           "importNames": [
             {
               "form": "import",
@@ -4358,12 +4358,36 @@
           "path": "eslint.config.mjs"
         },
         {
-          "hash": "a740d0ba4e132f53a43161956c954af9a9d7b3811abfbc5847086a5523159728",
+          "hash": "d127bec1ca1de4e3ed8ae173aba948820bbd43c8cf739d3b35b933f3d313d526",
           "path": "package-lock.json"
         },
         {
-          "hash": "016b7f3435298f584f864e1286343f27a37ae92d71527ac704adaca33d04b14a",
+          "hash": "ea90964e952897b22d1b280f1ea941959a05692d73709c6fdb69c2d8ace07127",
           "path": "package.json"
+        },
+        {
+          "hash": "0a3aaa3a11ce566f77226857658838dffa2a0e9a3cead6050311f245cf5a478c",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 5,
+              "names": [
+                {
+                  "name": "defineConfig"
+                }
+              ],
+              "purl": "pkg:npm/%40playwright/test",
+              "specifier": "@playwright/test",
+              "typeOnly": false
+            }
+          ],
+          "packages": [
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/%40playwright/test"
+            }
+          ],
+          "path": "playwright.config.ts"
         },
         {
           "hash": "f8ff989b51e76a2e7b794f82dfe3c151e6b047d4698133c6bbe8941ac21cd19a",
@@ -12051,8 +12075,6 @@
           ]
         },
         {
-          "entry": "parsePcmWav",
-          "entryRule": 4,
           "exports": [
             "buildPcm16MonoWav",
             "buildSilencePcm16MonoWav",
@@ -12106,247 +12128,7 @@
           "importsFiles": [
             "src/shared/voice-text.ts"
           ],
-          "path": "src/server/voice-audio.ts",
-          "sequences": [
-            {
-              "calls": [
-                {
-                  "line": 73,
-                  "name": "readUInt32LE",
-                  "target": null
-                },
-                {
-                  "line": 77,
-                  "name": "readUInt16LE",
-                  "target": null
-                },
-                {
-                  "line": 79,
-                  "name": "readUInt32LE",
-                  "target": null
-                },
-                {
-                  "line": 80,
-                  "name": "readUInt16LE",
-                  "target": null
-                },
-                {
-                  "line": 83,
-                  "name": "subarray",
-                  "target": null
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "parsePcmWav"
-            },
-            {
-              "calls": [
-                {
-                  "line": 73,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 77,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 79,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 80,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 83,
-                  "name": "subarray",
-                  "target": null,
-                  "via": "parsePcmWav"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "resampleMonoWav"
-            },
-            {
-              "calls": [
-                {
-                  "line": 73,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 77,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 79,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 80,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 83,
-                  "name": "subarray",
-                  "target": null,
-                  "via": "parsePcmWav"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "concatMonoWavBuffers"
-            },
-            {
-              "calls": [
-                {
-                  "line": 73,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 77,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 79,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 80,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 83,
-                  "name": "subarray",
-                  "target": null,
-                  "via": "parsePcmWav"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "measureWavLoudnessFallback"
-            },
-            {
-              "calls": [
-                {
-                  "line": 73,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 77,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 79,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 80,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 83,
-                  "name": "subarray",
-                  "target": null,
-                  "via": "parsePcmWav"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "normalizeWavToLufsFallback"
-            },
-            {
-              "calls": [
-                {
-                  "line": 73,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 77,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 79,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 80,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "parsePcmWav"
-                },
-                {
-                  "line": 83,
-                  "name": "subarray",
-                  "target": null,
-                  "via": "parsePcmWav"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "inspectVoiceAudioBytes"
-            },
-            {
-              "calls": [
-                {
-                  "line": 534,
-                  "name": "stripVoiceMarkupForCaption",
-                  "target": {
-                    "file": "src/shared/voice-text.ts"
-                  }
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "synthesizeDeterministicSpeechWav"
-            }
-          ]
+          "path": "src/server/voice-audio.ts"
         },
         {
           "entry": "bakeProjectVoices",
@@ -12945,7 +12727,7 @@
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 60,
+      "testedBy": 69,
       "unresolvedNamed": [
         {
           "path": "src/server/stage-relay.ts",
@@ -13997,31 +13779,7 @@
               "purl": "pkg:npm/%40mcptoolshop/roll"
             }
           ],
-          "path": "src/shared/rpg-session.ts",
-          "sequences": [
-            {
-              "calls": [
-                {
-                  "line": 413,
-                  "name": "decodeWalkGrid",
-                  "target": {
-                    "file": "src/shared/walk-grid-runtime.ts"
-                  }
-                },
-                {
-                  "line": 418,
-                  "name": "resolveDirectionalSplatPose",
-                  "target": {
-                    "file": "src/shared/splat-math.ts"
-                  }
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "resolveRoomSpatialContext"
-            }
-          ]
+          "path": "src/shared/rpg-session.ts"
         },
         {
           "hash": "116bdec71f515ea90a640b3792d18418752548a24b705e520177f14b1f1b15d7",
@@ -14290,8 +14048,6 @@
           ]
         },
         {
-          "entry": "parseAndValidateRpgSnapshot",
-          "entryRule": 4,
           "exports": [
             "decodeClipboardSaveCode",
             "encodeClipboardSaveCode",
@@ -14536,121 +14292,7 @@
             "src/shared/sha256.ts",
             "src/shared/walk-grid-runtime.ts"
           ],
-          "path": "src/shared/snapshot-codec.ts",
-          "sequences": [
-            {
-              "calls": [
-                {
-                  "line": 263,
-                  "name": "sampleWalkGridFloorY",
-                  "target": {
-                    "file": "src/shared/walk-grid-runtime.ts"
-                  }
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "safeSnapPose"
-            },
-            {
-              "calls": [
-                {
-                  "line": 407,
-                  "name": "computeCanonicalStateHash",
-                  "target": {
-                    "file": "src/shared/sha256.ts"
-                  }
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "serializeRpgSnapshot"
-            },
-            {
-              "calls": [
-                {
-                  "line": 591,
-                  "name": "computeCanonicalStateHash",
-                  "target": {
-                    "file": "src/shared/sha256.ts"
-                  }
-                },
-                {
-                  "line": 263,
-                  "name": "sampleWalkGridFloorY",
-                  "target": {
-                    "file": "src/shared/walk-grid-runtime.ts"
-                  },
-                  "via": "safeSnapPose"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "parseAndValidateRpgSnapshot"
-            },
-            {
-              "calls": [
-                {
-                  "line": 667,
-                  "name": "subarray",
-                  "target": null
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "bytesToBase64Url"
-            },
-            {
-              "calls": [
-                {
-                  "line": 407,
-                  "name": "computeCanonicalStateHash",
-                  "target": {
-                    "file": "src/shared/sha256.ts"
-                  },
-                  "via": "serializeRpgSnapshot"
-                },
-                {
-                  "line": 667,
-                  "name": "subarray",
-                  "target": null,
-                  "via": "bytesToBase64Url"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "encodeClipboardSaveCode"
-            },
-            {
-              "calls": [
-                {
-                  "line": 591,
-                  "name": "computeCanonicalStateHash",
-                  "target": {
-                    "file": "src/shared/sha256.ts"
-                  },
-                  "via": "parseAndValidateRpgSnapshot"
-                },
-                {
-                  "line": 263,
-                  "name": "sampleWalkGridFloorY",
-                  "target": {
-                    "file": "src/shared/walk-grid-runtime.ts"
-                  },
-                  "via": "safeSnapPose"
-                }
-              ],
-              "exported": true,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "decodeClipboardSaveCode"
-            }
-          ]
+          "path": "src/shared/snapshot-codec.ts"
         },
         {
           "entry": "decodePlySplat",
@@ -15322,7 +14964,7 @@
       "testRunners": [
         "vitest"
       ],
-      "testedBy": 80,
+      "testedBy": 82,
       "unresolvedSites": 0
     },
     {
@@ -15695,8 +15337,8 @@
     },
     {
       "dynamicReads": 0,
-      "dynamicSpawns": 59,
-      "dynamicSpawnsInTests": 59,
+      "dynamicSpawns": 62,
+      "dynamicSpawnsInTests": 62,
       "dynamicWrites": 0,
       "entryPoints": [],
       "externals": 0,
@@ -16382,13 +16024,79 @@
           "testFramework": "vitest"
         },
         {
-          "entry": "run",
-          "entryRule": 1,
-          "hash": "67947a46256e37b48fe6dcbb038ef6625044fa8c034ade79cb78503d6b6f6eda",
+          "hash": "e3b90d2713510afee43d29f190d143464c5ea1c13c843bf05f386f432cd9ff9c",
+          "importsFiles": [
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "path": "test/e2e/cli-engine-exports.spec.ts"
+        },
+        {
+          "hash": "4f2c873e3638a6b57deedb9d5c085eee725cd3d3da5fe71aa0d2194032ffa90f",
           "importNames": [
             {
               "form": "import",
-              "line": 26,
+              "line": 8,
+              "names": [
+                {
+                  "name": "test"
+                },
+                {
+                  "name": "Page",
+                  "type": true
+                }
+              ],
+              "purl": "pkg:npm/%40playwright/test",
+              "specifier": "@playwright/test",
+              "typeOnly": false
+            },
+            {
+              "form": "reexport",
+              "line": 105,
+              "names": [
+                {
+                  "name": "expect"
+                }
+              ],
+              "purl": "pkg:npm/%40playwright/test",
+              "specifier": "@playwright/test",
+              "typeOnly": false
+            }
+          ],
+          "importsFiles": [
+            "test/e2e/helpers.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/%40playwright/test"
+            }
+          ],
+          "path": "test/e2e/fixtures.ts",
+          "testFramework": "playwright test"
+        },
+        {
+          "exports": [
+            "assertDialogFocusTrap",
+            "assertDialogFocusTrapAndRestore",
+            "assertNoHorizontalOverflow",
+            "assertReducedMotionCollapsed",
+            "assertWebglCanvasNonBlank",
+            "assertZeroAxeViolations",
+            "attachCspAndAudioInitScript",
+            "attachPageErrorCollectors",
+            "buildExportedPlayerWorlds",
+            "listZipEntryNames",
+            "panAndClickMobile3dPin",
+            "readCspViolations",
+            "startBuiltStudioCli",
+            "startPreloadedStaticServer"
+          ],
+          "hash": "ba306ac202cde9b50216cb44c8d2763ed8857fb3b347b8ed4ba9c354b33d6f63",
+          "importNames": [
+            {
+              "form": "import",
+              "line": 20,
               "names": [
                 {
                   "name": "default"
@@ -16400,19 +16108,10 @@
             },
             {
               "form": "import",
-              "line": 27,
+              "line": 21,
               "names": [
                 {
-                  "name": "chromium"
-                },
-                {
-                  "name": "firefox"
-                },
-                {
-                  "name": "webkit"
-                },
-                {
-                  "name": "Browser",
+                  "name": "BrowserContext",
                   "type": true
                 },
                 {
@@ -16424,13 +16123,13 @@
                   "type": true
                 }
               ],
-              "purl": "pkg:npm/playwright",
-              "specifier": "playwright",
-              "typeOnly": false
+              "purl": "pkg:npm/%40playwright/test",
+              "specifier": "@playwright/test",
+              "typeOnly": true
             },
             {
               "form": "import",
-              "line": 28,
+              "line": 22,
               "names": [
                 {
                   "name": "default"
@@ -16443,10 +16142,7 @@
           ],
           "importsFiles": [
             "src/server/project-store.ts",
-            "src/server/tar-bundle.ts",
-            "src/server/voice-audio.ts",
-            "src/shared/rpg-session.ts",
-            "src/shared/snapshot-codec.ts"
+            "src/server/voice-audio.ts"
           ],
           "packages": [
             {
@@ -16455,404 +16151,96 @@
             },
             {
               "manifest": "package.json",
-              "purl": "pkg:npm/playwright"
+              "purl": "pkg:npm/%40playwright/test"
             },
             {
               "manifest": "package.json",
               "purl": "pkg:npm/sharp"
             }
           ],
-          "path": "test/e2e/studio-smoke.pw.ts",
-          "sequences": [
+          "path": "test/e2e/helpers.ts",
+          "testFramework": "playwright test"
+        },
+        {
+          "hash": "4460a9f80a1717e58a99378824b18b1bacc095a988e9039a4ef7ee0a34859e46",
+          "importsFiles": [
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "path": "test/e2e/mobile-and-theme.spec.ts"
+        },
+        {
+          "hash": "aeb6e891ae10fcf18152cca75f9cc1f7eb7ef4c5c4bcfd4903e3c50d7eb293fb",
+          "importsFiles": [
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "path": "test/e2e/player-combat-hud.spec.ts"
+        },
+        {
+          "hash": "bdb3695fd731f8f7db2e558be35b107522c39055f241a00951f5495761c72847",
+          "importsFiles": [
+            "src/server/project-store.ts",
+            "src/shared/rpg-session.ts",
+            "src/shared/snapshot-codec.ts",
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "path": "test/e2e/player-living-showcase.spec.ts"
+        },
+        {
+          "hash": "01c64ff308b61f1e7348a76d991b620d857769ac18cfa9faa56e1f94ca86fcea",
+          "importsFiles": [
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "path": "test/e2e/player-rpg-drawers.spec.ts"
+        },
+        {
+          "hash": "478cbfdc8247d109e2d145438f77867e4f33faf35d983e8f1ff3cff7efcd1479",
+          "importsFiles": [
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "path": "test/e2e/player-walkthrough-and-sandbox.spec.ts"
+        },
+        {
+          "hash": "e398f973deb8a6200d5cfe99155e095a9fa0fd5205cc2973e7a172243aefd6be",
+          "importsFiles": [
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "path": "test/e2e/site-accessibility.spec.ts"
+        },
+        {
+          "hash": "ac3d1d2b80ac34bc18008d6dd9b1721f0b9fa30ad0c2f49f31e284e88842c89a",
+          "importNames": [
             {
-              "calls": [
+              "form": "import",
+              "line": 15,
+              "names": [
                 {
-                  "line": 141,
-                  "name": "readUInt32LE",
-                  "target": null
-                },
-                {
-                  "line": 144,
-                  "name": "readUInt16LE",
-                  "target": null
-                },
-                {
-                  "line": 145,
-                  "name": "readUInt32LE",
-                  "target": null
-                },
-                {
-                  "line": 150,
-                  "name": "readUInt16LE",
-                  "target": null
-                },
-                {
-                  "line": 153,
-                  "name": "subarray",
-                  "target": null
+                  "name": "default"
                 }
               ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "listZipEntryNames"
-            },
-            {
-              "calls": [
-                {
-                  "line": 239,
-                  "name": "locator",
-                  "target": null
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "assertWebglCanvasNonBlank"
-            },
-            {
-              "calls": [
-                {
-                  "line": 474,
-                  "name": "evaluate",
-                  "target": null
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "assertNoHorizontalOverflow"
-            },
-            {
-              "calls": [
-                {
-                  "line": 485,
-                  "name": "evaluate",
-                  "target": null
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "assertReducedMotionCollapsed"
-            },
-            {
-              "calls": [
-                {
-                  "line": 536,
-                  "name": "locator",
-                  "target": null
-                },
-                {
-                  "line": 539,
-                  "name": "evaluate",
-                  "target": null
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "panAndClickMobile3dPin"
-            },
-            {
-              "calls": [
-                {
-                  "line": 612,
-                  "name": "waitFor",
-                  "target": null
-                },
-                {
-                  "line": 615,
-                  "name": "evaluate",
-                  "target": null
-                },
-                {
-                  "line": 619,
-                  "name": "locator",
-                  "target": null
-                },
-                {
-                  "line": 624,
-                  "name": "evaluate",
-                  "target": null
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "assertDialogFocusTrap"
-            },
-            {
-              "calls": [
-                {
-                  "line": 612,
-                  "name": "waitFor",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 615,
-                  "name": "evaluate",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 619,
-                  "name": "locator",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 624,
-                  "name": "evaluate",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 653,
-                  "name": "waitFor",
-                  "target": null
-                },
-                {
-                  "line": 655,
-                  "name": "elementHandle",
-                  "target": null
-                },
-                {
-                  "line": 656,
-                  "name": "evaluate",
-                  "target": null
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": false,
-              "isDefaultExport": false,
-              "name": "assertDialogFocusTrapAndRestore"
-            },
-            {
-              "calls": [
-                {
-                  "line": 474,
-                  "name": "evaluate",
-                  "target": null,
-                  "via": "assertNoHorizontalOverflow"
-                },
-                {
-                  "line": 612,
-                  "name": "waitFor",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 615,
-                  "name": "evaluate",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 619,
-                  "name": "locator",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 624,
-                  "name": "evaluate",
-                  "target": null,
-                  "via": "assertDialogFocusTrap"
-                },
-                {
-                  "line": 653,
-                  "name": "waitFor",
-                  "target": null,
-                  "via": "assertDialogFocusTrapAndRestore"
-                },
-                {
-                  "line": 655,
-                  "name": "elementHandle",
-                  "target": null,
-                  "via": "assertDialogFocusTrapAndRestore"
-                },
-                {
-                  "line": 656,
-                  "name": "evaluate",
-                  "target": null,
-                  "via": "assertDialogFocusTrapAndRestore"
-                },
-                {
-                  "line": 239,
-                  "name": "locator",
-                  "target": null,
-                  "via": "assertWebglCanvasNonBlank"
-                },
-                {
-                  "inner": [
-                    {
-                      "line": 534,
-                      "name": "stripVoiceMarkupForCaption",
-                      "target": {
-                        "file": "src/shared/voice-text.ts"
-                      }
-                    }
-                  ],
-                  "line": 1031,
-                  "name": "synthesizeDeterministicSpeechWav",
-                  "target": {
-                    "file": "src/server/voice-audio.ts"
-                  }
-                },
-                {
-                  "inner": [
-                    {
-                      "line": 361,
-                      "name": "subarray",
-                      "target": null
-                    }
-                  ],
-                  "line": 1250,
-                  "name": "decodeSafeUstar",
-                  "target": {
-                    "file": "src/server/tar-bundle.ts"
-                  }
-                },
-                {
-                  "line": 141,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "listZipEntryNames"
-                },
-                {
-                  "line": 144,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "listZipEntryNames"
-                },
-                {
-                  "line": 145,
-                  "name": "readUInt32LE",
-                  "target": null,
-                  "via": "listZipEntryNames"
-                },
-                {
-                  "line": 150,
-                  "name": "readUInt16LE",
-                  "target": null,
-                  "via": "listZipEntryNames"
-                },
-                {
-                  "line": 153,
-                  "name": "subarray",
-                  "target": null,
-                  "via": "listZipEntryNames"
-                },
-                {
-                  "inner": [
-                    {
-                      "line": 534,
-                      "name": "stripVoiceMarkupForCaption",
-                      "target": {
-                        "file": "src/shared/voice-text.ts"
-                      }
-                    }
-                  ],
-                  "line": 1891,
-                  "name": "synthesizeDeterministicSpeechWav",
-                  "target": {
-                    "file": "src/server/voice-audio.ts"
-                  }
-                },
-                {
-                  "line": 1897,
-                  "name": "saveVoiceStem",
-                  "receiver": "ProjectStore",
-                  "target": {
-                    "file": "src/server/project-store.ts"
-                  }
-                },
-                {
-                  "line": 485,
-                  "name": "evaluate",
-                  "target": null,
-                  "via": "assertReducedMotionCollapsed"
-                },
-                {
-                  "inner": [
-                    {
-                      "line": 591,
-                      "name": "computeCanonicalStateHash",
-                      "target": {
-                        "file": "src/shared/sha256.ts"
-                      },
-                      "via": "parseAndValidateRpgSnapshot"
-                    },
-                    {
-                      "line": 263,
-                      "name": "sampleWalkGridFloorY",
-                      "target": {
-                        "file": "src/shared/walk-grid-runtime.ts"
-                      },
-                      "via": "safeSnapPose"
-                    }
-                  ],
-                  "line": 3124,
-                  "name": "decodeClipboardSaveCode",
-                  "target": {
-                    "file": "src/shared/snapshot-codec.ts"
-                  }
-                },
-                {
-                  "line": 3133,
-                  "name": "create",
-                  "target": {
-                    "file": "src/shared/rpg-session.ts"
-                  }
-                },
-                {
-                  "inner": [
-                    {
-                      "line": 591,
-                      "name": "computeCanonicalStateHash",
-                      "target": {
-                        "file": "src/shared/sha256.ts"
-                      },
-                      "via": "parseAndValidateRpgSnapshot"
-                    },
-                    {
-                      "line": 263,
-                      "name": "sampleWalkGridFloorY",
-                      "target": {
-                        "file": "src/shared/walk-grid-runtime.ts"
-                      },
-                      "via": "safeSnapPose"
-                    }
-                  ],
-                  "line": 3269,
-                  "name": "decodeClipboardSaveCode",
-                  "target": {
-                    "file": "src/shared/snapshot-codec.ts"
-                  }
-                },
-                {
-                  "line": 3278,
-                  "name": "create",
-                  "target": {
-                    "file": "src/shared/rpg-session.ts"
-                  }
-                },
-                {
-                  "line": 536,
-                  "name": "locator",
-                  "target": null,
-                  "via": "panAndClickMobile3dPin"
-                }
-              ],
-              "exported": false,
-              "invokedAtTopLevel": true,
-              "isDefaultExport": false,
-              "name": "run",
-              "truncated": true
+              "purl": "pkg:npm/sharp",
+              "specifier": "sharp",
+              "typeOnly": false
             }
-          ]
+          ],
+          "importsFiles": [
+            "src/server/tar-bundle.ts",
+            "src/server/voice-audio.ts",
+            "test/e2e/fixtures.ts",
+            "test/e2e/helpers.ts"
+          ],
+          "packages": [
+            {
+              "manifest": "package.json",
+              "purl": "pkg:npm/sharp"
+            }
+          ],
+          "path": "test/e2e/studio-authoring.spec.ts"
         },
         {
           "hash": "e27a8fd42c6f1d399b5928c2adc65f723cb67c4dc372290dad40312b92ac317d",
@@ -20083,7 +19471,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "f64a6f4f8e5698476f793ac2830fe871d5c111a188511fb89c81cc67e6327dae",
+          "hash": "5a8b1e10a3ec1e9b3b7388b43b7a119970497557cf8beaa1af75fa35ad7b854e",
           "importNames": [
             {
               "form": "import",
@@ -20682,7 +20070,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "8e32344b078a15df0aa8bf704843246c1b3274387233460ea960b4735aaac5e5",
+          "hash": "569550c5524428c6f4275d49a82cb596d765ddc96dafe3aa5d0f8a2a34bf9d14",
           "importNames": [
             {
               "form": "import",
@@ -20702,6 +20090,9 @@
               "specifier": "vitest",
               "typeOnly": false
             }
+          ],
+          "names": [
+            "playwright.config.ts"
           ],
           "packages": [
             {
@@ -20785,7 +20176,7 @@
   ],
   "doors": [
     {
-      "checksCount": 4,
+      "checksCount": 5,
       "commands": [
         {
           "dir": "",
@@ -21174,7 +20565,7 @@
         {
           "boundary": "root",
           "depth": 0,
-          "files": 4
+          "files": 5
         },
         {
           "boundary": "scripts",
@@ -21199,7 +20590,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 85
+          "files": 94
         }
       ],
       "readers": [],
@@ -21220,6 +20611,13 @@
           "job": "build-and-test",
           "matched": true,
           "path": "eslint.config.mjs",
+          "runKind": "checks",
+          "via": "eslint eslint.config.mjs"
+        },
+        {
+          "job": "build-and-test",
+          "matched": true,
+          "path": "playwright.config.ts",
           "runKind": "checks",
           "via": "eslint eslint.config.mjs"
         },
@@ -21418,21 +20816,6 @@
           "path": "test/demo-init.test.ts",
           "runKind": "executes",
           "via": "vitest vitest.config.ts"
-        },
-        {
-          "job": "e2e-browser-smoke",
-          "path": "test/e2e/studio-smoke.pw.ts",
-          "runKind": "executes"
-        },
-        {
-          "job": "e2e-firefox-smoke",
-          "path": "test/e2e/studio-smoke.pw.ts",
-          "runKind": "executes"
-        },
-        {
-          "job": "e2e-webkit-smoke",
-          "path": "test/e2e/studio-smoke.pw.ts",
-          "runKind": "executes"
         },
         {
           "job": "build-and-test",
@@ -22022,6 +21405,24 @@
           "job": "build-and-test",
           "runner": "unittest",
           "step": "Python Track B syntax & offline CPU dry-run"
+        },
+        {
+          "job": "e2e-browser-smoke",
+          "runner": "playwright test",
+          "step": "Run headless Chromium + axe-core WCAG 2.1 AA E2E smoke",
+          "through": [
+            "npm run test:e2e"
+          ]
+        },
+        {
+          "job": "e2e-firefox-smoke",
+          "runner": "playwright test",
+          "step": "Run headless Firefox WebGL2 + axe-core WCAG 2.1 AA E2E smoke"
+        },
+        {
+          "job": "e2e-webkit-smoke",
+          "runner": "playwright test",
+          "step": "Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke"
         }
       ],
       "triggers": [
@@ -22040,7 +21441,8 @@
       ],
       "uses": [
         "actions/checkout",
-        "actions/setup-node"
+        "actions/setup-node",
+        "actions/upload-artifact"
       ],
       "usesWorkflowToken": false
     },
@@ -22738,7 +22140,7 @@
       "usesWorkflowToken": false
     },
     {
-      "checksCount": 4,
+      "checksCount": 5,
       "commands": [
         {
           "dir": "",
@@ -22984,7 +22386,7 @@
         {
           "boundary": "root",
           "depth": 0,
-          "files": 4
+          "files": 5
         },
         {
           "boundary": "scripts",
@@ -23009,7 +22411,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 85
+          "files": 94
         }
       ],
       "readers": [],
@@ -23018,6 +22420,13 @@
           "job": "build",
           "matched": true,
           "path": "eslint.config.mjs",
+          "runKind": "checks",
+          "via": "eslint eslint.config.mjs"
+        },
+        {
+          "job": "build",
+          "matched": true,
+          "path": "playwright.config.ts",
           "runKind": "checks",
           "via": "eslint eslint.config.mjs"
         },
@@ -23688,7 +23097,7 @@
           "via": "eslint eslint.config.mjs"
         }
       ],
-      "runsCount": 97,
+      "runsCount": 98,
       "secrets": [
         "GITHUB_TOKEN"
       ],
@@ -24035,7 +23444,7 @@
           "dir": "",
           "job": "webkit-macos-metal-soak",
           "programs": [
-            "./node_modules/.bin/tsx"
+            "npx"
           ],
           "step": "Run headless WebKit (macOS Metal) WebGL2 + axe-core WCAG 2.1 AA E2E smoke"
         },
@@ -24233,7 +23642,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 20
+          "files": 19
         }
       ],
       "readers": [],
@@ -24306,16 +23715,6 @@
           "path": "src/",
           "runKind": "executes",
           "via": "vite build"
-        },
-        {
-          "job": "four-runtime-and-live-surface-soak",
-          "path": "test/e2e/studio-smoke.pw.ts",
-          "runKind": "executes"
-        },
-        {
-          "job": "webkit-macos-metal-soak",
-          "path": "test/e2e/studio-smoke.pw.ts",
-          "runKind": "executes"
         },
         {
           "job": "deep-fuzz-and-memory-soak",
@@ -24486,7 +23885,7 @@
           "via": "vite build"
         }
       ],
-      "runsCount": 27,
+      "runsCount": 26,
       "secrets": [],
       "sends": {
         "deploysPages": false,
@@ -24509,8 +23908,31 @@
         },
         {
           "job": "four-runtime-and-live-surface-soak",
+          "runner": "playwright test",
+          "step": "Run headless Chromium + 80 dual-theme axe-core WCAG 2.1 AA E2E smoke",
+          "through": [
+            "npm run test:e2e"
+          ]
+        },
+        {
+          "job": "four-runtime-and-live-surface-soak",
+          "runner": "playwright test",
+          "step": "Run headless Firefox WebGL2 + axe-core WCAG 2.1 AA E2E smoke"
+        },
+        {
+          "job": "four-runtime-and-live-surface-soak",
+          "runner": "playwright test",
+          "step": "Run headless WebKit (Linux) WebGL2 + axe-core WCAG 2.1 AA E2E smoke"
+        },
+        {
+          "job": "four-runtime-and-live-surface-soak",
           "runner": null,
           "step": "Clean-room published npm tarball smoke test"
+        },
+        {
+          "job": "webkit-macos-metal-soak",
+          "runner": "playwright test",
+          "step": "Run headless WebKit (macOS Metal) WebGL2 + axe-core WCAG 2.1 AA E2E smoke"
         }
       ],
       "triggers": [
@@ -24524,7 +23946,8 @@
       ],
       "uses": [
         "actions/checkout",
-        "actions/setup-node"
+        "actions/setup-node",
+        "actions/upload-artifact"
       ],
       "usesWorkflowToken": false
     },
@@ -24798,8 +24221,8 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "f8b2f744619067bf89efc9286ed5ce9f80e3fbc6",
-    "tracked": 305
+    "commit": "2541356cd231858668b69816f1e6b5bf4d5b8f08",
+    "tracked": 315
   },
   "landings": [
     {
@@ -25130,6 +24553,18 @@
         }
       ],
       "target": "package.json",
+      "writers": []
+    },
+    {
+      "readers": [
+        {
+          "by": "test/webkit-linux-ci-soak.test.ts",
+          "call": "readFileSync",
+          "confidence": "ast",
+          "fromTests": true
+        }
+      ],
+      "target": "playwright.config.ts",
       "writers": []
     },
     {
@@ -25691,13 +25126,12 @@
     {
       "readers": [
         {
-          "by": "test/webkit-linux-ci-soak.test.ts",
-          "call": "readFileSync",
-          "confidence": "ast",
-          "fromTests": true
+          "by": "playwright.config.ts",
+          "call": "literal",
+          "confidence": "ast"
         }
       ],
-      "target": "test/e2e/studio-smoke.pw.ts",
+      "target": "test/e2e",
       "writers": []
     },
     {
@@ -25959,6 +25393,16 @@
       "field": "devDependencies",
       "kind": "registry",
       "manifest": "package.json",
+      "name": "@playwright/test",
+      "purl": "pkg:npm/%40playwright/test",
+      "range": "^1.65.2",
+      "version": "1.65.2",
+      "versionFrom": "package-lock.json"
+    },
+    {
+      "field": "devDependencies",
+      "kind": "registry",
+      "manifest": "package.json",
       "name": "@types/node",
       "purl": "pkg:npm/%40types/node",
       "range": "^22.15.0",
@@ -26190,6 +25634,6 @@
   "packagesPublished": [],
   "submodules": [],
   "symlinks": [],
-  "testFiles": 91,
+  "testFiles": 100,
   "unassigned": []
 }
