@@ -140,11 +140,12 @@ describe('Unified CharterContentPackSchema & Export Parity', () => {
     store.saveProject(project);
     const mockPlayerDist = makeMockPlayerDist(root);
 
-    // 1. Static web player export
+    // 1. Static web player export (v0.12.0 compat fixture strips bakedSplat assets and predates full solvability wiring, so opt in with allowUnsolvable)
     const playerOut = join(root, 'player-out');
     exportStaticPlayer(store, project.id, {
       outDir: playerOut,
       playerDistDir: mockPlayerDist,
+      allowUnsolvable: true,
     });
     const staticPack = parseCharterContentPack(
       JSON.parse(readFileSync(join(playerOut, 'rpg/content-pack.json'), 'utf8')),
@@ -170,6 +171,7 @@ describe('Unified CharterContentPackSchema & Export Parity', () => {
       exportEnginePack(store, project.id, {
         target,
         outDir: engOut,
+        allowUnsolvable: true,
       });
       const engPack = parseCharterContentPack(
         JSON.parse(readFileSync(join(engOut, 'rpg/content-pack.json'), 'utf8')),
