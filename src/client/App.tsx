@@ -269,6 +269,12 @@ export const App: React.FC = () => {
   const [bundleModalOpen, setBundleModalOpen] = useState(false);
   const [bundleCommercialOnly, setBundleCommercialOnly] = useState(false);
   const [bundleStripNc, setBundleStripNc] = useState(false);
+  const [bundleAllowUnsolvable, setBundleAllowUnsolvable] = useState(false);
+  const [bundlePreflightError, setBundlePreflightError] = useState<{
+    code?: string;
+    message: string;
+    findings?: TownAuditFinding[];
+  } | null>(null);
   const [bundleBusy, setBundleBusy] = useState(false);
   const [engineExportTarget, setEngineExportTarget] = useState<ClientEngineExportTarget>('godot');
   const [auditModalOpen, setAuditModalOpen] = useState(false);
@@ -304,6 +310,12 @@ export const App: React.FC = () => {
     },
     [history],
   );
+
+  useEffect(() => {
+    if (!bundleModalOpen) {
+      setBundlePreflightError(null);
+    }
+  }, [bundleModalOpen]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1151,14 +1163,29 @@ export const App: React.FC = () => {
     [commitServerMutation, project, showToast],
   );
 
+  const recordExportPreflightFailure = (err: unknown): void => {
+    if (
+      err instanceof ApiError &&
+      (err.status === 422 || err.code === 'UNSOLVABLE_WORLD' || err.code === 'MISSING_ASSET')
+    ) {
+      setBundlePreflightError({
+        code: err.code,
+        message: err.message,
+        findings: err.auditFindings,
+      });
+    }
+  };
+
   const handleExportBundle = async () => {
     if (!project || bundleBusy) return;
     setBundleBusy(true);
+    setBundlePreflightError(null);
     try {
       if (dirty && !(await handleSave())) return;
       const { blob, sha256, omittedCount } = await downloadProjectBundle(project.id, {
         commercialOnly: bundleCommercialOnly,
         stripNc: bundleCommercialOnly && bundleStripNc,
+        allowUnsolvable: bundleAllowUnsolvable,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1172,6 +1199,7 @@ export const App: React.FC = () => {
         `Exported ${project.id}.cwbundle.tgz (${(blob.size / 1024).toFixed(1)} KB · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
       );
     } catch (err) {
+      recordExportPreflightFailure(err);
       showToast(`Bundle export failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
       setBundleBusy(false);
@@ -1181,11 +1209,13 @@ export const App: React.FC = () => {
   const handleExportPlayerZip = async () => {
     if (!project || bundleBusy) return;
     setBundleBusy(true);
+    setBundlePreflightError(null);
     try {
       if (dirty && !(await handleSave())) return;
       const { blob, sha256, fileCount, omittedCount } = await downloadPlayerZip(project.id, {
         commercialOnly: bundleCommercialOnly,
         stripNc: bundleCommercialOnly && bundleStripNc,
+        allowUnsolvable: bundleAllowUnsolvable,
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1199,6 +1229,7 @@ export const App: React.FC = () => {
         `Exported ${project.id}-player.zip (${(blob.size / 1024).toFixed(1)} KB · ${fileCount} files · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
       );
     } catch (err) {
+      recordExportPreflightFailure(err);
       showToast(
         `Web Player export failed: ${err instanceof Error ? err.message : String(err)}`,
         'error',
@@ -1211,6 +1242,7 @@ export const App: React.FC = () => {
   const handleExportEngineZip = async () => {
     if (!project || bundleBusy) return;
     setBundleBusy(true);
+    setBundlePreflightError(null);
     try {
       if (dirty && !(await handleSave())) return;
       const { blob, sha256, fileCount, omittedCount } = await downloadEngineZip(
@@ -1219,6 +1251,7 @@ export const App: React.FC = () => {
         {
           commercialOnly: bundleCommercialOnly,
           stripNc: bundleCommercialOnly && bundleStripNc,
+          allowUnsolvable: bundleAllowUnsolvable,
         },
       );
       const url = URL.createObjectURL(blob);
@@ -1233,6 +1266,7 @@ export const App: React.FC = () => {
         `Exported ${project.id}-${engineExportTarget}.zip (${(blob.size / 1024).toFixed(1)} KB · ${fileCount} files · sha256 ${sha256.slice(0, 12)}…${omitNote}).`,
       );
     } catch (err) {
+      recordExportPreflightFailure(err);
       showToast(`Engine export failed: ${err instanceof Error ? err.message : String(err)}`, 'error');
     } finally {
       setBundleBusy(false);
@@ -2078,108 +2112,164 @@ export const App: React.FC = () => {
       </div>
 
       {/* Export Portable .cwbundle.tgz Modal */}
-      {bundleModalOpen && (
-        <div className="modal-backdrop" onClick={() => setBundleModalOpen(false)}>
-          <div
-            ref={(el) => {
-              activeModalDialogRef.current = el;
-            }}
-            className="modal-card"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="bundle-export-modal-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h2 id="bundle-export-modal-title" className="modal-title">
-              Export Portable World Bundle (.cwbundle.tgz)
-            </h2>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
-              Packs <code>project.charter.json</code>, all room anchors, baked 3DGS splats, and a
-              SHA-256 verified <code>bundle-manifest.json</code> into a standard{' '}
-              <code>tar -xzf</code> archive or a self-contained static Web Player{' '}
-              <code>.zip</code> (<code>index.html</code> at root for itch.io / GitHub Pages).
-            </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
-              <input
-                type="checkbox"
-                autoFocus
-                checked={bundleCommercialOnly}
-                onChange={(e) => {
-                  setBundleCommercialOnly(e.target.checked);
-                  if (!e.target.checked) setBundleStripNc(false);
-                }}
-              />
-              Commercial-Only License Gate (reject non-commercial CC-BY-NC-SA-4.0 assets)
-            </label>
-            {bundleCommercialOnly && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 10, paddingLeft: 18 }}>
+      {bundleModalOpen && (() => {
+        const exportReachability = auditTownReachability(project);
+        const exportBlockingFindings =
+          bundlePreflightError?.findings ??
+          exportReachability.findings.filter((f) => f.severity === 'error');
+        return (
+          <div className="modal-backdrop" onClick={() => setBundleModalOpen(false)}>
+            <div
+              ref={(el) => {
+                activeModalDialogRef.current = el;
+              }}
+              className="modal-card"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="bundle-export-modal-title"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 id="bundle-export-modal-title" className="modal-title">
+                Export Portable World Bundle (.cwbundle.tgz)
+              </h2>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginBottom: 10 }}>
+                Packs <code>project.charter.json</code>, all room anchors, baked 3DGS splats, and a
+                SHA-256 verified <code>bundle-manifest.json</code> into a standard{' '}
+                <code>tar -xzf</code> archive or a self-contained static Web Player{' '}
+                <code>.zip</code> (<code>index.html</code> at root for itch.io / GitHub Pages).
+              </div>
+              {(!exportReachability.solvable || bundlePreflightError) && (
+                <div
+                  className={`lint-item ${bundleAllowUnsolvable && !bundlePreflightError ? 'info' : 'error'}`}
+                  role={bundlePreflightError ? 'alert' : 'status'}
+                  data-testid="export-preflight-callout"
+                  style={{ marginBottom: 10 }}
+                >
+                  <div>
+                    <strong>
+                      {bundlePreflightError?.code
+                        ? `Preflight Gate (${bundlePreflightError.code})`
+                        : `Reachability Preflight: ${exportBlockingFindings.length} blocking error(s)`}
+                      :
+                    </strong>{' '}
+                    {bundlePreflightError?.message ??
+                      'Fail-closed export refuses unsolvable worlds by default unless you fix the audit findings or enable Allow unsolvable draft below.'}
+                  </div>
+                  {exportBlockingFindings.length > 0 && (
+                    <div style={{ marginTop: 4 }}>
+                      {exportBlockingFindings.slice(0, 3).map((finding, idx) => (
+                        <div key={`${finding.code}-${idx}`}>
+                          <code>{finding.code}</code>: {finding.message}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
                 <input
                   type="checkbox"
-                  checked={bundleStripNc}
-                  onChange={(e) => setBundleStripNc(e.target.checked)}
+                  autoFocus
+                  checked={bundleCommercialOnly}
+                  onChange={(e) => {
+                    setBundleCommercialOnly(e.target.checked);
+                    if (!e.target.checked) setBundleStripNc(false);
+                  }}
                 />
-                Strip non-commercial assets instead of failing (record in <code>omittedAssets[]</code>)
+                Commercial-Only License Gate (reject non-commercial CC-BY-NC-SA-4.0 assets)
               </label>
-            )}
-            <div
-              style={{
-                marginTop: 10,
-                padding: 8,
-                borderRadius: 6,
-                border: '1px solid var(--border)',
-                background: 'rgba(255, 255, 255, 0.02)',
-                marginBottom: 10,
-              }}
-            >
-              <label className="field-label" htmlFor="engine-export-target">
-                Game Engine Pack (SH0-Normalized Splat + Co-Registered .collision.glb)
+              {bundleCommercialOnly && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 10, paddingLeft: 18 }}>
+                  <input
+                    type="checkbox"
+                    checked={bundleStripNc}
+                    onChange={(e) => setBundleStripNc(e.target.checked)}
+                  />
+                  Strip non-commercial assets instead of failing (record in <code>omittedAssets[]</code>)
+                </label>
+              )}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, marginBottom: 8 }}>
+                <input
+                  type="checkbox"
+                  checked={bundleAllowUnsolvable}
+                  onChange={(e) => {
+                    setBundleAllowUnsolvable(e.target.checked);
+                    setBundlePreflightError(null);
+                  }}
+                />
+                Allow unsolvable draft (bypass 422 reachability preflight gate via <code>allowUnsolvable=1</code>)
               </label>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
-                <select
-                  id="engine-export-target"
-                  value={engineExportTarget}
-                  onChange={(e) => setEngineExportTarget(e.target.value as ClientEngineExportTarget)}
-                  style={{ flex: 1 }}
-                >
-                  <option value="godot">Godot 4 (.ply RDF + .collision.glb + post-import)</option>
-                  <option value="unity">Unity 6 (.spz RUB + .collision.glb + Editor script)</option>
-                  <option value="ue5">Unreal Engine 5 (.ply RDF + .collision.glb + Python)</option>
-                  <option value="gltf">glTF 2.0 KHR_gaussian_splatting (.splat.glb + .collision.glb)</option>
-                </select>
+              <div
+                style={{
+                  marginTop: 10,
+                  padding: 8,
+                  borderRadius: 6,
+                  border: '1px solid var(--border)',
+                  background: 'rgba(255, 255, 255, 0.02)',
+                  marginBottom: 10,
+                }}
+              >
+                <label className="field-label" htmlFor="engine-export-target">
+                  Game Engine Pack (SH0-Normalized Splat + Co-Registered .collision.glb)
+                </label>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4 }}>
+                  <select
+                    id="engine-export-target"
+                    value={engineExportTarget}
+                    onChange={(e) => setEngineExportTarget(e.target.value as ClientEngineExportTarget)}
+                    style={{ flex: 1 }}
+                  >
+                    <option value="godot">Godot 4 (.ply RDF + .collision.glb + post-import)</option>
+                    <option value="unity">Unity 6 (.spz RUB + .collision.glb + Editor script)</option>
+                    <option value="ue5">Unreal Engine 5 (.ply RDF + .collision.glb + Python)</option>
+                    <option value="gltf">glTF 2.0 KHR_gaussian_splatting (.splat.glb + .collision.glb)</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="sm"
+                    disabled={bundleBusy}
+                    onClick={() => void handleExportEngineZip()}
+                  >
+                    {bundleBusy ? 'Exporting…' : 'Export Engine Pack (.zip)'}
+                  </button>
+                </div>
+              </div>
+              <div className="modal-actions">
+                <button type="button" onClick={() => setBundleModalOpen(false)}>
+                  Cancel
+                </button>
+                {!exportReachability.solvable && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBundleModalOpen(false);
+                      setAuditModalOpen(true);
+                    }}
+                  >
+                    Review Town Audit…
+                  </button>
+                )}
                 <button
                   type="button"
-                  className="sm"
+                  className="emerald"
                   disabled={bundleBusy}
-                  onClick={() => void handleExportEngineZip()}
+                  onClick={() => void handleExportPlayerZip()}
                 >
-                  {bundleBusy ? 'Exporting…' : 'Export Engine Pack (.zip)'}
+                  {bundleBusy ? 'Exporting…' : 'Export Web Player (.zip)'}
+                </button>
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={bundleBusy}
+                  onClick={() => void handleExportBundle()}
+                >
+                  {bundleBusy ? 'Exporting…' : 'Download .cwbundle.tgz'}
                 </button>
               </div>
             </div>
-            <div className="modal-actions">
-              <button type="button" onClick={() => setBundleModalOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="emerald"
-                disabled={bundleBusy}
-                onClick={() => void handleExportPlayerZip()}
-              >
-                {bundleBusy ? 'Exporting…' : 'Export Web Player (.zip)'}
-              </button>
-              <button
-                type="button"
-                className="primary"
-                disabled={bundleBusy}
-                onClick={() => void handleExportBundle()}
-              >
-                {bundleBusy ? 'Exporting…' : 'Download .cwbundle.tgz'}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Town Readiness & License Audit Modal */}
       {auditModalOpen && (() => {

@@ -40,7 +40,12 @@ export default defineConfig({
         browserName: 'chromium',
         headless: true,
         launchOptions: {
-          args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+          args: [
+            '--use-gl=angle',
+            '--use-angle=swiftshader',
+            '--enable-unsafe-swiftshader',
+            '--disable-gpu-vsync',
+          ],
         },
       },
     },

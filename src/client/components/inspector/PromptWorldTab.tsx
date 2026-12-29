@@ -435,11 +435,25 @@ export const WorldTab: React.FC<WorldTabProps> = ({ project, onChangeProject }) 
     {project.importedFrom && (
       <div className="subcard" style={{ marginTop: 12 }}>
         <div className="subcard-header">
-          <span>world-forge Provenance</span>
-          <span className="pill sky">v{project.importedFrom.worldForgeVersion}</span>
+          <span>{project.importedFrom.format} Provenance</span>
+          <span className="pill sky">
+            v
+            {project.importedFrom.format === 'canon-bundle'
+              ? project.importedFrom.contractVersion
+              : project.importedFrom.worldForgeVersion}
+          </span>
         </div>
         <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-          Source: <code>{project.importedFrom.sourceProjectId}</code>
+          {project.importedFrom.format === 'canon-bundle' ? (
+            <>
+              Repo: <code>{project.importedFrom.worldRepo}</code> · ref{' '}
+              <code>{project.importedFrom.canonRef}</code>
+            </>
+          ) : (
+            <>
+              Source: <code>{project.importedFrom.sourceProjectId}</code>
+            </>
+          )}
           {project.importedFrom.sourceHash && (
             <>
               {' '}
@@ -448,7 +462,9 @@ export const WorldTab: React.FC<WorldTabProps> = ({ project, onChangeProject }) 
           )}
         </div>
         <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
-          Dropped 2D layers: {project.importedFrom.fidelity.dropped.join(', ') || 'none'}
+          {project.importedFrom.format === 'canon-bundle'
+            ? `Dropped: ${project.importedFrom.fidelity.dropped.join(', ') || 'none'}`
+            : `Dropped 2D layers: ${project.importedFrom.fidelity.dropped.join(', ') || 'none'}`}
         </div>
       </div>
     )}

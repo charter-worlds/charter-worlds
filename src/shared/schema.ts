@@ -380,6 +380,19 @@ export const BundleOmittedAssetSchema = z
   .strict();
 export type BundleOmittedAsset = z.infer<typeof BundleOmittedAssetSchema>;
 
+export const BundleAuditSummarySchema = z
+  .object({
+    solvable: z.boolean(),
+    roomCount: z.number().int().nonnegative(),
+    bakedRoomCount: z.number().int().nonnegative(),
+    reachableRoomCount: z.number().int().nonnegative(),
+    discoverableCount: z.number().int().nonnegative(),
+    errorCount: z.number().int().nonnegative(),
+    warningCount: z.number().int().nonnegative(),
+  })
+  .strict();
+export type BundleAuditSummary = z.infer<typeof BundleAuditSummarySchema>;
+
 export const BundleManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -388,6 +401,7 @@ export const BundleManifestSchema = z
     commercialOnly: z.boolean(),
     files: z.array(BundleManifestFileEntrySchema),
     omittedAssets: z.array(BundleOmittedAssetSchema),
+    auditSummary: BundleAuditSummarySchema.optional(),
   })
   .strict();
 export type BundleManifest = z.infer<typeof BundleManifestSchema>;
@@ -607,13 +621,18 @@ export const WalkWorldProjectSchema = z
     rpg: ProjectRpgConfigSchema.optional(),
     importedFrom: z
       .object({
-        format: z.literal('world-forge'),
-        sourceProjectId: z.string().min(1),
+        format: z.enum(['world-forge', 'canon-bundle']),
+        sourceProjectId: z.string().min(1).optional(),
         sourceHash: z.string().min(1).optional(),
-        worldForgeVersion: z.string().min(1),
+        worldForgeVersion: z.string().min(1).optional(),
         envelope: z.enum(['project-bundle', 'bare-project']).optional(),
         bundleVersion: z.number().int().positive().optional(),
         sourceRoomIds: z.array(z.string().min(1)).optional(),
+        worldRepo: z.string().min(1).optional(),
+        contractVersion: z.string().min(1).optional(),
+        canonRef: z.string().min(1).optional(),
+        sourceWorldId: z.string().min(1).optional(),
+        warnings: z.array(z.string().min(1)).optional(),
         importedAt: z.string().min(1),
         fidelity: z.object({
           kept: z.array(z.string()),
@@ -630,6 +649,46 @@ export const WalkWorldProjectSchema = z
             roomLandmarks: z.record(z.string(), RpgRecordProvenanceSchema).optional(),
           })
           .optional(),
+      })
+      .superRefine((imp, ctx) => {
+        if (imp.format === 'world-forge') {
+          if (!imp.sourceProjectId) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['sourceProjectId'],
+              message: 'world-forge importedFrom requires sourceProjectId',
+            });
+          }
+          if (!imp.worldForgeVersion) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['worldForgeVersion'],
+              message: 'world-forge importedFrom requires worldForgeVersion',
+            });
+          }
+        } else if (imp.format === 'canon-bundle') {
+          if (!imp.worldRepo) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['worldRepo'],
+              message: 'canon-bundle importedFrom requires worldRepo',
+            });
+          }
+          if (!imp.contractVersion) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['contractVersion'],
+              message: 'canon-bundle importedFrom requires contractVersion',
+            });
+          }
+          if (!imp.canonRef) {
+            ctx.addIssue({
+              code: z.ZodIssueCode.custom,
+              path: ['canonRef'],
+              message: 'canon-bundle importedFrom requires canonRef',
+            });
+          }
+        }
       })
       .optional(),
   })

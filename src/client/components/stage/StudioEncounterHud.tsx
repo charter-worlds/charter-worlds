@@ -11,6 +11,7 @@ import type {
   InventoryItemView,
 } from '../../../shared/rpg-types.js';
 import { humanizeCombatStatus } from '../../../player/encounter-hud.js';
+import { useStudioModalFocus } from '../../modal-focus.js';
 
 export interface StudioEncounterHudProps {
   encounter: EncounterStateView | null;
@@ -39,6 +40,15 @@ export const StudioEncounterHud: React.FC<StudioEncounterHudProps> = ({
   const [selectedTargetId, setSelectedTargetId] = useState<string | null>(null);
   const [itemPickerOpen, setItemPickerOpen] = useState(false);
   const [localHint, setLocalHint] = useState<string | null>(null);
+
+  useStudioModalFocus({
+    open: Boolean(encounter),
+    containerRef: cardRef,
+    autoFocus: false,
+    trapTab: false,
+    exitPointerLock: true,
+    restoreFocus: true,
+  });
 
   const livingHostiles = useMemo(
     () => (encounter ? encounter.hostiles.filter((h) => !h.defeated && h.hp > 0) : []),

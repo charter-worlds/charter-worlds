@@ -1,0 +1,421 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://charter-worlds.github.io/charter-worlds/schemas/canon-contract.v1.schema.json",
+  "title": "@charter-worlds/canon-contract World Manifest v1.0.0",
+  "description": "Shared cross-repository canon contract manifest (world-manifest.json) decoupling world authoring repositories from the Charter Worlds runtime.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contractName",
+    "contractVersion",
+    "world",
+    "provenance",
+    "entities",
+    "assets",
+    "files"
+  ],
+  "properties": {
+    "contractName": {
+      "const": "@charter-worlds/canon-contract"
+    },
+    "contractVersion": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$",
+      "description": "SemVer 1.x.y contract version. Readers accept 1.x minor extensions with a non-blocking warning and reject major >= 2.0.0."
+    },
+    "world": {
+      "$ref": "#/$defs/WorldMetadata"
+    },
+    "provenance": {
+      "$ref": "#/$defs/ProvenanceMetadata"
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CanonEntity"
+      }
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/CanonAsset"
+      }
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/BundleFileDigest"
+      }
+    }
+  },
+  "$defs": {
+    "SlugId": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$"
+    },
+    "SemVer": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "Sha256Hex": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "SafeRelativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*(?:^|/)\\.(?:/|$))(?!.*//)(?!.*\\\\)(?!.*:)[A-Za-z0-9._/-]+$"
+    },
+    "StabilityStratum": {
+      "type": "string",
+      "enum": ["bedrock", "standing", "seed"]
+    },
+    "EntityKind": {
+      "type": "string",
+      "enum": [
+        "character",
+        "faction",
+        "location",
+        "lineage",
+        "artifact",
+        "hazard",
+        "event",
+        "open_question",
+        "creature",
+        "lore",
+        "rule",
+        "lane"
+      ]
+    },
+    "AssetKind": {
+      "type": "string",
+      "enum": [
+        "reference_plate",
+        "candidate_plate",
+        "concept_art",
+        "sprite",
+        "splat",
+        "audio",
+        "document",
+        "other"
+      ]
+    },
+    "AssetStatus": {
+      "type": "string",
+      "enum": ["approved", "candidate", "borderline", "rejected", "unreviewed"]
+    },
+    "SpdxLicense": {
+      "type": "string",
+      "enum": [
+        "Apache-2.0",
+        "MIT",
+        "BSD-3-Clause",
+        "CC0-1.0",
+        "CC-BY-4.0",
+        "CC-BY-SA-4.0",
+        "CC-BY-NC-4.0",
+        "CC-BY-NC-SA-4.0",
+        "OpenMDW-1.1",
+        "PROPRIETARY",
+        "NOASSERTION",
+        "UNSPECIFIED"
+      ]
+    },
+    "WorldMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "description",
+        "genre",
+        "tones",
+        "artDirectionPrompt",
+        "canonVersion"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SlugId"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "genre": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "tones": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "maxItems": 16
+        },
+        "artPresetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "artDirectionPrompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "canonVersion": {
+          "$ref": "#/$defs/SemVer"
+        },
+        "license": {
+          "$ref": "#/$defs/SpdxLicense"
+        },
+        "homepage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "generatedAt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "ProvenanceMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["worldRepo", "contractVersion", "canonRef"],
+      "properties": {
+        "worldRepo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "contractVersion": {
+          "type": "string",
+          "pattern": "^1\\.[0-9]+\\.[0-9]+$"
+        },
+        "canonRef": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sourceCommit": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{7,40}$"
+        },
+        "sourceFormat": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "exporter": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "exporterVersion": {
+          "$ref": "#/$defs/SemVer"
+        }
+      }
+    },
+    "CanonEntity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "name",
+        "stability",
+        "canonVersion",
+        "summary",
+        "dependsOn",
+        "canonRefs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SlugId"
+        },
+        "kind": {
+          "$ref": "#/$defs/EntityKind"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "stability": {
+          "$ref": "#/$defs/StabilityStratum"
+        },
+        "canonVersion": {
+          "$ref": "#/$defs/SemVer"
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "situates": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 800
+        },
+        "dependsOn": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SlugId"
+          }
+        },
+        "canonRefs": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          },
+          "minItems": 1
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          }
+        },
+        "never": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 240
+          }
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "assetIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SlugId"
+          }
+        },
+        "payload": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "Forward-tolerant 1.x authored entity payload (rejects prototype-pollution keys and respects depth/size caps)."
+        }
+      }
+    },
+    "CanonAsset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "bundled"],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/SlugId"
+        },
+        "kind": {
+          "$ref": "#/$defs/AssetKind"
+        },
+        "bundled": {
+          "type": "boolean"
+        },
+        "path": {
+          "$ref": "#/$defs/SafeRelativePath"
+        },
+        "externalUri": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "mimeType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "license": {
+          "$ref": "#/$defs/SpdxLicense"
+        },
+        "commercialUseAllowed": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/AssetStatus"
+        },
+        "entityIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SlugId"
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": true
+        }
+      },
+      "if": {
+        "properties": {
+          "bundled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": ["path", "sha256", "byteLength"]
+      }
+    },
+    "BundleFileDigest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "byteLength"],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/SafeRelativePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/Sha256Hex"
+        },
+        "byteLength": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "license": {
+          "$ref": "#/$defs/SpdxLicense"
+        },
+        "commercialUseAllowed": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}
