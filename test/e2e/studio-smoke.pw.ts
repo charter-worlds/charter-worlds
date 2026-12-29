@@ -993,6 +993,8 @@ async function run(): Promise<void> {
     await page.getByLabel('New quest name').fill('Relight the Nave');
     await page.getByRole('button', { name: '+ Quest' }).click();
     await page.getByText(/Stage #1/i).waitFor({ timeout: 5_000 });
+    await page.locator('#qs-ev-relight-the-nave-stage-1').selectOption('zone-entered');
+    await page.locator('#qs-room-relight-the-nave-stage-1').selectOption('chapel-nave');
 
     // PR 11D: Configure Merchant Barter Swap + upload pre-baked .wav voice stem on greet node in DialogueAuthoringPanel
     await page.getByLabel('Merchant Barter Swap').first().check();
@@ -1146,13 +1148,37 @@ async function run(): Promise<void> {
     await assertDialogFocusTrapAndRestore(page, auditDialog, auditBtn, 'Studio Town Audit modal');
     stageDFocusTrapsVerified += 1;
 
-    // 6. Export real .cwbundle.tgz AND Export Web Player (.zip) from Studio UI
+    // 6. Export real .cwbundle.tgz (verifying HTTP 422 UNSOLVABLE_WORLD preflight gate + Allow unsolvable draft opt-in) AND Export Web Player (.zip) from Studio UI
+    await page.getByRole('tab', { name: /Cast & Rules/i }).click();
+    await page.locator('#item-eq-reqtags-warden-blade').fill('unobtainable_draft_tag');
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
     await exportDialog.waitFor({ timeout: 5_000 });
+    await exportDialog.getByTestId('export-preflight-callout').waitFor({ timeout: 5_000 });
+
+    const preflightErrFloor = consoleErrors.length;
+    const [preflight422Resp] = await Promise.all([
+      page.waitForResponse(
+        (resp) =>
+          resp.url().includes('/api/projects/chapel-threshold/bundle') && resp.status() === 422,
+        { timeout: 15_000 },
+      ),
+      exportDialog.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
+    ]);
+    assert.equal(preflight422Resp.status(), 422, 'Expected HTTP 422 UNSOLVABLE_WORLD without allowUnsolvable=1');
+    await exportDialog.getByText(/UNSOLVABLE_WORLD/i).waitFor({ timeout: 5_000 });
+    for (let ci = consoleErrors.length - 1; ci >= preflightErrFloor; ci--) {
+      if (/status of 422\b/i.test(consoleErrors[ci] ?? '')) {
+        consoleErrors.splice(ci, 1);
+      }
+    }
+    await runAxe(page, 'export modal 422 unsolvable preflight gate');
+
+    const allowUnsolvableCheckbox = exportDialog.getByLabel(/Allow unsolvable draft/i);
+    await allowUnsolvableCheckbox.check();
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
-      page.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
+      exportDialog.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
     ]);
     const suggestedName = download.suggestedFilename();
     assert.match(suggestedName, /\.cwbundle\.tgz$/);
@@ -1230,9 +1256,13 @@ async function run(): Promise<void> {
       assert.equal(actualSha, fileEntry.sha256, `SHA-256 mismatch on ${fileEntry.path}`);
     }
 
+    // Restore solvable draft state and reset allowUnsolvable before Web Player & Engine Pack exports
+    await page.locator('#item-eq-reqtags-warden-blade').fill('');
+
     // Download Export Web Player (.zip) via Studio UI and verify PKZIP magic + index.html at ZIP root
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
     await exportDialog.waitFor({ timeout: 5_000 });
+    await exportDialog.getByLabel(/Allow unsolvable draft/i).uncheck();
     const [playerZipDownload] = await Promise.all([
       page.waitForEvent('download', { timeout: 15_000 }),
       page.getByRole('button', { name: /Export Web Player \(\.zip\)/i }).click(),
@@ -1830,6 +1860,7 @@ async function run(): Promise<void> {
           '--data-dir',
           voicedDataDir,
           '--commercial-only',
+          '--allow-unsolvable',
         ],
         { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
       );

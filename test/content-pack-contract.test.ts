@@ -145,6 +145,7 @@ describe('Unified CharterContentPackSchema & Export Parity', () => {
     exportStaticPlayer(store, project.id, {
       outDir: playerOut,
       playerDistDir: mockPlayerDist,
+      allowUnsolvable: true,
     });
     const staticPack = parseCharterContentPack(
       JSON.parse(readFileSync(join(playerOut, 'rpg/content-pack.json'), 'utf8')),
@@ -170,6 +171,7 @@ describe('Unified CharterContentPackSchema & Export Parity', () => {
       exportEnginePack(store, project.id, {
         target,
         outDir: engOut,
+        allowUnsolvable: true,
       });
       const engPack = parseCharterContentPack(
         JSON.parse(readFileSync(join(engOut, 'rpg/content-pack.json'), 'utf8')),

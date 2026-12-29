@@ -125,43 +125,148 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 0,
+      "added": 18,
       "assigned": 0,
-      "changed": 15,
+      "changed": 92,
       "moved": 0,
-      "parts": 5,
-      "removed": 0,
+      "parts": 10,
+      "removed": 1,
       "unassigned": 0
     },
     "items": [
       {
+        "kind": "door",
+        "sentence": "CI now also runs scripts/verify-notices.mjs, test/bake-runner-branches.test.ts, test/colmap-parser.test.ts and 14 more.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "scripts/verify-notices.mjs",
+          "test/bake-runner-branches.test.ts",
+          "test/colmap-parser.test.ts",
+          "test/commercial-only-gates.test.ts",
+          "test/content-pack-contract.test.ts",
+          "test/export-preflight-and-manifest.test.ts",
+          "test/fuzz/colmap-parser.fuzz.test.ts",
+          "test/fuzz/image-codecs.fuzz.test.ts",
+          "test/fuzz/splat-stream-ingest.fuzz.test.ts",
+          "test/fuzz/stage-relay.fuzz.test.ts",
+          "test/fuzz/voice-audio.fuzz.test.ts",
+          "test/host-header-guard.test.ts",
+          "test/modal-focus-and-a11y.test.ts",
+          "test/splat-stream-ingest-branches.test.ts",
+          "test/stage-relay-branches.test.ts",
+          "test/walk-grid-and-rpg-compile-branches.test.ts",
+          "test/webkit-linux-ci-soak.test.ts"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "Fuzz now also runs test/fuzz/colmap-parser.fuzz.test.ts, test/fuzz/image-codecs.fuzz.test.ts, test/fuzz/splat-stream-ingest.fuzz.test.ts and 2 more.",
+        "subjects": [
+          ".github/workflows/fuzz.yml",
+          "test/fuzz/colmap-parser.fuzz.test.ts",
+          "test/fuzz/image-codecs.fuzz.test.ts",
+          "test/fuzz/splat-stream-ingest.fuzz.test.ts",
+          "test/fuzz/stage-relay.fuzz.test.ts",
+          "test/fuzz/voice-audio.fuzz.test.ts"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "Release now also runs scripts/verify-notices.mjs, test/bake-runner-branches.test.ts, test/colmap-parser.test.ts and 14 more.",
+        "subjects": [
+          ".github/workflows/release.yml",
+          "scripts/verify-notices.mjs",
+          "test/bake-runner-branches.test.ts",
+          "test/colmap-parser.test.ts",
+          "test/commercial-only-gates.test.ts",
+          "test/content-pack-contract.test.ts",
+          "test/export-preflight-and-manifest.test.ts",
+          "test/fuzz/colmap-parser.fuzz.test.ts",
+          "test/fuzz/image-codecs.fuzz.test.ts",
+          "test/fuzz/splat-stream-ingest.fuzz.test.ts",
+          "test/fuzz/stage-relay.fuzz.test.ts",
+          "test/fuzz/voice-audio.fuzz.test.ts",
+          "test/host-header-guard.test.ts",
+          "test/modal-focus-and-a11y.test.ts",
+          "test/splat-stream-ingest-branches.test.ts",
+          "test/stage-relay-branches.test.ts",
+          "test/walk-grid-and-rpg-compile-branches.test.ts",
+          "test/webkit-linux-ci-soak.test.ts"
+        ]
+      },
+      {
+        "kind": "door",
+        "sentence": "And 1 more change to a door.",
+        "subjects": []
+      },
+      {
+        "kind": "landing",
+        "sentence": ".github/workflows/ci.yml is now read by test/webkit-linux-ci-soak.test.ts.",
+        "subjects": [
+          ".github/workflows/ci.yml",
+          "test/webkit-linux-ci-soak.test.ts"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": ".github/workflows/soak.yml is now read by test/webkit-linux-ci-soak.test.ts.",
+        "subjects": [
+          ".github/workflows/soak.yml",
+          "test/webkit-linux-ci-soak.test.ts"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "bench/colab/ws_worker.py is now also read by bench/colab/test_bench_cpu.py.",
+        "subjects": [
+          "bench/colab/ws_worker.py",
+          "bench/colab/test_bench_cpu.py"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "And 9 more new writers and readers of places.",
+        "subjects": []
+      },
+      {
+        "kind": "sequence",
+        "sentence": "In src/server/cli.ts, `runCli` gained a step, `inferAssetLicenseProvenance`, before `saveOccupantSprite`.",
+        "subjects": [
+          "src/server/cli.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "In src/server/cli.ts, `runCli` lost a step, `initCharterWorkspace`.",
+        "subjects": [
+          "src/server/cli.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "In src/server/tar-bundle.ts, `auditProjectWorkspace` gained a step, `enumerateDeclaredProjectAssets`, before `isNonCommercialAsset`.",
+        "subjects": [
+          "src/server/tar-bundle.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "And 2 more changes to the order of work.",
+        "subjects": []
+      },
+      {
         "kind": "counts",
-        "sentence": "Nothing structural changed since 2026-12-25; 15 files changed content.",
+        "sentence": "18 files added, 1 removed and 92 changed content, across 10 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "b26bda97da7e64e8ab7a4fab35bdad31555150ed",
-      "generatedAt": "2026-12-25T22:26:08.712Z"
+      "commit": "63bd5e65570605d0d149a15afdce63b2a34cf6a2",
+      "generatedAt": "2026-12-26T00:42:22.470Z"
     },
-    "unchanged": true
+    "unchanged": false
   },
   "changesTogether": [
-    {
-      "a": "src/client/components/stage/StudioDialogueDrawer.tsx",
-      "b": "src/player/dialogue-drawer.ts",
-      "either": 6,
-      "partLabels": [
-        "client",
-        "player"
-      ],
-      "parts": [
-        "client",
-        "player"
-      ],
-      "relation": "both",
-      "shared": 5
-    },
     {
       "a": "bench/colab/gpu_iris.py",
       "b": "bench/colab/gpu_zing.py",
@@ -178,19 +283,49 @@
       "shared": 5
     },
     {
-      "a": "src/client/components/inspector/AnchorsTab.tsx",
-      "b": "src/client/components/inspector/CastRulesTab.tsx",
-      "either": 9,
+      "a": "src/client/components/stage/StudioDialogueDrawer.tsx",
+      "b": "src/player/dialogue-drawer.ts",
+      "either": 7,
       "partLabels": [
         "client",
-        "client"
+        "player"
       ],
       "parts": [
         "client",
-        "client"
+        "player"
+      ],
+      "relation": "both",
+      "shared": 5
+    },
+    {
+      "a": "src/player/dialogue-drawer.ts",
+      "b": "src/player/drawer-a11y.ts",
+      "either": 7,
+      "partLabels": [
+        "player",
+        "player"
+      ],
+      "parts": [
+        "player",
+        "player"
       ],
       "relation": "inside",
-      "shared": 6
+      "shared": 5
+    },
+    {
+      "a": "src/client/components/stage/StudioRpgDrawers.tsx",
+      "b": "src/player/drawer-a11y.ts",
+      "either": 6,
+      "partLabels": [
+        "client",
+        "player"
+      ],
+      "parts": [
+        "client",
+        "player"
+      ],
+      "relation": "both",
+      "shared": 4
     },
     {
       "a": "src/shared/standee-math.ts",
@@ -206,31 +341,16 @@
       ],
       "relation": "inside",
       "shared": 4
-    },
-    {
-      "a": "src/client/api.ts",
-      "b": "src/server/studio-server.ts",
-      "either": 23,
-      "partLabels": [
-        "client",
-        "server"
-      ],
-      "parts": [
-        "client",
-        "server"
-      ],
-      "relation": "none",
-      "shared": 14
     }
   ],
   "changesTogetherNote": [
     "Confidence is low: fewer than 25 source files reach 10 revisions in the window.",
-    "Window: 180 days; a pair counts from 3 shared commits, since 16 source files reach 10 revisions; the floor rises to 10 when 25 do."
+    "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "63bd5e65570605d0d149a15afdce63b2a34cf6a2",
+  "commit": "de19c63f2d059074075846ae97eb6f83ce9be2ce",
   "defaultBranch": "main",
-  "derived": "13 parts, mostly TypeScript (182 files), Python (10), JavaScript (7), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
+  "derived": "13 parts, mostly TypeScript (198 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
     {
       "checks": [
@@ -278,7 +398,7 @@
         {
           "boundary": "scripts",
           "depth": 0,
-          "files": 5
+          "files": 6
         },
         {
           "boundary": "server",
@@ -298,11 +418,12 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 67
+          "files": 83
         }
       ],
       "runs": [
         "bench/colab/run_eval.py",
+        "scripts/verify-notices.mjs",
         "scripts/verify-reproducible-build.mjs",
         "scripts/verify-site-docs.mjs",
         "src/server/cli.ts",
@@ -312,15 +433,22 @@
         "site/src/",
         "src/",
         "test/anchor-codec.test.ts",
+        "test/bake-runner-branches.test.ts",
         "test/bake-runner.test.ts",
         "test/capture-envelope.test.ts",
         "test/cli.test.ts",
         "test/client-player-runtime.test.ts",
         "test/colab-bake.test.ts",
         "test/colmap-health.test.ts",
+        "test/colmap-parser.test.ts",
+        "test/commercial-only-gates.test.ts",
+        "test/content-pack-contract.test.ts",
         "test/css-token-parity.test.ts",
         "test/demo-init.test.ts",
         "test/engine-exporter.test.ts",
+        "test/export-preflight-and-manifest.test.ts",
+        "test/fuzz/colmap-parser.fuzz.test.ts",
+        "test/fuzz/image-codecs.fuzz.test.ts",
         "test/fuzz/importers-and-paths.fuzz.test.ts",
         "test/fuzz/living-worlds.fuzz.test.ts",
         "test/fuzz/portal-guard.fuzz.test.ts",
@@ -328,16 +456,21 @@
         "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
         "test/fuzz/sidecar-rpc.fuzz.test.ts",
         "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-stream-ingest.fuzz.test.ts",
         "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/stage-relay.fuzz.test.ts",
         "test/fuzz/standee-and-collision.fuzz.test.ts",
         "test/fuzz/tar-bundle.fuzz.test.ts",
         "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/voice-audio.fuzz.test.ts",
         "test/fuzz/walk-grid.fuzz.test.ts",
         "test/fuzz/zip-writer.fuzz.test.ts",
         "test/genie-sdk-types.test.ts",
         "test/glb-writer.test.ts",
+        "test/host-header-guard.test.ts",
         "test/living-authoring-and-exports.test.ts",
         "test/living-schema-and-snapshot.test.ts",
+        "test/modal-focus-and-a11y.test.ts",
         "test/overlay-pages-demo.test.ts",
         "test/player-export-and-zip.test.ts",
         "test/player-immersion.test.ts",
@@ -361,9 +494,11 @@
         "test/spend-guard.test.ts",
         "test/splat-atmosphere-and-collision.test.ts",
         "test/splat-baker.test.ts",
+        "test/splat-stream-ingest-branches.test.ts",
         "test/splat-stream-ingest.test.ts",
         "test/splat-transform.test.ts",
         "test/splat-viewer.test.ts",
+        "test/stage-relay-branches.test.ts",
         "test/stage-relay.test.ts",
         "test/standee-renderer-and-collision.test.ts",
         "test/stub-adapter.test.ts",
@@ -373,14 +508,16 @@
         "test/town-audit.test.ts",
         "test/v1-compat-golden.test.ts",
         "test/v1-public-types-and-contracts.test.ts",
+        "test/walk-grid-and-rpg-compile-branches.test.ts",
         "test/walk-grid.test.ts",
         "test/wave11-features.test.ts",
+        "test/webkit-linux-ci-soak.test.ts",
         "test/wf-importer.test.ts",
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 76,
-      "runsMore": 182,
+      "runsCount": 93,
+      "runsMore": 199,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -430,7 +567,7 @@
         {
           "boundary": "scripts",
           "depth": 0,
-          "files": 5
+          "files": 6
         },
         {
           "boundary": "server",
@@ -450,11 +587,12 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 67
+          "files": 83
         }
       ],
       "runs": [
         "scripts/generate-prod-sbom.mjs",
+        "scripts/verify-notices.mjs",
         "scripts/verify-reproducible-build.mjs",
         "scripts/verify-site-docs.mjs",
         "src/server/cli.ts",
@@ -462,15 +600,22 @@
         "site/src/",
         "src/",
         "test/anchor-codec.test.ts",
+        "test/bake-runner-branches.test.ts",
         "test/bake-runner.test.ts",
         "test/capture-envelope.test.ts",
         "test/cli.test.ts",
         "test/client-player-runtime.test.ts",
         "test/colab-bake.test.ts",
         "test/colmap-health.test.ts",
+        "test/colmap-parser.test.ts",
+        "test/commercial-only-gates.test.ts",
+        "test/content-pack-contract.test.ts",
         "test/css-token-parity.test.ts",
         "test/demo-init.test.ts",
         "test/engine-exporter.test.ts",
+        "test/export-preflight-and-manifest.test.ts",
+        "test/fuzz/colmap-parser.fuzz.test.ts",
+        "test/fuzz/image-codecs.fuzz.test.ts",
         "test/fuzz/importers-and-paths.fuzz.test.ts",
         "test/fuzz/living-worlds.fuzz.test.ts",
         "test/fuzz/portal-guard.fuzz.test.ts",
@@ -478,16 +623,21 @@
         "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
         "test/fuzz/sidecar-rpc.fuzz.test.ts",
         "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-stream-ingest.fuzz.test.ts",
         "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/stage-relay.fuzz.test.ts",
         "test/fuzz/standee-and-collision.fuzz.test.ts",
         "test/fuzz/tar-bundle.fuzz.test.ts",
         "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/voice-audio.fuzz.test.ts",
         "test/fuzz/walk-grid.fuzz.test.ts",
         "test/fuzz/zip-writer.fuzz.test.ts",
         "test/genie-sdk-types.test.ts",
         "test/glb-writer.test.ts",
+        "test/host-header-guard.test.ts",
         "test/living-authoring-and-exports.test.ts",
         "test/living-schema-and-snapshot.test.ts",
+        "test/modal-focus-and-a11y.test.ts",
         "test/overlay-pages-demo.test.ts",
         "test/player-export-and-zip.test.ts",
         "test/player-immersion.test.ts",
@@ -511,9 +661,11 @@
         "test/spend-guard.test.ts",
         "test/splat-atmosphere-and-collision.test.ts",
         "test/splat-baker.test.ts",
+        "test/splat-stream-ingest-branches.test.ts",
         "test/splat-stream-ingest.test.ts",
         "test/splat-transform.test.ts",
         "test/splat-viewer.test.ts",
+        "test/stage-relay-branches.test.ts",
         "test/stage-relay.test.ts",
         "test/standee-renderer-and-collision.test.ts",
         "test/stub-adapter.test.ts",
@@ -523,14 +675,16 @@
         "test/town-audit.test.ts",
         "test/v1-compat-golden.test.ts",
         "test/v1-public-types-and-contracts.test.ts",
+        "test/walk-grid-and-rpg-compile-branches.test.ts",
         "test/walk-grid.test.ts",
         "test/wave11-features.test.ts",
+        "test/webkit-linux-ci-soak.test.ts",
         "test/wf-importer.test.ts",
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 74,
-      "runsMore": 180,
+      "runsCount": 91,
+      "runsMore": 197,
       "sends": [
         "publishes a package to npm, chosen by the tag",
         "creates a GitHub release",
@@ -598,7 +752,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 15
+          "files": 20
         }
       ],
       "runs": [
@@ -609,6 +763,8 @@
         "site/astro.config.mjs",
         "site/src/",
         "src/",
+        "test/fuzz/colmap-parser.fuzz.test.ts",
+        "test/fuzz/image-codecs.fuzz.test.ts",
         "test/fuzz/importers-and-paths.fuzz.test.ts",
         "test/fuzz/living-worlds.fuzz.test.ts",
         "test/fuzz/portal-guard.fuzz.test.ts",
@@ -616,17 +772,20 @@
         "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
         "test/fuzz/sidecar-rpc.fuzz.test.ts",
         "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-stream-ingest.fuzz.test.ts",
         "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/stage-relay.fuzz.test.ts",
         "test/fuzz/standee-and-collision.fuzz.test.ts",
         "test/fuzz/tar-bundle.fuzz.test.ts",
         "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/voice-audio.fuzz.test.ts",
         "test/fuzz/walk-grid.fuzz.test.ts",
         "test/fuzz/zip-writer.fuzz.test.ts",
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 22,
-      "runsMore": 128,
+      "runsCount": 27,
+      "runsMore": 133,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -719,7 +878,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 14
+          "files": 19
         },
         {
           "boundary": "server",
@@ -738,6 +897,8 @@
         }
       ],
       "runs": [
+        "test/fuzz/colmap-parser.fuzz.test.ts",
+        "test/fuzz/image-codecs.fuzz.test.ts",
         "test/fuzz/importers-and-paths.fuzz.test.ts",
         "test/fuzz/living-worlds.fuzz.test.ts",
         "test/fuzz/portal-guard.fuzz.test.ts",
@@ -745,15 +906,18 @@
         "test/fuzz/pr12-combat-equipment-memory.fuzz.test.ts",
         "test/fuzz/sidecar-rpc.fuzz.test.ts",
         "test/fuzz/splat-codec.fuzz.test.ts",
+        "test/fuzz/splat-stream-ingest.fuzz.test.ts",
         "test/fuzz/splat-transform.fuzz.test.ts",
+        "test/fuzz/stage-relay.fuzz.test.ts",
         "test/fuzz/standee-and-collision.fuzz.test.ts",
         "test/fuzz/tar-bundle.fuzz.test.ts",
         "test/fuzz/town-audit.fuzz.test.ts",
+        "test/fuzz/voice-audio.fuzz.test.ts",
         "test/fuzz/walk-grid.fuzz.test.ts",
         "test/fuzz/zip-writer.fuzz.test.ts"
       ],
-      "runsCount": 13,
-      "runsMore": 10,
+      "runsCount": 18,
+      "runsMore": 15,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -974,15 +1138,15 @@
       ]
     }
   ],
-  "generatedAt": "2026-12-26T00:42:22.470Z",
+  "generatedAt": "2026-12-29T04:39:58.991Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
     "21 writes and 41 reads use paths built at run time and are not named here.",
-    "75 writes and 115 reads go to a path their caller passes, not to this repository.",
-    "10 writes and 24 reads go to a temporary directory, not to this repository.",
+    "75 writes and 120 reads go to a path their caller passes, not to this repository.",
+    "11 writes and 24 reads go to a temporary directory, not to this repository.",
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
-    "5 reads go to the directory the command is run in, not to this repository.",
-    "52 commands are built at run time and not followed, 40 of them in tests.",
+    "8 reads go to the directory the command is run in, not to this repository.",
+    "66 commands are built at run time and not followed, 53 of them in tests.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -1038,6 +1202,12 @@
               "part": "server",
               "partLabel": "server",
               "phrase": "`stitchTurnaroundFramesToPng`"
+            },
+            {
+              "name": "inferAssetLicenseProvenance",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`inferAssetLicenseProvenance`"
             },
             {
               "name": "saveOccupantSprite",
@@ -1133,6 +1303,33 @@
       "entry": "runCli",
       "file": "src/server/cli.ts",
       "inner": [
+        {
+          "file": "src/server/tar-bundle.ts",
+          "name": "auditProjectWorkspace",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`auditProjectWorkspace`",
+          "steps": [
+            {
+              "name": "auditTownReachability",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`auditTownReachability`"
+            },
+            {
+              "name": "enumerateDeclaredProjectAssets",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`enumerateDeclaredProjectAssets`"
+            },
+            {
+              "name": "isNonCommercialAsset",
+              "part": "shared",
+              "partLabel": "shared",
+              "phrase": "`isNonCommercialAsset`"
+            }
+          ]
+        },
         {
           "file": "src/server/colab-bake.ts",
           "name": "bakeTownColab",
@@ -1331,11 +1528,16 @@
           "phrase": "`bakeRoomLocal`"
         },
         {
-          "count": 3,
-          "name": null,
+          "name": "isInitGenreKey",
           "part": "server",
           "partLabel": "server",
-          "phrase": "`project-init.ts`"
+          "phrase": "`isInitGenreKey`"
+        },
+        {
+          "name": "isInitGenreKey",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`isInitGenreKey`"
         }
       ]
     },
@@ -1447,19 +1649,20 @@
     ".github/workflows/ci.yml",
     "src/server/cli.ts",
     "src/shared/schema.ts",
-    "src/shared/art-presets.ts"
+    "src/shared/rpg-compile.ts",
+    "src/shared/sha256.ts"
   ],
   "summary": "Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter",
   "summaryFrom": "person",
-  "testFiles": 73,
+  "testFiles": 89,
   "testedBy": {
-    "adapters": 26,
+    "adapters": 32,
     "bench": 1,
-    "client": 12,
-    "player": 6,
+    "client": 13,
+    "player": 7,
     "scripts": 2,
-    "server": 45,
-    "shared": 63
+    "server": 58,
+    "shared": 78
   },
   "testedCodeParts": 7,
   "unnamedWrites": 21,
