@@ -20,6 +20,8 @@ import base64
 import binascii
 import dataclasses
 import gc
+import hmac
+import http
 import io
 import json
 import os
@@ -981,12 +983,121 @@ def _resolve_default_zing_repo() -> Path:
     return candidates[0]
 
 
+def _get_header_values_ci(headers: Any, name: str) -> list[str]:
+    """Case-insensitively extract all values for an HTTP header across websockets/stdlib/dict mappings."""
+    if headers is None:
+        return []
+    if hasattr(headers, "get_all"):
+        vals = headers.get_all(name)
+        if vals:
+            return [str(v) for v in vals]
+        return []
+    target = name.lower()
+    if hasattr(headers, "raw_items"):
+        return [str(v) for k, v in headers.raw_items() if str(k).lower() == target]
+    if hasattr(headers, "items"):
+        return [str(v) for k, v in headers.items() if str(k).lower() == target]
+    if hasattr(headers, "get"):
+        val = headers.get(name)
+        return [str(val)] if val is not None else []
+    return []
+
+
+def _build_process_request(
+    allowed_origins: frozenset[str],
+    auth_token: str,
+) -> Any:
+    """Build a websockets `process_request` hook compatible with v13/v14+ and legacy <=v12 APIs."""
+    expected_token_bytes = auth_token.encode("utf-8") if auth_token else b""
+
+    def _reject(
+        is_new_api: bool,
+        conn_or_path: Any,
+        status: http.HTTPStatus,
+        body_text: str,
+        extra_headers: list[tuple[str, str]] | None = None,
+    ) -> Any:
+        if is_new_api:
+            resp = conn_or_path.respond(status, body_text)
+            if extra_headers and hasattr(resp, "headers"):
+                for k, v in extra_headers:
+                    resp.headers[k] = v
+            return resp
+        resp_headers = [("Content-Type", "text/plain; charset=utf-8")]
+        if extra_headers:
+            resp_headers.extend(extra_headers)
+        return (status, resp_headers, body_text.encode("utf-8"))
+
+    async def process_request(arg1: Any, arg2: Any) -> Any:
+        is_new_api = hasattr(arg1, "respond") and hasattr(arg2, "headers")
+        headers = arg2.headers if is_new_api else arg2
+
+        # 1) Reject browser Origin headers unless explicitly allowlisted via --allow-origin.
+        origin_values = _get_header_values_ci(headers, "Origin")
+        if len(origin_values) > 1:
+            return _reject(is_new_api, arg1, http.HTTPStatus.FORBIDDEN, "Forbidden: duplicate Origin header\n")
+        if len(origin_values) == 1:
+            origin = origin_values[0].strip()
+            if origin not in allowed_origins:
+                return _reject(is_new_api, arg1, http.HTTPStatus.FORBIDDEN, "Forbidden: Origin not allowed\n")
+
+        # 2) Enforce optional shared-secret Bearer authentication when configured.
+        if expected_token_bytes:
+            auth_values = _get_header_values_ci(headers, "Authorization")
+            if len(auth_values) != 1:
+                return _reject(
+                    is_new_api,
+                    arg1,
+                    http.HTTPStatus.UNAUTHORIZED,
+                    "Unauthorized: missing bearer token\n",
+                    [("WWW-Authenticate", "Bearer")],
+                )
+            parts = auth_values[0].strip().split(None, 1)
+            if len(parts) != 2 or parts[0].lower() != "bearer":
+                return _reject(
+                    is_new_api,
+                    arg1,
+                    http.HTTPStatus.UNAUTHORIZED,
+                    "Unauthorized: invalid authorization scheme\n",
+                    [("WWW-Authenticate", "Bearer")],
+                )
+            provided_bytes = parts[1].strip().encode("utf-8")
+            if not hmac.compare_digest(provided_bytes, expected_token_bytes):
+                return _reject(
+                    is_new_api,
+                    arg1,
+                    http.HTTPStatus.UNAUTHORIZED,
+                    "Unauthorized: invalid bearer token\n",
+                    [("WWW-Authenticate", "Bearer")],
+                )
+
+        return None
+
+    return process_request
+
+
 async def run_server(args: argparse.Namespace) -> None:
     if args.backend not in SUPPORTED_BACKENDS:
         raise NotImplementedError(
             f"Backend {args.backend!r} is not implemented in ws_worker.py. "
             f"Supported backends: {', '.join(SUPPORTED_BACKENDS)}."
         )
+
+    max_sessions = int(getattr(args, "max_sessions", 1))
+    if max_sessions < 1:
+        raise ValueError(f"--max-sessions must be >= 1, got {max_sessions}")
+
+    raw_allow_origins = getattr(args, "allow_origin", None) or []
+    allow_origins_list: list[str] = []
+    for entry in raw_allow_origins:
+        cleaned = str(entry).strip()
+        if cleaned and cleaned not in allow_origins_list:
+            allow_origins_list.append(cleaned)
+    allowed_origins_set = frozenset(allow_origins_list)
+    serve_origins: list[str | None] = [None, *allow_origins_list]
+
+    auth_token = (getattr(args, "auth_token", "") or os.environ.get("CHARTER_OS_WORKER_TOKEN", "")).strip()
+    process_request = _build_process_request(allowed_origins_set, auth_token)
 
     try:
         import websockets  # type: ignore
@@ -1015,8 +1126,19 @@ async def run_server(args: argparse.Namespace) -> None:
     shutdown_event = asyncio.Event()
     active_stop_events: set[threading.Event] = set()
     active_stop_lock = threading.Lock()
+    session_semaphore = asyncio.Semaphore(max_sessions)
 
     async def handle(ws: Any) -> None:
+        if session_semaphore.locked():
+            await ws.close(code=1013, reason="Worker busy: max concurrent sessions reached")
+            return
+        await session_semaphore.acquire()
+        try:
+            await _handle_session(ws)
+        finally:
+            session_semaphore.release()
+
+    async def _handle_session(ws: Any) -> None:
         await ws.send(json.dumps(hello_msg))
         loop = asyncio.get_running_loop()
 
@@ -1299,11 +1421,19 @@ async def run_server(args: argparse.Namespace) -> None:
 
     print(
         f"[ws_worker] Listening on ws://{args.host}:{args.port} "
-        f"(backend={args.backend}, gpu={gpu_name}, max_size={MAX_WS_MESSAGE_BYTES})",
+        f"(backend={args.backend}, gpu={gpu_name}, max_size={MAX_WS_MESSAGE_BYTES}, "
+        f"max_sessions={max_sessions}, auth={'enabled' if auth_token else 'disabled'})",
         flush=True,
     )
     try:
-        async with websockets.serve(handle, args.host, args.port, max_size=MAX_WS_MESSAGE_BYTES):
+        async with websockets.serve(
+            handle,
+            args.host,
+            args.port,
+            max_size=MAX_WS_MESSAGE_BYTES,
+            origins=serve_origins,
+            process_request=process_request,
+        ):
             await shutdown_event.wait()
     finally:
         for sig in installed_loop_sigs:
@@ -1334,7 +1464,31 @@ def main() -> int:
     parser.add_argument("--sink-size", type=int, default=5)
     parser.add_argument("--memory-fraction", type=float, default=0.86)
     parser.add_argument("--frames-per-block", type=int, default=1)
+    parser.add_argument(
+        "--allow-origin",
+        action="append",
+        default=[],
+        help="Explicitly allow a browser Origin header (repeatable). By default all browser origins are rejected.",
+    )
+    parser.add_argument(
+        "--auth-token",
+        default="",
+        help="Optional shared-secret Bearer token (falls back to CHARTER_OS_WORKER_TOKEN env var).",
+    )
+    parser.add_argument(
+        "--max-sessions",
+        type=int,
+        default=1,
+        help="Maximum concurrent worker WebSocket sessions (default: 1; excess connections close with 1013).",
+    )
     args = parser.parse_args()
+    if args.max_sessions < 1:
+        print(
+            f"[ws_worker] ERROR: --max-sessions must be >= 1, got {args.max_sessions}.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return 2
     if args.backend not in SUPPORTED_BACKENDS:
         print(
             f"[ws_worker] ERROR: Backend {args.backend!r} is not implemented. "
