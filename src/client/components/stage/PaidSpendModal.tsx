@@ -3,7 +3,8 @@
 // src/client/components/stage/PaidSpendModal.tsx
 // Explicit Paid-Spend Confirmation Gate dialog for Genie 4 Premium Cloud bursts.
 
-import React from 'react';
+import React, { useRef } from 'react';
+import { useStudioModalFocus } from '../../modal-focus.js';
 
 export interface PaidSpendModalProps {
   open: boolean;
@@ -20,11 +21,22 @@ export const PaidSpendModal: React.FC<PaidSpendModalProps> = ({
   onCancel,
   onConfirm,
 }) => {
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const cancelBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useStudioModalFocus({
+    open,
+    containerRef: cardRef,
+    initialFocusRef: cancelBtnRef,
+    onEscape: onCancel,
+  });
+
   if (!open) return null;
 
   return (
     <div className="modal-backdrop" onClick={onCancel}>
       <div
+        ref={cardRef}
         className="modal-card"
         role="dialog"
         aria-modal="true"
@@ -41,7 +53,7 @@ export const PaidSpendModal: React.FC<PaidSpendModalProps> = ({
           off automatically via Node WS Relay + SpendGuard.
         </p>
         <div className="modal-actions">
-          <button type="button" autoFocus onClick={onCancel}>
+          <button ref={cancelBtnRef} type="button" onClick={onCancel}>
             Cancel ($0)
           </button>
           <button type="button" className="primary" onClick={onConfirm}>

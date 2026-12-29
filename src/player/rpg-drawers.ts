@@ -786,6 +786,9 @@ export class SavesDrawerController {
     this.fileInputEl.type = 'file';
     this.fileInputEl.accept = '.json,.cwsave.json,application/json';
     this.fileInputEl.className = 'cw-sr-only';
+    this.fileInputEl.tabIndex = -1;
+    this.fileInputEl.setAttribute('tabindex', '-1');
+    this.fileInputEl.setAttribute('aria-hidden', 'true');
     this.fileInputEl.setAttribute('aria-label', 'Import .cwsave.json save file');
     this.fileInputEl.addEventListener('change', () => {
       const file = this.fileInputEl.files?.[0];

@@ -23,6 +23,7 @@ import type {
   WalkWorldProject,
 } from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
+import type { TownAuditFinding } from '../shared/town-audit.js';
 import type { DroppedRoomAssetCaveat, FidelityReport } from '../shared/wf-importer.js';
 
 export type ClientAnchorSlot =
@@ -36,6 +37,7 @@ export class ApiError extends Error {
   readonly code?: string;
   readonly expectedPath?: string;
   readonly droppedRoomsWithAssets?: DroppedRoomAssetCaveat[];
+  readonly auditFindings?: TownAuditFinding[];
 
   constructor(
     message: string,
@@ -43,6 +45,7 @@ export class ApiError extends Error {
     code?: string,
     expectedPath?: string,
     droppedRoomsWithAssets?: DroppedRoomAssetCaveat[],
+    auditFindings?: TownAuditFinding[],
   ) {
     super(message);
     this.name = 'ApiError';
@@ -50,6 +53,7 @@ export class ApiError extends Error {
     this.code = code;
     this.expectedPath = expectedPath;
     this.droppedRoomsWithAssets = droppedRoomsWithAssets;
+    this.auditFindings = auditFindings;
   }
 }
 
@@ -122,6 +126,7 @@ interface ApiErrorBody {
   message?: string;
   expectedPath?: string;
   droppedRoomsWithAssets?: DroppedRoomAssetCaveat[];
+  auditFindings?: TownAuditFinding[];
 }
 
 let cachedCsrfToken = '';
@@ -189,6 +194,7 @@ async function parseJsonResponse<T>(resp: Response, fallbackContext?: string): P
       errBody.error,
       errBody.expectedPath,
       errBody.droppedRoomsWithAssets,
+      errBody.auditFindings,
     );
   }
   try {
@@ -926,11 +932,18 @@ export async function fetchRoomSplatBytes(
 
 export async function downloadProjectBundle(
   projectId: string,
-  opts?: { commercialOnly?: boolean; stripNc?: boolean; signal?: AbortSignal; timeoutMs?: number },
+  opts?: {
+    commercialOnly?: boolean;
+    stripNc?: boolean;
+    allowUnsolvable?: boolean;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
 ): Promise<{ blob: Blob; sha256: string; omittedCount: number }> {
   const qs = new URLSearchParams();
   if (opts?.commercialOnly) qs.set('commercialOnly', '1');
   if (opts?.stripNc) qs.set('stripNc', '1');
+  if (opts?.allowUnsolvable) qs.set('allowUnsolvable', '1');
   const query = qs.toString() ? `?${qs.toString()}` : '';
   return withRequestTimeout(
     DEFAULT_BINARY_TIMEOUT_MS,
@@ -945,6 +958,9 @@ export async function downloadProjectBundle(
           errBody.message ?? errBody.error ?? `Bundle export failed (HTTP ${resp.status})`,
           resp.status,
           errBody.error,
+          errBody.expectedPath,
+          errBody.droppedRoomsWithAssets,
+          errBody.auditFindings,
         );
       }
       const blob = await resp.blob();
@@ -958,11 +974,18 @@ export async function downloadProjectBundle(
 
 export async function downloadPlayerZip(
   projectId: string,
-  opts?: { commercialOnly?: boolean; stripNc?: boolean; signal?: AbortSignal; timeoutMs?: number },
+  opts?: {
+    commercialOnly?: boolean;
+    stripNc?: boolean;
+    allowUnsolvable?: boolean;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
 ): Promise<{ blob: Blob; sha256: string; fileCount: number; omittedCount: number }> {
   const qs = new URLSearchParams();
   if (opts?.commercialOnly) qs.set('commercialOnly', '1');
   if (opts?.stripNc) qs.set('stripNc', '1');
+  if (opts?.allowUnsolvable) qs.set('allowUnsolvable', '1');
   const query = qs.toString() ? `?${qs.toString()}` : '';
   return withRequestTimeout(
     DEFAULT_BINARY_TIMEOUT_MS,
@@ -978,6 +1001,9 @@ export async function downloadPlayerZip(
           errBody.message ?? errBody.error ?? `Web Player export failed (HTTP ${resp.status})`,
           resp.status,
           errBody.error,
+          errBody.expectedPath,
+          errBody.droppedRoomsWithAssets,
+          errBody.auditFindings,
         );
       }
       const blob = await resp.blob();
@@ -995,11 +1021,18 @@ export type ClientEngineExportTarget = 'godot' | 'unity' | 'ue5' | 'gltf';
 export async function downloadEngineZip(
   projectId: string,
   target: ClientEngineExportTarget,
-  opts?: { commercialOnly?: boolean; stripNc?: boolean; signal?: AbortSignal; timeoutMs?: number },
+  opts?: {
+    commercialOnly?: boolean;
+    stripNc?: boolean;
+    allowUnsolvable?: boolean;
+    signal?: AbortSignal;
+    timeoutMs?: number;
+  },
 ): Promise<{ blob: Blob; sha256: string; fileCount: number; omittedCount: number }> {
   const qs = new URLSearchParams({ target });
   if (opts?.commercialOnly) qs.set('commercialOnly', '1');
   if (opts?.stripNc) qs.set('stripNc', '1');
+  if (opts?.allowUnsolvable) qs.set('allowUnsolvable', '1');
   return withRequestTimeout(
     DEFAULT_BINARY_TIMEOUT_MS,
     opts?.signal,
@@ -1014,6 +1047,9 @@ export async function downloadEngineZip(
           errBody.message ?? errBody.error ?? `Engine pack export failed (HTTP ${resp.status})`,
           resp.status,
           errBody.error,
+          errBody.expectedPath,
+          errBody.droppedRoomsWithAssets,
+          errBody.auditFindings,
         );
       }
       const blob = await resp.blob();

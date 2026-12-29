@@ -1640,6 +1640,344 @@ export function generateStarterTownRoomSpz(
 }
 
 /**
+ * Deterministic MIT procedural thin-surfel 3DGS Crypt Threshold (~21k micro-splats):
+ * Damp blue-slate flagstone floor, vaulted ashlar stone walls with engaged ribs and
+ * wall niches, south ascending entrance steps framing the return stairwell, recessed
+ * north arch alcove, hanging warm amber iron lantern, and a weathered stone plinth
+ * bearing the iron-bound Sealed Reliquary with its three-lantern wax crest.
+ */
+export function buildDemoCryptCloud(seed = 77): DecodedSplatCloud {
+  const b = createDemoSplatBuilder(seed, 24_000);
+  const { push, rand } = b;
+
+  const lanternX = 0;
+  const lanternY = 2.35;
+  const lanternZ = -2.55;
+
+  // 1. Damp Blue-Slate Flagstone Floor (~5,400 thin surfels)
+  for (let gx = -33; gx <= 33; gx++) {
+    for (let gz = -40; gz <= 36; gz++) {
+      const x = gx * 0.104 + (rand() - 0.5) * 0.007;
+      const z = gz * 0.104 + (rand() - 0.5) * 0.007;
+      const dLantern = Math.hypot(x - lanternX, z - lanternZ);
+      const warm = 0.28 / (1 + dLantern * dLantern * 0.34);
+      const { mortar, stoneVar } = ashlarShade(x + 5, z + 5, 0.54, 0.54);
+      const dampPool =
+        Math.abs(x) < 1.15 && z > -2.6 && z < 2.9 ? 0.035 : 0;
+      const base = 0.14 + mortar + stoneVar + dampPool;
+      push(
+        x,
+        0.0,
+        z,
+        0.054,
+        0.012,
+        0.054,
+        base * 0.86 + warm * 1.15,
+        base * 0.94 + warm * 0.76,
+        base * 1.16 + warm * 0.24,
+        0.98,
+      );
+    }
+  }
+
+  // 2. East & West Blue-Slate Ashlar Walls + Engaged Ribs (~4,900 surfels)
+  for (const side of [-1, 1]) {
+    const wx = side * 3.45;
+    for (let iz = -40; iz <= 36; iz++) {
+      const z = iz * 0.106;
+      for (let iy = 0; iy <= 28; iy++) {
+        const y = iy * 0.108 + 0.08;
+        const { mortar, stoneVar } = ashlarShade(z + 5, y, 0.52, 0.26);
+        const dLantern = Math.hypot(wx - lanternX, y - lanternY, z - lanternZ);
+        const warm = 0.26 / (1 + dLantern * dLantern * 0.22);
+        const base = 0.14 + (y / 4.2) * 0.04 + mortar + stoneVar;
+        push(
+          wx,
+          y,
+          z,
+          0.016,
+          0.054,
+          0.054,
+          base * 0.82 + warm * 1.05,
+          base * 0.92 + warm * 0.7,
+          base * 1.16 + warm * 0.22,
+          0.98,
+        );
+      }
+    }
+    // Engaged blue-slate vault piers
+    for (const pz of [-3.4, -1.2, 1.0, 3.0]) {
+      for (let iy = 0; iy < 29; iy++) {
+        const y = 0.08 + iy * 0.108;
+        const dLantern = Math.hypot(side * 3.26 - lanternX, y - lanternY, pz - lanternZ);
+        const warm = 0.22 / (1 + dLantern * dLantern * 0.24);
+        push(
+          side * 3.26,
+          y,
+          pz,
+          0.064,
+          0.058,
+          0.064,
+          0.19 + warm * 0.95,
+          0.22 + warm * 0.62,
+          0.28 + warm * 0.2,
+          0.99,
+        );
+      }
+    }
+    // Subtle recessed stone side ledges between piers
+    for (const lz of [-2.3, -0.1, 2.0]) {
+      for (let iz = -5; iz <= 5; iz++) {
+        for (let ix = 0; ix < 4; ix++) {
+          push(
+            side * (3.12 + ix * 0.07),
+            0.86,
+            lz + iz * 0.085,
+            0.042,
+            0.022,
+            0.046,
+            0.18,
+            0.21,
+            0.27,
+            0.98,
+          );
+        }
+      }
+    }
+  }
+
+  // 3. North Vaulted Alcove Wall behind Sealed Reliquary (z = -4.22, ~2,200 surfels)
+  for (let ix = -32; ix <= 32; ix++) {
+    const x = ix * 0.108;
+    const vaultCap = 4.32 - Math.abs(x) * 0.34;
+    for (let iy = 0; iy <= 38; iy++) {
+      const y = iy * 0.11 + 0.08;
+      if (y > vaultCap) break;
+      const archHalfW = y < 1.65 ? 1.48 : Math.max(0, 1.48 * (1 - (y - 1.65) / 1.25));
+      const inAlcove = Math.abs(x) < archHalfW && y < 2.9;
+      const onArchTrim = !inAlcove && Math.abs(Math.abs(x) - archHalfW) < 0.14 && y < 3.02;
+      const { mortar, stoneVar } = ashlarShade(x + 5, y, 0.5, 0.25);
+      const dLantern = Math.hypot(x - lanternX, y - lanternY, -4.15 - lanternZ);
+      const warm = 0.34 / (1 + dLantern * dLantern * 0.28);
+      const base = (inAlcove ? 0.11 : onArchTrim ? 0.22 : 0.16) + mortar + stoneVar;
+      push(
+        x,
+        y,
+        inAlcove ? -4.34 : onArchTrim ? -4.14 : -4.22,
+        0.054,
+        0.054,
+        0.018,
+        base * 0.84 + warm * 1.15,
+        base * 0.93 + warm * 0.76,
+        base * 1.16 + warm * 0.22,
+        0.98,
+      );
+    }
+  }
+
+  // 4. South Return Wall & Ascending Entrance Steps (z = 3.85, ~2,100 surfels)
+  for (let ix = -32; ix <= 32; ix++) {
+    const x = ix * 0.108;
+    const vaultCap = 4.32 - Math.abs(x) * 0.34;
+    for (let iy = 0; iy <= 38; iy++) {
+      const y = iy * 0.11 + 0.08;
+      if (y > vaultCap) break;
+      const archHalfW = y < 1.75 ? 1.02 : Math.max(0, 1.02 * (1 - (y - 1.75) / 0.95));
+      if (Math.abs(x) < archHalfW && y < 2.7) {
+        // Dark ascending stairwell opening back to Chapel Nave
+        if ((ix & 1) === 0 && (iy & 1) === 0) {
+          push(x, y, 4.12, 0.06, 0.06, 0.02, 0.06, 0.08, 0.12, 0.96);
+        }
+        continue;
+      }
+      const { mortar, stoneVar } = ashlarShade(x + 5, y, 0.52, 0.26);
+      const base = 0.15 + mortar + stoneVar;
+      push(x, y, 3.85, 0.054, 0.054, 0.016, base * 0.84, base * 0.92, base * 1.15, 0.98);
+    }
+  }
+  // Four low damp stone entrance steps tucked into the south stairwell (z in [3.42, 3.92])
+  for (let step = 0; step < 4; step++) {
+    const sy = 0.08 + step * 0.13;
+    const sz = 3.44 + step * 0.15;
+    for (let ix = -11; ix <= 11; ix++) {
+      const x = ix * 0.092;
+      push(x, sy, sz, 0.048, 0.024, 0.055, 0.2, 0.23, 0.29, 0.99);
+      push(x, sy - 0.05, sz - 0.06, 0.048, 0.032, 0.018, 0.15, 0.18, 0.24, 0.99);
+    }
+  }
+
+  // 5. Vaulted Blue-Slate Barrel Ceiling & 4 Carved Rib Arches (~2,400 surfels)
+  for (let iz = -24; iz <= 22; iz++) {
+    const z = iz * 0.175;
+    for (let s = 0; s <= 34; s++) {
+      const angle = (s / 34) * Math.PI;
+      const x = Math.cos(angle) * 3.45;
+      const peak = Math.pow(Math.sin(angle), 1.35) * 0.48;
+      const y = 3.04 + Math.sin(angle) * 0.95 + peak;
+      const dLantern = Math.hypot(x - lanternX, y - lanternY, z - lanternZ);
+      const warm = 0.16 / (1 + dLantern * dLantern * 0.25);
+      push(
+        x,
+        y,
+        z,
+        0.095,
+        0.042,
+        0.1,
+        0.1 + warm * 0.9,
+        0.12 + warm * 0.62,
+        0.17 + warm * 0.2,
+        0.96,
+      );
+    }
+  }
+  for (const az of [-3.4, -1.2, 1.0, 3.0]) {
+    for (let s = 0; s <= 56; s++) {
+      const angle = (s / 56) * Math.PI;
+      const x = Math.cos(angle) * 3.36;
+      const peak = Math.pow(Math.sin(angle), 1.35) * 0.48;
+      const y = 2.96 + Math.sin(angle) * 0.95 + peak;
+      push(x, y, az, 0.062, 0.062, 0.072, 0.21, 0.24, 0.31, 0.99);
+    }
+  }
+
+  // 6. Hanging Wrought-Iron Crypt Lantern above the Reliquary Niche (~320 surfels)
+  for (let iy = 0; iy < 34; iy++) {
+    const y = 2.6 + iy * 0.052;
+    push(lanternX, y, lanternZ, 0.014, 0.026, 0.014, 0.12, 0.13, 0.16, 0.99);
+  }
+  // Lantern iron cap, base, and four vertical bars
+  for (let a = 0; a < 16; a++) {
+    const ang = (a / 16) * Math.PI * 2;
+    const rx = Math.cos(ang) * 0.11;
+    const rz = Math.sin(ang) * 0.11;
+    push(lanternX + rx, 2.54, lanternZ + rz, 0.022, 0.016, 0.022, 0.14, 0.15, 0.18, 0.99);
+    push(lanternX + rx, 2.18, lanternZ + rz, 0.022, 0.016, 0.022, 0.14, 0.15, 0.18, 0.99);
+  }
+  for (const [bx, bz] of [
+    [-0.1, -0.1],
+    [0.1, -0.1],
+    [-0.1, 0.1],
+    [0.1, 0.1],
+  ] as const) {
+    for (let iy = 0; iy < 9; iy++) {
+      push(lanternX + bx, 2.2 + iy * 0.042, lanternZ + bz, 0.012, 0.022, 0.012, 0.13, 0.14, 0.17, 0.99);
+    }
+  }
+  // Warm glowing lantern core + crisp flame (zero oversized fog blobs)
+  for (let iy = 0; iy < 6; iy++) {
+    for (let a = 0; a < 10; a++) {
+      const ang = (a / 10) * Math.PI * 2;
+      push(
+        lanternX + Math.cos(ang) * 0.065,
+        2.24 + iy * 0.048,
+        lanternZ + Math.sin(ang) * 0.065,
+        0.024,
+        0.028,
+        0.024,
+        0.98,
+        0.78,
+        0.34,
+        0.95,
+        0.006,
+      );
+    }
+  }
+  push(lanternX, 2.36, lanternZ, 0.035, 0.055, 0.035, 1.0, 0.95, 0.68, 0.99, 0.004);
+  push(lanternX, 2.36, lanternZ, 0.14, 0.14, 0.14, 0.98, 0.68, 0.24, 0.22, 0.004);
+
+  // 7. Weathered Stone Plinth & Iron-Bound Sealed Reliquary (~2,100 surfels)
+  // Plinth sits cleanly behind hotspot [0, 1.25, -2.55] at z in [-3.42, -2.84]
+  for (let ix = -11; ix <= 11; ix++) {
+    const x = ix * 0.066;
+    for (let iz = -4; iz <= 4; iz++) {
+      const z = -3.14 + iz * 0.066;
+      // Stepped plinth base & top cap
+      push(x, 0.08, z, 0.036, 0.03, 0.036, 0.22, 0.24, 0.29, 0.99);
+      push(x, 0.94, z, 0.036, 0.024, 0.036, 0.28, 0.29, 0.34, 0.99);
+    }
+  }
+  for (let iy = 0; iy < 12; iy++) {
+    const y = 0.14 + iy * 0.068;
+    for (let ix = -9; ix <= 9; ix++) {
+      const x = ix * 0.066;
+      const { mortar, stoneVar } = ashlarShade(x + 2, y, 0.34, 0.22);
+      const base = 0.22 + mortar + stoneVar;
+      push(x, y, -2.86, 0.036, 0.036, 0.016, base * 0.94, base * 0.96, base * 1.1, 0.99);
+      push(x, y, -3.42, 0.036, 0.036, 0.016, base * 0.85, base * 0.88, base * 1.04, 0.99);
+    }
+    for (let iz = -4; iz <= 4; iz++) {
+      const z = -3.14 + iz * 0.066;
+      push(-0.6, y, z, 0.016, 0.036, 0.036, 0.2, 0.22, 0.27, 0.99);
+      push(0.6, y, z, 0.016, 0.036, 0.036, 0.2, 0.22, 0.27, 0.99);
+    }
+  }
+  // Iron-bound Sealed Reliquary chest resting on the plinth (y = 0.98..1.34)
+  for (let ix = -8; ix <= 8; ix++) {
+    const x = ix * 0.052;
+    const ironBand = Math.abs(ix) === 8 || Math.abs(ix) === 4 || ix === 0;
+    for (let iy = 0; iy < 7; iy++) {
+      const y = 0.98 + iy * 0.052;
+      const rim = iy === 0 || iy === 6;
+      const isIron = ironBand || rim;
+      const isSeal = Math.abs(ix) <= 1 && iy >= 2 && iy <= 4;
+      push(
+        x,
+        y,
+        -2.92,
+        0.028,
+        0.028,
+        0.014,
+        isSeal ? 0.78 : isIron ? 0.15 : 0.28,
+        isSeal ? 0.22 : isIron ? 0.16 : 0.19,
+        isSeal ? 0.18 : isIron ? 0.2 : 0.14,
+        0.99,
+      );
+      push(
+        x,
+        y,
+        -3.32,
+        0.028,
+        0.028,
+        0.014,
+        isIron ? 0.14 : 0.24,
+        isIron ? 0.15 : 0.16,
+        isIron ? 0.19 : 0.12,
+        0.99,
+      );
+    }
+    // Reliquary lid top
+    for (let iz = -4; iz <= 4; iz++) {
+      const z = -3.12 + iz * 0.05;
+      push(
+        x,
+        1.34,
+        z,
+        0.028,
+        0.016,
+        0.028,
+        ironBand ? 0.18 : 0.3,
+        ironBand ? 0.19 : 0.2,
+        ironBand ? 0.24 : 0.15,
+        0.99,
+      );
+    }
+  }
+  // Golden three-lantern crest glint on the scarlet wax seal
+  push(0, 1.14, -2.9, 0.026, 0.026, 0.01, 0.94, 0.76, 0.3, 0.99, 0.004);
+
+  return b.build();
+}
+
+/** Deterministic `.spz` v3 generator for the MIT Crypt Threshold demo room. */
+export function generateDemoCryptSpz(seed = 77): {
+  spz: Buffer;
+  cloud: DecodedSplatCloud;
+} {
+  const cloud = buildDemoCryptCloud(seed);
+  return { spz: encodeBakedSpzV3(cloud, 12), cloud };
+}
+
+/**
  * Deterministic MIT procedural binary_little_endian 3DGS `.ply` encoder for Cloister Courtyard
  * (preserved for callers/tests inspecting raw `.ply` output directly).
  */

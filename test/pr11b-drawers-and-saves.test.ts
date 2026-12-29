@@ -197,12 +197,15 @@ class FakeElement {
     const matches = (el: FakeElement): boolean => {
       for (const p of parts) {
         if (p.startsWith('#') && el.id === p.slice(1)) return true;
-        if (p === 'button:not(:disabled)' && el.tagName === 'BUTTON' && !el.disabled) return true;
-        if (p === 'input:not(:disabled)' && el.tagName === 'INPUT' && !el.disabled) return true;
-        if (p === 'textarea:not(:disabled)' && el.tagName === 'TEXTAREA' && !el.disabled) return true;
-        if (p === 'select:not(:disabled)' && el.tagName === 'SELECT' && !el.disabled) return true;
-        if (p === '[tabindex="0"]' && el.tabIndex === 0 && el.getAttribute('tabindex') === '0') return true;
-        if (p === 'button' && el.tagName === 'BUTTON') return true;
+        const excludeNegTab = p.includes(':not([tabindex="-1"])');
+        if (excludeNegTab && (el.tabIndex === -1 || el.getAttribute('tabindex') === '-1')) continue;
+        const base = p.replace(/:not\(\[tabindex="-1"\]\)/g, '');
+        if (base === 'button:not(:disabled)' && el.tagName === 'BUTTON' && !el.disabled) return true;
+        if (base === 'input:not(:disabled)' && el.tagName === 'INPUT' && !el.disabled) return true;
+        if (base === 'textarea:not(:disabled)' && el.tagName === 'TEXTAREA' && !el.disabled) return true;
+        if (base === 'select:not(:disabled)' && el.tagName === 'SELECT' && !el.disabled) return true;
+        if (base === '[tabindex="0"]' && el.tabIndex === 0 && el.getAttribute('tabindex') === '0') return true;
+        if (base === 'button' && el.tagName === 'BUTTON') return true;
       }
       return false;
     };

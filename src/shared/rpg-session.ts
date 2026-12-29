@@ -302,6 +302,12 @@ function collectKnownUserFlagKeys(
       const entityId = occ.engineEntityId ?? occ.id;
       add(`defeated:${entityId}`);
       add(`pacified:${entityId}`);
+      add(`slain:${entityId}`);
+      if (occ.id !== entityId) {
+        add(`defeated:${occ.id}`);
+        add(`pacified:${occ.id}`);
+        add(`slain:${occ.id}`);
+      }
       add(occ.defeatSetsFlag);
     }
     for (const ia of room.interactables) {
@@ -808,11 +814,21 @@ export class CharterRpgSession {
         world.globals[defKey] = true;
         flagsAdded.push(defKey);
       }
+      const slainKey = `slain:${entityId}`;
+      if (world.globals[slainKey] !== true) {
+        world.globals[slainKey] = true;
+        flagsAdded.push(slainKey);
+      }
       if (meta.occupantId !== entityId) {
         const occDefKey = `defeated:${meta.occupantId}`;
         if (world.globals[occDefKey] !== true) {
           world.globals[occDefKey] = true;
           flagsAdded.push(occDefKey);
+        }
+        const occSlainKey = `slain:${meta.occupantId}`;
+        if (world.globals[occSlainKey] !== true) {
+          world.globals[occSlainKey] = true;
+          flagsAdded.push(occSlainKey);
         }
       }
       if (meta.defeatSetsFlag && world.globals[meta.defeatSetsFlag] !== true) {
@@ -3746,6 +3762,7 @@ export class CharterRpgSession {
     return serializeRpgSnapshot({
       worldId: this.compiled.worldId,
       contentPackHash: this.compiled.contentPackHash,
+      runtimeContractHash: this.compiled.runtimeContractHash,
       roomId: this.locationId,
       pose,
       engineState,
@@ -3792,7 +3809,10 @@ export class CharterRpgSession {
 
   importSnapshotJson(
     rawJson: string,
-    options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'> = {},
+    options: Omit<
+      ValidateRpgSnapshotOptions,
+      'expectedWorldId' | 'expectedContentPackHash' | 'expectedRuntimeContractHash' | 'validRoomIds'
+    > = {},
   ): ParsedRpgSnapshotResult {
     const validRoomIds = new Set(this.project.rooms.map((r) => r.id));
     const parsed = this.applyAutoSpatialSnap(
@@ -3800,6 +3820,7 @@ export class CharterRpgSession {
         ...options,
         expectedWorldId: this.compiled.worldId,
         expectedContentPackHash: this.compiled.contentPackHash,
+        expectedRuntimeContractHash: this.compiled.runtimeContractHash,
         validRoomIds,
       }),
       options,
@@ -3810,7 +3831,10 @@ export class CharterRpgSession {
 
   async importClipboardCode(
     rawCode: string,
-    options: Omit<ValidateRpgSnapshotOptions, 'expectedWorldId' | 'expectedContentPackHash' | 'validRoomIds'> = {},
+    options: Omit<
+      ValidateRpgSnapshotOptions,
+      'expectedWorldId' | 'expectedContentPackHash' | 'expectedRuntimeContractHash' | 'validRoomIds'
+    > = {},
   ): Promise<ParsedRpgSnapshotResult> {
     const validRoomIds = new Set(this.project.rooms.map((r) => r.id));
     const parsed = this.applyAutoSpatialSnap(
@@ -3818,6 +3842,7 @@ export class CharterRpgSession {
         ...options,
         expectedWorldId: this.compiled.worldId,
         expectedContentPackHash: this.compiled.contentPackHash,
+        expectedRuntimeContractHash: this.compiled.runtimeContractHash,
         validRoomIds,
       }),
       options,
