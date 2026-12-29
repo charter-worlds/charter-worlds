@@ -21,6 +21,9 @@ interface VerifySiteDocsStats {
   glbExtraKeysChecked: number;
   worldManifestKeysChecked: number;
   jsonFencesValidated: number;
+  benchModelsChecked: number;
+  releaseDocsChecked: number;
+  readmeTranslationsChecked: number;
 }
 
 interface VerifySiteDocsModule {
@@ -50,12 +53,15 @@ interface VerifySiteDocsModule {
   verifySiteDocs(options?: {
     repoRoot?: string;
     rootDocsDir?: string;
+    releaseDocsRoot?: string;
     siteDir?: string;
     siteDistDir?: string;
     docsDir?: string;
     handbookDir?: string;
     astroConfigPath?: string;
     securityMdPath?: string;
+    benchReadmePath?: string;
+    evalMatrixPath?: string;
     requireBuiltSite?: boolean;
     basePath?: string;
   }): Promise<{ ok: boolean; errors: string[]; stats: VerifySiteDocsStats }>;
@@ -114,6 +120,9 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
     expect(result.stats.glbExtraKeysChecked).toBeGreaterThanOrEqual(20);
     expect(result.stats.worldManifestKeysChecked).toBeGreaterThanOrEqual(25);
     expect(result.stats.jsonFencesValidated).toBeGreaterThanOrEqual(2);
+    expect(result.stats.benchModelsChecked).toBe(3);
+    expect(result.stats.releaseDocsChecked).toBeGreaterThanOrEqual(12);
+    expect(result.stats.readmeTranslationsChecked).toBe(7);
     if (hasRealDist) {
       expect(result.stats.htmlFilesChecked).toBeGreaterThanOrEqual(15);
       expect(result.stats.internalLinksChecked).toBeGreaterThanOrEqual(30);
@@ -381,12 +390,12 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       );
       writeFileSync(
         join(fakeRootDocs, 'README.ja.md'),
-        readFileSync(join(fakeRootDocs, 'README.ja.md'), 'utf8').replace('431/431', '429/429'),
+        readFileSync(join(fakeRootDocs, 'README.ja.md'), 'utf8').replace('559/559', '554/554'),
         'utf8',
       );
       writeFileSync(
         join(fakeRootDocs, 'README.pt-BR.md'),
-        readFileSync(join(fakeRootDocs, 'README.pt-BR.md'), 'utf8').replace('80,67%', '80,82%'),
+        readFileSync(join(fakeRootDocs, 'README.pt-BR.md'), 'utf8').replace('80,65%', '80,82%'),
         'utf8',
       );
       writeFileSync(
@@ -411,6 +420,97 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       expect(joined).toContain('README.ja.md');
       expect(joined).toContain('[metric-consistency] Conflicting coverageBranches across docs:');
       expect(joined).toContain('README.pt-BR.md');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects benchmark license drift, stale release metrics, and untranslated README.*.md line 10 taglines while allowing historical CHANGELOG.md entries', async () => {
+    const { verifySiteDocs } = await loadVerifyModule();
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'cw-site-docs-parity-'));
+    try {
+      const fakeSite = join(tmpRoot, 'site');
+      cpSync(join(SITE_DIR, 'src'), join(fakeSite, 'src'), { recursive: true });
+      cpSync(join(SITE_DIR, 'astro.config.mjs'), join(fakeSite, 'astro.config.mjs'));
+      const fakeDist = createSyntheticDistFixture(fakeSite);
+
+      const fakeDocsRoot = join(tmpRoot, 'docs-root');
+      mkdirSync(fakeDocsRoot, { recursive: true });
+      for (const file of [
+        'package.json',
+        'README.md',
+        'README.es.md',
+        'SHIP_GATE.md',
+        'SCORECARD.md',
+        'SECURITY.md',
+        'CHANGELOG.md',
+      ]) {
+        cpSync(join(REPO_ROOT, file), join(fakeDocsRoot, file));
+      }
+      const fakeBenchReadme = join(tmpRoot, 'bench-README.md');
+      cpSync(join(REPO_ROOT, 'bench', 'colab', 'README.md'), fakeBenchReadme);
+
+      // 1. Clean baseline passes (even with historical 429/80 entries in CHANGELOG.md)
+      const baseline = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        releaseDocsRoot: fakeDocsRoot,
+        siteDir: fakeSite,
+        siteDistDir: fakeDist,
+        benchReadmePath: fakeBenchReadme,
+        requireBuiltSite: true,
+      });
+      expect(baseline.errors).toEqual([]);
+      expect(baseline.ok).toBe(true);
+      expect(baseline.stats.benchModelsChecked).toBe(3);
+      expect(baseline.stats.readmeTranslationsChecked).toBe(1);
+
+      // 2. Inject benchmark license drift, stale release metrics, and untranslated README.es.md line 10
+      writeFileSync(
+        fakeBenchReadme,
+        '# Track B\n\nBenchmarks three Apache-2.0 open-source candidates:\n\n3. **`FlashWorld`** (fast 3DGS)\n',
+        'utf8',
+      );
+
+      const shipGatePath = join(fakeDocsRoot, 'SHIP_GATE.md');
+      writeFileSync(
+        shipGatePath,
+        readFileSync(shipGatePath, 'utf8')
+          .replace('559/559', '429/429')
+          .replace('`87` dual-theme', '`80` dual-theme'),
+        'utf8',
+      );
+
+      const handbookSecPath = join(fakeSite, 'src', 'content', 'docs', 'handbook', 'security.md');
+      writeFileSync(
+        handbookSecPath,
+        readFileSync(handbookSecPath, 'utf8').replace('`559` Vitest', '`429` Vitest'),
+        'utf8',
+      );
+
+      const enLines = readFileSync(join(fakeDocsRoot, 'README.md'), 'utf8').split(/\r?\n/);
+      const esPath = join(fakeDocsRoot, 'README.es.md');
+      const esLines = readFileSync(esPath, 'utf8').split(/\r?\n/);
+      esLines[9] = enLines[9]!;
+      writeFileSync(esPath, esLines.join('\n'), 'utf8');
+
+      const failed = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        releaseDocsRoot: fakeDocsRoot,
+        siteDir: fakeSite,
+        siteDistDir: fakeDist,
+        benchReadmePath: fakeBenchReadme,
+        requireBuiltSite: true,
+      });
+      expect(failed.ok).toBe(false);
+      const joined = failed.errors.join('\n');
+      expect(joined).toContain('[bench-license]');
+      expect(joined).toContain('CC-BY-NC-SA-4.0');
+      expect(joined).toContain('[release-metrics]');
+      expect(joined).toContain('429/429');
+      expect(joined).toContain('429 Vitest');
+      expect(joined).toContain('WCAG audit count "80"');
+      expect(joined).toContain('[readme-i18n]');
+      expect(joined).toContain('README.es.md');
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }

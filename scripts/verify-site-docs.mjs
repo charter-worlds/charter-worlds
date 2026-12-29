@@ -22,7 +22,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -321,10 +321,29 @@ function extractBacktickKeys(cellText) {
 
 function extractBracedKeys(cellText) {
   const keys = new Set();
-  const braceMatch = /\{([^{}]+)\}/.exec(cellText);
-  if (!braceMatch) return keys;
-  for (const part of braceMatch[1].split(',')) {
-    const head = part.trim().replace(/\[\]$/, '').replace(/\?$/, '');
+  const openIdx = cellText.indexOf('{');
+  if (openIdx < 0) return keys;
+  let depth = 0;
+  let topLevelParts = '';
+  for (let i = openIdx; i < cellText.length; i++) {
+    const ch = cellText[i];
+    if (ch === '{') {
+      depth++;
+      if (depth === 1) continue;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) break;
+    } else if (depth === 1) {
+      topLevelParts += ch;
+    }
+  }
+  for (const part of topLevelParts.split(',')) {
+    const head = part
+      .trim()
+      .replace(/\([\s\S]*$/, '')
+      .trim()
+      .replace(/\[\]$/, '')
+      .replace(/\?$/, '');
     if (/^[a-zA-Z][a-zA-Z0-9_]*$/.test(head)) {
       keys.add(head);
     }
@@ -541,8 +560,8 @@ export function extractDocMetrics(content) {
     coverageBranches: [],
   };
 
-  // Language-agnostic README table row: "(431/431 + 26 ...)" and "65 ... Vitest" / "65 विटेस्ट"
-  for (const m of content.matchAll(/\((\d+)\s*\/\s*(\d+)\s*\+\s*26\b/g)) {
+  // Language-agnostic README table row: "(559/559 + 30 ...)" and "83 ... Vitest" / "83 विटेस्ट"
+  for (const m of content.matchAll(/\((\d+)\s*\/\s*(\d+)\s*\+\s*\d+\b/g)) {
     metrics.vitestTests.push(m[1]);
     if (m[2] !== m[1]) metrics.vitestTests.push(m[2]);
   }
@@ -617,13 +636,15 @@ export function extractDocVersionClaims(content) {
 
 export async function verifySiteDocs(options = {}) {
   const repoRoot = resolve(options.repoRoot ?? DEFAULT_REPO_ROOT);
-  const rootDocsDir = resolve(options.rootDocsDir ?? repoRoot);
+  const rootDocsDir = resolve(options.rootDocsDir ?? options.releaseDocsRoot ?? repoRoot);
   const siteDir = resolve(options.siteDir ?? join(repoRoot, 'site'));
   const siteDistDir = resolve(options.siteDistDir ?? join(siteDir, 'dist'));
   const docsDir = resolve(options.docsDir ?? join(siteDir, 'src', 'content', 'docs'));
   const handbookDir = resolve(options.handbookDir ?? join(docsDir, 'handbook'));
   const astroConfigPath = resolve(options.astroConfigPath ?? join(siteDir, 'astro.config.mjs'));
   const securityMdPath = resolve(options.securityMdPath ?? join(rootDocsDir, 'SECURITY.md'));
+  const benchReadmePath = resolve(options.benchReadmePath ?? join(repoRoot, 'bench', 'colab', 'README.md'));
+  const evalMatrixPath = resolve(options.evalMatrixPath ?? join(repoRoot, 'bench', 'colab', 'eval-matrix.json'));
   const requireBuiltSite = options.requireBuiltSite ?? true;
   const basePath = options.basePath ?? SITE_BASE_PATH;
 
@@ -640,6 +661,9 @@ export async function verifySiteDocs(options = {}) {
     glbExtraKeysChecked: 0,
     worldManifestKeysChecked: 0,
     jsonFencesValidated: 0,
+    benchModelsChecked: 0,
+    releaseDocsChecked: 0,
+    readmeTranslationsChecked: 0,
   };
 
   // --- Gate 1: Built HTML DOM Link, Asset & #fragment Integrity ---
@@ -986,6 +1010,7 @@ export async function verifySiteDocs(options = {}) {
         const exportRes = exportEnginePack(store, project.id, {
           target: 'godot',
           outDir: join(tmpRoot, 'godot-pack'),
+          allowUnsolvable: true,
         });
         const manifest = exportRes.manifest;
         const liveManifestTopKeys = new Set(Object.keys(manifest));
@@ -1090,8 +1115,14 @@ export async function verifySiteDocs(options = {}) {
 
   const formatRelPath = (filePath) => {
     const relFromRoot = relative(repoRoot, filePath).replace(/\\/g, '/');
-    if (!relFromRoot.startsWith('..')) return relFromRoot;
-    return relative(rootDocsDir, filePath).replace(/\\/g, '/');
+    if (!relFromRoot.startsWith('..') && !isAbsolute(relFromRoot) && !/^[a-zA-Z]:\//.test(relFromRoot)) {
+      return relFromRoot;
+    }
+    const relFromDocs = relative(rootDocsDir, filePath).replace(/\\/g, '/');
+    if (!relFromDocs.startsWith('..') && !isAbsolute(relFromDocs) && !/^[a-zA-Z]:\//.test(relFromDocs)) {
+      return relFromDocs;
+    }
+    return relFromRoot;
   };
 
   for (const filePath of staleScanTargets) {
@@ -1172,6 +1203,104 @@ export async function verifySiteDocs(options = {}) {
         .map(([val, files]) => `${val} (${[...files].join(', ')})`)
         .join(' vs ');
       errors.push(`[metric-consistency] Conflicting ${metricName} across docs: ${summary}`);
+    }
+  }
+
+  // --- Gate 7a: Benchmark license parity (bench/colab/README.md vs eval-matrix.json) ---
+  if (existsSync(evalMatrixPath) && existsSync(benchReadmePath)) {
+    const evalMatrix = JSON.parse(readFileSync(evalMatrixPath, 'utf8'));
+    const models = Array.isArray(evalMatrix?.models) ? evalMatrix.models : [];
+    stats.benchModelsChecked = models.length;
+    const nonCommercialModels = models.filter(
+      (m) => typeof m?.license === 'string' && /CC-BY-NC|non-commercial|research/i.test(m.license),
+    );
+    if (nonCommercialModels.length > 0) {
+      const benchReadme = readFileSync(benchReadmePath, 'utf8');
+      const relBenchReadme = formatRelPath(benchReadmePath);
+      if (/\bthree\s+Apache-2\.0\b/i.test(benchReadme)) {
+        errors.push(
+          `[bench-license] ${relBenchReadme}: claims three Apache-2.0 candidates despite non-commercial model(s) in eval-matrix.json`,
+        );
+      }
+      for (const model of nonCommercialModels) {
+        if (!benchReadme.includes(model.license)) {
+          errors.push(
+            `[bench-license] ${relBenchReadme}: missing non-commercial license notice "${model.license}" for model "${model.id}"`,
+          );
+        }
+      }
+    }
+  }
+
+  // --- Gate 7b: Release metric parity across current release docs (excluding historical CHANGELOG.md) ---
+  const translatedReadmeNames = existsSync(rootDocsDir)
+    ? readdirSync(rootDocsDir)
+        .filter((name) => /^README\.[^.]+\.md$/.test(name))
+        .sort()
+    : [];
+  const releaseMetricTargets = [
+    ...new Set(
+      [
+        join(rootDocsDir, 'README.md'),
+        ...translatedReadmeNames.map((name) => join(rootDocsDir, name)),
+        shipGatePath,
+        join(rootDocsDir, 'SCORECARD.md'),
+        securityMdPath,
+        join(handbookDir, 'security.md'),
+      ].filter((p) => existsSync(p)),
+    ),
+  ];
+  stats.releaseDocsChecked = releaseMetricTargets.length;
+
+  const staleReleaseMetricRules = [
+    {
+      re: /(?<![0-9.])(?:429\/429|431\/431)(?![0-9])/,
+      label: 'stale pre-Wave-1 Vitest count "429/429" or "431/431" (current count is 559/559)',
+    },
+    {
+      re: /(?<![0-9.])`?(?:429|431)`?\s+Vitest\b/i,
+      label: 'stale pre-Wave-1 Vitest count "429 Vitest" or "431 Vitest" (current count is 559)',
+    },
+    {
+      re: /(?<![0-9.])`?(?:80|86)`?[\s\u00a0]+(?:dual-theme|audits?\b|auditorías|auditorias|ऑडिट|件の監査|次审核)/i,
+      label: 'stale WCAG audit count "80" or "86" (current count is 87)',
+    },
+    {
+      re: /`(?:80|86)`\s*\(`(?:50|56)`\s+Studio\/Player/i,
+      label: 'stale WCAG audit breakdown (current breakdown is 87 (57 Studio/Player...))',
+    },
+  ];
+
+  for (const docPath of releaseMetricTargets) {
+    const content = readFileSync(docPath, 'utf8');
+    const rel = formatRelPath(docPath);
+    for (const rule of staleReleaseMetricRules) {
+      if (rule.re.test(content)) {
+        errors.push(`[release-metrics] ${rel}: found ${rule.label}`);
+      }
+    }
+  }
+
+  // --- Gate 7c: README.*.md hero tagline translation parity (line 10) ---
+  const englishReadmePath = join(rootDocsDir, 'README.md');
+  if (existsSync(englishReadmePath) && translatedReadmeNames.length > 0) {
+    const englishHeroLine = (readFileSync(englishReadmePath, 'utf8').split(/\r?\n/)[9] ?? '').trim();
+    const requiredHeroTokens = ['3DGS', 'Apache-2.0', '-18 LUFS', '26.39 KiB', 'cw_schema_version: "1.0"'];
+    stats.readmeTranslationsChecked = translatedReadmeNames.length;
+
+    for (const name of translatedReadmeNames) {
+      const translatedPath = join(rootDocsDir, name);
+      const translatedHeroLine = (readFileSync(translatedPath, 'utf8').split(/\r?\n/)[9] ?? '').trim();
+      const rel = formatRelPath(translatedPath);
+      if (!translatedHeroLine || translatedHeroLine === englishHeroLine) {
+        errors.push(`[readme-i18n] ${rel}: line 10 hero tagline is untranslated (matches README.md:L10)`);
+        continue;
+      }
+      for (const token of requiredHeroTokens) {
+        if (!translatedHeroLine.includes(token)) {
+          errors.push(`[readme-i18n] ${rel}: line 10 hero tagline is missing required token "${token}"`);
+        }
+      }
     }
   }
 
