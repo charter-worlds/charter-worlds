@@ -5,6 +5,7 @@
 
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { isIPv4, isIPv6 } from 'node:net';
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 
 const WINDOWS_RESERVED_DEVICE_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i;
@@ -187,6 +188,137 @@ export function verifyCsrfToken(
   const a = createHash('sha256').update(presented, 'utf8').digest();
   const b = createHash('sha256').update(expected, 'utf8').digest();
   return timingSafeEqual(a, b);
+}
+
+export const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1']);
+
+const HOST_FORBIDDEN_CHAR_RE = /[\s@/\\?#,;]/;
+const DNS_HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+const PORT_DIGITS_RE = /^[0-9]{1,5}$/;
+
+function hasForbiddenHostChar(value: string): boolean {
+  if (HOST_FORBIDDEN_CHAR_RE.test(value)) return true;
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function parseValidPort(rawPort: string): number | null {
+  if (!PORT_DIGITS_RE.test(rawPort)) return null;
+  const port = Number(rawPort);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return port;
+}
+
+function normalizeHostCandidate(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || hasForbiddenHostChar(trimmed)) return null;
+  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    const inner = trimmed.slice(1, -1).toLowerCase();
+    return isIPv6(inner) ? inner : null;
+  }
+  const lower = trimmed.toLowerCase();
+  if (isIPv6(lower)) return lower;
+  if (isIPv4(lower)) return lower;
+  if (lower.length <= 253 && DNS_HOSTNAME_RE.test(lower)) return lower;
+  return null;
+}
+
+export interface ParsedHostHeader {
+  readonly hostname: string;
+  readonly port?: number;
+}
+
+/**
+ * Parses and validates an HTTP `Host` header value (IPv4, DNS hostname, or bracketed IPv6,
+ * with optional numeric `:port`). Rejects missing, duplicate (array/comma), whitespace,
+ * userinfo (`@`), path (`/`), or syntactically malformed values.
+ */
+export function parseHostHeader(
+  rawHost: string | string[] | undefined,
+): ParsedHostHeader | null {
+  if (typeof rawHost !== 'string' || rawHost.length === 0) return null;
+  if (hasForbiddenHostChar(rawHost)) return null;
+
+  if (rawHost.startsWith('[')) {
+    const closeIdx = rawHost.indexOf(']');
+    if (closeIdx <= 1) return null;
+    const inner = rawHost.slice(1, closeIdx).toLowerCase();
+    if (!isIPv6(inner)) return null;
+    const rest = rawHost.slice(closeIdx + 1);
+    if (rest.length === 0) {
+      return { hostname: inner };
+    }
+    if (!rest.startsWith(':')) return null;
+    const port = parseValidPort(rest.slice(1));
+    if (port === null) return null;
+    return { hostname: inner, port };
+  }
+
+  if (rawHost.includes('[') || rawHost.includes(']')) return null;
+
+  const firstColon = rawHost.indexOf(':');
+  let hostPart = rawHost;
+  let port: number | undefined;
+  if (firstColon !== -1) {
+    // Reject multiple colons (e.g. unbracketed IPv6 or extra :port segments)
+    if (rawHost.indexOf(':', firstColon + 1) !== -1) return null;
+    hostPart = rawHost.slice(0, firstColon);
+    const parsedPort = parseValidPort(rawHost.slice(firstColon + 1));
+    if (parsedPort === null) return null;
+    port = parsedPort;
+  }
+
+  if (hostPart.length === 0 || hostPart.length > 253) return null;
+  const hostname = hostPart.toLowerCase();
+  if (!isIPv4(hostname) && !DNS_HOSTNAME_RE.test(hostname)) return null;
+
+  return port === undefined ? { hostname } : { hostname, port };
+}
+
+export interface AllowedHostPolicy {
+  bindHost?: string;
+  allowNonLoopback?: boolean;
+  allowedHosts?: readonly string[];
+}
+
+/**
+ * Builds the set of allowed normalized hostnames for HTTP `Host` header validation.
+ * Loopback addresses (`127.0.0.1`, `localhost`, `::1`) are always permitted; when
+ * `allowNonLoopback` is enabled, a specific non-wildcard `bindHost` and any explicit
+ * `allowedHosts` entries are also permitted.
+ */
+export function buildAllowedHostSet(policy: AllowedHostPolicy = {}): ReadonlySet<string> {
+  const allowed = new Set<string>(LOOPBACK_HOSTS);
+  if (policy.allowNonLoopback) {
+    if (policy.bindHost) {
+      const normalizedBind = normalizeHostCandidate(policy.bindHost);
+      if (normalizedBind && normalizedBind !== '0.0.0.0' && normalizedBind !== '::') {
+        allowed.add(normalizedBind);
+      }
+    }
+    if (policy.allowedHosts) {
+      for (const candidate of policy.allowedHosts) {
+        const normalized = normalizeHostCandidate(candidate);
+        if (normalized && normalized !== '0.0.0.0' && normalized !== '::') {
+          allowed.add(normalized);
+        }
+      }
+    }
+  }
+  return allowed;
+}
+
+/** Returns true iff `rawHost` parses as a valid HTTP `Host` header whose hostname is in `allowedHosts`. */
+export function isAllowedHostHeader(
+  rawHost: string | string[] | undefined,
+  allowedHosts: ReadonlySet<string> = LOOPBACK_HOSTS,
+): boolean {
+  const parsed = parseHostHeader(rawHost);
+  if (!parsed) return false;
+  return allowedHosts.has(parsed.hostname);
 }
 
 export type LogLevel = 'silent' | 'normal' | 'verbose' | 'debug';

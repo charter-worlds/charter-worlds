@@ -40,7 +40,13 @@ import {
   type StageBackendId,
   type WorkerHelloMessage,
 } from '../shared/stage-protocol.js';
-import { logServerEvent, verifyCsrfToken, type LogLevel } from './path-guard.js';
+import {
+  LOOPBACK_HOSTS,
+  isAllowedHostHeader,
+  logServerEvent,
+  verifyCsrfToken,
+  type LogLevel,
+} from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   GENIE4_ESTIMATED_USD_PER_SEC,
@@ -539,9 +545,11 @@ export interface StageRelayOptions {
   server: Server;
   store: ProjectStore;
   csrfToken: string;
+  allowedHosts?: ReadonlySet<string>;
   ledgerPath: string;
   activeRescuePath: string;
   defaultOpenSourceWorkerUrl?: string;
+  openSourceWorkerToken?: string;
   maxCumulativeSpendUsd?: number;
   dailyRpdLimit?: number;
   maxBurstSeconds?: number;
@@ -687,6 +695,10 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     options.defaultOpenSourceWorkerUrl ??
     process.env.CHARTER_OS_WORKER_URL ??
     'ws://127.0.0.1:8090';
+  const getWorkerWsOptions = (): { headers: Record<string, string> } | undefined => {
+    const token = (options.openSourceWorkerToken ?? process.env.CHARTER_OS_WORKER_TOKEN)?.trim();
+    return token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
+  };
   const maxCumulativeSpendUsd = options.maxCumulativeSpendUsd ?? 18.0;
   const dailyRpdLimit = options.dailyRpdLimit ?? 50;
   const maxBurstSeconds = options.maxBurstSeconds ?? 30;
@@ -846,7 +858,8 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
     return new Promise<WorkerProbeResult>((resolveProbe) => {
       let settled = false;
-      const ws = new WebSocket(targetUrl);
+      const wsOpts = getWorkerWsOptions();
+      const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
       const finish = (result: WorkerProbeResult) => {
         if (settled) return;
         settled = true;
@@ -996,12 +1009,17 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
   };
 
   // HTTP upgrade gate for /api/stage
+  const allowedHosts = options.allowedHosts ?? LOOPBACK_HOSTS;
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     const urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
     if (urlObj.pathname !== '/api/stage') return;
 
     const token = urlObj.searchParams.get('token');
-    if (!isLoopbackOrigin(req.headers.origin) || !verifyCsrfToken(token, options.csrfToken)) {
+    if (
+      !isAllowedHostHeader(req.headers.host, allowedHosts) ||
+      !isLoopbackOrigin(req.headers.origin) ||
+      !verifyCsrfToken(token, options.csrfToken)
+    ) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -1439,7 +1457,8 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
               let connectSettled = false;
               try {
                 workerWs = await new Promise<WebSocket>((resolveWs, rejectWs) => {
-                  const ws = new WebSocket(targetUrl);
+                  const wsOpts = getWorkerWsOptions();
+                  const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
                   // Buffer messages arriving immediately upon connect (e.g., worker.hello) BEFORE open resolves!
                   ws.on('message', (data, isBin) => {
                     if (workerMsgHandler) {
