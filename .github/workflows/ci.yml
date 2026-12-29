@@ -46,7 +46,6 @@ jobs:
         run: npm run verify
 
       - name: Run Vitest coverage report
-        if: matrix.node-version == 22
         run: npm run test:coverage
 
       - name: Verify cross-platform reproducible build
@@ -55,7 +54,7 @@ jobs:
 
       - name: Verify Atlas architectural boundary map
         if: matrix.node-version == 24
-        run: npx --yes @dogfood-lab/atlas@1.29.0 check
+        run: npx --no-install atlas check
 
       - name: Client & player bundle secret & server-import check
         run: |
