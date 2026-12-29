@@ -126,55 +126,26 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 7,
+      "added": 0,
       "assigned": 0,
-      "changed": 16,
+      "changed": 0,
       "moved": 0,
-      "parts": 5,
-      "removed": 0,
+      "parts": 1,
+      "removed": 7,
       "unassigned": 0
     },
     "items": [
       {
-        "kind": "landing",
-        "sentence": "CHANGELOG.md is now read by test/pr13b-site-docs-gate.test.ts.",
-        "subjects": [
-          "CHANGELOG.md",
-          "test/pr13b-site-docs-gate.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "README.es.md is now read by test/pr13b-site-docs-gate.test.ts.",
-        "subjects": [
-          "README.es.md",
-          "test/pr13b-site-docs-gate.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "README.fr.md is now read by test/pr13b-site-docs-gate.test.ts.",
-        "subjects": [
-          "README.fr.md",
-          "test/pr13b-site-docs-gate.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "And 12 more new writers and readers of places.",
-        "subjects": []
-      },
-      {
         "kind": "counts",
-        "sentence": "7 files added and 16 changed content, across 5 parts.",
+        "sentence": "Nothing structural changed since 2026-12-29; 7 files removed.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "2541356cd231858668b69816f1e6b5bf4d5b8f08",
-      "generatedAt": "2026-12-29T05:26:45.851Z"
+      "commit": "138b0307485c26d05b744b6c7fe6ea7ac3d47623",
+      "generatedAt": "2026-12-29T05:49:49.806Z"
     },
-    "unchanged": false
+    "unchanged": true
   },
   "changesTogether": [
     {
@@ -258,7 +229,7 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "138b0307485c26d05b744b6c7fe6ea7ac3d47623",
+  "commit": "7b6ca842daac6f54274e2bb463c8b865069182f7",
   "defaultBranch": "main",
   "derived": "14 parts, mostly TypeScript (213 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
@@ -1064,7 +1035,7 @@
       "writers": []
     }
   ],
-  "generatedAt": "2026-12-29T05:49:49.806Z",
+  "generatedAt": "2026-12-29T05:52:47.465Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
     "21 writes and 48 reads use paths built at run time and are not named here.",

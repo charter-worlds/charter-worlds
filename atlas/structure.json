@@ -151,34 +151,6 @@
           "path": "bench/colab/README.md"
         },
         {
-          "hash": "fb0d2e8b65c7814de67e1fce971962532e67822db94d49728e92f63bc99e5e79",
-          "path": "bench/colab/__pycache__/flash_attn_shim.cpython-315.pyc"
-        },
-        {
-          "hash": "881483d7ef74893fb34865d72fa367922ac48badbb8d65aac2ecdac3769f9e4f",
-          "path": "bench/colab/__pycache__/gpu_flashworld.cpython-315.pyc"
-        },
-        {
-          "hash": "aa76d482fefa1e633c648a3db7071728690dfd3d461ce91e48e3bfb0c9208ce5",
-          "path": "bench/colab/__pycache__/run_eval.cpython-315.pyc"
-        },
-        {
-          "hash": "50d6d8839a0eda9645881d67c653e67a58839ee4175e85b71fcab93f1123ff3f",
-          "path": "bench/colab/__pycache__/test_bench_cpu.cpython-315.pyc"
-        },
-        {
-          "hash": "fda34fc3cf871a52efff73e19dca422dd435a572d6e87060209e35f3fbff0aa4",
-          "path": "bench/colab/__pycache__/vitals_monitor.cpython-315.pyc"
-        },
-        {
-          "hash": "bfee52dda699bb71ce4d713c66ee787d412eb2357a9f3816a95ad55b08010966",
-          "path": "bench/colab/__pycache__/ws_worker.cpython-315.pyc"
-        },
-        {
-          "hash": "2c35a2344329d6cf198da5295e5ce5ab25c5022ed09ec0b4f27209866811e5b4",
-          "path": "bench/colab/__pycache__/zing_optim.cpython-315.pyc"
-        },
-        {
           "hash": "ad127dc16aaff1c2580d6e6ec8264b2c6b066a21cca3e866f949f3a491865ae6",
           "path": "bench/colab/chapel-nave-anchor.jpg"
         },
@@ -24302,8 +24274,8 @@
   ],
   "engine": "1.29.0",
   "generatedFrom": {
-    "commit": "138b0307485c26d05b744b6c7fe6ea7ac3d47623",
-    "tracked": 322
+    "commit": "7b6ca842daac6f54274e2bb463c8b865069182f7",
+    "tracked": 315
   },
   "landings": [
     {

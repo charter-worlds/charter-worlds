@@ -443,8 +443,8 @@
         "path": "THIRD_PARTY_NOTICES.md"
       },
       {
-        "commits": 12,
-        "lines": 672,
+        "commits": 13,
+        "lines": 696,
         "path": "atlas/README.md"
       },
       {
@@ -453,18 +453,18 @@
         "path": "atlas/boundaries.yaml"
       },
       {
-        "commits": 12,
-        "lines": 4442,
+        "commits": 13,
+        "lines": 4511,
         "path": "atlas/page.json"
       },
       {
-        "commits": 12,
-        "lines": 13342,
+        "commits": 13,
+        "lines": 14272,
         "path": "atlas/statistics.json"
       },
       {
-        "commits": 12,
-        "lines": 62018,
+        "commits": 13,
+        "lines": 62361,
         "path": "atlas/structure.json"
       },
       {
@@ -473,37 +473,37 @@
         "path": "bench/colab/README.md"
       },
       {
-        "commits": 1,
+        "commits": 2,
         "lines": 0,
         "path": "bench/colab/__pycache__/flash_attn_shim.cpython-315.pyc"
       },
       {
-        "commits": 1,
+        "commits": 2,
         "lines": 0,
         "path": "bench/colab/__pycache__/gpu_flashworld.cpython-315.pyc"
       },
       {
-        "commits": 1,
+        "commits": 2,
         "lines": 0,
         "path": "bench/colab/__pycache__/run_eval.cpython-315.pyc"
       },
       {
-        "commits": 1,
+        "commits": 2,
         "lines": 0,
         "path": "bench/colab/__pycache__/test_bench_cpu.cpython-315.pyc"
       },
       {
-        "commits": 1,
+        "commits": 2,
         "lines": 0,
         "path": "bench/colab/__pycache__/vitals_monitor.cpython-315.pyc"
       },
       {
-        "commits": 1,
+        "commits": 2,
         "lines": 0,
         "path": "bench/colab/__pycache__/ws_worker.cpython-315.pyc"
       },
       {
-        "commits": 1,
+        "commits": 2,
         "lines": 0,
         "path": "bench/colab/__pycache__/zing_optim.cpython-315.pyc"
       },
@@ -2003,9 +2003,9 @@
     "level": "low",
     "reason": "fewer than 25 source files reach 10 revisions in the window"
   },
-  "generatedAt": "2026-12-29T05:49:49.806Z",
+  "generatedAt": "2026-12-29T05:52:47.465Z",
   "generatedFrom": {
-    "commit": "138b0307485c26d05b744b6c7fe6ea7ac3d47623"
+    "commit": "7b6ca842daac6f54274e2bb463c8b865069182f7"
   },
   "packageImports": {
     "filesWithLeftOutImports": 0,
@@ -2712,43 +2712,43 @@
     {
       "a": "atlas/README.md",
       "b": "atlas/page.json",
-      "either": 9,
-      "shared": 9,
+      "either": 10,
+      "shared": 10,
       "strength": 1
     },
     {
       "a": "atlas/README.md",
       "b": "atlas/statistics.json",
-      "either": 9,
-      "shared": 9,
+      "either": 10,
+      "shared": 10,
       "strength": 1
     },
     {
       "a": "atlas/README.md",
       "b": "atlas/structure.json",
-      "either": 9,
-      "shared": 9,
+      "either": 10,
+      "shared": 10,
       "strength": 1
     },
     {
       "a": "atlas/page.json",
       "b": "atlas/statistics.json",
-      "either": 9,
-      "shared": 9,
+      "either": 10,
+      "shared": 10,
       "strength": 1
     },
     {
       "a": "atlas/page.json",
       "b": "atlas/structure.json",
-      "either": 9,
-      "shared": 9,
+      "either": 10,
+      "shared": 10,
       "strength": 1
     },
     {
       "a": "atlas/statistics.json",
       "b": "atlas/structure.json",
-      "either": 9,
-      "shared": 9,
+      "either": 10,
+      "shared": 10,
       "strength": 1
     },
     {
@@ -3049,16 +3049,16 @@
     "floor": "fallen",
     "floorHeld": true,
     "floorTrigger": "revision-depth",
-    "headDate": "2026-12-29T00:49:30-05:00",
-    "inScopeFiles": 327,
+    "headDate": "2026-12-29T00:52:27-05:00",
+    "inScopeFiles": 320,
     "pinnedStart": null,
     "priorFloor": "fallen",
-    "qualifyingCommits": 138,
+    "qualifyingCommits": 140,
     "qualifyingMinimum": 30,
     "revisions": 5,
     "shared": 10,
     "sharedFloorUsed": 3,
-    "since": "2026-07-02T05:49:30.000Z",
+    "since": "2026-07-02T05:52:27.000Z",
     "sourceExtensions": [
       ".js",
       ".mjs",

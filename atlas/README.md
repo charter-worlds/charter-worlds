@@ -1,6 +1,6 @@
 # charter-worlds: how it works
 
-Mapped at 2026-12-29 from commit 138b030 by Atlas 1.29.0.
+Mapped at 2026-12-29 from commit 7b6ca84 by Atlas 1.29.0.
 
 ## What this is
 
@@ -8,13 +8,9 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 14 parts, mostly TypeScript (213 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2026-12-29 (2541356)
+## What changed since 2026-12-29 (138b030)
 
-- CHANGELOG.md is now read by test/pr13b-site-docs-gate.test.ts.
-- README.es.md is now read by test/pr13b-site-docs-gate.test.ts.
-- README.fr.md is now read by test/pr13b-site-docs-gate.test.ts.
-- And 12 more new writers and readers of places.
-- 7 files added and 16 changed content, across 5 parts.
+Nothing structural changed since 2026-12-29; 7 files removed.
 
 ## What comes in
 
