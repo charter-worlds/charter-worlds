@@ -24,7 +24,14 @@ import type {
   BundleOmittedAsset,
   WalkWorldProject,
 } from '../shared/schema.js';
-import { SECURITY_HEADERS, logServerEvent, resolveContainedPath, type LogLevel } from './path-guard.js';
+import {
+  SECURITY_HEADERS,
+  buildAllowedHostSet,
+  isAllowedHostHeader,
+  logServerEvent,
+  resolveContainedPath,
+  type LogLevel,
+} from './path-guard.js';
 import { ProjectStore } from './project-store.js';
 import {
   TarBundleError,
@@ -92,6 +99,8 @@ export interface StartPlayerServerOptions {
   target: string;
   host?: string;
   port?: number;
+  allowNonLoopback?: boolean;
+  allowedHosts?: readonly string[];
   dataDir?: string;
   playerDistDir?: string;
   logLevel?: LogLevel;
@@ -387,6 +396,11 @@ export async function startPlayerServer(
 ): Promise<PlayerServerInstance> {
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 4315;
+  const allowedHosts = buildAllowedHostSet({
+    bindHost: host,
+    allowNonLoopback: options.allowNonLoopback,
+    allowedHosts: options.allowedHosts,
+  });
   const startedAtMs = Date.now();
   const serviceVersion = options.version ?? readPlayerPackageVersion();
   const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
@@ -484,6 +498,14 @@ export async function startPlayerServer(
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const method = req.method ?? 'GET';
+    if (!isAllowedHostHeader(req.headers.host, allowedHosts)) {
+      logServerEvent(options.logLevel, 'verbose', 'player', 'forbidden_host', {
+        host: Array.isArray(req.headers.host) ? req.headers.host.join(', ') : (req.headers.host ?? null),
+      });
+      sendPlayerResponse(res, method, 403, 'text/plain; charset=utf-8', 'Forbidden');
+      return;
+    }
+
     if (method !== 'GET' && method !== 'HEAD') {
       sendPlayerResponse(
         res,

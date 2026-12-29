@@ -92,6 +92,7 @@ async function seedWorldWithAnchorAndSplat(
       imageBuffer: anchorBuf,
       provenanceKind: 'manual-upload',
       providerId: 'local-upload',
+      license: 'MIT',
     });
     const s2 = await store.saveRoomSplat({
       projectId: town.id,
@@ -118,6 +119,7 @@ async function seedWorldWithAnchorAndSplat(
     imageBuffer: anchorBuf,
     provenanceKind: 'manual-upload',
     providerId: 'local-upload',
+    license: 'MIT',
   });
   await store.saveRoomSplat({
     projectId: proj.id,

@@ -56,6 +56,8 @@ import {
 import {
   PathContainmentError,
   SECURITY_HEADERS,
+  buildAllowedHostSet,
+  isAllowedHostHeader,
   logServerEvent,
   resolveContainedPath,
   verifyCsrfToken,
@@ -170,6 +172,7 @@ export interface StudioServerOptions {
   host?: string;
   port?: number;
   allowNonLoopback?: boolean;
+  allowedHosts?: readonly string[];
   worldsDir: string;
   ledgerPath: string;
   activeRescuePath?: string;
@@ -329,6 +332,11 @@ export async function createStudioServer(
     );
   }
   const urlHost = host.includes(':') ? `[${host}]` : host;
+  const allowedHosts = buildAllowedHostSet({
+    bindHost: host,
+    allowNonLoopback: options.allowNonLoopback,
+    allowedHosts: options.allowedHosts,
+  });
 
   const csrfToken = randomBytes(32).toString('hex');
   const stubAdapter = new StubWorldModelAdapter();
@@ -387,6 +395,14 @@ export async function createStudioServer(
 
   const server = createServer(async (req, res) => {
     try {
+      if (!isAllowedHostHeader(req.headers.host, allowedHosts)) {
+        logServerEvent(options.logLevel, 'verbose', 'studio-server', 'forbidden_host', {
+          host: Array.isArray(req.headers.host) ? req.headers.host.join(', ') : (req.headers.host ?? null),
+        });
+        sendJson(res, 403, { error: 'FORBIDDEN_HOST', message: 'Host header rejected' });
+        return;
+      }
+
       const method = req.method ?? 'GET';
       const rawReqUrl = req.url ?? '/';
       const rawPathPart = rawReqUrl.split('?')[0] ?? '/';
@@ -2022,6 +2038,7 @@ export async function createStudioServer(
     server,
     store,
     csrfToken,
+    allowedHosts,
     ledgerPath: options.ledgerPath,
     activeRescuePath:
       options.activeRescuePath ?? resolve(options.worldsDir, '../active-genie4-session.json'),
