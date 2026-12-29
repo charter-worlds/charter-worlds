@@ -17,6 +17,7 @@ export interface DuckableAudioBusHost {
   getAudioBus(): { ctx: AudioContext; output: GainNode } | null;
   setAmbientDuck(duckedOrLevel: boolean | number): void;
   isMuted(): boolean;
+  setMuted?(muted: boolean): void;
 }
 
 export type AmbientDuckSource = 'voice' | 'director';

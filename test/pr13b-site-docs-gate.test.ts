@@ -108,7 +108,7 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
     expect(result.ok).toBe(true);
     expect(result.stats.handbookPages).toBe(14);
     expect(result.stats.sidebarSlugs).toBe(14);
-    expect(result.stats.auditCodesVerified).toBe(30);
+    expect(result.stats.auditCodesVerified).toBe(32);
     expect(result.stats.cliSubcommandsChecked).toBeGreaterThanOrEqual(10);
     expect(result.stats.cliFlagsChecked).toBeGreaterThanOrEqual(30);
     expect(result.stats.glbExtraKeysChecked).toBeGreaterThanOrEqual(20);
@@ -120,14 +120,16 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
     }
   });
 
-  it('extracts all 30 canonical TownAuditFindingCode values, 14 sidebar slugs, and JSON fences cleanly', async () => {
+  it('extracts all 32 canonical TownAuditFindingCode values, 14 sidebar slugs, and JSON fences cleanly', async () => {
     const { extractCanonicalTownAuditCodes, extractSidebarSlugs, extractJsonFences } = await loadVerifyModule();
     const codes = extractCanonicalTownAuditCodes(
       readFileSync(join(REPO_ROOT, 'src', 'shared', 'town-audit.ts'), 'utf8'),
     );
-    expect(codes.length).toBe(30);
+    expect(codes.length).toBe(32);
     expect(codes).toContain('SCHEMA_NEWER_MINOR_VERSION');
     expect(codes).toContain('UNRESOLVABLE_HOSTILE_CHOKEPOINT');
+    expect(codes).toContain('WALKGRID_UNWALKABLE_POSE');
+    expect(codes).toContain('WALKGRID_PATH_UNREACHABLE');
 
     const slugs = extractSidebarSlugs(readFileSync(join(SITE_DIR, 'astro.config.mjs'), 'utf8'));
     expect(slugs.length).toBe(14);

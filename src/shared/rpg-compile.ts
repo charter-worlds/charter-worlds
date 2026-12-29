@@ -243,6 +243,8 @@ export interface CompiledCharterRpgPack {
   savePersistence: 'ephemeral' | 'opt-in-browser';
   /** Full 64-char SHA-256 hex digest over canonical sim-affecting pack fields. */
   contentPackHash: string;
+  /** Additive 64-char SHA-256 hex digest over contentPackHash plus all Charter side-tables. */
+  runtimeContractHash: string;
   /** Short 8-char prefix used to scope IndexedDB/localStorage keys (`${worldId}:${packHash8}:${slot}`). */
   packHash8: string;
   /** Canonical `@ai-rpg-engine/content-schema` 4.5.0 ContentPack ready for `applyContentPack()`. */
@@ -1263,6 +1265,20 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
   const contentPackHash = hasPhase12Rules
     ? sha256Utf8(`${basePackHash}:${canonicalizeSimValue({ equipmentCatalog, entityAi })}`)
     : basePackHash;
+  const runtimeContractHash = sha256Utf8(
+    `${contentPackHash}:${canonicalizeSimValue({
+      startingGlobals,
+      startingInventory,
+      exitLocks,
+      interactableBindings,
+      dialogueNodeVoiceCues,
+      dialogueChoiceSkillChecks,
+      dialogueChoiceMaxPurchases,
+      itemCatalog,
+      occupantCombatMeta,
+      questCatalog,
+    })}`,
+  );
   const gameId = `${project.id}:${contentPackHash.slice(0, 12)}`;
   return {
     worldId: project.id,
@@ -1274,6 +1290,7 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     playerName: rpg.playerName,
     savePersistence: rpg.savePersistence,
     contentPackHash,
+    runtimeContractHash,
     packHash8: contentPackHash.slice(0, 8),
     contentPack,
     startingGlobals,
@@ -1288,4 +1305,118 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
     occupantCombatMeta,
     questCatalog,
   };
+}
+
+const PACK_HEX64_RE = /^[a-f0-9]{64}$/;
+const PACK_HEX8_RE = /^[a-f0-9]{8}$/;
+
+function isPlainPackRecord(v: unknown): v is Record<string, unknown> {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+}
+
+function failContentPack(msg: string): never {
+  throw new Error(`Invalid rpg/content-pack.json: ${msg}`);
+}
+
+function assertNoForbiddenPackKeys(root: unknown): void {
+  const visited = new WeakSet<object>();
+  const stack: unknown[] = [root];
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur || typeof cur !== 'object' || visited.has(cur)) continue;
+    visited.add(cur);
+    if (Array.isArray(cur)) {
+      for (let i = 0; i < cur.length; i++) stack.push(cur[i]);
+      continue;
+    }
+    const rec = cur as Record<string, unknown>;
+    for (const key of Object.getOwnPropertyNames(rec)) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        failContentPack('forbidden prototype key');
+      }
+      stack.push(rec[key]);
+    }
+  }
+}
+
+/**
+ * Lightweight zero-Zod runtime validator for standalone Web Player `./rpg/content-pack.json` payloads.
+ * Lives alongside `CompiledCharterRpgPack` in the lazy RPG chunk so pure walkthrough exports pay 0 B.
+ */
+export function validatePlayerContentPack(
+  raw: unknown,
+  expectedWorldId?: string,
+): CompiledCharterRpgPack {
+  if (!isPlainPackRecord(raw)) failContentPack('expected JSON object');
+  assertNoForbiddenPackKeys(raw);
+  if (raw.cwSchemaVersion !== undefined && raw.cwSchemaVersion !== '1.0') {
+    failContentPack(`unsupported cwSchemaVersion "${String(raw.cwSchemaVersion)}"`);
+  }
+  if (typeof raw.worldId !== 'string' || !raw.worldId.trim()) {
+    failContentPack('missing worldId');
+  }
+  if (expectedWorldId !== undefined && raw.worldId !== expectedWorldId) {
+    failContentPack(`worldId "${raw.worldId}" does not match project "${expectedWorldId}"`);
+  }
+  if (
+    typeof raw.gameId !== 'string' ||
+    !raw.gameId.trim() ||
+    typeof raw.startingRoomId !== 'string' ||
+    !raw.startingRoomId.trim() ||
+    typeof raw.rulesetId !== 'string' ||
+    !raw.rulesetId.trim() ||
+    typeof raw.playerName !== 'string' ||
+    !raw.playerName.trim()
+  ) {
+    failContentPack('missing required string metadata');
+  }
+  if (typeof raw.seed !== 'number' || !Number.isInteger(raw.seed)) {
+    failContentPack('seed must be an integer');
+  }
+  if (raw.playerId !== 'player') {
+    failContentPack('playerId must be "player"');
+  }
+  if (raw.savePersistence !== 'ephemeral' && raw.savePersistence !== 'opt-in-browser') {
+    failContentPack('invalid savePersistence');
+  }
+  if (typeof raw.contentPackHash !== 'string' || !PACK_HEX64_RE.test(raw.contentPackHash)) {
+    failContentPack('contentPackHash must be a 64-char lowercase hex SHA-256 digest');
+  }
+  if (typeof raw.runtimeContractHash !== 'string' || !PACK_HEX64_RE.test(raw.runtimeContractHash)) {
+    failContentPack('runtimeContractHash must be a 64-char lowercase hex SHA-256 digest');
+  }
+  if (
+    typeof raw.packHash8 !== 'string' ||
+    !PACK_HEX8_RE.test(raw.packHash8) ||
+    raw.packHash8 !== raw.contentPackHash.slice(0, 8)
+  ) {
+    failContentPack('packHash8 must match contentPackHash prefix');
+  }
+  const cp = raw.contentPack;
+  if (
+    !isPlainPackRecord(cp) ||
+    cp.schemaVersion !== '4.5.0' ||
+    !Array.isArray(cp.zones) ||
+    cp.zones.length === 0 ||
+    !Array.isArray(cp.entities) ||
+    !Array.isArray(cp.placements)
+  ) {
+    failContentPack('contentPack must be a valid 4.5.0 ContentPack object');
+  }
+  if (
+    !isPlainPackRecord(raw.startingGlobals) ||
+    !Array.isArray(raw.startingInventory) ||
+    !isPlainPackRecord(raw.exitLocks) ||
+    !isPlainPackRecord(raw.interactableBindings) ||
+    !isPlainPackRecord(raw.dialogueNodeVoiceCues) ||
+    !isPlainPackRecord(raw.dialogueChoiceSkillChecks) ||
+    !isPlainPackRecord(raw.dialogueChoiceMaxPurchases) ||
+    !isPlainPackRecord(raw.itemCatalog) ||
+    !Array.isArray(raw.equipmentCatalog) ||
+    !isPlainPackRecord(raw.occupantCombatMeta) ||
+    !isPlainPackRecord(raw.questCatalog)
+  ) {
+    failContentPack('missing or malformed Charter RPG side-table');
+  }
+  return raw as unknown as CompiledCharterRpgPack;
 }
