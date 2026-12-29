@@ -358,6 +358,7 @@ async function bootPlayer(): Promise<void> {
       rpg = await rpgMod.createLazyPlayerRpgController({
         project,
         startRoomId: currentRoomId,
+        contentPackUrl: './rpg/content-pack.json',
         mountParent: viewportFrameEl,
         topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,

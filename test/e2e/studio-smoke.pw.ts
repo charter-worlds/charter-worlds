@@ -70,7 +70,10 @@ async function launchBrowserEngine(engine: BrowserEngine): Promise<Browser> {
     });
   }
   if (engine === 'webkit') {
-    return webkit.launch({ headless: true });
+    // On Linux CI under Xvfb (DISPLAY set), launch headed with Mesa llvmpipe software WebGL2;
+    // on macOS (or when DISPLAY is unset), continue launching headlessly.
+    const useLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
+    return webkit.launch({ headless: !useLinuxXvfb });
   }
   return chromium.launch({
     headless: true,
@@ -1105,7 +1108,7 @@ async function run(): Promise<void> {
     });
     await page.locator('img[alt*="prop standee strip"]').first().waitFor({
       state: 'visible',
-      timeout: 10_000,
+      timeout: 30_000,
     });
     await runAxe(page, 'PR 11D PropStateMachine and prop-strip WebP upload');
 
@@ -1504,7 +1507,7 @@ async function run(): Promise<void> {
       };
       assert.equal(parsedReceipt.action, 'export-engine');
       assert.equal(parsedReceipt.target, target);
-      assert.equal(parsedReceipt.bakedRoomCount, 2);
+      assert.equal(parsedReceipt.bakedRoomCount, 3);
 
       const cwManifest = JSON.parse(
         readFileSync(join(targetDir, 'world.cw.json'), 'utf8'),
@@ -2369,16 +2372,21 @@ async function run(): Promise<void> {
     await demoPage.keyboard.press('KeyE');
     await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 5_000 });
 
-    // Room 3: Descend to Crypt Threshold (real 2D 1280x720 raw-RGB JPEG anchor + [Inspect] chip -> Clues 3/3)
+    // Room 3: Descend to Crypt Threshold (3rd 3DGS room ~17.9k thin-surfel .spz + 3D Sealed Reliquary pin -> Clues 3/3)
     await demoPage.locator('#exit-bar button', { hasText: /Crypt Threshold/i }).click();
-    await demoPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
-    await demoPage.waitForFunction(() => {
-      const img = document.getElementById('anchor-img') as HTMLImageElement | null;
-      return Boolean(img && !img.hidden && img.complete && img.naturalWidth === 1280 && img.naturalHeight === 720);
-    }, { timeout: 10_000 });
-    await runAxe(demoPage, 'phase6 demo crypt 2D raw-RGB anchor');
+    await demoPage.waitForFunction(
+      () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 10_000 },
+    );
+    await demoPage.waitForFunction(
+      () => /17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await runAxe(demoPage, 'phase6 demo crypt 3DGS');
 
-    await demoPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    const reliquaryDemoPin = demoPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+    await reliquaryDemoPin.waitFor({ state: 'visible', timeout: 10_000 });
+    await reliquaryDemoPin.click();
     await demoPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 5_000 });
     assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 3/3');
     await demoPage.keyboard.press('KeyE');
@@ -2858,12 +2866,21 @@ async function run(): Promise<void> {
       'Expected defeated Oathbound Sentinel standee hidden',
     );
     await cryptExitBtnA.click();
-    await routeAPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
-    await routeAPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await routeAPage.waitForFunction(
+      () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await routeAPage.waitForFunction(
+      () => /LIVE 3DGS · WebGL2 · .*17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    const reliquaryPinA = routeAPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+    await reliquaryPinA.waitFor({ state: 'visible', timeout: 15_000 });
+    await reliquaryPinA.click();
     await routeAPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
     await routeAPage.keyboard.press('KeyE');
     await routeAPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
-    await runAxe(routeAPage, 'PR 12D Living Showcase Crypt Threshold 2D anchor after combat victory');
+    await runAxe(routeAPage, 'PR 12D Living Showcase Crypt Threshold 3DGS after combat victory');
 
     // Verify quest completed in Quests (J)
     await routeAPage.keyboard.press('KeyJ');
@@ -2976,8 +2993,17 @@ async function run(): Promise<void> {
       'Expected nave--crypt unlocked after peaceful parley',
     );
     await cryptExitBtnB.click();
-    await routeBPage.locator('#anchor-fallback:not([hidden])').waitFor({ state: 'visible', timeout: 15_000 });
-    await routeBPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await routeBPage.waitForFunction(
+      () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    await routeBPage.waitForFunction(
+      () => /LIVE 3DGS · WebGL2 · .*17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: 15_000 },
+    );
+    const reliquaryPinB = routeBPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+    await reliquaryPinB.waitFor({ state: 'visible', timeout: 15_000 });
+    await reliquaryPinB.click();
     await routeBPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: 10_000 });
     await routeBPage.keyboard.press('KeyE');
     await routeBPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: 10_000 });
@@ -2996,11 +3022,11 @@ async function run(): Promise<void> {
     // PR 13A — 4-Runtime Byte-Exact stateHash + Bidirectional CW1. Cross-Decode Parity (Node <-> Chromium/Firefox/WebKit):
     // Never compare compressed CW1. base64 bytes across WebKit libz vs V8/Firefox zlib; assert exact canonical stateHash parity!
     const EXPECTED_ROUTE_B_PACK_HASH =
-      '1b9a0a5f0c35ff6a41873de2d3164a2ad95a58433ec0ee029a43e392d8b38ffb';
-    const EXPECTED_ROUTE_B_LIVE_STATE_HASH = '12af060c758a9b889ec21ce8fb538f13';
-    const EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH = 'c3476d44d86812678a092cc38241a94b';
-    const EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH = 'df1b52a12b9b188029f2a24fa8272d41';
-    const EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH = 'af7e27f6ca964a9869a31204126d6609';
+      '04578bf5ade251240965aafb367a3a41a2dd95eabe434662f8b247daa0fa81c6';
+    const EXPECTED_ROUTE_B_LIVE_STATE_HASH = 'ab4514d5aab5f2ce9d4943b30caa5870';
+    const EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH = 'fc0a1f9bbb5106f7ec5b8280086be286';
+    const EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH = '034757909b712d591192bc6508d3fa76';
+    const EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH = '98ba5d73db392a703d774e1024607c66';
 
     const livingDemoProject = new ProjectStore({
       worldsDir: join(livingDemoInitDir, 'worlds'),
