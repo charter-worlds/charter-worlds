@@ -144,23 +144,21 @@ test.describe('Phase 6 demo walkthrough, zero-touch storage & sandboxed iframe f
       await demoPage.keyboard.press('KeyE');
       await demoPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: E2E_TIMEOUTS.ui });
 
-      // Room 3: Crypt Threshold (2D raw-RGB JPEG anchor + Sealed Reliquary -> Clues 3/3)
+      // Room 3: Descend to Crypt Threshold (3rd 3DGS room ~17.9k thin-surfel .spz + 3D Sealed Reliquary pin -> Clues 3/3)
       await demoPage.locator('#exit-bar button', { hasText: /Crypt Threshold/i }).click();
-      await demoPage
-        .locator('#anchor-fallback:not([hidden])')
-        .waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.webgl });
       await demoPage.waitForFunction(
-        () => {
-          const img = document.getElementById('anchor-img') as HTMLImageElement | null;
-          return Boolean(
-            img && !img.hidden && img.complete && img.naturalWidth === 1280 && img.naturalHeight === 720,
-          );
-        },
+        () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
         { timeout: E2E_TIMEOUTS.webgl },
       );
-      await assertZeroAxeViolations(demoPage, 'phase6 demo crypt 2D raw-RGB anchor');
+      await demoPage.waitForFunction(
+        () => /17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+        { timeout: E2E_TIMEOUTS.webgl },
+      );
+      await assertZeroAxeViolations(demoPage, 'phase6 demo crypt 3DGS');
 
-      await demoPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+      const reliquaryDemoPin = demoPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+      await reliquaryDemoPin.waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.webgl });
+      await reliquaryDemoPin.click();
       await demoPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.ui });
       assert.equal((await demoPage.locator('#clue-badge').textContent())?.trim(), 'Clues 3/3');
       await demoPage.keyboard.press('KeyE');

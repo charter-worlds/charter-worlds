@@ -145,7 +145,7 @@ test.describe('CLI demo player and multi-engine pack exports', () => {
         };
         assert.equal(parsedReceipt.action, 'export-engine');
         assert.equal(parsedReceipt.target, target);
-        assert.equal(parsedReceipt.bakedRoomCount, 2);
+        assert.equal(parsedReceipt.bakedRoomCount, 3);
 
         const cwManifest = JSON.parse(readFileSync(join(targetDir, 'world.cw.json'), 'utf8')) as {
           formatVersion: number;

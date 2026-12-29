@@ -11,7 +11,12 @@ import type {
   RpgVisualBeat,
   WorkerProbeResult,
 } from '../shared/rpg-types.js';
-import type { SpdxAssetLicense, WalkWorldProject } from '../shared/schema.js';
+import {
+  enumerateDeclaredProjectAssets,
+  isNonCommercialAsset,
+  type SpdxAssetLicense,
+  type WalkWorldProject,
+} from '../shared/schema.js';
 import type { SplatFormat } from '../shared/splat-codec.js';
 import type { SplatSpawnPose } from '../shared/splat-math.js';
 import { auditTownReachability, type TownAuditFinding } from '../shared/town-audit.js';
@@ -2178,6 +2183,11 @@ export const App: React.FC = () => {
 
       {/* Town Readiness & License Audit Modal */}
       {auditModalOpen && (() => {
+        const declaredAssets = enumerateDeclaredProjectAssets(project);
+        const nonCommercialAssets = declaredAssets.filter((asset) => isNonCommercialAsset(asset));
+        const projectLevelNcAssets = nonCommercialAssets.filter(
+          (asset) => !asset.roomId && (!asset.roomIds || asset.roomIds.length === 0),
+        );
         const rows = project.rooms.map((room) => {
           const splat = room.neural.bakedSplat;
           const anchor = room.neural.canonicalAnchor;
@@ -2192,24 +2202,15 @@ export const App: React.FC = () => {
           ).length;
           const placedPortals = Object.keys(splat?.portalAnchors ?? {}).length;
           const ncReasons: string[] = [];
-          if (splat && (!splat.provenance.commercialUseAllowed || splat.provenance.license === 'CC-BY-NC-SA-4.0')) {
-            ncReasons.push(`splat (${splat.provenance.license})`);
-          }
-          if (anchor && (!anchor.provenance.commercialUseAllowed || anchor.provenance.license === 'CC-BY-NC-SA-4.0')) {
-            ncReasons.push(`anchor (${anchor.provenance.license})`);
-          }
-          for (const occAnchor of Object.values(splat?.occupantAnchors ?? {})) {
-            const prov = occAnchor.standeeVisual?.provenance;
-            if (prov && (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0')) {
-              ncReasons.push(`sprite (${prov.license})`);
-              break;
-            }
-          }
-          for (const pin of Object.values(splat?.hotspotAnchors ?? {})) {
-            const prov = pin.standeeVisual?.provenance;
-            if (prov && (!prov.commercialUseAllowed || prov.license === 'CC-BY-NC-SA-4.0')) {
-              ncReasons.push(`prop sprite (${prov.license})`);
-              break;
+          const seenReasonKeys = new Set<string>();
+          for (const asset of nonCommercialAssets) {
+            const belongsToRoom =
+              asset.roomId === room.id || Boolean(asset.roomIds?.includes(room.id));
+            if (!belongsToRoom) continue;
+            const reason = `${asset.kind} (${asset.license})`;
+            if (!seenReasonKeys.has(reason)) {
+              seenReasonKeys.add(reason);
+              ncReasons.push(reason);
             }
           }
           return {
@@ -2232,7 +2233,6 @@ export const App: React.FC = () => {
           (sum, r) => sum + Object.keys(r.neural.bakedSplat?.occupantAnchors ?? {}).length,
           0,
         );
-        const ncRoomCount = rows.filter((r) => r.ncReasons.length > 0).length;
         const reachability = auditTownReachability(project);
         const reachabilityErrors = reachability.findings.filter((f) => f.severity === 'error');
         const reachabilityWarnings = reachability.findings.filter((f) => f.severity === 'warning');
@@ -2269,9 +2269,9 @@ export const App: React.FC = () => {
                     ? `Solvable (${reachability.reachableRoomIds.length}/${rows.length} reachable)`
                     : `${reachabilityErrors.length} Reachability Issue(s)`}
                 </span>
-                <span className={`pill ${ncRoomCount > 0 ? 'warn' : 'emerald'}`}>
-                  {ncRoomCount > 0
-                    ? `${ncRoomCount} Room(s) with NC Assets`
+                <span className={`pill ${nonCommercialAssets.length > 0 ? 'warn' : 'emerald'}`}>
+                  {nonCommercialAssets.length > 0
+                    ? `${nonCommercialAssets.length} Non-Commercial Asset(s)`
                     : 'Commercial-Safe (0 NC Assets)'}
                 </span>
               </div>
@@ -2348,7 +2348,13 @@ export const App: React.FC = () => {
                           </td>
                           <td>
                             {ncReasons.length > 0 ? (
-                              <span className="pill warn">NC — {ncReasons.join(', ')}</span>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                                {ncReasons.map((reason) => (
+                                  <span key={reason} className="pill warn">
+                                    NC — {reason}
+                                  </span>
+                                ))}
+                              </div>
                             ) : (
                               <span className="pill emerald">Commercial OK</span>
                             )}
@@ -2359,6 +2365,21 @@ export const App: React.FC = () => {
                     </tbody>
                   </table>
                 </div>
+
+                {projectLevelNcAssets.length > 0 && (
+                  <div style={{ marginTop: 8 }}>
+                    <div className="field-label">
+                      Project-Level Non-Commercial Assets ({projectLevelNcAssets.length})
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                      {projectLevelNcAssets.map((asset) => (
+                        <span key={asset.path} className="pill warn">
+                          {asset.kind}: {asset.path} ({asset.license})
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {reachability.findings.length > 0 && (
                   <div style={{ marginTop: 10 }}>

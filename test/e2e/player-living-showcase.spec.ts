@@ -21,11 +21,11 @@ import {
 } from './helpers.js';
 
 const EXPECTED_ROUTE_B_PACK_HASH =
-  '1b9a0a5f0c35ff6a41873de2d3164a2ad95a58433ec0ee029a43e392d8b38ffb';
-const EXPECTED_ROUTE_B_LIVE_STATE_HASH = '12af060c758a9b889ec21ce8fb538f13';
-const EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH = 'c3476d44d86812678a092cc38241a94b';
-const EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH = 'df1b52a12b9b188029f2a24fa8272d41';
-const EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH = 'af7e27f6ca964a9869a31204126d6609';
+  '04578bf5ade251240965aafb367a3a41a2dd95eabe434662f8b247daa0fa81c6';
+const EXPECTED_ROUTE_B_LIVE_STATE_HASH = 'ab4514d5aab5f2ce9d4943b30caa5870';
+const EXPECTED_ROUTE_B_SNAPSHOT_STATE_HASH = 'fc0a1f9bbb5106f7ec5b8280086be286';
+const EXPECTED_POST_EPILOGUE_LIVE_STATE_HASH = '034757909b712d591192bc6508d3fa76';
+const EXPECTED_POST_EPILOGUE_SNAPSHOT_STATE_HASH = '98ba5d73db392a703d774e1024607c66';
 
 test.describe('PR 12D Living Showcase two-route & PR 13A 4-runtime stateHash parity', () => {
   test('Route A: out-of-order quest, defeat rewind, tactical combat victory & Crypt Threshold', async ({
@@ -190,16 +190,23 @@ test.describe('PR 12D Living Showcase two-route & PR 13A 4-runtime stateHash par
       'Expected defeated Oathbound Sentinel standee hidden',
     );
     await cryptExitBtnA.click();
-    await routeAPage
-      .locator('#anchor-fallback:not([hidden])')
-      .waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.webgl });
-    await routeAPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+    await routeAPage.waitForFunction(
+      () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+      { timeout: E2E_TIMEOUTS.webgl },
+    );
+    await routeAPage.waitForFunction(
+      () => /LIVE 3DGS · WebGL2 · .*17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+      { timeout: E2E_TIMEOUTS.webgl },
+    );
+    const reliquaryPinA = routeAPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+    await reliquaryPinA.waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.webgl });
+    await reliquaryPinA.click();
     await routeAPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.ui });
     await routeAPage.keyboard.press('KeyE');
     await routeAPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: E2E_TIMEOUTS.ui });
     await assertZeroAxeViolations(
       routeAPage,
-      'PR 12D Living Showcase Crypt Threshold 2D anchor after combat victory',
+      'PR 12D Living Showcase Crypt Threshold 3DGS after combat victory',
     );
 
     // Verify quest completed in Quests (J)
@@ -316,10 +323,17 @@ test.describe('PR 12D Living Showcase two-route & PR 13A 4-runtime stateHash par
         'Expected nave--crypt unlocked after peaceful parley',
       );
       await cryptExitBtnB.click();
-      await routeBPage
-        .locator('#anchor-fallback:not([hidden])')
-        .waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.webgl });
-      await routeBPage.locator('#inspect-bar button', { hasText: /Sealed Reliquary/i }).click();
+      await routeBPage.waitForFunction(
+        () => /Crypt Threshold/i.test(document.getElementById('room-badge')?.textContent ?? ''),
+        { timeout: E2E_TIMEOUTS.webgl },
+      );
+      await routeBPage.waitForFunction(
+        () => /LIVE 3DGS · WebGL2 · .*17\.9k splats/i.test(document.getElementById('stage-status')?.textContent ?? ''),
+        { timeout: E2E_TIMEOUTS.webgl },
+      );
+      const reliquaryPinB = routeBPage.locator('.hotspot-pin[data-hotspot-id="sealed-reliquary"]');
+      await reliquaryPinB.waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.webgl });
+      await reliquaryPinB.click();
       await routeBPage.locator('#lore-card:not([hidden])').waitFor({ state: 'visible', timeout: E2E_TIMEOUTS.ui });
       await routeBPage.keyboard.press('KeyE');
       await routeBPage.locator('#lore-card').waitFor({ state: 'hidden', timeout: E2E_TIMEOUTS.ui });

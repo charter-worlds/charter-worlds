@@ -34,8 +34,22 @@ export function isLicenseCommerciallyPermissive(license: SpdxAssetLicense): bool
   return (
     license !== 'CC-BY-NC-SA-4.0' &&
     license !== 'CC-BY-NC-4.0' &&
-    license !== 'NOASSERTION'
+    license !== 'NOASSERTION' &&
+    license !== 'UNSPECIFIED'
   );
+}
+
+/**
+ * Single shared predicate for non-commercial asset checks across server audits,
+ * bundle inspection/export, and Studio UI badges/modals.
+ * Fails closed whenever `commercialUseAllowed` is false or `license` is non-permissive
+ * (`CC-BY-NC-4.0`, `CC-BY-NC-SA-4.0`, `NOASSERTION`, or `UNSPECIFIED`).
+ */
+export function isNonCommercialAsset(prov: {
+  license: SpdxAssetLicense;
+  commercialUseAllowed: boolean;
+}): boolean {
+  return !prov.commercialUseAllowed || !isLicenseCommerciallyPermissive(prov.license);
 }
 
 /**
@@ -51,7 +65,7 @@ export function isLicenseCommerciallyPermissive(license: SpdxAssetLicense): bool
  * - hy-world / hunyuanworld / hunyuan-world / hunyuan3d / hunyuanvideo -> NOASSERTION (false)
  * - zing-0.5 / iris-5b / abot-world-0.5 / synthetic -> Apache-2.0 (true)
  * - genie-4 / genie-4-cloud -> PROPRIETARY (true under Paid Services terms)
- * - manual / unknown -> UNSPECIFIED (true)
+ * - manual / unknown -> UNSPECIFIED (false)
  */
 export function inferAssetLicenseProvenance(generatorOrProviderId?: string): {
   license: SpdxAssetLicense;
@@ -59,7 +73,7 @@ export function inferAssetLicenseProvenance(generatorOrProviderId?: string): {
 } {
   const key = (generatorOrProviderId ?? '').trim().toLowerCase();
   if (!key) {
-    return { license: 'UNSPECIFIED', commercialUseAllowed: true };
+    return { license: 'UNSPECIFIED', commercialUseAllowed: false };
   }
   if (/(?:^|[^a-z0-9])lingbot(?:[-_\s]?world)?[-_\s]?v?1(?![0-9])/.test(key)) {
     return { license: 'Apache-2.0', commercialUseAllowed: true };
@@ -110,7 +124,7 @@ export function inferAssetLicenseProvenance(generatorOrProviderId?: string): {
   if (/(?:^|[^a-z0-9])genie(?=$|[^a-z0-9])/.test(key)) {
     return { license: 'PROPRIETARY', commercialUseAllowed: true };
   }
-  return { license: 'UNSPECIFIED', commercialUseAllowed: true };
+  return { license: 'UNSPECIFIED', commercialUseAllowed: false };
 }
 
 const LivingSafeFlagIdSchema = z
