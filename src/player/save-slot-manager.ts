@@ -57,6 +57,7 @@ export interface SaveSlotStorageEnv {
 export interface SaveSlotManagerOptions {
   worldId: string;
   contentPackHash: string;
+  runtimeContractHash?: string;
   savePersistence: 'ephemeral' | 'opt-in-browser';
   probeTimeoutMs?: number;
   autosaveDebounceMs?: number;
@@ -79,6 +80,7 @@ function isQuotaError(err: unknown): boolean {
 export class SaveSlotManager {
   readonly worldId: string;
   readonly contentPackHash: string;
+  readonly runtimeContractHash?: string;
   readonly savePersistence: 'ephemeral' | 'opt-in-browser';
 
   private readonly probeTimeoutMs: number;
@@ -97,6 +99,7 @@ export class SaveSlotManager {
   constructor(options: SaveSlotManagerOptions) {
     this.worldId = options.worldId;
     this.contentPackHash = options.contentPackHash;
+    this.runtimeContractHash = options.runtimeContractHash;
     this.savePersistence = options.savePersistence;
     this.probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_IDB_PROBE_TIMEOUT_MS;
     this.autosaveDebounceMs = options.autosaveDebounceMs ?? DEFAULT_AUTOSAVE_DEBOUNCE_MS;
@@ -548,7 +551,13 @@ export class SaveSlotManager {
           verifyStateHash: true,
         });
         const snap: CharterRpgSnapshotV1 = parsed.snapshot;
-        const packMismatch = snap.contentPackHash !== this.contentPackHash;
+        const packMismatch =
+          snap.contentPackHash !== this.contentPackHash ||
+          Boolean(
+            this.runtimeContractHash &&
+              snap.runtimeContractHash &&
+              snap.runtimeContractHash !== this.runtimeContractHash,
+          );
         out.push({
           slotId,
           label: SLOT_LABELS[slotId],

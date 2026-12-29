@@ -399,10 +399,10 @@ describe('Fail-closed export preflight gate & complete world.cw.json manifest', 
     await initCharterWorkspace({ targetDir: wsDir, demo: true, living: true });
     const store = new ProjectStore({ worldsDir: join(wsDir, 'worlds') });
 
-    // Add an occupant to unbaked crypt-threshold to verify both interactables and occupants are preserved
+    // Strip bakedSplat from crypt-threshold and add an occupant to verify unbaked rooms preserve both interactables and occupants
     const proj = store.getProject(DEMO_PROJECT_ID)!;
     const crypt = proj.rooms.find((r) => r.id === 'crypt-threshold')!;
-    expect(crypt.neural.bakedSplat).toBeUndefined();
+    delete crypt.neural.bakedSplat;
     crypt.occupants.push({
       id: 'crypt-echo',
       name: 'Crypt Echo',

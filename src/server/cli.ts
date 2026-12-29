@@ -18,6 +18,7 @@ import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   SPDX_ASSET_LICENSES,
+  inferAssetLicenseProvenance,
   type SpdxAssetLicense,
 } from '../shared/schema.js';
 import {
@@ -2392,7 +2393,9 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             ...(item.state ? { stateId: item.state } : {}),
             kind: resolvedKind ?? (item.hotspot ? 'prop-strip' : 'cutout-1dir'),
             frameCount: resolvedFrameCount ?? (resolvedKind === 'turnaround-8dir' ? 8 : resolvedKind === 'turnaround-4dir' ? 4 : 1),
-            license: item.license ?? 'UNSPECIFIED',
+            license:
+              item.license ??
+              inferAssetLicenseProvenance(item.generator ?? 'cli-import-sprite').license,
             ...(sourceFrames ? { orderedFrames: sourceFrames } : { sheetPath: item.sheet }),
             dryRun: true,
           });
