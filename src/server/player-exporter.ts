@@ -18,13 +18,21 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { compileContentPack } from '../shared/rpg-compile.js';
-import type {
-  BundleManifest,
-  BundleManifestFileEntry,
-  BundleOmittedAsset,
-  WalkWorldProject,
+import {
+  serializeCharterContentPack,
+  type BundleManifest,
+  type BundleManifestFileEntry,
+  type BundleOmittedAsset,
+  type WalkWorldProject,
 } from '../shared/schema.js';
-import { SECURITY_HEADERS, logServerEvent, resolveContainedPath, type LogLevel } from './path-guard.js';
+import {
+  SECURITY_HEADERS,
+  buildAllowedHostSet,
+  isAllowedHostHeader,
+  logServerEvent,
+  resolveContainedPath,
+  type LogLevel,
+} from './path-guard.js';
 import { ProjectStore } from './project-store.js';
 import {
   TarBundleError,
@@ -90,6 +98,8 @@ export interface StartPlayerServerOptions {
   target: string;
   host?: string;
   port?: number;
+  allowNonLoopback?: boolean;
+  allowedHosts?: readonly string[];
   dataDir?: string;
   playerDistDir?: string;
   logLevel?: LogLevel;
@@ -209,7 +219,8 @@ export function exportStaticPlayer(
   }
   if (compiledRpg !== null) {
     const rpgPackPath = 'rpg/content-pack.json';
-    const rpgPackBuf = Buffer.from(JSON.stringify(compiledRpg, null, 2) + '\n', 'utf8');
+    const validatedRpgPack = serializeCharterContentPack(compiledRpg);
+    const rpgPackBuf = Buffer.from(JSON.stringify(validatedRpgPack, null, 2) + '\n', 'utf8');
     byPath.set(rpgPackPath, rpgPackBuf);
 
     const extraManifestFiles: BundleManifestFileEntry[] = [
@@ -377,6 +388,11 @@ export async function startPlayerServer(
 ): Promise<PlayerServerInstance> {
   const host = options.host ?? '127.0.0.1';
   const port = options.port ?? 4315;
+  const allowedHosts = buildAllowedHostSet({
+    bindHost: host,
+    allowNonLoopback: options.allowNonLoopback,
+    allowedHosts: options.allowedHosts,
+  });
   const startedAtMs = Date.now();
   const serviceVersion = options.version ?? readPlayerPackageVersion();
   const playerDistReal = resolvePlayerDistDir(options.playerDistDir);
@@ -439,7 +455,8 @@ export async function startPlayerServer(
       if (!latest) return null;
       const compiled = compileContentPack(latest);
       if (!compiled) return null;
-      return Buffer.from(JSON.stringify(compiled, null, 2) + '\n', 'utf8');
+      const validatedRpgPack = serializeCharterContentPack(compiled);
+      return Buffer.from(JSON.stringify(validatedRpgPack, null, 2) + '\n', 'utf8');
     }
     if (relPath.startsWith('anchors/')) {
       const latest = projectStore.getProject(projectId);
@@ -474,6 +491,14 @@ export async function startPlayerServer(
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const method = req.method ?? 'GET';
+    if (!isAllowedHostHeader(req.headers.host, allowedHosts)) {
+      logServerEvent(options.logLevel, 'verbose', 'player', 'forbidden_host', {
+        host: Array.isArray(req.headers.host) ? req.headers.host.join(', ') : (req.headers.host ?? null),
+      });
+      sendPlayerResponse(res, method, 403, 'text/plain; charset=utf-8', 'Forbidden');
+      return;
+    }
+
     if (method !== 'GET' && method !== 'HEAD') {
       sendPlayerResponse(
         res,

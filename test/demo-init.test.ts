@@ -37,6 +37,7 @@ import {
   generateSyntheticChapelSplatPly,
 } from '../src/shared/splat-codec.js';
 import { auditTownReachability } from '../src/shared/town-audit.js';
+import { WALK_CELL_BLOCKED, decodeWalkGrid } from '../src/shared/walk-grid-runtime.js';
 
 const tempDirs: string[] = [];
 
@@ -328,7 +329,7 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     expect(existsSync(join(outDir, 'anchors/crypt-threshold.jpg'))).toBe(true);
   });
 
-  it('scaffolds solvable multi-genre starter workspaces and --town layout via real dist/server/cli.js', () => {
+  it('scaffolds solvable multi-genre starter workspaces and --town layout via real dist/server/cli.js', async () => {
     const cliPath = resolve(process.cwd(), 'dist/server/cli.js');
     const genres = ['gothic', 'frontier', 'scifi', 'noir'] as const;
 
@@ -359,29 +360,74 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
       }
     }
 
-    const townDir = makeTempDir('cw-init-genre-scifi-town-');
-    const townStdout = execFileSync(
-      process.execPath,
-      [cliPath, 'init', townDir, '--genre', 'scifi', '--town', '--json'],
-      { encoding: 'utf8' },
-    );
-    const townResult = JSON.parse(townStdout.trim()) as {
-      action: string;
-      projectJsonPath: string;
-      roomCount: number;
-      solvable: boolean;
+    const expectedTownRoomsByGenre: Record<(typeof genres)[number], readonly string[]> = {
+      gothic: ['market-square', 'anchor-inn', 'clockmaker-workshop'],
+      frontier: ['market-square', 'anchor-inn', 'clockmaker-workshop'],
+      scifi: ['docking-concourse', 'hydroponics-bay', 'comms-relay'],
+      noir: ['rainline-alley', 'precinct-office', 'late-night-diner'],
     };
-    expect(townResult.action).toBe('init');
-    expect(townResult.solvable).toBe(true);
-    expect(townResult.roomCount).toBeGreaterThanOrEqual(3);
 
-    const townRaw = JSON.parse(readFileSync(townResult.projectJsonPath, 'utf8'));
-    const townParsed = WalkWorldProjectSchema.safeParse(townRaw);
-    expect(townParsed.success).toBe(true);
-    if (townParsed.success) {
-      const townAudit = auditTownReachability(townParsed.data);
-      expect(townAudit.solvable).toBe(true);
-      expect(townAudit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+    for (const genre of genres) {
+      const townDir = makeTempDir(`cw-init-genre-${genre}-town-`);
+      const townStdout = execFileSync(
+        process.execPath,
+        [cliPath, 'init', townDir, '--genre', genre, '--town', '--json'],
+        { encoding: 'utf8' },
+      );
+      const townResult = JSON.parse(townStdout.trim()) as {
+        action: string;
+        projectId: string;
+        projectJsonPath: string;
+        roomCount: number;
+        splatCount: number;
+        solvable: boolean;
+      };
+      expect(townResult.action).toBe('init');
+      expect(townResult.solvable).toBe(true);
+      expect(townResult.roomCount).toBe(3);
+      expect(townResult.splatCount).toBe(3);
+
+      const townRaw = JSON.parse(readFileSync(townResult.projectJsonPath, 'utf8'));
+      const townParsed = WalkWorldProjectSchema.safeParse(townRaw);
+      expect(townParsed.success).toBe(true);
+      if (townParsed.success) {
+        const project = townParsed.data;
+        expect(project.rooms.map((r) => r.id)).toEqual(expectedTownRoomsByGenre[genre]);
+        expect(project.startingRoomId).toBe(expectedTownRoomsByGenre[genre][0]);
+
+        for (const room of project.rooms) {
+          const splat = room.neural.bakedSplat;
+          expect(splat).toBeDefined();
+          expect(splat?.format).toBe('spz');
+          expect(splat?.relativePath).toBe(`splats/${room.id}.spz`);
+          expect(splat?.provenance.license).toBe('MIT');
+          expect(splat?.provenance.commercialUseAllowed).toBe(true);
+          expect(splat?.walkGrid).toBeDefined();
+
+          const splatPath = join(townDir, 'worlds', project.id, splat!.relativePath);
+          expect(existsSync(splatPath)).toBe(true);
+          const splatBytes = readFileSync(splatPath);
+          expect(splatBytes.byteLength).toBe(splat!.byteLength);
+          expect(sha256(splatBytes)).toBe(splat!.sha256);
+
+          const decoded = await decodeSplatBytes(splatBytes, 'spz');
+          expect(decoded.format).toBe('spz');
+          expect(decoded.originalCount).toBe(splat!.gaussianCount);
+
+          const grid = decodeWalkGrid(splat!.walkGrid!);
+          let walkableCells = 0;
+          for (let i = 0; i < grid.cells.length; i++) {
+            if (grid.cells[i] !== WALK_CELL_BLOCKED) walkableCells++;
+          }
+          expect(walkableCells).toBeGreaterThan(100);
+        }
+
+        const townAudit = auditTownReachability(project);
+        expect(townAudit.solvable).toBe(true);
+        expect(townAudit.reachableRoomIds).toHaveLength(3);
+        expect(townAudit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
+        expect(townAudit.findings.filter((f) => f.code === 'ORPHAN_HOTSPOT_ANCHOR')).toHaveLength(0);
+      }
     }
   });
 });
