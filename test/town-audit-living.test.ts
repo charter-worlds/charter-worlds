@@ -712,6 +712,237 @@ describe('PR 10A 5-Pass Polynomial Auditor (Living Worlds)', () => {
     expect(retryAudit.reachableRoomIds).toEqual(['r0', 'r1']);
   });
 
+  it('Pass 5: catches raw WalkGrid walls, unwalkable spawn/entry poses, trapped entryPoses (even with zero solid occupants), and attributes buried spawns to the exact overlapping disc', () => {
+    const makeGrid = (width: number, height: number, cells: Uint16Array) => ({
+      version: 1 as const,
+      cellSizeMeters: 0.1,
+      width,
+      height,
+      originX: 0,
+      originY: 0,
+      originZ: 0,
+      heightStepMeters: 0.002,
+      rleBase64: encodeWalkGridRle(cells),
+      sourceTransformHash: '0'.repeat(16),
+      reachableCellCount: cells.filter((c) => c !== WALK_CELL_BLOCKED).length,
+    });
+
+    // 1. unwalkable-spawn-pose: zero solid occupants, spawnPose > 1.5 m from any walkable cell
+    {
+      const width = 40;
+      const height = 40;
+      const cells = new Uint16Array(width * height).fill(WALK_CELL_BLOCKED);
+      // Only top-right corner (x in [2.5, 4.0], z in [2.5, 4.0]) is walkable
+      for (let gz = 25; gz < 40; gz++) {
+        for (let gx = 25; gx < 40; gx++) {
+          cells[gz * width + gx] = 0;
+        }
+      }
+      const room = makeRoom('void-spawn', 'Void Spawn Room', {
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            spawnPose: { position: [0.3, 1.65, 0.3], yawDeg: 0, moveRadiusMeters: 6 },
+            portalAnchors: {
+              'void--out': { position: [3.2, 1.4, 3.2], triggerRadiusMeters: 0.6, walkThroughEnabled: true },
+            },
+            walkGrid: makeGrid(width, height, cells),
+          }),
+        },
+      });
+      const audit = auditTownReachability(makeLivingProject([room], []));
+      expect(audit.solvable).toBe(false);
+      expect(audit.findings.some((f) => f.code === 'WALKGRID_UNWALKABLE_POSE' && f.severity === 'error')).toBe(true);
+    }
+
+    // 2. raw-walkgrid-unreachable-portal: zero solid occupants, solid raw WalkGrid wall bisects spawnPose from portal & hotspot
+    {
+      const width = 20;
+      const height = 40;
+      const cells = new Uint16Array(width * height).fill(0);
+      // Horizontal raw WalkGrid wall across z = 2.0 m (gz = 19..21)
+      for (let gz = 19; gz <= 21; gz++) {
+        for (let gx = 0; gx < width; gx++) {
+          cells[gz * width + gx] = WALK_CELL_BLOCKED;
+        }
+      }
+      const room = makeRoom('walled-hall', 'Walled Hall', {
+        interactables: [{ id: 'far-shrine', name: 'Far Shrine', visualPrompt: 'shrine', distanceHint: 'far' }],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            spawnPose: { position: [1.0, 1.65, 0.5], yawDeg: 0, moveRadiusMeters: 6 },
+            portalAnchors: {
+              'walled--out': { position: [1.0, 1.4, 3.5], triggerRadiusMeters: 0.6, walkThroughEnabled: true },
+            },
+            hotspotAnchors: {
+              'far-shrine': { position: [1.0, 1.2, 3.6] },
+            },
+            walkGrid: makeGrid(width, height, cells),
+          }),
+        },
+      });
+      const audit = auditTownReachability(makeLivingProject([room], []));
+      expect(audit.solvable).toBe(false);
+      expect(
+        audit.findings.some(
+          (f) => f.code === 'WALKGRID_PATH_UNREACHABLE' && f.severity === 'error' && f.exitId === 'walled--out',
+        ),
+      ).toBe(true);
+      expect(
+        audit.findings.some(
+          (f) =>
+            f.code === 'WALKGRID_PATH_UNREACHABLE' && f.severity === 'error' && f.interactableId === 'far-shrine',
+        ),
+      ).toBe(true);
+    }
+
+    // 3. trapped-entry-pose: zero solid occupants, spawnPose reaches portal, but entryPose is trapped in a walled-off pocket
+    {
+      const width = 40;
+      const height = 40;
+      const cells = new Uint16Array(width * height).fill(0);
+      // Vertical raw WalkGrid wall at gx = 20..21 splitting left (spawn + portal) from right (trapped entryPose)
+      for (let gz = 0; gz < height; gz++) {
+        cells[gz * width + 20] = WALK_CELL_BLOCKED;
+        cells[gz * width + 21] = WALK_CELL_BLOCKED;
+      }
+      const room = makeRoom('trapped-entry', 'Trapped Entry Room', {
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            spawnPose: { position: [0.8, 1.65, 0.8], yawDeg: 0, moveRadiusMeters: 6 },
+            entryPoses: {
+              'from-crypt': { position: [3.2, 1.65, 2.0], yawDeg: 180, moveRadiusMeters: 6 },
+            },
+            portalAnchors: {
+              'entry--out': { position: [0.8, 1.4, 3.2], triggerRadiusMeters: 0.6, walkThroughEnabled: true },
+            },
+            walkGrid: makeGrid(width, height, cells),
+          }),
+        },
+      });
+      const audit = auditTownReachability(makeLivingProject([room], []));
+      expect(audit.solvable).toBe(false);
+      expect(
+        audit.findings.some(
+          (f) =>
+            f.code === 'WALKGRID_PATH_UNREACHABLE' &&
+            f.severity === 'error' &&
+            f.exitId === 'entry--out' &&
+            f.message.includes('entryPose "from-crypt"'),
+        ),
+      ).toBe(true);
+    }
+
+    // 4. Buried spawn attribution: two solid occupants where the SECOND occupant overlaps spawnPose -> attributes to second, NOT first
+    {
+      const width = 30;
+      const height = 30;
+      const cells = new Uint16Array(width * height).fill(0);
+      const room = makeRoom('buried-spawn', 'Buried Spawn Room', {
+        occupants: [
+          {
+            id: 'alpha-far',
+            name: 'Alpha Far',
+            role: 'npc',
+            appearancePrompt: 'distant monk',
+            waitForTrigger: true,
+          },
+          {
+            id: 'beta-overlap',
+            name: 'Beta Overlap',
+            role: 'npc',
+            appearancePrompt: 'overlapping guard',
+            waitForTrigger: true,
+          },
+        ],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            spawnPose: { position: [0.5, 1.65, 0.5], yawDeg: 0, moveRadiusMeters: 6 },
+            occupantAnchors: {
+              'alpha-far': {
+                position: [2.5, 0, 2.5],
+                facingYawDeg: 0,
+                collisionRadiusMeters: 0.3,
+                interactRadiusMeters: 1.8,
+                solid: true,
+              },
+              'beta-overlap': {
+                position: [0.5, 0, 0.5],
+                facingYawDeg: 0,
+                collisionRadiusMeters: 0.3,
+                interactRadiusMeters: 1.8,
+                solid: true,
+              },
+            },
+            walkGrid: makeGrid(width, height, cells),
+          }),
+        },
+      });
+      const audit = auditTownReachability(makeLivingProject([room], []));
+      expect(audit.solvable).toBe(false);
+      const buriedFindings = audit.findings.filter((f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH');
+      expect(buriedFindings).toHaveLength(1);
+      expect(buriedFindings[0]!.occupantId).toBe('beta-overlap');
+      expect(buriedFindings[0]!.message).toContain('beta-overlap');
+      expect(buriedFindings[0]!.message).not.toContain('alpha-far');
+    }
+
+    // 5. Buried spawn attribution when an always-solid prop overlaps spawnPose while an occupant is elsewhere
+    {
+      const width = 30;
+      const height = 30;
+      const cells = new Uint16Array(width * height).fill(0);
+      const room = makeRoom('buried-prop', 'Buried Prop Room', {
+        occupants: [
+          {
+            id: 'alpha-far',
+            name: 'Alpha Far',
+            role: 'npc',
+            appearancePrompt: 'distant monk',
+            waitForTrigger: true,
+          },
+        ],
+        interactables: [{ id: 'stone-pillar', name: 'Stone Pillar', visualPrompt: 'pillar', distanceHint: 'midground' }],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            spawnPose: { position: [0.5, 1.65, 0.5], yawDeg: 0, moveRadiusMeters: 6 },
+            occupantAnchors: {
+              'alpha-far': {
+                position: [2.5, 0, 2.5],
+                facingYawDeg: 0,
+                collisionRadiusMeters: 0.3,
+                interactRadiusMeters: 1.8,
+                solid: true,
+              },
+            },
+            hotspotAnchors: {
+              'stone-pillar': {
+                position: [0.5, 0, 0.5],
+                propMachine: {
+                  initialState: 'solid',
+                  states: [{ id: 'solid', visible: true, collisionRadiusMeters: 0.35 }],
+                  transitions: [],
+                },
+              },
+            },
+            walkGrid: makeGrid(width, height, cells),
+          }),
+        },
+      });
+      const audit = auditTownReachability(makeLivingProject([room], []));
+      expect(audit.solvable).toBe(false);
+      const buriedFindings = audit.findings.filter((f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH');
+      expect(buriedFindings).toHaveLength(1);
+      expect(buriedFindings[0]!.interactableId).toBe('stone-pillar');
+      expect(buriedFindings[0]!.occupantId).toBeUndefined();
+      expect(buriedFindings[0]!.message).toContain('stone-pillar');
+    }
+  });
+
   it('Pass 1: catches consume-vs-require-item-softlock for single consumer + distinct non-consuming gate (and clears with extra supply or same-site check)', () => {
     const r0 = makeRoom('r0', 'Market', {
       occupants: [
