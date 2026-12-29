@@ -12,13 +12,14 @@ import { dirname, resolve } from 'node:path';
 import { CW_SCHEMA_VERSION, buildRoomCollisionGlb } from '../shared/glb-writer.js';
 import { inferRoomAcousticProfile, type RoomAcousticProfile } from '../shared/player-state.js';
 import { compileContentPack } from '../shared/rpg-compile.js';
-import type {
-  BundleOmittedAsset,
-  EquipmentRarityKey,
-  EquipmentSlotKey,
-  OccupantAiProfile,
-  OccupantCombatStats,
-  RoomNode,
+import {
+  serializeCharterContentPack,
+  type BundleOmittedAsset,
+  type EquipmentRarityKey,
+  type EquipmentSlotKey,
+  type OccupantAiProfile,
+  type OccupantCombatStats,
+  type RoomNode,
 } from '../shared/schema.js';
 import {
   DEFAULT_SPLAT_SPAWN_POSE,
@@ -580,30 +581,10 @@ export function exportEnginePack(
   const compiledRpg = compileContentPack(project);
   if (compiledRpg) {
     rpgPackFile = 'rpg/content-pack.json';
+    const validatedRpgPack = serializeCharterContentPack(compiledRpg);
     byPath.set(
       rpgPackFile,
-      Buffer.from(
-        JSON.stringify(
-          {
-            cwSchemaVersion: CW_SCHEMA_VERSION,
-            worldId: compiledRpg.worldId,
-            startingRoomId: compiledRpg.startingRoomId,
-            seed: compiledRpg.seed,
-            rulesetId: compiledRpg.rulesetId,
-            contentPackHash: compiledRpg.contentPackHash,
-            contentPack: compiledRpg.contentPack,
-            ...(compiledRpg.equipmentCatalog.length > 0
-              ? { equipmentCatalog: compiledRpg.equipmentCatalog }
-              : {}),
-            ...(Object.keys(compiledRpg.occupantCombatMeta).length > 0
-              ? { occupantCombatMeta: compiledRpg.occupantCombatMeta }
-              : {}),
-          },
-          null,
-          2,
-        ) + '\n',
-        'utf8',
-      ),
+      Buffer.from(JSON.stringify(validatedRpgPack, null, 2) + '\n', 'utf8'),
     );
   }
 
