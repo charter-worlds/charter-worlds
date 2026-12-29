@@ -49,7 +49,6 @@ jobs:
         run: npm run verify:notices
 
       - name: Run Vitest coverage report
-        if: matrix.node-version == 22
         run: npm run test:coverage
 
       - name: Verify cross-platform reproducible build
@@ -58,7 +57,7 @@ jobs:
 
       - name: Verify Atlas architectural boundary map
         if: matrix.node-version == 24
-        run: npx --yes @dogfood-lab/atlas@1.29.0 check
+        run: npx --no-install atlas check
 
       - name: Client & player bundle secret & server-import check
         run: |
@@ -179,8 +178,8 @@ jobs:
 
   e2e-webkit-smoke:
     name: e2e-webkit-smoke
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
     permissions:
       contents: read
 
@@ -202,8 +201,14 @@ jobs:
       - name: Build client, player, and server bundles
         run: npm run build
 
-      - name: Install Playwright WebKit
-        run: ./node_modules/.bin/playwright install webkit
+      - name: Install Playwright WebKit, Xvfb, and Mesa software WebGL2 libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1
+          ./node_modules/.bin/playwright install --with-deps webkit
 
       - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
-        run: ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          GALLIUM_DRIVER: llvmpipe
+        run: xvfb-run --auto-servernum --server-args='-screen 0 1440x900x24' ./node_modules/.bin/tsx test/e2e/studio-smoke.pw.ts --browser webkit

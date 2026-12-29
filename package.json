@@ -123,6 +123,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
+    "@dogfood-lab/atlas": "1.29.0",
     "@eslint/js": "^10.0.1",
     "@google/genai": "^3.8.0",
     "@mcptoolshop/voice-soundboard-core": "^1.2.0",
