@@ -370,11 +370,12 @@ describe('bridgeStarterPack', () => {
     const outManifest = join(outDir, 'sprite-manifest.json');
     await bridgeStarterPack({ worldDir, outManifestPath: outManifest });
 
-    const tsxBin = resolve(process.cwd(), 'node_modules', '.bin', 'tsx');
     const cliTs = resolve(process.cwd(), 'src', 'server', 'cli.ts');
     const rawOut = execFileSync(
-      tsxBin,
+      process.execPath,
       [
+        '--import',
+        'tsx',
         cliTs,
         'import-sprite',
         projectId,
@@ -385,7 +386,7 @@ describe('bridgeStarterPack', () => {
         '--dry-run',
         '--json',
       ],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
     );
     const parsed = JSON.parse(rawOut) as {
       action: string;
