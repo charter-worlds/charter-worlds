@@ -120,7 +120,10 @@ describe('PR 13C — Soak Harness, Pre-Release release.yml, Daily soak.yml & Zer
       requireGc: false,
     });
 
-    expect(res.ok).toBe(true);
+    expect(
+      res.ok,
+      `parserOk=${String(res.parserSoak.ok)} memOk=${String(res.memorySoak.ok)} heapGrowthMiB=${String(res.memorySoak.heapGrowthMiB)}`,
+    ).toBe(true);
     expect(res.status).toBe('SOAK_CHECKS_OK');
 
     // Adversarial parser DoS checks across all 10 parser buckets

@@ -11,6 +11,8 @@ import { dirname, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { Readable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { gzipSync } from 'node:zlib';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -965,7 +967,19 @@ export async function runSessionMemoryLeakSoak(options = {}) {
   const maxHeapGrowthMiB = Number(options.maxHeapGrowthMiB ?? 32);
   const requireGc = Boolean(options.requireGc ?? false);
 
-  const gcExposed = typeof globalThis.gc === 'function';
+  let gcFn = typeof globalThis.gc === 'function' ? globalThis.gc : null;
+  if (!gcFn && !requireGc) {
+    try {
+      setFlagsFromString('--expose_gc');
+      const vmGc = runInNewContext('gc');
+      if (typeof vmGc === 'function') {
+        gcFn = vmGc;
+      }
+    } catch {
+      // Fall back to uncollected heap measurement if V8 flag updates are restricted
+    }
+  }
+  const gcExposed = typeof gcFn === 'function';
   if (requireGc && !gcExposed) {
     throw new Error('runSessionMemoryLeakSoak requires node --expose-gc when requireGc is true.');
   }
@@ -1006,9 +1020,9 @@ export async function runSessionMemoryLeakSoak(options = {}) {
   }
 
   const forceGc = () => {
-    if (gcExposed) {
-      globalThis.gc();
-      globalThis.gc();
+    if (gcFn) {
+      gcFn();
+      gcFn();
     }
   };
 
