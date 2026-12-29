@@ -70,7 +70,10 @@ async function launchBrowserEngine(engine: BrowserEngine): Promise<Browser> {
     });
   }
   if (engine === 'webkit') {
-    return webkit.launch({ headless: true });
+    // On Linux CI under Xvfb (DISPLAY set), launch headed with Mesa llvmpipe software WebGL2;
+    // on macOS (or when DISPLAY is unset), continue launching headlessly.
+    const useLinuxXvfb = process.platform === 'linux' && Boolean(process.env.DISPLAY);
+    return webkit.launch({ headless: !useLinuxXvfb });
   }
   return chromium.launch({
     headless: true,
@@ -1105,7 +1108,7 @@ async function run(): Promise<void> {
     });
     await page.locator('img[alt*="prop standee strip"]').first().waitFor({
       state: 'visible',
-      timeout: 20_000,
+      timeout: 30_000,
     });
     await runAxe(page, 'PR 11D PropStateMachine and prop-strip WebP upload');
 
