@@ -231,6 +231,7 @@ describe('PR 11D: Hotspot prop-strip HTTP upload, SPDX gating & Multi-Engine Exp
       const strippedBundle = exportProjectBundle(store, project.id, {
         commercialOnly: true,
         stripNc: true,
+        allowUnsolvable: true,
       });
       expect(
         strippedBundle.manifest.omittedAssets.some((a) => a.path.startsWith('sprites/')),

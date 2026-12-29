@@ -1077,6 +1077,7 @@ export async function buildExportedPlayerWorlds(
           '--data-dir',
           voicedDataDir,
           '--commercial-only',
+          '--allow-unsolvable',
         ],
         { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
       );

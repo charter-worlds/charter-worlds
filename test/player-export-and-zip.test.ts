@@ -575,6 +575,7 @@ describe('PR 5C CLI Parsers & Built dist/server/cli.js Real-Boundary Commands', 
       zipPath: resolve('./out.zip'),
       commercialOnly: true,
       stripNc: true,
+      allowUnsolvable: false,
       dataDir: resolve('./data-x'),
     });
     expect(

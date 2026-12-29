@@ -317,6 +317,8 @@ test.describe('Studio authoring, exports & in-process play mode', () => {
     await page.getByLabel('New quest name').fill('Relight the Nave');
     await page.getByRole('button', { name: '+ Quest' }).click();
     await page.getByText(/Stage #1/i).waitFor({ timeout: E2E_TIMEOUTS.ui });
+    await page.locator('#qs-ev-relight-the-nave-stage-1').selectOption('zone-entered');
+    await page.locator('#qs-room-relight-the-nave-stage-1').selectOption('chapel-nave');
 
     // PR 11D: Configure Merchant Barter Swap + upload pre-baked .wav voice stem on greet node in DialogueAuthoringPanel
     await page.getByLabel('Merchant Barter Swap').first().check();
@@ -539,13 +541,41 @@ test.describe('Studio authoring, exports & in-process play mode', () => {
     await assertZeroAxeViolations(page, 'town audit modal open');
     await assertDialogFocusTrapAndRestore(page, auditDialog, auditBtn, 'Studio Town Audit modal');
 
-    // 6. Export real .cwbundle.tgz AND Export Web Player (.zip) from Studio UI
+    // 6. Export real .cwbundle.tgz (verifying HTTP 422 UNSOLVABLE_WORLD preflight gate + Allow unsolvable draft opt-in) AND Export Web Player (.zip) from Studio UI
+    await page.getByRole('tab', { name: /Cast & Rules/i }).click();
+    await page.locator('#item-eq-reqtags-warden-blade').fill('unobtainable_draft_tag');
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
     await exportDialog.waitFor({ timeout: E2E_TIMEOUTS.ui });
+    await exportDialog.getByTestId('export-preflight-callout').waitFor({ timeout: E2E_TIMEOUTS.ui });
+
+    const preflightErrFloor = collectors.consoleErrors.length;
+    const [preflight422Resp] = await Promise.all([
+      page.waitForResponse(
+        (resp) =>
+          resp.url().includes('/api/projects/chapel-threshold/bundle') && resp.status() === 422,
+        { timeout: E2E_TIMEOUTS.download },
+      ),
+      exportDialog.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
+    ]);
+    assert.equal(
+      preflight422Resp.status(),
+      422,
+      'Expected HTTP 422 UNSOLVABLE_WORLD without allowUnsolvable=1',
+    );
+    await exportDialog.getByText(/UNSOLVABLE_WORLD/i).waitFor({ timeout: E2E_TIMEOUTS.ui });
+    for (let ci = collectors.consoleErrors.length - 1; ci >= preflightErrFloor; ci--) {
+      if (/status of 422\b/i.test(collectors.consoleErrors[ci] ?? '')) {
+        collectors.consoleErrors.splice(ci, 1);
+      }
+    }
+    await assertZeroAxeViolations(page, 'export modal 422 unsolvable preflight gate');
+
+    const allowUnsolvableCheckbox = exportDialog.getByLabel(/Allow unsolvable draft/i);
+    await allowUnsolvableCheckbox.check();
 
     const [download] = await Promise.all([
       page.waitForEvent('download', { timeout: E2E_TIMEOUTS.download }),
-      page.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
+      exportDialog.getByRole('button', { name: /Download \.cwbundle\.tgz/i }).click(),
     ]);
     const suggestedName = download.suggestedFilename();
     assert.match(suggestedName, /\.cwbundle\.tgz$/);
@@ -623,12 +653,16 @@ test.describe('Studio authoring, exports & in-process play mode', () => {
       assert.equal(actualSha, fileEntry.sha256, `SHA-256 mismatch on ${fileEntry.path}`);
     }
 
+    // Restore solvable draft state and reset allowUnsolvable before Web Player & Engine Pack exports
+    await page.locator('#item-eq-reqtags-warden-blade').fill('');
+
     // Download Export Web Player (.zip) via Studio UI and verify PKZIP magic + index.html at ZIP root
     await page.getByRole('button', { name: 'Export .cwbundle' }).click();
     await exportDialog.waitFor({ timeout: E2E_TIMEOUTS.ui });
+    await exportDialog.getByLabel(/Allow unsolvable draft/i).uncheck();
     const [playerZipDownload] = await Promise.all([
       page.waitForEvent('download', { timeout: E2E_TIMEOUTS.download }),
-      page.getByRole('button', { name: /Export Web Player \(\.zip\)/i }).click(),
+      exportDialog.getByRole('button', { name: /Export Web Player \(\.zip\)/i }).click(),
     ]);
     const playerZipName = playerZipDownload.suggestedFilename();
     assert.match(playerZipName, /-player\.zip$/);

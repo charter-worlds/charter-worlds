@@ -380,6 +380,19 @@ export const BundleOmittedAssetSchema = z
   .strict();
 export type BundleOmittedAsset = z.infer<typeof BundleOmittedAssetSchema>;
 
+export const BundleAuditSummarySchema = z
+  .object({
+    solvable: z.boolean(),
+    roomCount: z.number().int().nonnegative(),
+    bakedRoomCount: z.number().int().nonnegative(),
+    reachableRoomCount: z.number().int().nonnegative(),
+    discoverableCount: z.number().int().nonnegative(),
+    errorCount: z.number().int().nonnegative(),
+    warningCount: z.number().int().nonnegative(),
+  })
+  .strict();
+export type BundleAuditSummary = z.infer<typeof BundleAuditSummarySchema>;
+
 export const BundleManifestSchema = z
   .object({
     schemaVersion: z.literal(1),
@@ -388,6 +401,7 @@ export const BundleManifestSchema = z
     commercialOnly: z.boolean(),
     files: z.array(BundleManifestFileEntrySchema),
     omittedAssets: z.array(BundleOmittedAssetSchema),
+    auditSummary: BundleAuditSummarySchema.optional(),
   })
   .strict();
 export type BundleManifest = z.infer<typeof BundleManifestSchema>;

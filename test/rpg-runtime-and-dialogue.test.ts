@@ -264,6 +264,7 @@ describe('PR 10C Player Export Isolation & Core Bundle Budget (<= 30 KiB gz9)', 
       outDir: rpgOut,
       zipPath: join(base, 'rpg.zip'),
       playerDistDir: PLAYER_DIST_DIR,
+      allowUnsolvable: true,
     });
     const rpgAssetFiles = readdirSync(join(rpgOut, 'assets'));
     expect(rpgExport.fileCount).toBeGreaterThan(pureExport.fileCount);
