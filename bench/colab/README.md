@@ -1,10 +1,10 @@
 # Track B — `colab-runner` Open-Source World-Model Bake-Off Lane
 
-Benchmarks three Apache-2.0 open-source candidates on Google Colab via `E:/AI/colab-runner`:
+Benchmarks two commercial-safe Apache-2.0 open-source candidates and one research-only model on Google Colab via `E:/AI/colab-runner`:
 
 1. **`Zing-0.5`** (`seedleap/zing-0.5`, 5B, `832×480 @ 24 fps`, WASD/IJKL + live mid-rollout text steering)
 2. **`ABot-World-0.5 Iris-5B`** (`acvlab/ABot-World-0-5-5B-Iris`, `1280×704 @ 17–21 fps`, `1.2 s` TTFF, image-anchored)
-3. **`FlashWorld`** (single-image → `.spz` 3D Gaussian Splat baked in ~7 s → browser walks at 60–120 FPS at `$0/s`)
+3. **`FlashWorld`** (`Apache-2.0 (code) / CC-BY-NC-SA-4.0 (weights - research ceiling only)`; single-image → `.spz` 3D Gaussian Splat baked in ~7 s → browser walks at 60–120 FPS at `$0/s`)
 
 ## Matrix & 5-Gate Rubric
 

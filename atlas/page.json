@@ -114,7 +114,8 @@
       "kind": "place",
       "readers": [
         ".github",
-        "bench"
+        "bench",
+        "scripts"
       ],
       "target": "bench/colab/eval-matrix.json",
       "tests": 1,
@@ -125,71 +126,26 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 11,
+      "added": 0,
       "assigned": 0,
-      "changed": 9,
+      "changed": 0,
       "moved": 0,
-      "parts": 3,
-      "removed": 1,
+      "parts": 1,
+      "removed": 7,
       "unassigned": 0
     },
     "items": [
       {
-        "kind": "door",
-        "sentence": "CI now also checks playwright.config.ts.",
-        "subjects": [
-          ".github/workflows/ci.yml",
-          "playwright.config.ts"
-        ]
-      },
-      {
-        "kind": "door",
-        "sentence": "CI no longer runs test/e2e/studio-smoke.pw.ts.",
-        "subjects": [
-          ".github/workflows/ci.yml",
-          "test/e2e/studio-smoke.pw.ts"
-        ]
-      },
-      {
-        "kind": "door",
-        "sentence": "Release now also checks playwright.config.ts.",
-        "subjects": [
-          ".github/workflows/release.yml",
-          "playwright.config.ts"
-        ]
-      },
-      {
-        "kind": "door",
-        "sentence": "And 1 more change to a door.",
-        "subjects": []
-      },
-      {
-        "kind": "landing",
-        "sentence": "playwright.config.ts is now read by test/webkit-linux-ci-soak.test.ts.",
-        "subjects": [
-          "playwright.config.ts",
-          "test/webkit-linux-ci-soak.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "test/e2e/ is now read by playwright.config.ts.",
-        "subjects": [
-          "test/e2e/",
-          "playwright.config.ts"
-        ]
-      },
-      {
         "kind": "counts",
-        "sentence": "11 files added, 1 removed and 9 changed content, across 3 parts.",
+        "sentence": "Nothing structural changed since 2026-12-29; 7 files removed.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "f8b2f744619067bf89efc9286ed5ce9f80e3fbc6",
-      "generatedAt": "2026-12-29T05:11:47.176Z"
+      "commit": "138b0307485c26d05b744b6c7fe6ea7ac3d47623",
+      "generatedAt": "2026-12-29T05:49:49.806Z"
     },
-    "unchanged": false
+    "unchanged": true
   },
   "changesTogether": [
     {
@@ -273,7 +229,7 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "2541356cd231858668b69816f1e6b5bf4d5b8f08",
+  "commit": "7b6ca842daac6f54274e2bb463c8b865069182f7",
   "defaultBranch": "main",
   "derived": "14 parts, mostly TypeScript (213 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
@@ -1079,12 +1035,12 @@
       "writers": []
     }
   ],
-  "generatedAt": "2026-12-29T05:26:45.851Z",
+  "generatedAt": "2026-12-29T05:52:47.465Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
-    "21 writes and 45 reads use paths built at run time and are not named here.",
-    "79 writes and 127 reads go to a path their caller passes, not to this repository.",
-    "11 writes and 24 reads go to a temporary directory, not to this repository.",
+    "21 writes and 48 reads use paths built at run time and are not named here.",
+    "79 writes and 144 reads go to a path their caller passes, not to this repository.",
+    "13 writes and 24 reads go to a temporary directory, not to this repository.",
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
     "8 reads go to the directory the command is run in, not to this repository.",
     "75 commands are built at run time and not followed, 62 of them in tests.",

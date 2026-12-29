@@ -21,20 +21,47 @@ interface VerifySiteDocsStats {
   glbExtraKeysChecked: number;
   worldManifestKeysChecked: number;
   jsonFencesValidated: number;
+  benchModelsChecked: number;
+  releaseDocsChecked: number;
+  readmeTranslationsChecked: number;
 }
 
 interface VerifySiteDocsModule {
   extractCanonicalTownAuditCodes(src: string): string[];
   extractSidebarSlugs(src: string): string[];
-  extractJsonFences(src: string): Array<{ startLine: number; content: string; unclosed?: boolean }>;
+  extractCliTokensFromHelp(cliHelp: string): { subcommands: Set<string>; flags: Set<string> };
+  extractCliTokensFromReference(refMd: string): { subcommands: Set<string>; flags: Set<string> };
+  extractEngineExportDocKeys(engineMd: string): {
+    glbHotspotKeys: Set<string>;
+    glbOccupantKeys: Set<string>;
+    manifestTopKeys: Set<string>;
+    manifestRoomKeys: Set<string>;
+    manifestPortalKeys: Set<string>;
+    manifestHotspotKeys: Set<string>;
+    manifestOccupantKeys: Set<string>;
+  };
+  stripJsoncComments(src: string): string;
+  extractJsonFences(
+    src: string,
+  ): Array<{ startLine: number; lang: string; info: string; content: string; unclosed?: boolean }>;
+  extractDocMetrics(content: string): {
+    vitestSuites: string[];
+    vitestTests: string[];
+    coverageStatements: string[];
+    coverageBranches: string[];
+  };
   verifySiteDocs(options?: {
     repoRoot?: string;
+    rootDocsDir?: string;
+    releaseDocsRoot?: string;
     siteDir?: string;
     siteDistDir?: string;
     docsDir?: string;
     handbookDir?: string;
     astroConfigPath?: string;
     securityMdPath?: string;
+    benchReadmePath?: string;
+    evalMatrixPath?: string;
     requireBuiltSite?: boolean;
     basePath?: string;
   }): Promise<{ ok: boolean; errors: string[]; stats: VerifySiteDocsStats }>;
@@ -93,6 +120,9 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
     expect(result.stats.glbExtraKeysChecked).toBeGreaterThanOrEqual(20);
     expect(result.stats.worldManifestKeysChecked).toBeGreaterThanOrEqual(25);
     expect(result.stats.jsonFencesValidated).toBeGreaterThanOrEqual(2);
+    expect(result.stats.benchModelsChecked).toBe(3);
+    expect(result.stats.releaseDocsChecked).toBeGreaterThanOrEqual(12);
+    expect(result.stats.readmeTranslationsChecked).toBe(7);
     if (hasRealDist) {
       expect(result.stats.htmlFilesChecked).toBeGreaterThanOrEqual(15);
       expect(result.stats.internalLinksChecked).toBeGreaterThanOrEqual(30);
@@ -183,6 +213,304 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       expect(joined).toContain('PHANTOM_FAKE_CODE');
       expect(joined).toContain('[stale-token]');
       expect(joined).toContain('[json-fence]');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('Gate 3 enforces token-bounded bi-directional CLI parity (rejects stale flags and prevents --port matching --port-range)', async () => {
+    const { extractCliTokensFromReference, verifySiteDocs } = await loadVerifyModule();
+    const tokenTestMd = [
+      '## CLI Reference',
+      '```text',
+      '  charter-worlds play --port-range 4000-4010',
+      '```',
+      '| `--port-range <range>` | default | desc |',
+      '## Environment Variables',
+    ].join('\n');
+    const extracted = extractCliTokensFromReference(tokenTestMd);
+    expect(extracted.flags.has('--port-range')).toBe(true);
+    expect(extracted.flags.has('--port')).toBe(false);
+
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'cw-site-docs-gate3-'));
+    try {
+      const fakeSite = join(tmpRoot, 'site');
+      cpSync(join(SITE_DIR, 'src'), join(fakeSite, 'src'), { recursive: true });
+      cpSync(join(SITE_DIR, 'astro.config.mjs'), join(fakeSite, 'astro.config.mjs'));
+
+      const refPath = join(fakeSite, 'src', 'content', 'docs', 'handbook', 'reference.md');
+      const mutatedRef = readFileSync(refPath, 'utf8')
+        .replaceAll('--port ', '--port-range ')
+        .replace('| `--debug` |', '| `--debug` |\n| `--removed-legacy-flag` | off | Stale flag |');
+      writeFileSync(refPath, mutatedRef, 'utf8');
+
+      const res = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        siteDir: fakeSite,
+        requireBuiltSite: false,
+      });
+      expect(res.ok).toBe(false);
+      const joined = res.errors.join('\n');
+      expect(joined).toContain('CLI flag "--port" from --help is missing in handbook/reference.md');
+      expect(joined).toContain('Stale CLI flag "--port-range" in handbook/reference.md');
+      expect(joined).toContain('Stale CLI flag "--removed-legacy-flag" in handbook/reference.md');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('Gate 5 fails on stale documented GLB extras keys or world.cw.json keys in handbook/engine-exports.md', async () => {
+    const { verifySiteDocs } = await loadVerifyModule();
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'cw-site-docs-gate5-'));
+    try {
+      const fakeSite = join(tmpRoot, 'site');
+      cpSync(join(SITE_DIR, 'src'), join(fakeSite, 'src'), { recursive: true });
+      cpSync(join(SITE_DIR, 'astro.config.mjs'), join(fakeSite, 'astro.config.mjs'));
+
+      const enginePath = join(fakeSite, 'src', 'content', 'docs', 'handbook', 'engine-exports.md');
+      const mutated = readFileSync(enginePath, 'utf8')
+        .replace('`loot_item_ids` |', '`loot_item_ids`, `obsolete_glb_occ_key` |')
+        .replace('`worldHeightMeters` |', '`worldHeightMeters`, `obsoleteHotspotKey` |')
+        .replace('| `auditSummary` |', '| `obsoleteManifestKey` | removed |\n| `auditSummary` |')
+        .replace('lootItemIds? }` |', 'lootItemIds?, staleOccField? }` |');
+      writeFileSync(enginePath, mutated, 'utf8');
+
+      const res = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        siteDir: fakeSite,
+        requireBuiltSite: false,
+      });
+      expect(res.ok).toBe(false);
+      const joined = res.errors.join('\n');
+      expect(joined).toContain('Stale CW_Occupant_* GLB extras key "obsolete_glb_occ_key"');
+      expect(joined).toContain('Stale CW_Hotspot_* GLB extras key "obsoleteHotspotKey"');
+      expect(joined).toContain('Stale world.cw.json top-level key "obsoleteManifestKey"');
+      expect(joined).toContain('Stale world.cw.json occupants[] key "staleOccField"');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('Gate 6 validates titled Starlight JSON fences and JSONC fences while rejecting invalid blocks', async () => {
+    const { extractJsonFences, stripJsoncComments, verifySiteDocs } = await loadVerifyModule();
+    const sampleMd = [
+      '```json title="world.cw.json"',
+      '{ "cwSchemaVersion": "1.0" }',
+      '```',
+      '',
+      '```jsonc title="config.jsonc"',
+      '{',
+      '  // URL inside string must remain intact',
+      '  "homepage": "https://charter-worlds.github.io/charter-worlds/",',
+      '  /* block comment */',
+      '  "enabled": true,',
+      '}',
+      '```',
+      '',
+      '```jsonl',
+      'not parsed as json',
+      '```',
+    ].join('\n');
+    const blocks = extractJsonFences(sampleMd);
+    expect(blocks).toHaveLength(2);
+    expect(blocks[0]!.lang).toBe('json');
+    expect(blocks[0]!.info).toBe('title="world.cw.json"');
+    expect(JSON.parse(blocks[0]!.content)).toEqual({ cwSchemaVersion: '1.0' });
+    expect(blocks[1]!.lang).toBe('jsonc');
+    expect(JSON.parse(stripJsoncComments(blocks[1]!.content))).toEqual({
+      homepage: 'https://charter-worlds.github.io/charter-worlds/',
+      enabled: true,
+    });
+
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'cw-site-docs-gate6-'));
+    try {
+      const fakeSite = join(tmpRoot, 'site');
+      cpSync(join(SITE_DIR, 'src'), join(fakeSite, 'src'), { recursive: true });
+      cpSync(join(SITE_DIR, 'astro.config.mjs'), join(fakeSite, 'astro.config.mjs'));
+
+      const usagePath = join(fakeSite, 'src', 'content', 'docs', 'handbook', 'usage.md');
+      writeFileSync(
+        usagePath,
+        `${readFileSync(usagePath, 'utf8')}\n\n\`\`\`json title="broken.cw.json"\n{ "bad": }\n\`\`\`\n\n\`\`\`jsonc title="broken.jsonc"\n{ /* unclosed comment\n\`\`\`\n`,
+        'utf8',
+      );
+
+      const res = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        siteDir: fakeSite,
+        requireBuiltSite: false,
+      });
+      expect(res.ok).toBe(false);
+      const joined = res.errors.join('\n');
+      expect(joined).toContain('[json-fence]');
+      expect(joined).toContain('invalid JSON block');
+      expect(joined).toContain('invalid JSONC block');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects stale tokens, version mismatches, and conflicting test/coverage metrics in README.md, translated README.*.md, and SHIP_GATE.md', async () => {
+    const { verifySiteDocs } = await loadVerifyModule();
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'cw-site-docs-root-'));
+    try {
+      const fakeRootDocs = join(tmpRoot, 'root-docs');
+      mkdirSync(fakeRootDocs, { recursive: true });
+      for (const name of [
+        'package.json',
+        'SECURITY.md',
+        'SHIP_GATE.md',
+        'README.md',
+        'README.es.md',
+        'README.fr.md',
+        'README.hi.md',
+        'README.it.md',
+        'README.ja.md',
+        'README.pt-BR.md',
+        'README.zh.md',
+      ]) {
+        cpSync(join(REPO_ROOT, name), join(fakeRootDocs, name));
+      }
+
+      // Baseline passes with isolated rootDocsDir
+      const okRes = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        rootDocsDir: fakeRootDocs,
+        requireBuiltSite: false,
+      });
+      expect(okRes.errors).toEqual([]);
+      expect(okRes.ok).toBe(true);
+
+      // Inject stale token in README.md, mismatched test count in README.ja.md,
+      // mismatched branch coverage in README.pt-BR.md, and stale version + count in SHIP_GATE.md
+      writeFileSync(
+        join(fakeRootDocs, 'README.md'),
+        `${readFileSync(join(fakeRootDocs, 'README.md'), 'utf8')}\nStale \`factionId\`\n`,
+        'utf8',
+      );
+      writeFileSync(
+        join(fakeRootDocs, 'README.ja.md'),
+        readFileSync(join(fakeRootDocs, 'README.ja.md'), 'utf8').replace('559/559', '554/554'),
+        'utf8',
+      );
+      writeFileSync(
+        join(fakeRootDocs, 'README.pt-BR.md'),
+        readFileSync(join(fakeRootDocs, 'README.pt-BR.md'), 'utf8').replace('80,65%', '80,82%'),
+        'utf8',
+      );
+      writeFileSync(
+        join(fakeRootDocs, 'SHIP_GATE.md'),
+        readFileSync(join(fakeRootDocs, 'SHIP_GATE.md'), 'utf8')
+          .replace('charter-worlds v1.0.0', 'charter-worlds v0.9.9')
+          .concat('\nStale `combatBehavior`\n'),
+        'utf8',
+      );
+
+      const failRes = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        rootDocsDir: fakeRootDocs,
+        requireBuiltSite: false,
+      });
+      expect(failRes.ok).toBe(false);
+      const joined = failRes.errors.join('\n');
+      expect(joined).toContain('[stale-token] README.md: found banned stale GLB/manifest key `factionId`');
+      expect(joined).toContain('[stale-token] SHIP_GATE.md: found banned stale GLB/manifest key `combatBehavior`');
+      expect(joined).toContain('[metric-consistency] SHIP_GATE.md: version claim "0.9.9" does not match package.json version "1.0.0"');
+      expect(joined).toContain('[metric-consistency] Conflicting vitestTests across docs:');
+      expect(joined).toContain('README.ja.md');
+      expect(joined).toContain('[metric-consistency] Conflicting coverageBranches across docs:');
+      expect(joined).toContain('README.pt-BR.md');
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects benchmark license drift, stale release metrics, and untranslated README.*.md line 10 taglines while allowing historical CHANGELOG.md entries', async () => {
+    const { verifySiteDocs } = await loadVerifyModule();
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'cw-site-docs-parity-'));
+    try {
+      const fakeSite = join(tmpRoot, 'site');
+      cpSync(join(SITE_DIR, 'src'), join(fakeSite, 'src'), { recursive: true });
+      cpSync(join(SITE_DIR, 'astro.config.mjs'), join(fakeSite, 'astro.config.mjs'));
+      const fakeDist = createSyntheticDistFixture(fakeSite);
+
+      const fakeDocsRoot = join(tmpRoot, 'docs-root');
+      mkdirSync(fakeDocsRoot, { recursive: true });
+      for (const file of [
+        'package.json',
+        'README.md',
+        'README.es.md',
+        'SHIP_GATE.md',
+        'SCORECARD.md',
+        'SECURITY.md',
+        'CHANGELOG.md',
+      ]) {
+        cpSync(join(REPO_ROOT, file), join(fakeDocsRoot, file));
+      }
+      const fakeBenchReadme = join(tmpRoot, 'bench-README.md');
+      cpSync(join(REPO_ROOT, 'bench', 'colab', 'README.md'), fakeBenchReadme);
+
+      // 1. Clean baseline passes (even with historical 429/80 entries in CHANGELOG.md)
+      const baseline = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        releaseDocsRoot: fakeDocsRoot,
+        siteDir: fakeSite,
+        siteDistDir: fakeDist,
+        benchReadmePath: fakeBenchReadme,
+        requireBuiltSite: true,
+      });
+      expect(baseline.errors).toEqual([]);
+      expect(baseline.ok).toBe(true);
+      expect(baseline.stats.benchModelsChecked).toBe(3);
+      expect(baseline.stats.readmeTranslationsChecked).toBe(1);
+
+      // 2. Inject benchmark license drift, stale release metrics, and untranslated README.es.md line 10
+      writeFileSync(
+        fakeBenchReadme,
+        '# Track B\n\nBenchmarks three Apache-2.0 open-source candidates:\n\n3. **`FlashWorld`** (fast 3DGS)\n',
+        'utf8',
+      );
+
+      const shipGatePath = join(fakeDocsRoot, 'SHIP_GATE.md');
+      writeFileSync(
+        shipGatePath,
+        readFileSync(shipGatePath, 'utf8')
+          .replace('559/559', '429/429')
+          .replace('`87` dual-theme', '`80` dual-theme'),
+        'utf8',
+      );
+
+      const handbookSecPath = join(fakeSite, 'src', 'content', 'docs', 'handbook', 'security.md');
+      writeFileSync(
+        handbookSecPath,
+        readFileSync(handbookSecPath, 'utf8').replace('`559` Vitest', '`429` Vitest'),
+        'utf8',
+      );
+
+      const enLines = readFileSync(join(fakeDocsRoot, 'README.md'), 'utf8').split(/\r?\n/);
+      const esPath = join(fakeDocsRoot, 'README.es.md');
+      const esLines = readFileSync(esPath, 'utf8').split(/\r?\n/);
+      esLines[9] = enLines[9]!;
+      writeFileSync(esPath, esLines.join('\n'), 'utf8');
+
+      const failed = await verifySiteDocs({
+        repoRoot: REPO_ROOT,
+        releaseDocsRoot: fakeDocsRoot,
+        siteDir: fakeSite,
+        siteDistDir: fakeDist,
+        benchReadmePath: fakeBenchReadme,
+        requireBuiltSite: true,
+      });
+      expect(failed.ok).toBe(false);
+      const joined = failed.errors.join('\n');
+      expect(joined).toContain('[bench-license]');
+      expect(joined).toContain('CC-BY-NC-SA-4.0');
+      expect(joined).toContain('[release-metrics]');
+      expect(joined).toContain('429/429');
+      expect(joined).toContain('429 Vitest');
+      expect(joined).toContain('WCAG audit count "80"');
+      expect(joined).toContain('[readme-i18n]');
+      expect(joined).toContain('README.es.md');
     } finally {
       rmSync(tmpRoot, { recursive: true, force: true });
     }
