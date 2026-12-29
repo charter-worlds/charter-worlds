@@ -246,6 +246,39 @@ describe('Charter Worlds Phase 1A Studio Server (real 127.0.0.1 HTTP boundary)',
     expect(p1.id).toBe('quiet-study');
     expect(p2.id).toBe('quiet-study-2');
     expect(p3.id).toBe('quiet-study-3');
+    expect(p3.rooms.map((r) => r.id)).toEqual(['market-square', 'anchor-inn', 'clockmaker-workshop']);
+
+    // Genre-matched starter town template selection in ProjectStore.createProject
+    const scifiTown = store.createProject({
+      kind: 'town',
+      name: 'Orbital Relay',
+      genre: 'sci-fi orbital station',
+    });
+    expect(scifiTown.rooms.map((r) => r.id)).toEqual([
+      'docking-concourse',
+      'hydroponics-bay',
+      'comms-relay',
+    ]);
+    const noirTown = store.createProject({
+      kind: 'town',
+      name: 'Midnight Precinct',
+      genre: 'hardboiled noir detective',
+    });
+    expect(noirTown.rooms.map((r) => r.id)).toEqual([
+      'rainline-alley',
+      'precinct-office',
+      'late-night-diner',
+    ]);
+    const desertTown = store.createProject({
+      kind: 'town',
+      name: 'Sunwell Oasis',
+      genre: 'desert frontier',
+    });
+    expect(desertTown.rooms.map((r) => r.id)).toEqual([
+      'sunwell-plaza',
+      'caravanserai-hall',
+      'cistern-workshop',
+    ]);
 
     // Strip artPresetId on disk to verify getProject backfill
     const rawDisk = JSON.parse(

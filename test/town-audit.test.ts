@@ -497,7 +497,10 @@ describe('PR 6A Real CLI Boundary: bundle inspect Soft-Lock & Solvable Receipts'
     lockedTown.exits[0]!.requiresFlag = 'keep_key';
     store.saveProject(lockedTown);
     const lockedTgz = join(base, 'softlocked.cwbundle.tgz');
-    writeFileSync(lockedTgz, exportProjectBundle(store, lockedTown.id).tgzBuffer);
+    writeFileSync(
+      lockedTgz,
+      exportProjectBundle(store, lockedTown.id, { allowUnsolvable: true }).tgzBuffer,
+    );
 
     if (existsSync(CLI_DIST_PATH)) {
       const solvableHuman = execFileSync(

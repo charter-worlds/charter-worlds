@@ -42,7 +42,7 @@ export interface ModalDrawerShellOptions {
 }
 
 const FOCUSABLE_SELECTOR =
-  'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]';
+  'button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), [tabindex="0"]';
 
 let lastPlayerTriggerEl: HTMLElement | null = null;
 const trackedPlayerDocs = new WeakSet<object>();
@@ -107,36 +107,27 @@ export class ModalDrawerShell {
     this.fallbackFocusEl = options.fallbackFocusEl ?? null;
     installPlayerFocusTracker();
 
-    this.backdropEl = document.createElement('div');
+    this.backdropEl = mkEl('div', 'cw-dialogue-backdrop cw-drawer-backdrop');
     this.backdropEl.id = options.id;
-    this.backdropEl.className = 'cw-dialogue-backdrop cw-drawer-backdrop';
     this.backdropEl.setAttribute('role', 'dialog');
     this.backdropEl.setAttribute('aria-modal', 'true');
     this.backdropEl.setAttribute('aria-labelledby', options.titleId);
     this.backdropEl.hidden = true;
 
-    this.cardEl = document.createElement('div');
-    this.cardEl.className = 'cw-dialogue-card cw-drawer-card';
+    this.cardEl = mkEl('div', 'cw-dialogue-card cw-drawer-card');
+    const headerEl = mkEl('div', 'cw-dialogue-header');
 
-    const headerEl = document.createElement('div');
-    headerEl.className = 'cw-dialogue-header';
-
-    this.titleEl = document.createElement('h2');
+    this.titleEl = mkEl('h2', 'cw-dialogue-speaker', options.title);
     this.titleEl.id = options.titleId;
-    this.titleEl.className = 'cw-dialogue-speaker';
-    this.titleEl.textContent = options.title;
 
-    this.closeBtn = document.createElement('button');
-    this.closeBtn.type = 'button';
-    this.closeBtn.className = 'player-btn sm cw-dialogue-close';
-    this.closeBtn.textContent = options.closeLabel ?? 'Close (Esc)';
-    this.closeBtn.addEventListener('click', () => this.onCloseCb());
+    this.closeBtn = mkBtn('player-btn sm cw-dialogue-close', options.closeLabel ?? 'Close (Esc)', () =>
+      this.onCloseCb(),
+    );
 
     headerEl.appendChild(this.titleEl);
     headerEl.appendChild(this.closeBtn);
 
-    this.bodyEl = document.createElement('div');
-    this.bodyEl.className = 'cw-drawer-body';
+    this.bodyEl = mkEl('div', 'cw-drawer-body');
 
     this.cardEl.appendChild(headerEl);
     this.cardEl.appendChild(this.bodyEl);

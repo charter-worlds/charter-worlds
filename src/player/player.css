@@ -1651,6 +1651,13 @@ button:focus-visible {
   border-bottom: 1px solid var(--border);
 }
 
+.cw-enc-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
 .cw-enc-title {
   margin: 0;
   font-size: 16px;

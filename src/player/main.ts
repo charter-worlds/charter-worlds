@@ -231,11 +231,13 @@ async function bootPlayer(): Promise<void> {
       foley?.setAmbientDuck(d);
     },
     isMuted: () => audioMuted,
+    setMuted: (muted: boolean) => setAudioMuted(muted),
   };
   const setAudioMuted = (muted: boolean) => {
     audioMuted = muted;
     audioToggleBtn.setAttribute('aria-pressed', String(!muted));
     audioToggleBtn.textContent = muted ? 'Audio: Off' : 'Audio: On';
+    rpg?.setAudioMutedState?.(muted);
     if (foley) foley.setMuted(muted);
     else if (!muted) void ensureFoley();
   };
@@ -294,6 +296,9 @@ async function bootPlayer(): Promise<void> {
     const locked = isModalOpen(rpgOpen);
     if (headerEl) headerEl.inert = locked;
     if (footerEl) footerEl.inert = locked;
+    if (portalHostEl) portalHostEl.inert = locked;
+    if (loreCardEl) loreCardEl.inert = locked;
+    if (touchPadEl) touchPadEl.inert = locked;
   };
 
   const clearHeldInput = (): void => {
@@ -353,6 +358,7 @@ async function bootPlayer(): Promise<void> {
       rpg = await rpgMod.createLazyPlayerRpgController({
         project,
         startRoomId: currentRoomId,
+        contentPackUrl: './rpg/content-pack.json',
         mountParent: viewportFrameEl,
         topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,

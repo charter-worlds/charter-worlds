@@ -10,6 +10,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_OCCUPANT_COLLISION_RADIUS_METERS,
   DEFAULT_OCCUPANT_INTERACT_RADIUS_METERS,
+  isNonCommercialAsset,
   type OccupantAiProfile,
   type OccupantAnchor3D,
   type OccupantCombatStats,
@@ -1058,8 +1059,7 @@ export const CharacterAuthoringPanel: React.FC<CharacterAuthoringPanelProps> = (
                           {vis.provenance && (
                             <span
                               className={`pill ${
-                                !vis.provenance.commercialUseAllowed ||
-                                vis.provenance.license === 'CC-BY-NC-SA-4.0'
+                                isNonCommercialAsset(vis.provenance)
                                   ? 'warn'
                                   : 'sky'
                               }`}

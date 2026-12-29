@@ -108,34 +108,42 @@ function walkSourceFiles(dir: string, acc: string[] = []): string[] {
 }
 
 describe('PR 13C — Soak Harness, Pre-Release release.yml, Daily soak.yml & Zero-src-Diff RC Gate', () => {
-  it('executes scripts/run-soak-checks.mjs across all 5 adversarial parsers and sequential CharterRpgSession lifecycles', async () => {
+  it('executes scripts/run-soak-checks.mjs across all 10 adversarial parsers and sequential CharterRpgSession lifecycles', async () => {
     const mod = (await import(SOAK_SCRIPT_URL)) as SoakChecksModule;
     const res = await mod.runAllSoakChecks({
       repoRoot: REPO_ROOT,
       seed: 20261213,
-      parserIterations: 50,
+      parserIterations: 100,
       sessions: 15,
       warmupSessions: 2,
       maxHeapGrowthMiB: 32,
       requireGc: false,
     });
 
-    expect(res.ok).toBe(true);
+    expect(
+      res.ok,
+      `parserOk=${String(res.parserSoak.ok)} memOk=${String(res.memorySoak.ok)} heapGrowthMiB=${String(res.memorySoak.heapGrowthMiB)}`,
+    ).toBe(true);
     expect(res.status).toBe('SOAK_CHECKS_OK');
 
-    // Adversarial parser DoS checks across all 5 parser buckets
+    // Adversarial parser DoS checks across all 10 parser buckets
     expect(res.parserSoak.ok).toBe(true);
-    expect(res.parserSoak.totalPayloads).toBe(50);
-    expect(res.parserSoak.rejectedCount).toBe(50);
+    expect(res.parserSoak.totalPayloads).toBe(100);
+    expect(res.parserSoak.rejectedCount).toBe(100);
     expect(res.parserSoak.unexpectedPassCount).toBe(0);
     expect(res.parserSoak.uncaughtCrashCount).toBe(0);
     expect(res.parserSoak.leakedProjects).toBe(0);
     expect(Object.keys(res.parserSoak.byParser).sort()).toEqual([
       'decodeClipboardSaveCode',
+      'encodeAnchorJpeg',
       'encodeStandeeSpriteWebp',
       'importProjectBundle',
+      'ingestSplatStreamAndHeader',
       'inspectAndDecodeSplatBytes',
+      'inspectVoiceAudioBytes',
       'parseAndValidateRpgSnapshot',
+      'parseColmapPoseAndModel',
+      'parseStageRelayFrame',
     ]);
     for (const bucket of Object.values(res.parserSoak.byParser)) {
       expect(bucket.rejected).toBe(bucket.payloads);

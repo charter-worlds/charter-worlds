@@ -30,6 +30,11 @@ const SPATIAL_OCCUPANT_CODES = new Set<TownAuditFindingCode>([
   'ORPHAN_OCCUPANT_ANCHOR',
 ]);
 
+const WALKGRID_LAYOUT_CODES = new Set<TownAuditFindingCode>([
+  'WALKGRID_UNWALKABLE_POSE',
+  'WALKGRID_PATH_UNREACHABLE',
+]);
+
 const COMBAT_OCCUPANT_CODES = new Set<TownAuditFindingCode>([
   'MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER',
   'OVERTUNED_MANDATORY_ENCOUNTER',
@@ -143,6 +148,21 @@ export function resolveAuditFindingFocusTarget(
       ...(occupantId ? { occupantId } : {}),
       code: finding.code,
       buttonLabel: room ? `Focus ${occupantId ?? room.name}` : 'Focus Character',
+    };
+  }
+
+  // 1b. Raw WalkGrid pose/path diagnostics -> Anchors tab on target room
+  if (WALKGRID_LAYOUT_CODES.has(finding.code) && finding.roomId) {
+    const room = project.rooms.find((r) => r.id === finding.roomId);
+    const tab: InspectorTabKey = room?.neural.bakedSplat ? 'anchors' : 'space';
+    return {
+      nonce,
+      tab,
+      roomId: finding.roomId,
+      ...(finding.exitId ? { exitId: finding.exitId } : {}),
+      ...(finding.interactableId ? { interactableId: finding.interactableId } : {}),
+      code: finding.code,
+      buttonLabel: `Focus ${finding.interactableId ?? finding.exitId ?? room?.name ?? finding.roomId}`,
     };
   }
 

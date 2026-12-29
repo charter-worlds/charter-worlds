@@ -3,7 +3,7 @@ title: CLI, Loopback HTTP/WS Server & TypeScript API Reference
 description: Complete live-verified reference for every charter-worlds CLI subcommand and flag (including --colab-* and bake-voices), environment variables, exit and error codes, loopback Studio HTTP and /api/stage binary WS endpoints, and public TypeScript exports.
 ---
 
-This reference mirrors live `dist/server/cli.js --help`, `src/server/studio-server.ts`, and the compiled `.d.ts` declarations across `.`, `./splat-codec`, and `./server`.
+This reference mirrors live `dist/server/cli.js --help`, `src/server/studio-server.ts`, and the compiled `.d.ts` declarations across `.`, `./splat-codec`, `./canon-contract`, and `./server`.
 
 ---
 
@@ -21,11 +21,13 @@ Usage:
   charter-worlds doctor --bake [--colab] [--colab-gpu <T4|auto|L4,T4>] [--colab-shape <standard|high-mem>] [--json]
   charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--timeout-s <sec>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
   charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
-  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc]
-  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc]
-  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc]
+  charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
+  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
+  charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
+  charter-worlds canon import <file.cwcanon.tgz | world-manifest.json> [--data-dir <dir>] [--project-id <id>] [--overwrite] [--json]
+  charter-worlds canon inspect <file.cwcanon.tgz | world-manifest.json> [--json]
 ```
 
 ### Global & Studio Server Options
@@ -54,9 +56,9 @@ Usage:
 | **`bake` (Local)** | `--room <id>`, `--project <id>`, `--data-dir <dir>`, `--preset fast-5k\|balanced-10k`, `--max-splats <1000..1000000>`, `--timeout-s <sec>`, `--batch <roomId=framesDir>`, `--dry-run`, `--force-collapse`, `--json` |
 | **`bake` (Colab)** | `--colab`, `--colab-gpu <chain>`, `--colab-shape <standard\|high-mem>`, `--colab-cap <cu>`, `--colab-max-rate <r>`, `--colab-wall-s <sec>`, `--colab-workers <n>`, `--colab-session <name>`, `--batch <roomId=framesDir>` |
 | **`bake-voices`** | `--data-dir <dir>`, `--backend python\|http\|synthetic`, `--url <http://127.0.0.1:...>`, `--voice <id>`, `--speed <0.5..2.0>`, `--voice-license <SPDX>`, `--format auto\|mp3\|wav`, `--force`, `--dry-run`, `--json` |
-| **`export player`** | `--out <dir>`, `--zip <itch.zip>`, `--commercial-only`, `--strip-nc` |
-| **`export engine`** | `--target <godot\|unity\|ue5\|gltf>`, `--out <dir>`, `--zip <pack.zip>`, `--commercial-only`, `--strip-nc` |
-| **`bundle export\|import\|inspect`** | `--out <file.cwbundle.tgz>`, `--commercial-only`, `--strip-nc`, `--project-id <id>`, `--overwrite`, `--json` |
+| **`export player`** | `--out <dir>`, `--zip <itch.zip>`, `--commercial-only`, `--strip-nc`, `--allow-unsolvable` |
+| **`export engine`** | `--target <godot\|unity\|ue5\|gltf>`, `--out <dir>`, `--zip <pack.zip>`, `--commercial-only`, `--strip-nc`, `--allow-unsolvable` |
+| **`bundle export\|import\|inspect`** | `--out <file.cwbundle.tgz>`, `--commercial-only`, `--strip-nc`, `--allow-unsolvable`, `--project-id <id>`, `--overwrite`, `--json` |
 
 ---
 
