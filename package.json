@@ -91,7 +91,8 @@
     "dev:client": "vite",
     "start": "node dist/server/cli.js",
     "verify:docs": "node scripts/verify-site-docs.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run build && npm test && node dist/server/cli.js --help"
+    "verify:notices": "node scripts/verify-notices.mjs",
+    "verify": "npm run lint && npm run typecheck && npm run build && npm test && npm run verify:notices && node dist/server/cli.js --help"
   },
   "dependencies": {
     "@ai-rpg-engine/audio-director": "^4.1.0",
