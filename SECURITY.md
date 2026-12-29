@@ -79,8 +79,8 @@ Every `v0.4.0+` release is published from GitHub Actions on Node 24 via OIDC Tru
 npm audit signatures
 
 # 2. Verify GitHub Release Sigstore build provenance (SLSA)
-gh attestation verify charter-worlds-1.0.0.tgz --repo charter-worlds/charter-worlds
-gh attestation verify charter-worlds-1.0.0.sbom.cdx.json --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.1.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.1.0.sbom.cdx.json --repo charter-worlds/charter-worlds
 
 # 3. Verify release checksums
 sha256sum -c SHA256SUMS
