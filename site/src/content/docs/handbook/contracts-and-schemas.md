@@ -1,13 +1,13 @@
 ---
 title: Frozen v1.0 Contracts, Schemas & SemVer Policy
-description: All five frozen Charter Worlds 1.x contracts — forward-tolerant WalkWorldProject 1.x schema preservation, cw_schema_version 1.0 exports, byte-reproducible .cwbundle.tgz, closed .cwsave.json & CW1. envelopes, public TypeScript exports & CLI exit codes, and 4-runtime stateHash determinism.
+description: All six frozen Charter Worlds 1.x contracts — forward-tolerant WalkWorldProject 1.x schema preservation, cw_schema_version 1.0 exports, byte-reproducible .cwbundle.tgz, closed .cwsave.json & CW1. envelopes, public TypeScript exports & CLI exit codes, @charter-worlds/canon-contract v1.0.0 world bundles, and 4-runtime stateHash determinism.
 ---
 
-Charter Worlds locks **five durable contracts** for the `1.x` release line so creators, engine integrators, and players can upgrade across `1.x` minor and patch releases without breaking saved projects, player save codes, or game-engine import scripts.
+Charter Worlds locks **six durable contracts** for the `1.x` release line so creators, world repositories, engine integrators, and players can upgrade across `1.x` minor and patch releases without breaking saved projects, player save codes, world canon bundles, or game-engine import scripts.
 
 ---
 
-## The Five Frozen `1.x` Contracts
+## The Six Frozen `1.x` Contracts
 
 ### 1. `WalkWorldProject` (`1.x` Forward-Tolerant Authoring Schema)
 
@@ -70,9 +70,54 @@ Unlike authored `1.x` project files, untrusted runtime envelopes (`.cwsave.json`
 
 ### 5. Public Package `exports`, `.d.ts` Hygiene & CLI Exit Codes
 
-- `package.json` exposes four explicit `types`-first subpath entrypoints: `.`, `./server`, `./splat-codec`, and `./package.json`.
+- `package.json` exposes six explicit `types`-first subpath entrypoints: `.`, `./server`, `./splat-codec`, `./canon-contract`, `./canon-contract/schema.json`, and `./package.json`.
 - Verified on every PR by a **clean-room `tsc --noEmit` gate** (`strict: true`, `skipLibCheck: false`, `moduleResolution: NodeNext`, zero optional peers installed) across both **Browser** (`types: []`, zero `@types/node`) and **NodeNext** consumers (`test/v1-public-types-and-contracts.test.ts`).
 - CLI exit codes are frozen across `1.x`: `0` (success), `1` (invalid input / validation / license / safety refusal), `2` (runtime / subprocess startup error).
+
+### 6. Shared Canon Contract Manifest & Bundle (`@charter-worlds/canon-contract` v1.0.0)
+
+Defined in `schemas/canon-contract.v1.schema.json` (Draft 2020-12 JSON Schema), `src/shared/canon-contract.ts` (Zod validator and deterministic `WalkWorldProject` importer), and `src/server/canon-bundle.ts` (hardened `.cwcanon.tgz` archive verifier):
+
+```json
+{
+  "contractName": "@charter-worlds/canon-contract",
+  "contractVersion": "1.0.0",
+  "world": {
+    "id": "hesperia",
+    "name": "Hesperia",
+    "description": "Open sci-fi under-city canon world.",
+    "genre": "scifi",
+    "tones": ["industrial", "gritty"],
+    "artDirectionPrompt": "Industrial sodium-lit under-city, corroded steel and weathered ceramic plating.",
+    "canonVersion": "1.0.0"
+  },
+  "provenance": {
+    "worldRepo": "charter-worlds/hesperia",
+    "contractVersion": "1.0.0",
+    "canonRef": "canon@1.0.0",
+    "sourceFormat": "hesperia-markdown-yaml"
+  },
+  "entities": [
+    {
+      "id": "safe-zones",
+      "kind": "location",
+      "name": "The Safe Zones",
+      "stability": "bedrock",
+      "canonVersion": "1.0.0",
+      "summary": "Breathable green-air ground around the under-city hub.",
+      "dependsOn": [],
+      "canonRefs": ["docs/world-bible.md#the-world-geography"]
+    }
+  ],
+  "assets": [],
+  "files": []
+}
+```
+
+- **SemVer Policy (`1.x` Forward-Tolerant):** Readers accept `1.0.x` cleanly, accept newer `1.<minor>.<patch>` (`minor > 0`) with a non-blocking `CANON_CONTRACT_NEWER_MINOR_VERSION` warning, and reject `>= 2.0.0` with `CANON_UNSUPPORTED_MAJOR_VERSION` (CLI exit code `1`).
+- **Closed Envelope + Forward-Tolerant Payloads:** Top-level `world-manifest.json`, `world`, `provenance`, `entities[]` envelopes, `assets[]`, and `files[]` are strictly closed (`additionalProperties: false` / `.strict()`). Authored `entities[].payload` objects allow forward-tolerant `1.x` extensions capped at nesting depth `<= 12` and `<= 512 KiB` aggregate while rejecting prototype-pollution keys (`__proto__`, `constructor`, `prototype`) at every depth (`CANON_FORBIDDEN_KEY`).
+- **Deterministic `.cwcanon.tgz` Bundle Layout & Security Caps:** Uses the same deterministic POSIX USTAR + gzip layout as `.cwbundle.tgz` (`mtime = 0`, `uid = 0`, `gid = 0`, `mode = 0644`, UTF-16 code-unit entry ordering, regular-file-only tar entries, `128 MiB` compressed / `256 MiB` decompressed / `1,024` entry limits) with mandatory 1:1 `files[]` parity and per-file SHA-256 verification (`CANON_SHA256_MISMATCH`, `CANON_FILE_LIST_MISMATCH`).
+- **Provenance & Determinism:** Importing any conforming bundle via `charter-worlds canon import` records `importedFrom` (`format: "canon-bundle"`, `worldRepo`, `contractVersion`, `canonRef`, `sourceHash`, `fidelity`) on the resulting `WalkWorldProject`. Importing the same bundle twice produces identical `WalkWorldProject` JSON and `contentPackHash` values.
 
 ---
 

@@ -52,10 +52,16 @@
       "types": "./dist/shared/splat-codec.d.ts",
       "default": "./dist/shared/splat-codec.js"
     },
+    "./canon-contract": {
+      "types": "./dist/shared/canon-contract.d.ts",
+      "default": "./dist/shared/canon-contract.js"
+    },
+    "./canon-contract/schema.json": "./schemas/canon-contract.v1.schema.json",
     "./package.json": "./package.json"
   },
   "files": [
     "dist",
+    "schemas",
     "fixtures/chapel-threshold.json",
     "fixtures/chapel-nave-sample.ply",
     "README.md",

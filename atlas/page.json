@@ -125,12 +125,12 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 18,
+      "added": 17,
       "assigned": 0,
-      "changed": 92,
+      "changed": 76,
       "moved": 0,
       "parts": 10,
-      "removed": 1,
+      "removed": 0,
       "unassigned": 0
     },
     "items": [
@@ -256,13 +256,13 @@
       },
       {
         "kind": "counts",
-        "sentence": "18 files added, 1 removed and 92 changed content, across 10 parts.",
+        "sentence": "17 files added and 76 changed content, across 10 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "63bd5e65570605d0d149a15afdce63b2a34cf6a2",
-      "generatedAt": "2026-12-26T00:42:22.470Z"
+      "commit": "b65e125e0315ea38a48a1ab4724e83f595af9111",
+      "generatedAt": "2026-12-28T22:31:21.704Z"
     },
     "unchanged": false
   },
@@ -348,9 +348,9 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "de19c63f2d059074075846ae97eb6f83ce9be2ce",
+  "commit": "1cd98350839d197bdeea9d9be0928235c3b03e5e",
   "defaultBranch": "main",
-  "derived": "13 parts, mostly TypeScript (198 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
+  "derived": "14 parts, mostly TypeScript (201 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
     {
       "checks": [
@@ -403,12 +403,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -418,7 +418,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 83
+          "files": 84
         }
       ],
       "runs": [
@@ -435,6 +435,7 @@
         "test/anchor-codec.test.ts",
         "test/bake-runner-branches.test.ts",
         "test/bake-runner.test.ts",
+        "test/canon-contract.test.ts",
         "test/capture-envelope.test.ts",
         "test/cli.test.ts",
         "test/client-player-runtime.test.ts",
@@ -516,8 +517,8 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 93,
-      "runsMore": 199,
+      "runsCount": 94,
+      "runsMore": 202,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -572,12 +573,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -587,7 +588,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 83
+          "files": 84
         }
       ],
       "runs": [
@@ -602,6 +603,7 @@
         "test/anchor-codec.test.ts",
         "test/bake-runner-branches.test.ts",
         "test/bake-runner.test.ts",
+        "test/canon-contract.test.ts",
         "test/capture-envelope.test.ts",
         "test/cli.test.ts",
         "test/client-player-runtime.test.ts",
@@ -683,8 +685,8 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 91,
-      "runsMore": 197,
+      "runsCount": 92,
+      "runsMore": 200,
       "sends": [
         "publishes a package to npm, chosen by the tag",
         "creates a GitHub release",
@@ -737,12 +739,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -785,7 +787,7 @@
         "vite.player.config.ts"
       ],
       "runsCount": 27,
-      "runsMore": 133,
+      "runsMore": 135,
       "sends": [],
       "stages": [],
       "triggers": [
@@ -831,12 +833,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 0,
-          "files": 24
+          "files": 25
         },
         {
           "boundary": "site",
@@ -855,7 +857,7 @@
         "vite.player.config.ts"
       ],
       "runsCount": 8,
-      "runsMore": 114,
+      "runsMore": 116,
       "sends": [
         "deploys the site on main"
       ],
@@ -883,12 +885,12 @@
         {
           "boundary": "server",
           "depth": 1,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 1,
-          "files": 23
+          "files": 24
         },
         {
           "boundary": "adapters",
@@ -999,6 +1001,52 @@
       "checksMore": 0,
       "file": "package.json",
       "id": "package.json#charter-worlds",
+      "kind": "package",
+      "landings": [],
+      "name": "charter-worlds",
+      "pushes": false,
+      "reach": [
+        {
+          "boundary": "schemas",
+          "depth": 0,
+          "files": 1
+        },
+        {
+          "boundary": "server",
+          "depth": 0,
+          "files": 23
+        },
+        {
+          "boundary": "shared",
+          "depth": 0,
+          "files": 23
+        },
+        {
+          "boundary": "adapters",
+          "depth": 1,
+          "files": 2
+        }
+      ],
+      "runs": [
+        "src/shared/schema.ts",
+        "src/server/studio-server.ts",
+        "src/shared/canon-contract.ts",
+        "src/shared/splat-codec.ts",
+        "schemas/canon-contract.v1.schema.json"
+      ],
+      "runsCount": 5,
+      "runsMore": 2,
+      "sends": [],
+      "stages": [],
+      "triggers": [],
+      "unpublished": true
+    },
+    {
+      "checks": [],
+      "checksCount": 0,
+      "checksMore": 0,
+      "file": "package.json",
+      "id": "package.json#charter-worlds",
       "kind": "command",
       "landings": [],
       "name": "charter-worlds",
@@ -1007,12 +1055,12 @@
         {
           "boundary": "server",
           "depth": 0,
-          "files": 31
+          "files": 32
         },
         {
           "boundary": "shared",
           "depth": 1,
-          "files": 22
+          "files": 23
         },
         {
           "boundary": "adapters",
@@ -1028,45 +1076,6 @@
       "sends": [],
       "stages": [],
       "triggers": []
-    },
-    {
-      "checks": [],
-      "checksCount": 0,
-      "checksMore": 0,
-      "file": "package.json",
-      "id": "package.json#charter-worlds",
-      "kind": "package",
-      "landings": [],
-      "name": "charter-worlds",
-      "pushes": false,
-      "reach": [
-        {
-          "boundary": "server",
-          "depth": 0,
-          "files": 23
-        },
-        {
-          "boundary": "shared",
-          "depth": 0,
-          "files": 22
-        },
-        {
-          "boundary": "adapters",
-          "depth": 1,
-          "files": 2
-        }
-      ],
-      "runs": [
-        "src/shared/schema.ts",
-        "src/server/studio-server.ts",
-        "src/shared/splat-codec.ts"
-      ],
-      "runsCount": 3,
-      "runsMore": 0,
-      "sends": [],
-      "stages": [],
-      "triggers": [],
-      "unpublished": true
     }
   ],
   "duplicates": [],
@@ -1136,17 +1145,22 @@
       "writers": [
         "bench/colab/export-matrix.ts"
       ]
+    },
+    {
+      "addedBy": "google-labs-stitch[bot]",
+      "place": "schemas/",
+      "writers": []
     }
   ],
-  "generatedAt": "2026-12-29T04:39:58.991Z",
+  "generatedAt": "2026-12-29T05:02:23.216Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
-    "21 writes and 41 reads use paths built at run time and are not named here.",
+    "21 writes and 43 reads use paths built at run time and are not named here.",
     "75 writes and 120 reads go to a path their caller passes, not to this repository.",
     "11 writes and 24 reads go to a temporary directory, not to this repository.",
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
     "8 reads go to the directory the command is run in, not to this repository.",
-    "66 commands are built at run time and not followed, 53 of them in tests.",
+    "71 commands are built at run time and not followed, 58 of them in tests.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -1159,13 +1173,14 @@
     "fixtures": "fixtures",
     "player": "player",
     "root": "the repository root",
+    "schemas": "schemas",
     "scripts": "scripts",
     "server": "server",
     "shared": "shared",
     "site": "the site",
     "test": "test"
   },
-  "parts": 13,
+  "parts": 14,
   "readers": [],
   "repo": "charter-worlds/charter-worlds",
   "sequences": [
@@ -1654,15 +1669,15 @@
   ],
   "summary": "Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter",
   "summaryFrom": "person",
-  "testFiles": 89,
+  "testFiles": 90,
   "testedBy": {
     "adapters": 32,
     "bench": 1,
     "client": 13,
     "player": 7,
     "scripts": 2,
-    "server": 58,
-    "shared": 78
+    "server": 59,
+    "shared": 79
   },
   "testedCodeParts": 7,
   "unnamedWrites": 21,

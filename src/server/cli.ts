@@ -17,6 +17,9 @@ import {
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  CanonContractError,
+} from '../shared/canon-contract.js';
+import {
   SPDX_ASSET_LICENSES,
   inferAssetLicenseProvenance,
   type SpdxAssetLicense,
@@ -64,6 +67,10 @@ import {
   type StandeeSpriteKind,
 } from './sprite-codec.js';
 import { createStudioServer } from './studio-server.js';
+import {
+  importCanonBundle,
+  inspectCanonInput,
+} from './canon-bundle.js';
 import {
   TarBundleError,
   auditProjectWorkspace,
@@ -178,6 +185,9 @@ Usage:
     [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
+  charter-worlds canon import <file.cwcanon.tgz | world-manifest.json>
+    [--data-dir <dir>] [--project-id <id>] [--overwrite] [--json]
+  charter-worlds canon inspect <file.cwcanon.tgz | world-manifest.json> [--json]
 
 Options:
   --port <n>               TCP port to listen on (default: 4310 Studio / 4315 play, or $CHARTER_STUDIO_PORT)
@@ -1496,6 +1506,133 @@ function resolveExportPlayerTarget(
     }
   }
   return { worldsDir: resolve(dataDir, 'worlds'), projectId: projectIdOrPath };
+}
+
+export type CanonCliCommand =
+  | {
+      readonly kind: 'inspect';
+      readonly inPath: string;
+      readonly json: boolean;
+    }
+  | {
+      readonly kind: 'import';
+      readonly inPath: string;
+      readonly projectId?: string;
+      readonly overwrite: boolean;
+      readonly dataDir: string;
+      readonly json: boolean;
+    };
+
+export function parseCanonArgs(argv: readonly string[]): CanonCliCommand | null {
+  if (argv[0] !== 'canon') return null;
+  const sub = argv[1];
+  if (sub !== 'import' && sub !== 'inspect') {
+    throw new CliExitError({
+      code: 'INPUT_UNKNOWN_SUBCOMMAND',
+      message: `Unknown canon subcommand "${sub ?? ''}". Expected "import" or "inspect".`,
+      hint: 'Use "charter-worlds canon import|inspect <file.cwcanon.tgz | world-manifest.json>"',
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
+  let projectId: string | undefined;
+  let overwrite = false;
+  let json = false;
+  const positionals: string[] = [];
+
+  const takeVal = (idx: number, flag: string): string => {
+    const next = argv[idx + 1];
+    if (!next || next.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_MISSING_VALUE',
+        message: `Option "${flag}" requires a value.`,
+        hint: 'Run "charter-worlds --help" to see canon flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    }
+    return next;
+  };
+
+  for (let i = 2; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--overwrite') {
+      overwrite = true;
+    } else if (arg === '--json') {
+      json = true;
+    } else if (arg === '--debug') {
+      // handled at top-level error formatting
+    } else if (arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (arg === '--project-id') {
+      projectId = takeVal(i, arg);
+      i++;
+    } else if (arg.startsWith('--project-id=')) {
+      projectId = arg.slice('--project-id='.length);
+    } else if (arg.startsWith('-')) {
+      throw new CliExitError({
+        code: 'INPUT_UNKNOWN_FLAG',
+        message: `Unknown canon flag: ${arg}`,
+        hint: 'Run "charter-worlds --help" to see valid canon flags.',
+        retryable: false,
+        exitCode: 1,
+      });
+    } else {
+      positionals.push(arg);
+    }
+  }
+
+  const inFile = positionals[0];
+  if (!inFile) {
+    throw new CliExitError({
+      code: 'INPUT_MISSING_FILE',
+      message: `canon ${sub} requires a <file.cwcanon.tgz | world-manifest.json> path.`,
+      hint: `Example: charter-worlds canon ${sub} hesperia.cwcanon.tgz`,
+      retryable: false,
+      exitCode: 1,
+    });
+  }
+
+  if (sub === 'inspect') {
+    return {
+      kind: 'inspect',
+      inPath: resolve(inFile),
+      json,
+    };
+  }
+
+  return {
+    kind: 'import',
+    inPath: resolve(inFile),
+    projectId,
+    overwrite,
+    dataDir,
+    json,
+  };
+}
+
+function mapCanonErrorToCli(err: CanonContractError): CliExitError {
+  const hint =
+    err.code === 'CANON_UNSUPPORTED_MAJOR_VERSION'
+      ? 'Upgrade charter-worlds to a version supporting this canon contract major version.'
+      : err.code === 'CANON_SHA256_MISMATCH' || err.code === 'CANON_FILE_LIST_MISMATCH'
+        ? 'Re-export the canon bundle from its source repository and verify file integrity.'
+        : 'Validate the world-manifest.json against @charter-worlds/canon-contract v1.0.0.';
+  return new CliExitError(
+    {
+      code: err.code,
+      message: err.message,
+      hint,
+      retryable: false,
+      exitCode: 1,
+    },
+    err,
+  );
 }
 
 export function parseBundleArgs(argv: readonly string[]): BundleCliCommand | null {
@@ -2910,6 +3047,74 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
           },
           err,
         );
+      }
+      throw err;
+    }
+  }
+
+  const canonCmd = parseCanonArgs(argv);
+  if (canonCmd) {
+    try {
+      if (!existsSync(canonCmd.inPath)) {
+        throw new CliExitError({
+          code: 'INPUT_FILE_NOT_FOUND',
+          message: `Canon bundle or manifest file not found: ${canonCmd.inPath}`,
+          hint: 'Check the path to your .cwcanon.tgz or world-manifest.json file and retry.',
+          retryable: false,
+          exitCode: 1,
+        });
+      }
+      const rawBytes = readFileSync(canonCmd.inPath);
+      if (canonCmd.kind === 'inspect') {
+        const info = inspectCanonInput(rawBytes);
+        if (canonCmd.json) {
+          console.log(JSON.stringify({ action: 'canon-inspect', ...info }, null, 2));
+        } else {
+          console.log(
+            [
+              `Canon World: ${info.name} (${info.worldId}) · genre: ${info.genre}`,
+              `Contract: ${info.contractName}@${info.contractVersion} · Canon: ${info.canonVersion}`,
+              `Provenance: ${info.worldRepo} (${info.canonRef})`,
+              `Entities: ${info.entityCount} · Assets: ${info.assetCount} · Bundled Files: ${info.bundledFileCount}`,
+              `SHA-256: ${info.sha256}`,
+              ...(info.warnings.length > 0
+                ? [`Warnings: ${info.warnings.map((w) => `${w.code}: ${w.message}`).join('; ')}`]
+                : []),
+            ].join('\n'),
+          );
+        }
+        return;
+      }
+
+      const store = new ProjectStore({ worldsDir: resolve(canonCmd.dataDir, 'worlds') });
+      const imported = importCanonBundle(store, rawBytes, {
+        projectId: canonCmd.projectId,
+        overwrite: canonCmd.overwrite,
+      });
+      console.log(
+        JSON.stringify(
+          {
+            action: 'canon-import',
+            projectId: imported.project.id,
+            name: imported.project.name,
+            contractVersion: imported.manifest.contractVersion,
+            worldRepo: imported.manifest.provenance.worldRepo,
+            canonRef: imported.manifest.provenance.canonRef,
+            roomCount: imported.project.rooms.length,
+            entityCount: imported.manifest.entities.length,
+            assetCount: imported.manifest.assets.length,
+            contentPackHash: imported.contentPackHash,
+            warnings: imported.warnings,
+            fidelity: imported.report,
+          },
+          null,
+          canonCmd.json ? 2 : undefined,
+        ),
+      );
+      return;
+    } catch (err) {
+      if (err instanceof CanonContractError) {
+        throw mapCanonErrorToCli(err);
       }
       throw err;
     }
