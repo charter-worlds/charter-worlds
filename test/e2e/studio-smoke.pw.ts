@@ -1155,6 +1155,7 @@ async function run(): Promise<void> {
     await exportDialog.waitFor({ timeout: 5_000 });
     await exportDialog.getByTestId('export-preflight-callout').waitFor({ timeout: 5_000 });
 
+    const preflightErrFloor = consoleErrors.length;
     const [preflight422Resp] = await Promise.all([
       page.waitForResponse(
         (resp) =>
@@ -1165,6 +1166,11 @@ async function run(): Promise<void> {
     ]);
     assert.equal(preflight422Resp.status(), 422, 'Expected HTTP 422 UNSOLVABLE_WORLD without allowUnsolvable=1');
     await exportDialog.getByText(/UNSOLVABLE_WORLD/i).waitFor({ timeout: 5_000 });
+    for (let ci = consoleErrors.length - 1; ci >= preflightErrFloor; ci--) {
+      if (/status of 422\b/i.test(consoleErrors[ci] ?? '')) {
+        consoleErrors.splice(ci, 1);
+      }
+    }
     await runAxe(page, 'export modal 422 unsolvable preflight gate');
 
     const allowUnsolvableCheckbox = exportDialog.getByLabel(/Allow unsolvable draft/i);
