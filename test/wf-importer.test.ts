@@ -14,6 +14,8 @@ import {
 import {
   WfImportError,
   importFromWorldForge,
+  inferLightingPrompt,
+  inferTimeOfDay,
   mapWfZoneRect,
   mergeWorldForgeReimport,
   resolveStartingRoomId,
@@ -172,7 +174,13 @@ describe('wf-importer (world-forge@5.2.0 -> WalkWorldProject v1)', () => {
       ],
       connections: [
         { fromZoneId: 'dock-square', toZoneId: 'smuggler-cellar', kind: 'stairs', bidirectional: true },
-        { fromZoneId: 'dock-square', toZoneId: 'smuggler-cellar', kind: 'warp', bidirectional: false },
+        {
+          id: 'dock-square--smuggler-cellar-warp',
+          fromZoneId: 'dock-square',
+          toZoneId: 'smuggler-cellar',
+          kind: 'warp',
+          bidirectional: false,
+        },
       ],
       buildings: [
         {
@@ -545,5 +553,148 @@ describe('wf-importer (world-forge@5.2.0 -> WalkWorldProject v1)', () => {
     expect(report.simplified.some((s) => s.includes('spawnCondition="never"'))).toBe(true);
     expect(report.simplified.some((s) => s.includes('slot="consumable"'))).toBe(true);
     expect(report.simplified.some((s) => s.includes('1 soft advisory gate'))).toBe(true);
+  });
+
+  it('accounts for all populated v5.3.0 fields in chapel-threshold-v5.3.wfproject.json without silent loss', () => {
+    const { project, report } = importFromWorldForge(CHAPEL_V53_BUNDLE_GOLDEN);
+    expect(() => WalkWorldProjectSchema.parse(project)).not.toThrow();
+
+    expect(report.dropped).toContain('difficulty');
+    expect(report.dropped).toContain('narratorTone');
+    expect(report.dropped).toContain('playerTemplate.defaultArchetypeId');
+    expect(report.dropped).toContain('playerTemplate.custom');
+    expect(report.dropped.some((d) => d.startsWith('entityPlacements.ai.goals'))).toBe(true);
+    expect(report.dropped.some((d) => d.startsWith('entityPlacements.ai.fears'))).toBe(true);
+    expect(report.dropped.some((d) => d.startsWith('itemPlacements.container'))).toBe(true);
+    expect(report.dropped.some((d) => d.startsWith('transitions.tags'))).toBe(true);
+
+    // chapel-entrance has light: 8 -> daytime lighting
+    const entrance = project.rooms.find((r) => r.id === 'chapel-entrance')!;
+    expect(entrance.ambient.timeOfDay).toBe('day');
+    expect(entrance.ambient.lightingPrompt.toLowerCase()).toContain('daylight');
+  });
+
+  it('does not increment macroKindsSimplified for skipped duplicate connections', () => {
+    const wfWithDupes = {
+      id: 'dupe-conn-test',
+      name: 'Duplicate Connection Test',
+      zones: [
+        { id: 'room-a', name: 'Room A', gridX: 0, gridY: 0, gridWidth: 4, gridHeight: 4 },
+        { id: 'room-b', name: 'Room B', gridX: 4, gridY: 0, gridWidth: 4, gridHeight: 4 },
+      ],
+      connections: [
+        { fromZoneId: 'room-a', toZoneId: 'room-b', kind: 'door', bidirectional: true },
+        { fromZoneId: 'room-a', toZoneId: 'room-b', kind: 'warp', bidirectional: false },
+      ],
+    };
+    const { project, report } = importFromWorldForge(wfWithDupes);
+    expect(project.exits).toHaveLength(1);
+    expect(project.exits[0]!.kind).toBe('door');
+    expect(report.simplified.some((s) => s.includes('warp'))).toBe(false);
+  });
+
+  it('reports overlapping entryGate flag instead of silently dropping destGate.requiresFlag', () => {
+    const wfWithOverlappingGates = {
+      id: 'overlap-gates-test',
+      name: 'Overlapping Gates Test',
+      zones: [
+        { id: 'hall', name: 'Hall', gridX: 0, gridY: 0, gridWidth: 4, gridHeight: 4 },
+        {
+          id: 'vault',
+          name: 'Vault',
+          gridX: 4,
+          gridY: 0,
+          gridWidth: 4,
+          gridHeight: 4,
+          entryGate: {
+            conditions: ['flag:vault_ward_broken'],
+            mode: 'hard' as const,
+            reason: 'Sealed by ancient ward.',
+          },
+        },
+        {
+          id: 'sanctum',
+          name: 'Sanctum',
+          gridX: 8,
+          gridY: 0,
+          gridWidth: 4,
+          gridHeight: 4,
+          entryGate: {
+            conditions: ['flag:same_seal'],
+            mode: 'hard' as const,
+          },
+        },
+      ],
+      connections: [
+        {
+          fromZoneId: 'hall',
+          toZoneId: 'vault',
+          condition: 'flag:iron_key',
+          bidirectional: true,
+        },
+        {
+          fromZoneId: 'hall',
+          toZoneId: 'sanctum',
+          condition: 'flag:same_seal',
+          bidirectional: true,
+        },
+      ],
+    };
+    const { project, report } = importFromWorldForge(wfWithOverlappingGates);
+    const vaultExit = project.exits.find((e) => e.id === 'hall--vault')!;
+    expect(vaultExit.requiresFlag).toBe('iron_key');
+    expect(
+      report.dropped.some(
+        (d) => d.includes('vault_ward_broken') && d.includes('iron_key') && d.includes('hall--vault'),
+      ),
+    ).toBe(true);
+    expect(report.simplified.some((s) => s.includes('1 non-flag predicate(s)'))).toBe(true);
+    // Identical flag on conn.condition and entryGate should not produce a false-positive drop
+    expect(report.dropped.some((d) => d.includes('same_seal'))).toBe(false);
+  });
+
+  it('synthesizes a valid ExitEdge when a building has no explicit connection', () => {
+    const wfWithOrphanBuilding = {
+      id: 'orphan-bldg-test',
+      name: 'Orphan Building Test',
+      zones: [
+        { id: 'plaza', name: 'Plaza', gridX: 0, gridY: 0, gridWidth: 8, gridHeight: 8 },
+        { id: 'smithy', name: 'Smithy Interior', gridX: 8, gridY: 0, gridWidth: 4, gridHeight: 4 },
+      ],
+      connections: [],
+      buildings: [
+        {
+          id: 'iron-smithy',
+          name: 'Iron Smithy',
+          zoneId: 'plaza',
+          interiorZoneId: 'smithy',
+          buildingType: 'forge',
+        },
+      ],
+    };
+    const { project, report } = importFromWorldForge(wfWithOrphanBuilding);
+    expect(() => WalkWorldProjectSchema.parse(project)).not.toThrow();
+    expect(project.buildings).toHaveLength(1);
+    const bldg = project.buildings[0]!;
+    const matchingExit = project.exits.find((e) => e.id === bldg.entryExitId);
+    expect(matchingExit).toBeDefined();
+    expect(matchingExit!.fromRoomId).toBe('plaza');
+    expect(matchingExit!.toRoomId).toBe('smithy');
+    expect(matchingExit!.kind).toBe('door');
+    expect(report.simplified.some((s) => s.includes('synthesized 1 missing building entry'))).toBe(
+      true,
+    );
+  });
+
+  it('infers daytime timeOfDay and daytime lightingPrompt for light levels above 6', () => {
+    expect(inferTimeOfDay({ id: 'sunlit-yard', light: 7 })).toBe('day');
+    expect(inferTimeOfDay({ id: 'sunlit-yard', light: 10 })).toBe('day');
+    expect(inferTimeOfDay({ id: 'twilight-yard', light: 6 })).toBe('dusk');
+    expect(inferTimeOfDay({ id: 'midnight-yard', light: 2 })).toBe('night');
+    expect(inferTimeOfDay({ id: 'deep-crypt', light: 9 })).toBe('underground');
+    expect(inferTimeOfDay({ id: 'override-yard', light: 9, timeOfDay: 'dawn' })).toBe('dawn');
+
+    expect(inferLightingPrompt({ light: 8 }, 'day').toLowerCase()).toContain('daylight');
+    expect(inferLightingPrompt({ light: 6 }, 'dusk').toLowerCase()).toContain('dusk');
   });
 });

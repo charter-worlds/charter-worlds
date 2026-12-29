@@ -48,6 +48,7 @@ import {
   inferAssetLicenseProvenance,
   isLicenseCommerciallyPermissive,
   parseWalkWorldProject,
+  selectStarterTownTemplateForGenre,
   slugifyId,
   type AnchorImageRef,
   type BakedSplatRef,
@@ -288,7 +289,11 @@ export class ProjectStore {
     const base =
       params.kind === 'room'
         ? createBlankRoomProject(params.name, params.genre)
-        : createStarterTownProject(params.name, params.genre);
+        : createStarterTownProject(
+            params.name,
+            params.genre,
+            params.genre ? selectStarterTownTemplateForGenre(params.genre) : undefined,
+          );
     const uniqueProjectId = this.uniqueId(base.id);
     return this.saveProject({ ...base, id: uniqueProjectId });
   }

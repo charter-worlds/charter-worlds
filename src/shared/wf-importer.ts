@@ -321,6 +321,8 @@ interface WfRawProject {
   schemaVersion?: string;
   genre?: string;
   tones?: string[];
+  difficulty?: string;
+  narratorTone?: string;
   mode?: string;
   map?: {
     zones?: WfZone[];
@@ -335,12 +337,14 @@ interface WfRawProject {
   dialogues?: WfDialogue[];
   playerTemplate?: {
     name?: string;
+    defaultArchetypeId?: string;
     spawnPointId?: string;
     baseStats?: Record<string, number>;
     baseResources?: Record<string, number>;
     startingInventory?: string[];
     startingEquipment?: Record<string, string>;
     tags?: string[];
+    custom?: Record<string, unknown>;
   };
   spawnPoints?: WfSpawnPoint[];
   ambientLayers?: WfAmbientLayer[];
@@ -533,7 +537,9 @@ function inferScaleKind(zone: WfZone): RoomNode['scaleKind'] {
   return 'interior-room';
 }
 
-function inferTimeOfDay(zone: WfZone): AmbientSpec['timeOfDay'] {
+export function inferTimeOfDay(
+  zone: Pick<WfZone, 'id' | 'tags' | 'timeOfDay' | 'light'>,
+): AmbientSpec['timeOfDay'] {
   const tags = new Set((zone.tags ?? []).map((t) => t.toLowerCase()));
   if (tags.has('underground') || zone.id.includes('crypt') || zone.id.includes('cellar')) {
     return 'underground';
@@ -545,10 +551,16 @@ function inferTimeOfDay(zone: WfZone): AmbientSpec['timeOfDay'] {
   const light = finiteOr(zone.light, 5);
   if (light <= 2) return 'night';
   if (light <= 6) return 'dusk';
-  return 'dusk';
+  return 'day';
 }
 
-function inferLightingPrompt(zone: WfZone, timeOfDay: AmbientSpec['timeOfDay']): string {
+export function inferLightingPrompt(
+  zone: Pick<WfZone, 'light'>,
+  timeOfDay: AmbientSpec['timeOfDay'],
+): string {
+  if (timeOfDay === 'day') {
+    return 'clear natural daylight illuminating weathered stone surfaces with crisp open-air shadows';
+  }
   const light = finiteOr(zone.light, 5);
   if (timeOfDay === 'underground' || light <= 2) {
     return 'dim cool slate-blue shadows pierced only by faint flickering embers and lantern light';
@@ -1195,16 +1207,16 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
 
   for (const conn of wf.connections ?? []) {
     if (!zoneById.has(conn.fromZoneId) || !zoneById.has(conn.toZoneId)) continue;
+    const id = conn.id ?? `${conn.fromZoneId}--${conn.toZoneId}`;
+    if (seenEdgeIds.has(id)) continue;
+    seenEdgeIds.add(id);
+
     const fromZone = zoneById.get(conn.fromZoneId);
     const toZone = zoneById.get(conn.toZoneId);
     const matchingExit = fromZone?.exits?.find((e) => e.targetZoneId === conn.toZoneId);
     const transitionLabel = matchingExit?.label ?? conn.label ?? `To ${toZone?.name ?? conn.toZoneId}`;
     const { kind, simplifiedMacroKind } = inferExitKind(conn, transitionLabel, fromZone, toZone);
     if (simplifiedMacroKind) macroKindsSimplified.push(simplifiedMacroKind);
-
-    const id = conn.id ?? `${conn.fromZoneId}--${conn.toZoneId}`;
-    if (seenEdgeIds.has(id)) continue;
-    seenEdgeIds.add(id);
 
     const rawCond = conn.condition?.trim() || matchingExit?.condition?.trim();
     const parsedCond = parseConditionFlagOrUnsupported(rawCond);
@@ -1213,6 +1225,16 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     }
     const destGate = entryGateByZoneId.get(conn.toZoneId);
     const requiresFlag = parsedCond.flagId ?? destGate?.requiresFlag;
+    if (
+      parsedCond.flagId &&
+      destGate?.requiresFlag &&
+      parsedCond.flagId !== destGate.requiresFlag
+    ) {
+      unmappedExitConditions += 1;
+      dropped.push(
+        `overlapping entryGate flag "${destGate.requiresFlag}" on exit "${id}" (kept primary flag "${parsedCond.flagId}")`,
+      );
+    }
     const lockedMessage =
       destGate?.lockedMessage ??
       (requiresFlag ? `Requires flag: ${requiresFlag}` : undefined);
@@ -1641,6 +1663,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
 
   // Buildings & Hubs
   const buildings: BuildingSpec[] = [];
+  let synthesizedBuildingExitCount = 0;
   for (const b of wf.buildings ?? []) {
     if (!b.zoneId || !b.interiorZoneId) continue;
     if (!zoneById.has(b.zoneId) || !zoneById.has(b.interiorZoneId)) continue;
@@ -1649,16 +1672,47 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
         (e.fromRoomId === b.zoneId && e.toRoomId === b.interiorZoneId) ||
         (e.bidirectional && e.fromRoomId === b.interiorZoneId && e.toRoomId === b.zoneId),
     );
+    const buildingName = b.name ?? humanizeSlug(b.id);
+    let entryExitId = matchingExit?.id;
+    if (!entryExitId) {
+      const baseId = `${b.zoneId}--${b.interiorZoneId}`;
+      entryExitId = seenEdgeIds.has(baseId) ? `building-${b.id}--${baseId}` : baseId;
+      seenEdgeIds.add(entryExitId);
+      const interiorZone = zoneById.get(b.interiorZoneId);
+      const destGate = entryGateByZoneId.get(b.interiorZoneId);
+      const requiresFlag = destGate?.requiresFlag;
+      const lockedMessage =
+        destGate?.lockedMessage ??
+        (requiresFlag ? `Requires flag: ${requiresFlag}` : undefined);
+      exits.push({
+        id: entryExitId,
+        fromRoomId: b.zoneId,
+        toRoomId: b.interiorZoneId,
+        bidirectional: true,
+        kind: 'door',
+        visualPortalPrompt: `a weathered doorway entering ${buildingName}`,
+        transitionLabel: `Enter ${buildingName}`,
+        transitionNarration: `You step through the entrance of ${buildingName} into ${interiorZone?.name ?? b.interiorZoneId}.`,
+        ...(requiresFlag ? { requiresFlag } : {}),
+        ...(requiresFlag && lockedMessage ? { lockedMessage } : {}),
+      });
+      synthesizedBuildingExitCount += 1;
+    }
     buildings.push({
       id: b.id,
-      name: b.name ?? humanizeSlug(b.id),
+      name: buildingName,
       exteriorRoomId: b.zoneId,
       interiorRoomId: b.interiorZoneId,
-      entryExitId: matchingExit?.id ?? `${b.zoneId}--${b.interiorZoneId}`,
-      facadeVisualPrompt: `the weathered exterior facade of ${b.name ?? humanizeSlug(b.id)} (${b.buildingType ?? 'building'})`,
+      entryExitId,
+      facadeVisualPrompt: `the weathered exterior facade of ${buildingName} (${b.buildingType ?? 'building'})`,
     });
   }
   if (buildings.length > 0) kept.push(`buildings (${buildings.length}) -> BuildingSpec[]`);
+  if (synthesizedBuildingExitCount > 0) {
+    simplified.push(
+      `synthesized ${synthesizedBuildingExitCount} missing building entry ExitEdge(s) for buildings without explicit connections`,
+    );
+  }
 
   const hubs: HubSpec[] = (wf.hubs ?? [])
     .filter((h) => zoneById.has(h.zoneId))
@@ -1672,6 +1726,8 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
 
   // Honest drop accounting across all World Forge 5.x layers
   const droppableFields: Array<[keyof WfRawProject, string]> = [
+    ['difficulty', 'difficulty'],
+    ['narratorTone', 'narratorTone'],
     ['buildCatalog', 'buildCatalog'],
     ['progressionTrees', 'progressionTrees'],
     ['encounterAnchors', 'encounterAnchors'],
@@ -1693,9 +1749,45 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   ];
   for (const [key, label] of droppableFields) {
     const val = wf[key];
-    if (Array.isArray(val) ? val.length > 0 : Boolean(val)) {
+    const isPopulated = Array.isArray(val)
+      ? val.length > 0
+      : typeof val === 'string'
+        ? val.trim().length > 0
+        : Boolean(val);
+    if (isPopulated) {
       dropped.push(label);
     }
+  }
+  if (wf.playerTemplate?.defaultArchetypeId?.trim()) {
+    dropped.push('playerTemplate.defaultArchetypeId');
+  }
+  if (
+    isPlainRecord(wf.playerTemplate?.custom) &&
+    Object.keys(wf.playerTemplate.custom).length > 0
+  ) {
+    dropped.push('playerTemplate.custom');
+  }
+  const entityAiGoalsCount = entities.filter(
+    (e) => Array.isArray(e.ai?.goals) && e.ai.goals.some((g) => typeof g === 'string' && g.trim().length > 0),
+  ).length;
+  if (entityAiGoalsCount > 0) {
+    dropped.push(`entityPlacements.ai.goals (${entityAiGoalsCount} entity placement(s))`);
+  }
+  const entityAiFearsCount = entities.filter(
+    (e) => Array.isArray(e.ai?.fears) && e.ai.fears.some((f) => typeof f === 'string' && f.trim().length > 0),
+  ).length;
+  if (entityAiFearsCount > 0) {
+    dropped.push(`entityPlacements.ai.fears (${entityAiFearsCount} entity placement(s))`);
+  }
+  const itemContainerCount = items.filter((it) => Boolean(it.container?.trim())).length;
+  if (itemContainerCount > 0) {
+    dropped.push(`itemPlacements.container (${itemContainerCount} container binding(s))`);
+  }
+  const transitionTagsCount = transitions.filter(
+    (tr) => Array.isArray(tr?.tags) && tr.tags.some((t) => typeof t === 'string' && t.trim().length > 0),
+  ).length;
+  if (transitionTagsCount > 0) {
+    dropped.push(`transitions.tags (${transitionTagsCount} transition(s))`);
   }
   if (hazardDefs.length > 0 || totalHazardRefs > 0) {
     simplified.push(
@@ -1726,6 +1818,56 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   const resolvedWfVersion = wf.schemaVersion?.trim() || 'unversioned';
   const sourceRoomIds = rooms.map((r) => r.id);
 
+  // Stamp deterministic baseSha256 provenance for world-structure collections & room details
+  const exitProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const e of exits) {
+    exitProvenance[e.id] = {
+      source: 'world-forge',
+      baseSha256: computeRpgRecordSha256(e),
+      editedInStudio: false,
+    };
+  }
+  const buildingProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const b of buildings) {
+    buildingProvenance[b.id] = {
+      source: 'world-forge',
+      baseSha256: computeRpgRecordSha256(b),
+      editedInStudio: false,
+    };
+  }
+  const hubProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const h of hubs) {
+    hubProvenance[h.id] = {
+      source: 'world-forge',
+      baseSha256: computeRpgRecordSha256(h),
+      editedInStudio: false,
+    };
+  }
+  const roomAmbientProvenance: Record<string, RpgRecordProvenance> = {};
+  const roomInteractablesProvenance: Record<string, RpgRecordProvenance> = {};
+  const roomLandmarksProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const room of rooms) {
+    roomAmbientProvenance[room.id] = {
+      source: 'world-forge',
+      baseSha256: computeRpgRecordSha256(room.ambient),
+      editedInStudio: false,
+    };
+    for (const ia of room.interactables) {
+      roomInteractablesProvenance[`${room.id}::${ia.id}`] = {
+        source: 'world-forge',
+        baseSha256: computeRpgRecordSha256(ia),
+        editedInStudio: false,
+      };
+    }
+    for (const lm of room.landmarks) {
+      roomLandmarksProvenance[`${room.id}::${lm.id}`] = {
+        source: 'world-forge',
+        baseSha256: computeRpgRecordSha256(lm),
+        editedInStudio: false,
+      };
+    }
+  }
+
   const project: WalkWorldProject = WalkWorldProjectSchema.parse({
     schemaVersion: '1.0.0',
     id: resolvedId,
@@ -1753,6 +1895,20 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       sourceRoomIds,
       importedAt: new Date().toISOString(),
       fidelity: report,
+      provenance: {
+        ...(Object.keys(exitProvenance).length > 0 ? { exits: exitProvenance } : {}),
+        ...(Object.keys(buildingProvenance).length > 0 ? { buildings: buildingProvenance } : {}),
+        ...(Object.keys(hubProvenance).length > 0 ? { hubs: hubProvenance } : {}),
+        ...(Object.keys(roomAmbientProvenance).length > 0
+          ? { roomAmbient: roomAmbientProvenance }
+          : {}),
+        ...(Object.keys(roomInteractablesProvenance).length > 0
+          ? { roomInteractables: roomInteractablesProvenance }
+          : {}),
+        ...(Object.keys(roomLandmarksProvenance).length > 0
+          ? { roomLandmarks: roomLandmarksProvenance }
+          : {}),
+      },
     },
   });
 
@@ -1773,8 +1929,20 @@ function computeDeterministicSourceHash(input: string): string {
   return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
 }
 
+export type ReimportConflictKind =
+  | 'dialogue'
+  | 'item'
+  | 'quest'
+  | 'occupant'
+  | 'interactable'
+  | 'landmark'
+  | 'ambient'
+  | 'exit'
+  | 'building'
+  | 'hub';
+
 export interface RpgReimportConflict {
-  kind: 'dialogue' | 'item' | 'quest' | 'occupant';
+  kind: ReimportConflictKind;
   id: string;
   reason: 'modified-in-both-studio-and-world-forge';
   resolution: 'kept-studio';
@@ -1802,7 +1970,7 @@ export interface WfMergeResult extends WfImportResult {
 }
 
 function mergeRpgRecordCollection<T extends { id: string }>(
-  kind: 'dialogue' | 'item' | 'quest' | 'occupant',
+  kind: ReimportConflictKind,
   existingList: readonly T[],
   incomingList: readonly T[],
   existingProvenance: Record<string, RpgRecordProvenance> | undefined,
@@ -1915,6 +2083,92 @@ function mergeRpgRecordCollection<T extends { id: string }>(
   }
 
   return { merged, provenance, preservedCount, fastForwardedCount };
+}
+
+function mergeSingleProvenanceRecord<T>(
+  kind: ReimportConflictKind,
+  id: string,
+  existingVal: T,
+  incomingVal: T,
+  existingProv: RpgRecordProvenance | undefined,
+  conflicts: RpgReimportConflict[],
+): { merged: T; provenance: RpgRecordProvenance } {
+  const prevHash = computeRpgRecordSha256(existingVal);
+  const incomingHash = computeRpgRecordSha256(incomingVal);
+
+  if (prevHash === incomingHash) {
+    return {
+      merged: incomingVal,
+      provenance: {
+        source: existingProv?.source ?? 'world-forge',
+        baseSha256: incomingHash,
+        editedInStudio: false,
+      },
+    };
+  }
+
+  const studioEdited = existingProv
+    ? existingProv.source === 'studio' ||
+      existingProv.editedInStudio ||
+      prevHash !== existingProv.baseSha256
+    : true;
+  const upstreamChanged = existingProv ? incomingHash !== existingProv.baseSha256 : true;
+
+  if (!studioEdited) {
+    return {
+      merged: incomingVal,
+      provenance: {
+        source: 'world-forge',
+        baseSha256: incomingHash,
+        editedInStudio: false,
+      },
+    };
+  }
+  if (!upstreamChanged) {
+    return {
+      merged: existingVal,
+      provenance: {
+        source: existingProv?.source ?? 'world-forge',
+        baseSha256: existingProv?.baseSha256 ?? incomingHash,
+        editedInStudio: true,
+      },
+    };
+  }
+  const baseSha256 = existingProv?.baseSha256 ?? incomingHash;
+  conflicts.push({
+    kind,
+    id,
+    reason: 'modified-in-both-studio-and-world-forge',
+    resolution: 'kept-studio',
+    baseSha256,
+    studioSha256: prevHash,
+    incomingSha256: incomingHash,
+  });
+  return {
+    merged: existingVal,
+    provenance: {
+      source: existingProv?.source ?? 'world-forge',
+      baseSha256,
+      editedInStudio: true,
+    },
+  };
+}
+
+function sliceRoomScopedProvenance(
+  map: Record<string, RpgRecordProvenance> | undefined,
+  roomId: string,
+): Record<string, RpgRecordProvenance> | undefined {
+  if (!map) return undefined;
+  const prefix = `${roomId}::`;
+  const sliced: Record<string, RpgRecordProvenance> = {};
+  let hasAny = false;
+  for (const [k, v] of Object.entries(map)) {
+    if (k.startsWith(prefix)) {
+      sliced[k.slice(prefix.length)] = v;
+      hasAny = true;
+    }
+  }
+  return hasAny ? sliced : undefined;
 }
 
 /**
@@ -2040,6 +2294,11 @@ export function mergeWorldForgeReimport(
     prov: RpgRecordProvenance;
   }> = [];
 
+  const existingWorldProv = existing.importedFrom?.provenance;
+  const mergedRoomAmbientProvenance: Record<string, RpgRecordProvenance> = {};
+  const mergedRoomInteractablesProvenance: Record<string, RpgRecordProvenance> = {};
+  const mergedRoomLandmarksProvenance: Record<string, RpgRecordProvenance> = {};
+
   const mergedRooms = fresh.rooms.map((freshRoom) => {
     const prev = existingById.get(freshRoom.id);
     const mergedOccupants: RoomOccupant[] = [];
@@ -2131,6 +2390,25 @@ export function mergeWorldForgeReimport(
     });
 
     if (!prev) {
+      mergedRoomAmbientProvenance[freshRoom.id] = {
+        source: 'world-forge',
+        baseSha256: computeRpgRecordSha256(freshRoom.ambient),
+        editedInStudio: false,
+      };
+      for (const ia of freshRoom.interactables) {
+        mergedRoomInteractablesProvenance[`${freshRoom.id}::${ia.id}`] = {
+          source: 'world-forge',
+          baseSha256: computeRpgRecordSha256(ia),
+          editedInStudio: false,
+        };
+      }
+      for (const lm of freshRoom.landmarks) {
+        mergedRoomLandmarksProvenance[`${freshRoom.id}::${lm.id}`] = {
+          source: 'world-forge',
+          baseSha256: computeRpgRecordSha256(lm),
+          editedInStudio: false,
+        };
+      }
       return {
         ...freshRoom,
         occupants: mergedOccupants,
@@ -2170,8 +2448,44 @@ export function mergeWorldForgeReimport(
     const keepOverride = Boolean(prev.neural.lockOverride && prev.neural.manualPromptOverride?.trim());
     if (keepOverride) preservedOverrides += 1;
 
+    // 3-way provenance merge for room ambient, interactables, and landmarks
+    const ambientRes = mergeSingleProvenanceRecord<AmbientSpec>(
+      'ambient',
+      freshRoom.id,
+      prev.ambient,
+      freshRoom.ambient,
+      existingWorldProv?.roomAmbient?.[freshRoom.id],
+      mergeConflicts,
+    );
+    mergedRoomAmbientProvenance[freshRoom.id] = ambientRes.provenance;
+
+    const interactablesRes = mergeRpgRecordCollection<RoomInteractable>(
+      'interactable',
+      prev.interactables,
+      freshRoom.interactables,
+      sliceRoomScopedProvenance(existingWorldProv?.roomInteractables, freshRoom.id),
+      mergeConflicts,
+    );
+    for (const [id, prov] of Object.entries(interactablesRes.provenance)) {
+      mergedRoomInteractablesProvenance[`${freshRoom.id}::${id}`] = prov;
+    }
+
+    const landmarksRes = mergeRpgRecordCollection<RoomLandmark>(
+      'landmark',
+      prev.landmarks,
+      freshRoom.landmarks,
+      sliceRoomScopedProvenance(existingWorldProv?.roomLandmarks, freshRoom.id),
+      mergeConflicts,
+    );
+    for (const [id, prov] of Object.entries(landmarksRes.provenance)) {
+      mergedRoomLandmarksProvenance[`${freshRoom.id}::${id}`] = prov;
+    }
+
     return {
       ...freshRoom,
+      ambient: ambientRes.merged,
+      landmarks: landmarksRes.merged,
+      interactables: interactablesRes.merged,
       occupants: mergedOccupants,
       neural: {
         ...freshRoom.neural,
@@ -2250,6 +2564,27 @@ export function mergeWorldForgeReimport(
       });
       if (hasAnchors) preservedAnchors += 1;
       if (hasLockedOverride) preservedOverrides += 1;
+      mergedRoomAmbientProvenance[prevRoom.id] = existingWorldProv?.roomAmbient?.[prevRoom.id] ?? {
+        source: 'studio',
+        baseSha256: computeRpgRecordSha256(prevRoom.ambient),
+        editedInStudio: true,
+      };
+      for (const ia of prevRoom.interactables) {
+        const key = `${prevRoom.id}::${ia.id}`;
+        mergedRoomInteractablesProvenance[key] = existingWorldProv?.roomInteractables?.[key] ?? {
+          source: 'studio',
+          baseSha256: computeRpgRecordSha256(ia),
+          editedInStudio: true,
+        };
+      }
+      for (const lm of prevRoom.landmarks) {
+        const key = `${prevRoom.id}::${lm.id}`;
+        mergedRoomLandmarksProvenance[key] = existingWorldProv?.roomLandmarks?.[key] ?? {
+          source: 'studio',
+          baseSha256: computeRpgRecordSha256(lm),
+          editedInStudio: true,
+        };
+      }
       preservedExtraRooms.push({
         ...prevRoom,
         occupants: survivingOccs,
@@ -2308,48 +2643,55 @@ export function mergeWorldForgeReimport(
     mergedOccupantProvenance[provKey] = item.prov;
   }
 
-  // Preserve Studio exits, buildings, and hubs touching preserved Studio-authored rooms
-  const mergedExits: ExitEdge[] = [...fresh.exits];
-  const mergedExitIds = new Set(mergedExits.map((e) => e.id));
-  for (const prevExit of existing.exits) {
-    if (mergedExitIds.has(prevExit.id)) continue;
-    const touchesStudioRoom =
-      preservedStudioRoomIds.has(prevExit.fromRoomId) ||
-      preservedStudioRoomIds.has(prevExit.toRoomId);
-    if (
-      touchesStudioRoom &&
-      allMergedRoomIds.has(prevExit.fromRoomId) &&
-      allMergedRoomIds.has(prevExit.toRoomId)
-    ) {
-      mergedExits.push(prevExit);
-      mergedExitIds.add(prevExit.id);
+  // 3-way provenance merge for exits, buildings, and hubs (retains Studio additions even between WF rooms)
+  const exitMergeRes = mergeRpgRecordCollection<ExitEdge>(
+    'exit',
+    existing.exits,
+    fresh.exits,
+    existingWorldProv?.exits,
+    mergeConflicts,
+  );
+  const mergedExits: ExitEdge[] = [];
+  const mergedExitProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const e of exitMergeRes.merged) {
+    if (!allMergedRoomIds.has(e.fromRoomId) || !allMergedRoomIds.has(e.toRoomId)) continue;
+    mergedExits.push(e);
+    if (exitMergeRes.provenance[e.id]) {
+      mergedExitProvenance[e.id] = exitMergeRes.provenance[e.id]!;
     }
   }
 
-  const mergedBuildings: BuildingSpec[] = [...fresh.buildings];
-  const mergedBuildingIds = new Set(mergedBuildings.map((b) => b.id));
-  for (const prevBldg of existing.buildings) {
-    if (mergedBuildingIds.has(prevBldg.id)) continue;
-    const touchesStudioRoom =
-      preservedStudioRoomIds.has(prevBldg.exteriorRoomId) ||
-      preservedStudioRoomIds.has(prevBldg.interiorRoomId);
-    if (
-      touchesStudioRoom &&
-      allMergedRoomIds.has(prevBldg.exteriorRoomId) &&
-      allMergedRoomIds.has(prevBldg.interiorRoomId)
-    ) {
-      mergedBuildings.push(prevBldg);
-      mergedBuildingIds.add(prevBldg.id);
+  const buildingMergeRes = mergeRpgRecordCollection<BuildingSpec>(
+    'building',
+    existing.buildings,
+    fresh.buildings,
+    existingWorldProv?.buildings,
+    mergeConflicts,
+  );
+  const mergedBuildings: BuildingSpec[] = [];
+  const mergedBuildingProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const b of buildingMergeRes.merged) {
+    if (!allMergedRoomIds.has(b.exteriorRoomId) || !allMergedRoomIds.has(b.interiorRoomId)) continue;
+    mergedBuildings.push(b);
+    if (buildingMergeRes.provenance[b.id]) {
+      mergedBuildingProvenance[b.id] = buildingMergeRes.provenance[b.id]!;
     }
   }
 
-  const mergedHubs: HubSpec[] = [...fresh.hubs];
-  const mergedHubIds = new Set(mergedHubs.map((h) => h.id));
-  for (const prevHub of existing.hubs) {
-    if (mergedHubIds.has(prevHub.id)) continue;
-    if (preservedStudioRoomIds.has(prevHub.roomId) && allMergedRoomIds.has(prevHub.roomId)) {
-      mergedHubs.push(prevHub);
-      mergedHubIds.add(prevHub.id);
+  const hubMergeRes = mergeRpgRecordCollection<HubSpec>(
+    'hub',
+    existing.hubs,
+    fresh.hubs,
+    existingWorldProv?.hubs,
+    mergeConflicts,
+  );
+  const mergedHubs: HubSpec[] = [];
+  const mergedHubProvenance: Record<string, RpgRecordProvenance> = {};
+  for (const h of hubMergeRes.merged) {
+    if (!allMergedRoomIds.has(h.roomId)) continue;
+    mergedHubs.push(h);
+    if (hubMergeRes.provenance[h.id]) {
+      mergedHubProvenance[h.id] = hubMergeRes.provenance[h.id]!;
     }
   }
 
@@ -2443,6 +2785,26 @@ export function mergeWorldForgeReimport(
       ? {
           ...fresh.importedFrom,
           sourceRoomIds: fresh.rooms.map((r) => r.id),
+          provenance: {
+            ...(Object.keys(mergedExitProvenance).length > 0
+              ? { exits: mergedExitProvenance }
+              : {}),
+            ...(Object.keys(mergedBuildingProvenance).length > 0
+              ? { buildings: mergedBuildingProvenance }
+              : {}),
+            ...(Object.keys(mergedHubProvenance).length > 0
+              ? { hubs: mergedHubProvenance }
+              : {}),
+            ...(Object.keys(mergedRoomAmbientProvenance).length > 0
+              ? { roomAmbient: mergedRoomAmbientProvenance }
+              : {}),
+            ...(Object.keys(mergedRoomInteractablesProvenance).length > 0
+              ? { roomInteractables: mergedRoomInteractablesProvenance }
+              : {}),
+            ...(Object.keys(mergedRoomLandmarksProvenance).length > 0
+              ? { roomLandmarks: mergedRoomLandmarksProvenance }
+              : {}),
+          },
         }
       : existing.importedFrom,
   });
