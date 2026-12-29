@@ -860,7 +860,9 @@ describe('Wave 11 — in-process runCli across audit, import-sprite, init, help,
     const targetHotspot = roomWithHotspot.interactables[0]!;
     const townStore = new ProjectStore({ worldsDir: join(prettyTownDir, 'worlds') });
     const townProj = townStore.getProject('redrock-crossing')!;
-    const unbakedRoom = townProj.rooms.find((r) => !r.neural.bakedSplat && r.interactables.length > 0)!;
+    const unbakedRoom = townProj.rooms.find((r) => r.interactables.length > 0)!;
+    delete unbakedRoom.neural.bakedSplat;
+    townStore.saveProject(townProj);
 
     const assetsDir = join(workRoot, 'sprite-inputs');
     const framesDir = join(assetsDir, 'warden-4dir');
