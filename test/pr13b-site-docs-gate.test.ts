@@ -398,10 +398,11 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
         readFileSync(join(fakeRootDocs, 'README.pt-BR.md'), 'utf8').replace('80,65%', '80,82%'),
         'utf8',
       );
+      const pkgVersion = JSON.parse(readFileSync(join(fakeRootDocs, 'package.json'), 'utf8')).version as string;
       writeFileSync(
         join(fakeRootDocs, 'SHIP_GATE.md'),
         readFileSync(join(fakeRootDocs, 'SHIP_GATE.md'), 'utf8')
-          .replace('charter-worlds v1.0.0', 'charter-worlds v0.9.9')
+          .replace(`charter-worlds v${pkgVersion}`, 'charter-worlds v0.9.9')
           .concat('\nStale `combatBehavior`\n'),
         'utf8',
       );
@@ -415,7 +416,7 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       const joined = failRes.errors.join('\n');
       expect(joined).toContain('[stale-token] README.md: found banned stale GLB/manifest key `factionId`');
       expect(joined).toContain('[stale-token] SHIP_GATE.md: found banned stale GLB/manifest key `combatBehavior`');
-      expect(joined).toContain('[metric-consistency] SHIP_GATE.md: version claim "0.9.9" does not match package.json version "1.0.0"');
+      expect(joined).toContain(`[metric-consistency] SHIP_GATE.md: version claim "0.9.9" does not match package.json version "${pkgVersion}"`);
       expect(joined).toContain('[metric-consistency] Conflicting vitestTests across docs:');
       expect(joined).toContain('README.ja.md');
       expect(joined).toContain('[metric-consistency] Conflicting coverageBranches across docs:');
