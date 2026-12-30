@@ -3,7 +3,7 @@
 // src/shared/wf-importer.ts
 // Pure one-way & 3-way provenance-aware importer from World Forge (.wfproject.json ProjectBundle or bare WorldProject) -> WalkWorldProject v1.
 
-import { selectDefaultArtPreset } from './art-presets.js';
+import { DEFAULT_SCIFI_ART_PRESET_ID, selectDefaultArtPreset } from './art-presets.js';
 import {
   AI_PROFILE_VALUES,
   EQUIPMENT_SLOT_VALUES,
@@ -571,11 +571,20 @@ export function inferLightingPrompt(
   return 'muted golden-amber dusk light casting long shadows across weathered stone';
 }
 
-function inferFoleyCues(zone: WfZone, ambientLayers: WfAmbientLayer[]): string[] {
+function scienceFictionLight(time: AmbientSpec['timeOfDay']): string {
+  if (time === 'day') return 'broad daylight with clear contact shadows';
+  if (time === 'dusk') return 'warm work lights against the cool evening light';
+  return 'low guide lights and pools of warm light at the controls';
+}
+
+function inferFoleyCues(zone: WfZone, ambientLayers: WfAmbientLayer[], sciFi: boolean): string[] {
   const tags = new Set((zone.tags ?? []).map((t) => t.toLowerCase()));
   const cues: string[] = [];
 
-  if (tags.has('outdoor')) {
+  if (sciFi) {
+    cues.push('footsteps on a hard surface');
+    if (!tags.has('outdoor')) cues.push('a quiet ventilation hum');
+  } else if (tags.has('outdoor')) {
     cues.push('gentle evening wind rustling dry leaves');
     cues.push('footsteps on damp flagstone');
   } else if (tags.has('underground')) {
@@ -588,11 +597,12 @@ function inferFoleyCues(zone: WfZone, ambientLayers: WfAmbientLayer[]): string[]
 
   for (const layer of ambientLayers) {
     const t = (layer.type ?? '').toLowerCase();
-    if (t === 'rain') cues.push('steady rain pattering on stone and slate');
+    if (t === 'rain') cues.push(sciFi ? 'rain tapping on exposed panels' : 'steady rain pattering on stone and slate');
     else if (t === 'fog') cues.push('low cold draft moving slowly through damp air');
     else if (t === 'dust') cues.push('dry grit shifting softly in still air');
   }
 
+  if (sciFi) return Array.from(new Set(cues));
   if (finiteOr(zone.noise, 0) >= 2 && tags.has('outdoor')) {
     cues.push('soft iron lantern flame crackle');
   } else if (!tags.has('underground')) {
@@ -1140,6 +1150,17 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     );
   }
 
+  const resolvedId = wf.id?.trim() || 'imported-world';
+  const resolvedName = wf.name?.trim() || unwrapped.bundleName || 'Imported World';
+  const resolvedGenre = wf.genre?.trim() || 'fantasy';
+  const cleanedTones = (wf.tones ?? []).map((t) => t.trim()).filter(Boolean);
+  const resolvedTones = cleanedTones.length > 0 ? cleanedTones : ['atmospheric'];
+  const defaultPreset = selectDefaultArtPreset(
+    `${resolvedGenre} ${resolvedName} ${resolvedId}`,
+    resolvedTones,
+  );
+  const sciFi = defaultPreset.id === DEFAULT_SCIFI_ART_PRESET_ID;
+
   const startingRoomId = resolveStartingRoomId(wf);
   const dialogues = wf.dialogues ?? [];
   const ambientLayers = wf.ambientLayers ?? [];
@@ -1157,7 +1178,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
   const districts: DistrictSpec[] = (wf.districts ?? []).map((d) => ({
     id: d.id,
     name: d.name ?? humanizeSlug(d.id),
-    architecturePrompt: `weathered ${(d.tags ?? ['stone']).join(', ')} stonework`,
+    architecturePrompt: sciFi ? `Working district of ${d.name ?? d.id}` : `weathered ${(d.tags ?? ['stone']).join(', ')} stonework`,
     moodPrompt: `${(d.tags ?? ['atmospheric']).join(', ')} atmosphere`,
     controllingFaction: d.controllingFaction,
     safety: mapDistrictSafety(d.baseMetrics?.safety),
@@ -1257,7 +1278,8 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       toRoomId: conn.toZoneId,
       bidirectional: conn.bidirectional ?? true,
       kind,
-      visualPortalPrompt: `a ${portalWord} leading ${transitionLabel.toLowerCase()}`,
+      // A topological door can be a curtain or a hatch. Let its authored label lead.
+      visualPortalPrompt: sciFi ? transitionLabel : `a ${portalWord} leading ${transitionLabel.toLowerCase()}`,
       transitionLabel,
       transitionNarration: `You move ${transitionLabel.toLowerCase()} into ${toZone?.name ?? conn.toZoneId}.`,
       ...(requiresFlag ? { requiresFlag } : {}),
@@ -1358,14 +1380,14 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       const pct = Math.round(finiteOr(fogLayer.intensity, 0.5) * 100);
       weatherPrompt = `dense knee-high silver-gray ${humanizeSlug(fogLayer.name ?? 'fog').toLowerCase()} curling slowly at ${pct} percent cover across the floor slabs`;
     } else if (rainLayer) {
-      weatherPrompt = 'light steady drizzle dampening weathered stone surfaces';
+      weatherPrompt = sciFi ? 'light drizzle on exposed surfaces' : 'light steady drizzle dampening weathered stone surfaces';
     } else if (resolvedTypedHazards.length > 0) {
       const hazardNames = resolvedTypedHazards
         .map((h) => (h.name?.trim() || humanizeSlug(h.id)).toLowerCase())
         .join(' and ');
-      weatherPrompt = `lingering ${hazardNames} drifting across damp stone floors`;
+      weatherPrompt = sciFi ? hazardNames : `lingering ${hazardNames} drifting across damp stone floors`;
     } else if ((z.hazards ?? []).length > 0) {
-      weatherPrompt = 'drifting ancient dust and damp subterranean chill in the air';
+      weatherPrompt = sciFi ? undefined : 'drifting ancient dust and damp subterranean chill in the air';
     }
 
     const roomLandmarks: RoomLandmark[] = landmarks
@@ -1439,7 +1461,9 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       causalRules.push({
         id: `${z.id}-rule-landmark`,
         triggerSubject: primaryLandmark.name,
-        effectDescription: `dormant tallow candles along ${primaryLandmark.name} flare to life with warm golden light and a soft flint spark sound`,
+        effectDescription: sciFi
+          ? `a passing band of light catches ${primaryLandmark.name}`
+          : `dormant tallow candles along ${primaryLandmark.name} flare to life with warm golden light and a soft flint spark sound`,
         spawnFarFromPlayer: true,
         enabled: true,
       });
@@ -1447,7 +1471,9 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       causalRules.push({
         id: `${z.id}-rule-interactable`,
         triggerSubject: primaryInteractable.name,
-        effectDescription: `the ${primaryInteractable.name} shifts with a resonant iron-and-stone creak as lantern light catches its carved surface`,
+        effectDescription: sciFi
+          ? `a small status light comes on beside ${primaryInteractable.name}`
+          : `the ${primaryInteractable.name} shifts with a resonant iron-and-stone creak as lantern light catches its carved surface`,
         spawnFarFromPlayer: true,
         enabled: true,
       });
@@ -1457,7 +1483,7 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
     const povPrefix =
       scaleKind === 'courtyard' || scaleKind === 'street'
         ? `First-person POV standing outside ${resolvedRoomName.toLowerCase()}`
-        : timeOfDay === 'underground'
+        : !sciFi && timeOfDay === 'underground'
           ? `First-person POV at the foot of worn stone stairs inside ${resolvedRoomName.toLowerCase()}`
           : `First-person POV standing just inside ${resolvedRoomName.toLowerCase()}`;
 
@@ -1468,12 +1494,14 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
       districtId: z.parentDistrictId,
       graphRect: mapWfZoneRect(z),
       povOpeningClause: povPrefix,
-      architectureAndMaterials: z.description?.trim() || `Weathered stone architecture of ${resolvedRoomName}.`,
+      architectureAndMaterials: z.description?.trim() || (sciFi
+        ? `Fitted panels and worn working surfaces in ${resolvedRoomName}.`
+        : `Weathered stone architecture of ${resolvedRoomName}.`),
       ambient: {
         timeOfDay,
-        lightingPrompt: inferLightingPrompt(z, timeOfDay),
+        lightingPrompt: sciFi ? scienceFictionLight(timeOfDay) : inferLightingPrompt(z, timeOfDay),
         weatherPrompt,
-        foleyAudioCues: inferFoleyCues(z, boundAmbient),
+        foleyAudioCues: inferFoleyCues(z, boundAmbient, sciFi),
       },
       landmarks: roomLandmarks,
       occupants: roomOccupants,
@@ -1803,16 +1831,6 @@ export function importFromWorldForge(rawInput: unknown): WfImportResult {
 
   const sourceHash = computeDeterministicSourceHash(JSON.stringify(wf));
   const report: FidelityReport = { kept, simplified, dropped };
-
-  const resolvedId = wf.id?.trim() || 'imported-world';
-  const resolvedName = wf.name?.trim() || unwrapped.bundleName || 'Imported World';
-  const resolvedGenre = wf.genre?.trim() || 'fantasy';
-  const cleanedTones = (wf.tones ?? []).map((t) => t.trim()).filter(Boolean);
-  const resolvedTones = cleanedTones.length > 0 ? cleanedTones : ['atmospheric'];
-  const defaultPreset = selectDefaultArtPreset(
-    `${resolvedGenre} ${resolvedName} ${resolvedId}`,
-    resolvedTones,
-  );
 
   // Never fabricate "5.2.0" when WorldProject.schemaVersion is omitted (pre-stamp 4.x or unversioned JSON)
   const resolvedWfVersion = wf.schemaVersion?.trim() || 'unversioned';

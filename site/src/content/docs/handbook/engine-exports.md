@@ -35,6 +35,42 @@ Inside Studio (`127.0.0.1:4310`), open **Export .cwbundle → Game Engine Pack**
 
 ---
 
+## Try a room before baking
+
+Supply a flat floor plan to the CLI when you have room connections and want to test collision or placement. The project keeps its existing graph and saved assets. The same optional input works for all four targets.
+
+```bash
+charter-worlds export engine ./deck --target godot --blockout ./plan.json --out ./godot-pack
+```
+
+For a project named `drydock` with one exit from `lock` to `bench`, use the actual project, room and exit IDs from your project file. This example assumes a one-way exit with ID `curtain` and an existing inspection point named `stripe`.
+
+```json
+{
+  "version": 1,
+  "projectId": "drydock",
+  "rooms": [
+    {
+      "roomId": "lock",
+      "cellSizeMeters": 0.5,
+      "rows": [".....", ".###.", "....."],
+      "spawn": [0, 1],
+      "yawDeg": 0,
+      "portals": [{ "exitId": "curtain", "targetRoomId": "bench", "cell": [4, 1] }],
+      "hotspots": [{ "interactableId": "stripe", "cell": [2, 0] }]
+    }
+  ]
+}
+```
+
+- Each grid uses zero-based `[column, row]` cells. Columns advance along +X and rows along +Z, with the origin at the grid center. A dot marks floor and a hash blocks it. Markers sit 1 m above the floor at cell centers. Walls are 2.4 m high. The example places the stripe at `[0, 1, -0.5]` in metres.
+- Each planned room needs one portal per outgoing exit, including the reverse of a two-way exit. Destinations must match. A portal marks a transfer between scenes. The walls remain closed. The host checks locks and destination readiness before switching scenes.
+- All floor cells must connect to spawn by edge steps. Portal centers must clear one another and spawn by more than 0.70 m on at least one horizontal axis. That spacing covers the 0.35 m trigger boxes. Check actual body width, turning space and clearance separately.
+- `hotspots` and `yawDeg` are optional. The CLI accepts up to 2 MiB, 128 rooms, 96 × 96 cells per grid, 0.25–1 m per cell, 128 portals and 128 hotspots per room. Invalid plans fail before pack output. A plan cannot replace a baked room.
+- Read `room-sources.json` for baked, blockout and graph-only rooms. For unbaked rooms this also lists unplaced interactions and occupants. The example leaves `bench` graph-only. A blockout supplies collision geometry without a splat and does not increase the baked count. Omit `--blockout` to keep the original export behavior.
+
+In Godot, enable `require_player_group` on the room controller and add the controlled body to the `player` group to exclude other characters from portal signals. The default accepts character bodies for existing projects.
+
 ## Exact `room.collision.glb` Node & `extras` Reference (`src/shared/glb-writer.ts`)
 
 Every `room.collision.glb` uses standard glTF 2.0 right-handed `+Y`-up meters and stamps `cw_schema_version: "1.0"` on every `CW_*` spatial marker node:

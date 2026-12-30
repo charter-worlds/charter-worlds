@@ -17,6 +17,7 @@ import {
   SidecarNotFoundError,
   encodeLspFrame,
   resolveAiRpgEngineCliPath,
+  supportsStandaloneSidecar,
 } from '../src/server/sidecar-bridge.js';
 import { createStudioServer, type StudioServerInstance } from '../src/server/studio-server.js';
 import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
@@ -560,6 +561,18 @@ describe('Non-Disruptive Worker Probe & Variant Anchor HTTP Routes', () => {
   });
 });
 
+it('uses direct boot only for supported CLI packages and preserves unknown wrappers', () => {
+  const dir = makeTempDir('cw-probe-');
+  const cli = join(dir, 'dist', 'bin.js');
+  expect(supportsStandaloneSidecar(cli)).toBe(false);
+  for (const version of ['3.12.0', '4.2.0', '4.3.0', '4.10.1', '5.0.0', 'invalid']) {
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@ai-rpg-engine/cli', version }));
+    expect(supportsStandaloneSidecar(cli)).toBe(['4.3.0', '4.10.1'].includes(version));
+  }
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'wrapper', version: '4.3.0' }));
+  expect(supportsStandaloneSidecar(cli)).toBe(false);
+});
+
 const realCliPath = resolveAiRpgEngineCliPath();
 const hasRealSidecarCli = existsSync(realCliPath) || existsSync(DEFAULT_AI_RPG_ENGINE_CLI_PATH);
 
@@ -567,7 +580,9 @@ describe.skipIf(!hasRealSidecarCli)(
   'REAL-BOUNDARY Phase 2 @ai-rpg-engine/sidecar CLI Integration (zero mocks)',
   () => {
     it(
-      'boots Chapel Threshold AND Harbor Crossing with 0 dropped packIntake keys, moves rooms, inspects, saves, and stops cleanly',
+      supportsStandaloneSidecar(realCliPath)
+        ? 'boots Chapel and Harbor with zero dropped keys, speaks, moves, inspects, saves and stops'
+        : 'exposes legacy Chapel overlay losses, hides unsupported speech, moves, saves and checks Harbor',
       async () => {
         const dir = makeTempDir('cw-real-sidecar-');
         const srv = await createStudioServer({
@@ -595,10 +610,36 @@ describe.skipIf(!hasRealSidecarCli)(
         expect(chapelStart.hostPackId).toBe('chapel-threshold');
         expect(chapelStart.locationId).toBe('chapel-entrance');
         expect(chapelStart.stateHash.length).toBeGreaterThan(6);
-        expect(chapelStart.packIntake.dropped).toEqual([]);
+        const direct = supportsStandaloneSidecar(realCliPath);
+        if (direct) {
+          expect(chapelStart.packIntake.dropped).toEqual([]);
+        } else {
+          expect(chapelStart.packIntake.dropped.map(d => d.path)).toEqual([
+            'entities[0](player).faction', 'entities[1](suspicious-pilgrim).faction',
+            'entities[2](brother-aldric).faction', 'entities[3](sister-maren).faction', 'pack.dialogues',
+          ]);
+          expect(chapelStart.availableActions.some(a => /^(speak|talk)$/i.test(a.verb))).toBe(false);
+        }
         expect(chapelStart.availableActions.length).toBeGreaterThan(0);
         // Internal engine tick verbs must never leak into player HUD chips
         expect(chapelStart.availableActions.some((a) => a.verb.endsWith('-tick'))).toBe(false);
+
+        if (direct) {
+          const speakChip = chapelStart.availableActions.find(
+            a => a.verb === 'speak' && a.targetIds?.includes('suspicious-pilgrim'),
+          );
+          expect(speakChip).toBeDefined();
+          const speakRes = await fetch(`${srv.url}/api/projects/chapel-threshold/rpg/action`, {
+            method: 'POST', headers,
+            body: JSON.stringify({ verb: 'speak', targetIds: speakChip!.targetIds }),
+          });
+          expect(speakRes.status).toBe(200);
+          const spoken = await speakRes.json() as { visualBeat: RpgVisualBeat };
+          expect(spoken.visualBeat.narrationEntries.filter(e => e.kind === 'dialogue')).toHaveLength(1);
+          expect(spoken.visualBeat.subtitle?.speaker).toBe('Suspicious Pilgrim');
+          expect(spoken.visualBeat.impulseKind).toBe('npc_speech');
+          expect(spoken.visualBeat.subtitle?.text).toContain('Something stirs below.');
+        }
 
         const moveChip = chapelStart.availableActions.find(
           (a) => a.group === 'move' && a.available,
@@ -643,26 +684,9 @@ describe.skipIf(!hasRealSidecarCli)(
         };
         expect(inspected.visualBeat.impulseText).toBeNull();
 
-        // 3b. Real-boundary regression: Speak to Brother Aldric emits 1 deduplicated dialogue entry
-        const speakChip = moved.state.availableActions.find(
-          (a) => a.verb === 'speak' && a.targetIds?.includes('brother-aldric'),
-        );
-        if (speakChip) {
-          const speakRes = await fetch(`${srv.url}/api/projects/chapel-threshold/rpg/action`, {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({ verb: 'speak', targetIds: speakChip.targetIds }),
-          });
-          expect(speakRes.status).toBe(200);
-          const spoken = (await speakRes.json()) as {
-            state: RpgSessionState;
-            visualBeat: RpgVisualBeat;
-          };
-          const dlgEntries = spoken.visualBeat.narrationEntries.filter((e) => e.kind === 'dialogue');
-          expect(dlgEntries).toHaveLength(1);
-          expect(spoken.visualBeat.subtitle?.speaker).toBe('Brother Aldric');
-          expect(spoken.visualBeat.impulseKind).toBe('npc_speech');
-        }
+        // The companion has no authored line in this fixture.
+        expect(moved.state.availableActions.some(a =>
+          a.verb === 'speak' && a.targetIds?.includes('brother-aldric'))).toBe(false);
 
         // 3c. Real-boundary regression: bare `use` (action.rejected) stays system-only with null impulse & subtitle
         const rejectedUseRes = await fetch(`${srv.url}/api/projects/chapel-threshold/rpg/action`, {

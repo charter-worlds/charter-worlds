@@ -7,7 +7,7 @@
 // marker nodes (CW_Spawn, CW_Entry_*, CW_Portal_*, CW_Hotspot_*) with structured extras.
 // NEVER imported by `src/player/`.
 
-import type { ExitEdge, RoomNode, WalkGridData } from './schema.js';
+import type { BakedSplatRef, ExitEdge, RoomNode, WalkGridData } from './schema.js';
 import { DEFAULT_SPLAT_SPAWN_POSE } from './splat-math.js';
 import {
   WALK_CELL_BLOCKED,
@@ -27,6 +27,8 @@ const DEFAULT_MAX_STEP_METERS = 0.3;
 
 export interface BuildRoomCollisionGlbOptions {
   readonly roomExits?: readonly ExitEdge[];
+  /** Author-supplied markers for collision-only room exports. */
+  readonly markers?: Pick<BakedSplatRef, 'spawnPose' | 'portalAnchors' | 'entryPoses' | 'hotspotAnchors' | 'occupantAnchors'>;
   readonly maxStepMeters?: number;
   readonly wallHeightMeters?: number;
 }
@@ -465,7 +467,7 @@ export function buildRoomCollisionGlb(
   });
 
   // Spatial marker nodes (auto-converted to native engine coordinates by glTF importers!)
-  const splat = room.neural.bakedSplat;
+  const splat = options.markers ?? room.neural.bakedSplat;
   const spawn = splat?.spawnPose ?? DEFAULT_SPLAT_SPAWN_POSE;
   rootChildren.push(nodes.length);
   nodes.push({

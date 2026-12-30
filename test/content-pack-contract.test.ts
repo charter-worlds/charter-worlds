@@ -189,6 +189,26 @@ describe('Unified CharterContentPackSchema & Export Parity', () => {
     }
   });
 
+  it('signs a complete standalone pack while preserving explicit hosts and overlay bytes', () => {
+    const project = loadRichLivingProject();
+    const overlay = buildSignedPhase2Bundle(project);
+    const direct = buildSignedPhase2Bundle(project, undefined, true);
+    const pack = CompiledContentPackSchema.parse(direct.contentPack);
+    expect(direct.hostPackId).toBe(project.id);
+    expect(direct.standaloneSpeakers).toEqual(new Set(pack.dialogues?.flatMap(d => d.speakers)));
+    expect(direct.standaloneSpeakers?.size).toBeGreaterThan(0);
+    expect(pack.factions?.['player-party']?.disposition).toBe('neutral');
+    for (const e of pack.entities) {
+      if (e.faction) expect(pack.factions?.[e.faction]?.id).toBe(e.faction);
+    }
+    for (const [id, def] of Object.entries(overlay.contentPack.factions ?? {})) {
+      expect(pack.factions?.[id]).toEqual(def);
+    }
+    expect(direct.manifest.contentHash).toBe(computeSidecarContentHash(direct.contentPack));
+    expect(buildSignedPhase2Bundle(project, 'explicit', true)).toEqual({ ...overlay, hostPackId: 'explicit' });
+    expect(buildSignedPhase2Bundle(project)).toEqual(overlay);
+  });
+
   it('populates dialogues, items, quests, and entityAi in buildPhase2SplitExport & buildSignedPhase2Bundle for RPG projects', () => {
     const project = loadRichLivingProject();
     const split = buildPhase2SplitExport(project);

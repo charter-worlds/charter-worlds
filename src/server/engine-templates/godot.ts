@@ -96,6 +96,8 @@ signal encounter_triggered(occupant_id: String, entity_id: String, faction: Stri
 @export_file("*.json") var world_manifest_path: String = "world.cw.json"
 @export var room_id: String = ""
 @export var player_group: StringName = &"player"
+# Enable when NPCs also use CharacterBody3D. Only group members can activate triggers.
+@export var require_player_group: bool = false
 @export var portal_cooldown_sec: float = 1.25
 @export var interact_key: Key = KEY_E
 
@@ -154,7 +156,9 @@ func _infer_room_id(node: Node) -> String:
 \treturn ""
 
 func _wire_triggers(node: Node) -> void:
-\tif node is Node3D:
+\t# Generated Area3D and StaticBody3D children inherit their marker's name prefix.
+\t# Visit descendants, but never turn the collision objects into more markers.
+\tif node is Node3D and not (node is CollisionObject3D):
 \t\tif node.name.begins_with("CW_Portal_"):
 \t\t\tvar exit_id := node.name.substr(10)
 \t\t\tvar portal_meta: Dictionary = _portals_by_id.get(exit_id, {})
@@ -228,7 +232,7 @@ func _is_player_body(body: Node) -> bool:
 \t\treturn false
 \tif not player_group.is_empty() and body.is_in_group(player_group):
 \t\treturn true
-\treturn body is CharacterBody3D
+\treturn not require_player_group and body is CharacterBody3D
 
 func _on_portal_body_entered(body: Node, exit_id: String) -> void:
 \tif not _is_player_body(body):

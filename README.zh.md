@@ -33,7 +33,9 @@
 
 ## 主要能力
 
-- **鲜活世界（`v1.1.0`）— 遭遇战、回合制战斗、NPC 认知、5 槽位装备与 *The Chapel Threshold* 展示：** 编写回合制战斗遭遇、`pacify-hostile` 和平交涉、阵营安全的 NPC 认知与有界目击记忆（`attitudeDelta`、`minAttitude`）、5 槽位装备配装（`effectiveStat()` 技能检定加成）、战败回溯恢复、消耗品、商人 `barter-swap` 以物易物、多阶段任务、1/4/8 向旋转角色立牌与 1–8 帧 `prop-strip` 3D 道具（`import-sprite`），以及 `-18 LUFS` 离线烘焙 Kokoro 语音（通过可选对等依赖 `@mcptoolshop/voice-soundboard-core` 运行 `bake-voices`）。纯浏览器 `CharterRpgSession`（`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`）按需延迟加载（`123.20 KiB` gz9，纯漫游模式下为 `0 B`），内置 WCAG 2.1 AA 遭遇战 HUD + 战斗日志、`Bag (I)` 配装、`Quests (J)`、`Prop Choice`、`Dialogue`、`Saves`、态度标签、WebAudio 音效提示/闪避压低，以及 4 级沙盒存档（`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` 存档码，在纯漫游/`ephemeral` 世界中零存储访问）。
+- **房间布局**——在烘焙之前，测试碰撞、检查点和门触发器。[试用一个房间布局](site/src/content/docs/handbook/engine-exports.md#try-a-room-before-baking)，并使用`charter-worlds export engine ./my-world --target godot --blockout ./plan.json --out ./pack`。
+
+- **鲜活世界（`v1.2.0`）— 遭遇战、回合制战斗、NPC 认知、5 槽位装备与 *The Chapel Threshold* 展示：** 编写回合制战斗遭遇、`pacify-hostile` 和平交涉、阵营安全的 NPC 认知与有界目击记忆（`attitudeDelta`、`minAttitude`）、5 槽位装备配装（`effectiveStat()` 技能检定加成）、战败回溯恢复、消耗品、商人 `barter-swap` 以物易物、多阶段任务、1/4/8 向旋转角色立牌与 1–8 帧 `prop-strip` 3D 道具（`import-sprite`），以及 `-18 LUFS` 离线烘焙 Kokoro 语音（通过可选对等依赖 `@mcptoolshop/voice-soundboard-core` 运行 `bake-voices`）。纯浏览器 `CharterRpgSession`（`@ai-rpg-engine/*@4.1.0` + `@mcptoolshop/roll@2.1.7`）按需延迟加载（`123.20 KiB` gz9，纯漫游模式下为 `0 B`），内置 WCAG 2.1 AA 遭遇战 HUD + 战斗日志、`Bag (I)` 配装、`Quests (J)`、`Prop Choice`、`Dialogue`、`Saves`、态度标签、WebAudio 音效提示/闪避压低，以及 4 级沙盒存档（`IndexedDB` -> `localStorage` -> `.cwsave.json` -> `CW1.` 存档码，在纯漫游/`ephemeral` 世界中零存储访问）。
 - **本地与 Colab Apache-2.0 房间及城镇烘焙（`--max-splats`、`pycolmap` BA、`--batch` 与 `--colab`）：** 在本地或通过 `@mcptoolshop/colab-compute`（`T4` / `2x T4` 分片）运行仅限 CLI 的 `charter-worlds doctor --bake [--colab]`、`charter-worlds inspect colmap <dir>` 和 `charter-worlds bake`（单房间或 `--batch <room=dir>`），集成 `facebook/map-anything-apache`、可选 BSD-3 `pycolmap` 全局光束法平差（`1.74–2.56 cm` 360° ATE）、`OPPOSITE_VIEW_COLLAPSE` 门控以及 3 步高斯点上限控制（`Brush v0.3.0`）。
 - **256 MiB 流式 `.ply` 压缩与采集感知 `WalkGrid`：** 渐进式分块流式导入在传输中即时剥离 `f_rest_*`，输出规范 RUB `.spz` v3（体积缩小 `~14x`）。导入 COLMAP `images.{bin,txt}` 或 `capture.json` 位姿以推导 `captureEnvelope` 边界、带 `0.55 m` 出生点净空圆盘的定向前半球视锥扇形 `WalkGrid` 碰撞、Studio 软偏航角锥锁定，以及冻结的 `cw_schema_version: "1.0"` 二进制 glTF 2.0 `room.collision.glb`（`CW_Floor_Nav`、`CW_Wall_Collider`、`CW_Spawn`、`CW_Entry_*`、`CW_Portal_*`、`CW_Hotspot_*`、`CW_Occupant_*`）。
 - **HiDPI `26.39 KiB` 独立 Web 播放器与实时双 360° 鲜活世界展示：** 由 `ResizeObserver` 驱动的 HiDPI WebGL2 播放器（核心 `27,026 B` gz9 `<= 27.5 KiB`；延迟加载 `foley-synth`、`town-map`、`player-help`、`gamepad-input`、`standee-pass` 与 `rpg-engine` 分块；`preserveDrawingBuffer: false`）可导出至 GitHub Pages 或 itch.io `.zip`（只写 PKZIP），支持 `WalkGrid` 墙壁与实体 NPC/道具碰撞约束、不透明沙盒 iframe 兼容、移动端 `44x44` px 触控板、标准游戏手柄支持、`?` 控制帮助浮层、房间深度雾、防 XSS 的设定与 RPG 抽屉、`Clues X/Y` 线索计数器、带已访问房间快速传送的战争迷雾 SVG 城镇地图（`M`）、可选 FPS 指针锁定（`L`）、画质预设、白名单 `#room=<id>` 深链接、带 WebAudio 语音闪避与 RPG 音效的房间声学拟音、纯漫游/`ephemeral` 世界零 Web 存储，以及 2D 锚点回退。
@@ -150,11 +152,11 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 - **运行时沙箱隔离和仅限 CLI 的构建器隔离：** 除非提供了 `--allow-non-loopback`，否则严格绑定到 `127.0.0.1`（`PERM_NON_LOOPBACK_HOST`，退出 `1`）。`bake-runner.ts`、`colab-bake.ts`、`sprite-importer.ts` 和 `voice-baker.ts` 仅由 `src/server/cli.ts` 导入（零来自 `studio-server.ts` 的传递导入），拒绝开头的 `-` 标志和符号链接，强制执行 `realpathSync` + 可执行文件名白名单，使用 `shell: false` 运行，设置 `PYTHONNOUSERSITE=1`，并从子环境中删除所有环境令牌。Studio 强制执行 `resolveContainedPath()`（`path.relative` + `fs.realpathSync`），在 `/export/engine.zip` 上进行枚举白名单的只读 RAM 流式传输，无秘密的 `GET /api/health`，允许的辅助环境 + `__proto__` 阻止 + LSP 框架限制，时间安全的 SHA-256 CSRF + 严格的 CSP（`z.config({ jitless: true })`），以及 Zod 限制的 `WalkGrid` RLE 有效负载。`play` 服务器从启动时预加载的白名单和声明的项目锚点提供 `dist/player/`（`0` CodeQL 警报，`405` 在发生更改时）。
 - **网络出口、供应链卫生和支出限制：** 默认情况下禁用出站调用；选择加入 `genie-4` 云爆发需要 `GEMINI_API_KEY`、可选的 `@google/genai` 对等方和持久的 `SpendGuard` 限制。凭据轮换（`OSPS-BR-07.02`）和 SCA/许可证管理（`OSPS-VM-05`）记录在 [SECURITY.md](SECURITY.md) 和 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 中。
 
-| 信任与验证控制 | v1.1.0 状态 | 验证 |
+| 信任与验证控制 | v1.2.0 状态 | 验证 |
 |---|---|---|
 | OpenSSF 最佳实践和 OSPS 基线 | #17933：通过 100% · 银牌 98% | OSPS 基线 L1 100% 和 L2 100%；评分卡：固定依赖项、模糊测试、漏洞、SAST、CI 测试、打包和连续的不可变发布 |
 | 静态分析和边界映射 | 0 CodeQL 警报 · 14 个 Atlas 模块 | 服务器、客户端、播放器、编解码器、RPG 运行时、构建器和导出器中没有发现任何开放的 CodeQL 警报；@dogfood-lab/atlas 1.29.0 检查（0 个未分配的警报） |
-| 自动单元、数学和运行时测试 | 通过 (559/559 + 30 个 Python) | 83 个 Vitest 测试套件（零 jsdom）+ 30 个 Python CPU 基准测试，涵盖 Living Showcase 路由、战斗/认知/装备/记忆、v0.9.0–v0.12.0 兼容性测试用例、审核/导入精灵 CLI、冻结的架构 1.0 导出和沙箱控制 |
+| 自动单元、数学和运行时测试 | 通过 (590/590 + 30 个 Python) | 86 个 Vitest 测试套件（零 jsdom）+ 30 个 Python CPU 基准测试，涵盖 Living Showcase 路由、战斗/认知/装备/记忆、v0.9.0–v0.12.0 兼容性测试用例、审核/导入精灵 CLI、冻结的架构 1.0 导出和沙箱控制 |
 | 基于属性的模糊测试和负载测试 | 通过 (18 个测试套件 + 7 天负载测试) | 直接的快速检查测试套件 + 每日 soak.yml（1,000 个有效负载的对抗性解析器 DoS 和 500 个会话的内存泄漏负载测试 < 32 MiB），涵盖 Living Worlds、编解码器、WalkGrid RLE、可达性、tar、zip、路径和辅助 RPC |
 | 统一的 V8 代码覆盖率门控 | >= 90% / 80% | 严格的 CI 门控（89.61% 语句、80.65% 分支、88.75% 函数、90.91% 行），涵盖共享、服务器、适配器和浏览器/播放器运行时模块 |
 | 3 浏览器 WebGL2 和 WCAG 2.1 AA CI | 0 违规 (87 次审核) | Playwright WebGL2 + axe-core，涵盖 Chromium、Firefox 和 WebKit（ubuntu-24.04 + macos-15 soak）；4 个运行时 stateHash + 不透明的沙盒 iframe CW1.reload；26.39 KiB 核心播放器 gz9；已验证的本机 Blender 5.3.0 导入 |
@@ -166,7 +168,7 @@ python bench/colab/ws_worker.py --backend zing-0.5 --precision auto
 
 ```bash
 npm audit signatures
-gh attestation verify charter-worlds-1.1.0.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.2.0.tgz --repo charter-worlds/charter-worlds
 sha256sum -c SHA256SUMS
 ```
 

@@ -8,8 +8,8 @@
 
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { computeRoomVisualKey, resolveRoomAnchor } from '../shared/anchor-resolver.js';
 import type {
   RpgAvailableActionChip,
@@ -35,6 +35,18 @@ export const DEFAULT_AI_RPG_ENGINE_CLI_PATH = resolve(
   process.cwd(),
   '../../ai-rpg-engine/packages/cli/dist/bin.js',
 );
+
+/** JSON pack boot is available on the 4.3 CLI line. Unknown wrappers keep starter semantics. */
+export function supportsStandaloneSidecar(cliPath: string): boolean {
+  try {
+    const path = resolve(dirname(cliPath), '../package.json');
+    const pkg = JSON.parse(readFileSync(path, 'utf8')) as { name?: string; version?: string };
+    const version = /^4\.(\d+)\.\d+$/.exec(pkg.version ?? '');
+    return pkg.name === '@ai-rpg-engine/cli' && version !== null && Number(version[1]) >= 3;
+  } catch {
+    return false;
+  }
+}
 
 export class SidecarNotFoundError extends Error {
   readonly code = 'SIDECAR_NOT_FOUND';
@@ -316,6 +328,7 @@ function formatActionChips(
   context: {
     currentNeighbors: readonly string[];
     presentEntities: readonly RpgEntitySummary[];
+    dialogueSpeakers: ReadonlySet<string> | undefined;
   },
 ): RpgAvailableActionChip[] {
   const chips: RpgAvailableActionChip[] = [];
@@ -415,7 +428,14 @@ function formatActionChips(
       reason: act.reason,
     });
   }
-  return chips;
+  // Apply the same rule to explicit action expansions and generic Speak verbs.
+  const allowed = context.dialogueSpeakers;
+  if (!allowed) return chips;
+  return chips.filter(chip => {
+    if (!/^(speak|talk)$/i.test(chip.verb)) return true;
+    const target = chip.targetIds?.[0];
+    return target !== undefined && allowed.has(target) && context.presentEntities.some(e => e.id === target);
+  });
 }
 
 export class ActiveSidecarSession {
@@ -442,6 +462,7 @@ export class ActiveSidecarSession {
   private narrationLog: RpgNarrationEntry[] = [];
   private lastHandledTick = -1;
   private project: WalkWorldProject;
+  private dialogueSpeakers: ReadonlySet<string> | undefined;
 
   constructor(params: {
     sessionId: string;
@@ -450,7 +471,9 @@ export class ActiveSidecarSession {
     seed: number;
     tempDir: string;
     child: ChildProcessWithoutNullStreams;
+    dialogueSpeakers?: ReadonlySet<string>;
   }) {
+    this.dialogueSpeakers = params.dialogueSpeakers;
     this.sessionId = params.sessionId;
     this.project = params.project;
     this.projectId = params.project.id;
@@ -591,6 +614,10 @@ export class ActiveSidecarSession {
     this.playerId = init.playerId ?? '';
     this.locationId = init.locationId ?? this.project.startingRoomId;
     this.packIntake = init.packIntake ?? { dropped: [], advisories: [] };
+    if (this.packIntake.dropped.some(d => d.path === 'pack.dialogues')) {
+      // Keep the intake diagnostics visible. An ignored registry cannot support generic Speak.
+      this.dialogueSpeakers = new Set();
+    }
 
     const snap = (await this.rpc('snapshot', { omitEventLog: true })) as {
       tick: number;
@@ -714,6 +741,7 @@ export class ActiveSidecarSession {
       {
         currentNeighbors: this.getCurrentZoneNeighbors(),
         presentEntities: this.getPresentEntities(this.locationId),
+        dialogueSpeakers: this.dialogueSpeakers,
       },
     );
   }
@@ -969,7 +997,8 @@ export class SidecarManager {
       this.active = null;
     }
 
-    const signed = buildSignedPhase2Bundle(params.project, params.hostPackId);
+    const signed = buildSignedPhase2Bundle(params.project, params.hostPackId, supportsStandaloneSidecar(cliPath));
+    const standalone = signed.standaloneSpeakers !== undefined;
     const startZoneId = params.startRoomId?.trim() || signed.startingZoneId;
     const seed = Number.isInteger(params.seed) ? (params.seed as number) : 42;
     const sessionId = `rpg-${randomUUID().slice(0, 8)}`;
@@ -986,11 +1015,10 @@ export class SidecarManager {
       [
         cliPath,
         'sidecar',
-        signed.hostPackId,
+        standalone ? packPath : signed.hostPackId,
         '--seed',
         String(seed),
-        '--content',
-        packPath,
+        ...(standalone ? [] : ['--content', packPath]),
         '--manifest',
         manifestPath,
         '--start',
@@ -1007,6 +1035,7 @@ export class SidecarManager {
       sessionId,
       project: params.project,
       hostPackId: signed.hostPackId,
+      ...(standalone ? { dialogueSpeakers: signed.standaloneSpeakers } : {}),
       seed,
       tempDir,
       child,

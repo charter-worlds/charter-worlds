@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { dirname, extname, join, resolve } from 'node:path';
+import { BlockoutError, readBlockoutFile } from './room-blockout.js';
 import { fileURLToPath } from 'node:url';
 import {
   CanonContractError,
@@ -187,7 +188,7 @@ Usage:
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>]
     [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf>
-    [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
+    [--out <dir>] [--zip <pack.zip>] [--blockout <plan.json>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz>
     [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
@@ -264,6 +265,7 @@ Voice Bake Options ([voice-bake-options], ITU-R BS.1770-4 -18.0 LUFS / -1.0 dBTP
 
 Bundle, Player & Engine Export Options:
   --target <engine>        Target engine for export engine: godot|unity|ue5|gltf
+  --blockout <plan.json>   Export authored collision grids and portal triggers for unbaked rooms
   --out <path>             Output file for bundle export or folder for export player/engine
   --zip <file.zip>         Output deterministic PKZIP archive for export player or export engine
   --commercial-only        Fail export or audit if any non-commercial (CC-BY-NC-SA-4.0 / NOASSERTION) asset is present
@@ -325,6 +327,7 @@ export interface ExportPlayerCliCommand {
 export interface ExportEngineCliCommand {
   kind: 'export-engine';
   target: EngineExportTarget;
+  blockoutFile?: string;
   projectId: string;
   outDir?: string;
   zipPath?: string;
@@ -1899,6 +1902,7 @@ export function parseExportArgs(argv: readonly string[]): ExportCliCommand | nul
   let outDir: string | undefined;
   let zipPath: string | undefined;
   let targetRaw: string | undefined;
+  let blockoutFile: string | undefined;
   let commercialOnly = false;
   let stripNc = false;
   let allowUnsolvable = false;
@@ -1943,6 +1947,16 @@ export function parseExportArgs(argv: readonly string[]): ExportCliCommand | nul
       i++;
     } else if (arg.startsWith('--data-dir=')) {
       dataDir = resolve(arg.slice('--data-dir='.length));
+    } else if (sub === 'engine' && (arg === '--blockout' || arg.startsWith('--blockout='))) {
+      const value = arg === '--blockout' ? takeVal(i, arg) : arg.slice('--blockout='.length);
+      if (arg === '--blockout') i++;
+      if (blockoutFile || !value.trim()) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_BLOCKOUT', message: 'Supply one --blockout JSON file.',
+          hint: 'Use --blockout ./rooms.json', retryable: false, exitCode: 1,
+        });
+      }
+      blockoutFile = resolve(value);
     } else if (sub === 'engine' && arg === '--target') {
       targetRaw = takeVal(i, arg).trim().toLowerCase();
       i++;
@@ -1997,6 +2011,7 @@ export function parseExportArgs(argv: readonly string[]): ExportCliCommand | nul
     return {
       kind: 'export-engine',
       target: targetRaw,
+      ...(blockoutFile ? { blockoutFile } : {}),
       projectId,
       outDir,
       zipPath,
@@ -3389,6 +3404,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
       if (exportCmd.kind === 'export-engine') {
         const exported = exportEnginePack(store, resolvedTarget.projectId, {
           target: exportCmd.target,
+          ...(exportCmd.blockoutFile ? { blockout: readBlockoutFile(exportCmd.blockoutFile) } : {}),
           outDir: exportCmd.outDir,
           zipPath: exportCmd.zipPath,
           commercialOnly: exportCmd.commercialOnly,
@@ -3403,6 +3419,10 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
             projectName: exported.projectName,
             fileCount: exported.fileCount,
             bakedRoomCount: exported.bakedRoomCount,
+            ...(exportCmd.blockoutFile ? {
+              blockoutRoomCount: exported.manifest.rooms.filter(r => r.collisionGlbFile && !r.splatFile).length,
+              graphOnlyRoomIds: exported.manifest.rooms.filter(r => !r.collisionGlbFile).map(r => r.id),
+            } : {}),
             outDir: exported.outDir,
             zipPath: exported.zipPath,
             zipSha256: exported.zipSha256,
@@ -3439,6 +3459,12 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
     } catch (err) {
       if (err instanceof TarBundleError) {
         throw mapTarBundleErrorToCli(err);
+      }
+      if (err instanceof BlockoutError) {
+        throw new CliExitError({
+          code: 'INPUT_INVALID_BLOCKOUT', message: err.message, hint: 'Check the room plan against the project and its directed exits.',
+          retryable: false, exitCode: 1,
+        });
       }
       throw err;
     }
