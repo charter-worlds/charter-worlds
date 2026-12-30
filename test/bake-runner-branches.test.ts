@@ -3,6 +3,8 @@
 
 import {
   chmodSync,
+  copyFileSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -10,7 +12,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { delimiter, join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   BakeRunnerError,
@@ -25,7 +28,21 @@ import {
 import { initCharterWorkspace } from '../src/server/project-init.js';
 import { ProjectStore } from '../src/server/project-store.js';
 
-function makeExecutableScript(dir: string, name: string, body: string): string {
+type ProcessFixture = 'python-probe' | 'ffmpeg-probe' | 'brush-probe' | 'map' | 'brush' | 'slow';
+
+function makeExecutableScript(dir: string, name: string, body: string, mode?: ProcessFixture): string {
+  if (process.platform === 'win32' && mode) {
+    // execFile/spawn cannot execute a shebang on Windows. Keep real pipes, exit codes and killing.
+    const fixture = join(dir, 'bake-fixture.exe');
+    if (!existsSync(fixture)) {
+      const compiler = join(process.env.SystemRoot!, 'Microsoft.NET', 'Framework', 'v4.0.30319', 'csc.exe');
+      execFileSync(compiler, ['/nologo', '/out:' + fixture, resolve('test/bake-fixture.cs')]);
+    }
+    const exe = join(dir, (name === 'python3' ? 'python' : name) + '.exe');
+    copyFileSync(fixture, exe);
+    writeFileSync(exe + '.mode', mode);
+    return exe;
+  }
   const full = join(dir, name);
   writeFileSync(full, `#!/bin/sh\n${body}\n`, 'utf8');
   chmodSync(full, 0o755);
@@ -146,7 +163,7 @@ describe('bake-runner.ts — lifecycle, timeout, binary resolution & batch branc
     const goodBrush = makeExecutableScript(dirB, 'brush', 'echo brush 0.3.0');
     const goodFfmpeg = makeExecutableScript(dirB, 'ffmpeg', 'echo ffmpeg 7.0');
 
-    expect(resolveAllowedBinary('python', { env: { PATH: `${dirA}:${dirB}` } })).toBe(goodPy);
+    expect(resolveAllowedBinary('python', { env: { PATH: [dirA, dirB].join(delimiter) } })).toBe(goodPy);
     expect(resolveAllowedBinary('brush', { env: { CHARTER_BAKE_BRUSH: goodBrush } })).toBe(goodBrush);
     expect(resolveAllowedBinary('ffmpeg', { env: { Path: dirB } })).toBe(goodFfmpeg);
     expect(resolveAllowedBinary('ffmpeg', { env: {} })).toBeNull();
@@ -171,9 +188,10 @@ describe('bake-runner.ts — lifecycle, timeout, binary resolution & batch branc
       dir,
       'python3',
       'if [ "$1" = "--version" ]; then echo "Python 3.12.1" >&2; exit 0; fi; echo "not-json"; exit 0',
+      'python-probe',
     );
-    const fakeBrush = makeExecutableScript(dir, 'brush', 'exit 1');
-    const fakeFfmpeg = makeExecutableScript(dir, 'ffmpeg', 'echo "ffmpeg version 7.1"');
+    const fakeBrush = makeExecutableScript(dir, 'brush', 'exit 1', 'brush-probe');
+    const fakeFfmpeg = makeExecutableScript(dir, 'ffmpeg', 'echo "ffmpeg version 7.1"', 'ffmpeg-probe');
 
     // Exercises real defaultSubprocessExecutor (execFileAsync) for both exit 0 and exit 1
     const report1 = await runBakeDoctor({
@@ -436,18 +454,20 @@ describe('bake-runner.ts — lifecycle, timeout, binary resolution & batch branc
     const binDir = join(dir, 'bins');
     mkdirSync(binDir, { recursive: true });
 
-    // Real shell script for fake python that copies COLMAP txt files into $cwd/sparse/0
+    // Real process for fake python that copies COLMAP txt files into $cwd/sparse/0
     const fakePy = makeExecutableScript(
       binDir,
       'python3',
       `mkdir -p sparse/0 && cp "${fixtureDir}/"* sparse/0/ && echo "mapanything ok"`,
+      'map',
     );
 
-    // Real shell script for fake brush that writes room.ply and waits 650ms so pollTimer fires
+    // Real process for fake brush that writes room.ply and waits 650ms so pollTimer fires
     const fakeBrush = makeExecutableScript(
       binDir,
       'brush',
       `cp "${samplePlyPath}" brush-out/room.ply && echo "brush stdout" && echo "brush stderr" >&2 && sleep 0.65`,
+      'brush',
     );
 
     const progress: string[] = [];
@@ -464,7 +484,7 @@ describe('bake-runner.ts — lifecycle, timeout, binary resolution & batch branc
     expect(progress.some((m) => m.includes('Brush output growing'))).toBe(true);
 
     // Real timeout test on spawn (watchOutputPath) with timeoutMs: 1000
-    const slowBrush = makeExecutableScript(binDir, 'brush_app', 'sleep 10');
+    const slowBrush = makeExecutableScript(binDir, 'brush_app', 'sleep 10', 'slow');
     await expect(
       bakeRoomLocal({
         store,
@@ -478,7 +498,7 @@ describe('bake-runner.ts — lifecycle, timeout, binary resolution & batch branc
     ).rejects.toMatchObject({ code: 'BAKE_SUBPROCESS_TIMEOUT' });
 
     // Real timeout test on execFileAsync (python) with timeoutMs: 1000
-    const slowPy = makeExecutableScript(binDir, 'python', 'sleep 10');
+    const slowPy = makeExecutableScript(binDir, 'python', 'sleep 10', 'slow');
     await expect(
       bakeRoomLocal({
         store,

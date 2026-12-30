@@ -15,7 +15,7 @@ export const config: SiteConfig = {
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v1.1.0 · MIT',
+    badge: 'v1.2.0 · MIT',
     headline: 'Living 3DGS worlds,',
     headlineAccent: 'baked, populated & shipped anywhere.',
     description:
@@ -68,7 +68,7 @@ export const config: SiteConfig = {
         },
         {
           title: 'Export Web Player, Game Engines & Verify Provenance',
-          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only\ngh attestation verify charter-worlds-1.1.0.tgz --repo charter-worlds/charter-worlds',
+          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only\ngh attestation verify charter-worlds-1.2.0.tgz --repo charter-worlds/charter-worlds',
         },
       ],
     },

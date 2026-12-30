@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import {
+  CompiledContentPackSchema,
   SIDECAR_SIM_AFFECTING_KEYS,
   buildPhase2SplitExport,
   canonicalizeSimValue,
@@ -24,6 +25,8 @@ export interface SidecarManifest {
 }
 
 export interface SignedPhase2Bundle {
+  /** Only a self-hosted pack owns the complete dialogue registry. */
+  standaloneSpeakers?: ReadonlySet<string>;
   hostPackId: string;
   startingZoneId: string;
   contentPack: Record<string, unknown>;
@@ -50,9 +53,28 @@ export function computeSidecarContentHash(rawPack: Record<string, unknown>): str
 export function buildSignedPhase2Bundle(
   project: WalkWorldProject,
   hostPackIdOverride?: string,
+  supportsStandalone = false,
 ): SignedPhase2Bundle {
   const split = buildPhase2SplitExport(project);
-  const hostPackId = hostPackIdOverride?.trim() || split.hostPackId;
+  const override = hostPackIdOverride?.trim();
+  let standaloneSpeakers: Set<string> | undefined;
+  // A starter overlay can supply its own player, dialogue and faction registries.
+  // Only a compiled RPG with its own player can boot independently.
+  if (supportsStandalone && !override && project.rpg?.enabled) {
+    const pack = CompiledContentPackSchema.parse(split.contentPack);
+    if (pack.entities.some(e => e.type === 'player')) {
+      const factions = new Map(Object.entries(pack.factions ?? {}));
+      for (const { faction: id, type } of pack.entities) {
+        if (!id || factions.has(id)) continue;
+        factions.set(id, {
+          id, name: id, reputation: 0, disposition: type === 'enemy' ? 'hostile' : 'neutral',
+        });
+      }
+      if (factions.size) split.contentPack.factions = Object.fromEntries(factions);
+      standaloneSpeakers = new Set(pack.dialogues?.flatMap(d => d.speakers));
+    }
+  }
+  const hostPackId = standaloneSpeakers ? project.id : override || split.hostPackId;
   const contentHash = computeSidecarContentHash(split.contentPack);
 
   // Core modules registered across all bundled @ai-rpg-engine starter hosts
@@ -74,6 +96,7 @@ export function buildSignedPhase2Bundle(
 
   return {
     hostPackId,
+    ...(standaloneSpeakers ? { standaloneSpeakers } : {}),
     startingZoneId: project.startingRoomId,
     contentPack: split.contentPack,
     manifest,

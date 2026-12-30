@@ -62,8 +62,18 @@ export function buildImportGuideMarkdown(
     .filter(Boolean)
     .join('\n');
   const livingBlock = extraLivingLines ? `\n${extraLivingLines}` : '';
+  const collisionOnly = rooms.filter(r => r.collisionGlbFile && !r.splatFile);
+  const guide = collisionOnly.length ? [
+    '### Authored blockouts',
+    'Load only the collision GLB for these rooms. Skip the splat import and centroid adjustment.',
+    'These are separate local scenes in metres. Switch scenes on an approved portal transition.',
+    'A portal is a trigger inside the room. The perimeter stays closed. Check the exit flag in the host.',
+    'See room-sources.json for destinations that still have graph data only.',
+    ...collisionOnly.map(r => `- **${r.name}** — ${r.collisionGlbFile} (${r.portals.length} portals)`),
+    '',
+  ].join('\n') : '';
   const bakedRooms = rooms.filter((r) => Boolean(r.splatFile));
-  const roomList =
+  const roomList = guide + (
     bakedRooms.length > 0
       ? bakedRooms
           .map((r) => {
@@ -73,7 +83,7 @@ export function buildImportGuideMarkdown(
             return `- **${r.name}** (\`${r.id}\`): \`${r.splatFile}\` + \`${r.collisionGlbFile}\` · \`bakedCentroidRub\`: \`${c}\` (${r.gaussianCount?.toLocaleString() ?? 0} splats, SH0)`;
           })
           .join('\n')
-      : '- No rooms in this export contain baked 3DGS splats.';
+      : '- No rooms in this export contain baked 3DGS splats.');
 
   if (target === 'godot') {
     return `# Charter Worlds -> Godot 4 Import Guide (${project.name})
@@ -95,6 +105,7 @@ ${roomList}
    - **Remove \`.glb\` from GDGS import extensions** in Project Settings so Godot's native glTF importer processes \`.collision.glb\` cleanly.
    - GDGS v3.3.0 auto-centers imported \`.ply\` clouds around their geometric centroid. Set each GDGS splat node's \`position\` to its exact \`bakedCentroidRub\` vector from \`world.cw.json\` so the visual splats register 1:1 with \`rooms/<id>.collision.glb\` at \`(0, 0, 0)\`.
 4. Place both the splat node and \`rooms/<id>.collision.glb\` under a parent \`Node3D\`, attach \`CharterRoomController.gd\` to that parent, point \`world_manifest_path\` to \`world.cw.json\`, and connect \`portal_entered\` and \`hotspot_inspected\` to your room-transition / UI script.
+   - In rooms with NPCs, enable \`require_player_group\` and add the player body to the configured \`player_group\` (default \`player\`). Otherwise any \`CharacterBody3D\` can activate a trigger for compatibility with older scenes.
 5. Read \`atmosphere.fogColor\` / \`atmosphere.fogDensity\` from \`world.cw.json\` into a Godot \`WorldEnvironment\` Fog resource if desired.
 `.replace(/\r\n/g, '\n');
   }

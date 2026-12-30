@@ -7,6 +7,7 @@
 // Strictly excluded from dist/player/ (0 bytes in standalone Web Player).
 
 import { createHash } from 'node:crypto';
+import { compileBlockouts } from './room-blockout.js';
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { CW_SCHEMA_VERSION, buildRoomCollisionGlb } from '../shared/glb-writer.js';
@@ -66,6 +67,8 @@ export function isEngineExportTarget(value: string): value is EngineExportTarget
 
 export interface ExportEnginePackOptions {
   readonly target: EngineExportTarget;
+  /** Validated at the same boundary as external CLI plans. */
+  readonly blockout?: unknown;
   readonly outDir?: string;
   readonly zipPath?: string;
   readonly returnZipBuffer?: boolean;
@@ -276,6 +279,7 @@ export function exportEnginePack(
   });
 
   const project = collected.project;
+  const plans = options.blockout === undefined ? undefined : compileBlockouts(options.blockout, project);
 
   // Hydrate missing or stale WalkGrid data onto the cloned project BEFORE reachability auditing
   // so auditTownReachability evaluates the exact collision meshes that will be shipped.
@@ -409,7 +413,16 @@ export function exportEnginePack(
       }
     }
 
-    const portals = Object.entries(splat?.portalAnchors ?? {})
+    const plan = plans?.get(room.id);
+    if (plan) {
+      collisionGlbFile = target === 'unity'
+        ? `Collisions/${room.id}.collision.glb`
+        : `rooms/${room.id}.collision.glb`;
+      const bytes = buildRoomCollisionGlb(room, plan.grid, undefined, { roomExits, markers: plan });
+      byPath.set(collisionGlbFile, Buffer.from(bytes));
+    }
+
+    const portals = Object.entries(plan?.portalAnchors ?? splat?.portalAnchors ?? {})
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([exitId, anchor]) => {
         const exit = exitById.get(exitId);
@@ -434,8 +447,8 @@ export function exportEnginePack(
         };
       });
 
-    const hotspots: EngineWorldRoomManifest['hotspots'] = splat
-      ? Object.entries(splat.hotspotAnchors ?? {})
+    const hotspots: EngineWorldRoomManifest['hotspots'] = splat || plans
+      ? Object.entries(plan?.hotspotAnchors ?? splat?.hotspotAnchors ?? {})
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([interactableId, pin]) => {
             const ia = interactableById.get(interactableId);
@@ -553,8 +566,8 @@ export function exportEnginePack(
             ...(ia.requiresFlag ? { requiresFlag: ia.requiresFlag } : {}),
           }));
 
-    const occupants: EngineWorldRoomManifest['occupants'] = splat
-      ? Object.entries(splat.occupantAnchors ?? {})
+    const occupants: EngineWorldRoomManifest['occupants'] = splat || plans
+      ? Object.entries(splat?.occupantAnchors ?? {})
           .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
           .map(([occupantId, anchor]) => {
             const occ = occupantById.get(occupantId);
@@ -657,7 +670,7 @@ export function exportEnginePack(
       ...(splat ? { atmosphere: normalizeSplatAtmosphere(splat.atmosphere) } : {}),
       acoustics: inferRoomAcousticProfile(room),
       spawns: {
-        default: splat?.spawnPose ?? {
+        default: plan?.spawnPose ?? splat?.spawnPose ?? {
           position: [...DEFAULT_SPLAT_SPAWN_POSE.position],
           yawDeg: DEFAULT_SPLAT_SPAWN_POSE.yawDeg,
           moveRadiusMeters: DEFAULT_SPLAT_SPAWN_POSE.moveRadiusMeters,
@@ -774,6 +787,21 @@ export function exportEnginePack(
     },
   };
 
+  if (plans) {
+    // Separate inventory keeps the frozen world manifest and baked-room counts unchanged.
+    const rooms = roomManifests.map((r, index) => ({
+      id: r.id,
+      source: plans.has(r.id) ? 'blockout' : r.collisionGlbFile ? 'baked' : 'graph-only',
+      exits: r.exits.length,
+      portals: r.portals.length,
+      ...(!r.splatFile ? {
+        unplacedHotspots: project.rooms[index]!.interactables.filter(ia =>
+          !r.hotspots.some(h => h.interactableId === ia.id)).map(ia => ia.id),
+        unplacedOccupants: project.rooms[index]!.occupants.map(o => o.id),
+      } : {}),
+    }));
+    byPath.set('room-sources.json', Buffer.from(JSON.stringify({ version: 1, projectId, rooms }, null, 2) + '\n'));
+  }
   byPath.set('world.cw.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8'));
   byPath.set(
     'IMPORT.md',

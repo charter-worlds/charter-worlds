@@ -5,6 +5,18 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-12-30
+
+### Added
+- Export optional flat room plans with `export engine --blockout`. Plans carry physical scale, spawn, directed exit triggers and inspection points. The exporter checks the project and reports rooms and objects that still need placement.
+- Load complete RPG projects directly with AI RPG Engine CLI 4.3 and retain starter overlays for explicit hosts, legacy engines and non-RPG projects.
+- Godot room controllers can require membership in the player group before emitting portal signals.
+
+### Fixed
+- Skip generated collision objects during Godot marker discovery. Preserve science-fiction room descriptions when importing World Forge projects.
+- Show Speak actions for present speakers in the loaded standalone dialogue registry. Suppress unsupported speech when a legacy overlay drops that registry.
+- Exercise the real Windows and POSIX bake subprocess paths in tests.
+
 ## [1.1.0] - 2026-12-29
 
 ### Added

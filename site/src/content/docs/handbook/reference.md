@@ -22,7 +22,7 @@ Usage:
   charter-worlds bake <framesDir|video> --room <id> [--project <id>] [--data-dir <dir>] [--preset fast-5k|balanced-10k] [--max-splats <n>] [--timeout-s <sec>] [--colab] [--colab-gpu <chain>] [--colab-shape <shape>] [--colab-cap <cu>] [--colab-max-rate <r>] [--colab-wall-s <sec>] [--colab-workers <n>] [--colab-session <name>] [--batch <roomId=framesDir>] [--dry-run] [--force-collapse] [--json]
   charter-worlds bake-voices <project-id | init-dir> [--data-dir <dir>] [--backend python|http|synthetic] [--url <http://127.0.0.1:...>] [--voice <id>] [--speed <0.5..2.0>] [--voice-license <SPDX>] [--format auto|mp3|wav] [--force] [--dry-run] [--json]
   charter-worlds export player <project-id | init-dir> [--out <dir>] [--zip <itch.zip>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
-  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
+  charter-worlds export engine <project-id | init-dir> --target <godot|unity|ue5|gltf> [--out <dir>] [--zip <pack.zip>] [--blockout <plan.json>] [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle export <project-id> --out <file.cwbundle.tgz> [--commercial-only] [--strip-nc] [--allow-unsolvable]
   charter-worlds bundle import <file.cwbundle.tgz> [--project-id <id>] [--overwrite]
   charter-worlds bundle inspect <file.cwbundle.tgz> [--json]
@@ -57,7 +57,7 @@ Usage:
 | **`bake` (Colab)** | `--colab`, `--colab-gpu <chain>`, `--colab-shape <standard\|high-mem>`, `--colab-cap <cu>`, `--colab-max-rate <r>`, `--colab-wall-s <sec>`, `--colab-workers <n>`, `--colab-session <name>`, `--batch <roomId=framesDir>` |
 | **`bake-voices`** | `--data-dir <dir>`, `--backend python\|http\|synthetic`, `--url <http://127.0.0.1:...>`, `--voice <id>`, `--speed <0.5..2.0>`, `--voice-license <SPDX>`, `--format auto\|mp3\|wav`, `--force`, `--dry-run`, `--json` |
 | **`export player`** | `--out <dir>`, `--zip <itch.zip>`, `--commercial-only`, `--strip-nc`, `--allow-unsolvable` |
-| **`export engine`** | `--target <godot\|unity\|ue5\|gltf>`, `--out <dir>`, `--zip <pack.zip>`, `--commercial-only`, `--strip-nc`, `--allow-unsolvable` |
+| **`export engine`** | `--target <godot\|unity\|ue5\|gltf>`, `--out <dir>`, `--zip <pack.zip>`, `--blockout <plan.json>`, `--commercial-only`, `--strip-nc`, `--allow-unsolvable` |
 | **`bundle export\|import\|inspect`** | `--out <file.cwbundle.tgz>`, `--commercial-only`, `--strip-nc`, `--allow-unsolvable`, `--project-id <id>`, `--overwrite`, `--json` |
 
 ---
@@ -75,6 +75,12 @@ Usage:
 | `CHARTER_BAKE_PYTHON` / `CHARTER_BAKE_BRUSH` / `CHARTER_BAKE_FFMPEG` | `PATH` lookup | Optional explicit executable overrides for local `charter-worlds bake` |
 
 ---
+
+### Sidecar pack selection
+
+Set `AI_RPG_ENGINE_CLI_PATH` to the installed CLI's `dist/bin.js`. For a compiled RPG with its own player, Charter can launch the pack directly using stable `@ai-rpg-engine/cli` 4.x releases from 4.3.0 onward. It fills missing faction definitions in the session copy before hashing and leaves authored definitions intact. The Speak menu then limits targets to present members of the pack's dialogue speaker lists. This checks membership only. The engine decides whether the action can run.
+
+An explicit `hostPackId`, a project without an RPG player, an older CLI, or an unrecognized wrapper keeps the starter overlay. Check `packIntake.dropped` on the session. When the engine reports a dropped dialogue registry, the bridge suppresses Speak and Talk. Tests against CLI 3.12.0 reproduce this limitation. Direct loading was verified with CLI 4.3.0.
 
 ## Exit Codes & Structured Error Codes
 

@@ -4,6 +4,10 @@ This document tracks what **Charter Worlds** has shipped, what is currently in p
 
 ---
 
+## In development
+
+- [Engine integrations](docs/engine-integration.md) covers export-only room plans, native checks, sidecar compatibility and when a plugin warrants its own repository. See the [CLI recipe](site/src/content/docs/handbook/engine-exports.md#try-a-room-before-baking).
+
 ## Shipped Milestones
 
 ### `v0.1.0` — Local-First Authoring, Hybrid Anchors & Sidecar Play Mode
