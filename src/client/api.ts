@@ -32,6 +32,12 @@ export type ClientAnchorSlot =
   | `entry:${string}`
   | `variant:${string}`;
 
+/** Some sidecar adapters report only the error code. Only show an actual reported path. */
+export function missingSidecarMessage(expectedPath?: string): string {
+  const path = expectedPath?.trim();
+  return `CLI binary not found${path ? ` at ${path}` : ''}. Build @ai-rpg-engine/cli or set AI_RPG_ENGINE_CLI_PATH.`;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;

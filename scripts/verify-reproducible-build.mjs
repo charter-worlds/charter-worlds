@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
+import { checkBundlePaths } from './check-bundle-paths.mjs';
 
 function resolveNpmCliJs() {
   const fromEnv = process.env.npm_execpath;
@@ -60,7 +61,9 @@ function hashDirectoryTree(rootDir) {
         stack.push(full);
       } else if (entry.isFile()) {
         const relPosix = relative(rootDir, full).replace(/\\/g, '/');
-        const digest = createHash('sha256').update(readFileSync(full)).digest('hex');
+        const bytes = readFileSync(full);
+        checkBundlePaths(relPosix, bytes);
+        const digest = createHash('sha256').update(bytes).digest('hex');
         hashes.set(relPosix, digest);
       }
     }

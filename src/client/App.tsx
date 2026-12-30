@@ -31,6 +31,7 @@ import {
 } from './modal-focus.js';
 import {
   ApiError,
+  missingSidecarMessage,
   advanceRpgTurn,
   createProject,
   deleteRoomAnchor,
@@ -1356,9 +1357,7 @@ export const App: React.FC = () => {
       );
     } catch (err) {
       if (err instanceof ApiError && err.code === 'SIDECAR_NOT_FOUND') {
-        setRpgError(
-          `CLI binary not found at ${err.expectedPath ?? 'E:/AI/ai-rpg-engine/packages/cli/dist/bin.js'}. Build @ai-rpg-engine/cli or set AI_RPG_ENGINE_CLI_PATH.`,
-        );
+        setRpgError(missingSidecarMessage(err.expectedPath));
       } else {
         setRpgError(err instanceof Error ? err.message : String(err));
       }
