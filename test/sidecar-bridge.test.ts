@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
+import { missingSidecarMessage } from '../src/client/api.js';
 import {
   DEFAULT_AI_RPG_ENGINE_CLI_PATH,
   LspFrameReader,
@@ -554,6 +555,10 @@ describe('Non-Disruptive Worker Probe & Variant Anchor HTTP Routes', () => {
       const body = (await res.json()) as { error: string; expectedPath: string };
       expect(body.error).toBe('SIDECAR_NOT_FOUND');
       expect(body.expectedPath).toContain('missing-bin.js');
+      expect(missingSidecarMessage(body.expectedPath)).toContain(` at ${body.expectedPath}.`);
+      const fallback = 'CLI binary not found. Build @ai-rpg-engine/cli or set AI_RPG_ENGINE_CLI_PATH.';
+      expect(missingSidecarMessage()).toBe(fallback);
+      expect(missingSidecarMessage('   ')).toBe(fallback);
     } finally {
       if (prev === undefined) delete process.env.AI_RPG_ENGINE_CLI_PATH;
       else process.env.AI_RPG_ENGINE_CLI_PATH = prev;
