@@ -34,7 +34,7 @@ Charter Worlds is designed as a **single-user, local-first authoring studio, CLI
 | **OSPS Baseline** | **L1 `100%` · L2 `100%`** | `OSPS-BR-07.02` credential policy, `OSPS-VM-05` SCA/SLA governance, `THIRD_PARTY_NOTICES.md`, offline CycloneDX SBOM, SHA-pinned `dependency-review.yml` |
 | **Immutable Releases & Scorecard** | **Consecutive Immutable Releases** | Atomic draft-publish GitHub Immutable Releases (`isImmutable: true`), `Pinned-Dependencies`, `Fuzzing`, `SAST`, `Vulnerabilities`, `CI-Tests`, `Packaging`, `Token-Permissions` |
 | **Static Analysis (CodeQL)** | **`0` open alerts** | `0` open alerts across `actions`, `javascript-typescript`, and `python` workflows |
-| **Unit, Contract & Coverage Gate** | **`590` Vitest (`86` suites) + `30` py · `89.61%` / `80.65%` V8** | Tiered `90% / 80%` CI thresholds plus `@dogfood-lab/atlas@1.29.0` 14-part boundary enforcement, clean-room `skipLibCheck: false` `.d.ts` compilation (Browser + NodeNext), and `localeCompare` source-guard ban |
+| **Unit, Contract & Coverage Gate** | **`592` Vitest (`87` suites) + `30` py · `89.63%` / `80.78%` V8** | Tiered `90% / 80%` CI thresholds plus `@dogfood-lab/atlas@1.30.0` 14-part boundary enforcement, clean-room `skipLibCheck: false` `.d.ts` compilation (Browser + NodeNext), and `localeCompare` source-guard ban |
 | **Property-Based Fuzzing & Daily Soak** | **`18` `fast-check` Suites + 7-Day `soak.yml`** | Direct suites under `test/fuzz/*.fuzz.test.ts` (`250` runs/PR, `600` daily UTC soak with `CW_FUZZ_SEED`, `5,000` weekly), `1,000`-payload adversarial parser DoS soak (`scripts/run-soak-checks.mjs`), and `500`-session `--expose-gc` memory-leak & determinism soak (`< 32 MiB`) |
 | **4-Runtime Parity & WCAG 2.1 AA CI** | **`87` dual-theme audits · `0` violations across Chromium · Firefox · WebKit · Node** | Byte-exact `stateHash` + bidirectional `CW1.` parity across Node, Chromium V8, Firefox SpiderMonkey, and Linux/macOS WebKit JSC + `87` (`57` Studio/Player + `30` `dark`/`light` Handbook/Landing) `axe-core` audits |
 | **Reproducible Build & Attestations** | **`REPRODUCIBLE_BUILD_OK`** | Cross-platform `scripts/verify-reproducible-build.mjs` across `dist/` and `npm pack`; Node 24 OIDC `npm publish --provenance`, `SHA256SUMS`, and Sigstore attestations |
@@ -49,8 +49,8 @@ Charter Worlds is designed as a **single-user, local-first authoring studio, CLI
 npm audit signatures
 
 # 2. Verify GitHub Release Sigstore SLSA build provenance
-gh attestation verify charter-worlds-1.2.0.tgz --repo charter-worlds/charter-worlds
-gh attestation verify charter-worlds-1.2.0.sbom.cdx.json --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-charter-worlds-1.2.1.tgz --repo charter-worlds/charter-worlds
+gh attestation verify charter-worlds-1.2.1.sbom.cdx.json --repo charter-worlds/charter-worlds
 
 # 3. Verify SHA-256 release checksums
 sha256sum -c SHA256SUMS

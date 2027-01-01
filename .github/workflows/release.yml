@@ -7,6 +7,10 @@ on:
         description: 'Package version without the v prefix'
         required: true
         type: string
+      integrity:
+        description: Exact sha512- integrity of the reviewed main archive
+        required: true
+        type: string
       confirm:
         description: 'Publish the scoped archive and GitHub Release from this tag'
         required: true
@@ -37,6 +41,7 @@ jobs:
       sbom: ${{ steps.pkg.outputs.sbom }}
     env:
       RELEASE_TAG: ${{ github.ref_name }}
+      REVIEWED: ${{ inputs.integrity }}
       EXPECTED_VERSION: ${{ inputs.version }}
     steps:
       - name: Validate release tag format
@@ -143,6 +148,7 @@ jobs:
           tar -xOf "${TARBALL}" package/package.json | node -e '
             const pkg = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
             if (pkg.name !== "@charter-worlds/charter-worlds" || "v"+pkg.version !== process.env.RELEASE_TAG) process.exit(1)'
+          test "$REVIEWED" = "sha512-$(openssl dgst -sha512 -binary "./${TARBALL}" | openssl base64 -A)"
           sha256sum "${TARBALL}" "${SBOM}" > SHA256SUMS
           cat SHA256SUMS
 
@@ -168,6 +174,7 @@ jobs:
       attestations: write
     env:
       RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
+      REVIEWED: ${{ inputs.integrity }}
       PKG_NAME: ${{ needs.build.outputs.name }}
       PKG_VERSION: ${{ needs.build.outputs.version }}
       NPM_DIST_TAG: ${{ needs.build.outputs.npm_dist_tag }}
@@ -192,6 +199,7 @@ jobs:
           test -f "${SBOM}"
           test -f SHA256SUMS
           sha256sum -c SHA256SUMS
+          test "$REVIEWED" = "sha512-$(openssl dgst -sha512 -binary "./${TARBALL}" | openssl base64 -A)"
 
       - name: Attest build provenance (Sigstore bundle)
         id: attest
@@ -214,6 +222,7 @@ jobs:
         run: |
           set -euo pipefail
           if npm view "${PKG_NAME}@${PKG_VERSION}" version >/dev/null 2>&1; then
+            test "$(npm view "${PKG_NAME}@${PKG_VERSION}" dist.integrity)" = "$REVIEWED"
             echo "${PKG_NAME}@${PKG_VERSION} is already published on npm; skipping publish."
             echo "NPM_PUBLISH_STATUS=skipped (already published)" >> "$GITHUB_ENV"
           elif [[ "${PKG_VERSION}" == *-* ]]; then

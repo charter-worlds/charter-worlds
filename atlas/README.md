@@ -1,6 +1,6 @@
 # charter-worlds: how it works
 
-Mapped at 2027-01-01 from commit 61d1396 by Atlas 1.29.0.
+Mapped at 2027-01-01 from commit 1a450fc by Atlas 1.30.0.
 
 ## What this is
 
@@ -8,20 +8,14 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 14 parts, mostly TypeScript (218 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2026-12-29 (7b6ca84)
+## What changed since 2027-01-01 (61d1396)
 
-- CI now also runs test/godot-room-controller.test.ts, test/room-blockout.test.ts, test/scoped-distribution.test.ts and 1 more.
-- Release no longer starts when a tag matching `v*` is pushed.
-- Release now also runs scripts/stage-scoped.mjs, test/godot-room-controller.test.ts, test/room-blockout.test.ts and 2 more.
-- LICENSE is now read by scripts/stage-scoped.mjs and test/scoped-distribution.test.ts.
-- README.ja.md is now also read by test/scoped-distribution.test.ts.
-- README.md is now also read by scripts/stage-scoped.mjs and test/scoped-distribution.test.ts.
-- And 3 more new writers and readers of places.
-- 10 files added and 39 changed content, across 9 parts.
+- CI now also runs scripts/stage-scoped.mjs.
+- 1 file added and 25 changed content, across 5 parts.
 
 ## What comes in
 
-1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/verify-notices.mjs, scripts/verify-reproducible-build.mjs and 208 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more.
+1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 209 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more.
 2. **Release.** By hand. On a tag push, it runs scripts/generate-prod-sbom.mjs, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 208 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more.
 3. **Stabilization Soak.** On a schedule (`17 7 * * *`); or by hand. Runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 136 more.
 4. **Deploy site to GitHub Pages.** On a push to main touching 19 paths; or by hand. Runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 118 more.
@@ -34,7 +28,7 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 ## What happens through CI
 
-1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, scripts/verify-notices.mjs, scripts/verify-reproducible-build.mjs and scripts/verify-site-docs.mjs in scripts, src/server/cli.ts in server, vite.config.ts and vite.player.config.ts in the repository root, site/astro.config.mjs and site/src/ in the site, and 200 files in 2 more places; it checks eslint.config.mjs, playwright.config.ts and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
+1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, 4 files in scripts, src/server/cli.ts in server, vite.config.ts and vite.player.config.ts in the repository root, site/astro.config.mjs and site/src/ in the site, and 200 files in 2 more places; it checks eslint.config.mjs, playwright.config.ts and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
    1. Inside src/server/cli.ts, `runCli` does, in order:
       1. `auditProjectWorkspace`
       2. `bridgeStarterPack`
@@ -56,6 +50,7 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
    9. **`bakeTownLocal`** runs, in order: `inspectColmapDir`, `ingestSplatStream`, `decodeSplatBytes` (shared) and `extractWalkGrid`.
    10. **`bakeRoomLocal`** runs, in order: `inspectColmapDir`, `ingestSplatStream`, `decodeSplatBytes` (shared) and `extractWalkGrid`.
 2. It runs git.
+3. It uploads coverage to Codecov.
 
 ## Who reads the results
 

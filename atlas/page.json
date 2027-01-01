@@ -126,85 +126,32 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 10,
+      "added": 1,
       "assigned": 0,
-      "changed": 39,
+      "changed": 25,
       "moved": 0,
-      "parts": 9,
+      "parts": 5,
       "removed": 0,
       "unassigned": 0
     },
     "items": [
       {
         "kind": "door",
-        "sentence": "CI now also runs test/godot-room-controller.test.ts, test/room-blockout.test.ts, test/scoped-distribution.test.ts and 1 more.",
+        "sentence": "CI now also runs scripts/stage-scoped.mjs.",
         "subjects": [
           ".github/workflows/ci.yml",
-          "test/godot-room-controller.test.ts",
-          "test/room-blockout.test.ts",
-          "test/scoped-distribution.test.ts",
-          "test/wf-room-defaults.test.ts"
+          "scripts/stage-scoped.mjs"
         ]
-      },
-      {
-        "kind": "door",
-        "sentence": "Release no longer starts when a tag matching `v*` is pushed.",
-        "subjects": [
-          ".github/workflows/release.yml"
-        ]
-      },
-      {
-        "kind": "door",
-        "sentence": "Release now also runs scripts/stage-scoped.mjs, test/godot-room-controller.test.ts, test/room-blockout.test.ts and 2 more.",
-        "subjects": [
-          ".github/workflows/release.yml",
-          "scripts/stage-scoped.mjs",
-          "test/godot-room-controller.test.ts",
-          "test/room-blockout.test.ts",
-          "test/scoped-distribution.test.ts",
-          "test/wf-room-defaults.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "LICENSE is now read by scripts/stage-scoped.mjs and test/scoped-distribution.test.ts.",
-        "subjects": [
-          "LICENSE",
-          "scripts/stage-scoped.mjs",
-          "test/scoped-distribution.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "README.ja.md is now also read by test/scoped-distribution.test.ts.",
-        "subjects": [
-          "README.ja.md",
-          "test/scoped-distribution.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "README.md is now also read by scripts/stage-scoped.mjs and test/scoped-distribution.test.ts.",
-        "subjects": [
-          "README.md",
-          "scripts/stage-scoped.mjs",
-          "test/scoped-distribution.test.ts"
-        ]
-      },
-      {
-        "kind": "landing",
-        "sentence": "And 3 more new writers and readers of places.",
-        "subjects": []
       },
       {
         "kind": "counts",
-        "sentence": "10 files added and 39 changed content, across 9 parts.",
+        "sentence": "1 file added and 25 changed content, across 5 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "7b6ca842daac6f54274e2bb463c8b865069182f7",
-      "generatedAt": "2026-12-29T05:52:47.465Z"
+      "commit": "61d13967b8bb1a88b14a7a4de2c1ce4b6ac847a4",
+      "generatedAt": "2027-01-01T11:26:40.723Z"
     },
     "unchanged": false
   },
@@ -290,7 +237,7 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "61d13967b8bb1a88b14a7a4de2c1ce4b6ac847a4",
+  "commit": "1a450fcf7d139bd03a7b6ce8845d1160faf48ddb",
   "defaultBranch": "main",
   "derived": "14 parts, mostly TypeScript (218 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
@@ -366,6 +313,7 @@
       ],
       "runs": [
         "bench/colab/run_eval.py",
+        "scripts/stage-scoped.mjs",
         "scripts/verify-notices.mjs",
         "scripts/verify-reproducible-build.mjs",
         "scripts/verify-site-docs.mjs",
@@ -464,9 +412,11 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 98,
-      "runsMore": 208,
-      "sends": [],
+      "runsCount": 99,
+      "runsMore": 209,
+      "sends": [
+        "uploads coverage to Codecov"
+      ],
       "stages": [],
       "triggers": [
         "on a pull request",
@@ -1100,7 +1050,7 @@
       "to": "adapters"
     }
   ],
-  "engine": "1.29.0",
+  "engine": "1.30.0",
   "generated": [
     {
       "place": "bench/colab/eval-matrix.json",
@@ -1114,7 +1064,7 @@
       "writers": []
     }
   ],
-  "generatedAt": "2027-01-01T11:26:40.723Z",
+  "generatedAt": "2027-01-01T13:10:24.616Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
     "21 writes and 51 reads use paths built at run time and are not named here.",

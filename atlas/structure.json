@@ -29,7 +29,7 @@
           "path": ".github/dependabot.yml"
         },
         {
-          "hash": "be8c43b92c94006add7ded663e0ec5c6092af6559cd550a9737f8371ebc6d5ca",
+          "hash": "1ba281da729be1ac4957c5e0ddb653f75672749497cd1314875f6b7275f4728f",
           "path": ".github/workflows/ci.yml"
         },
         {
@@ -49,7 +49,7 @@
           "path": ".github/workflows/pages.yml"
         },
         {
-          "hash": "e0cdccaf1ef1b738a07dd90672d918ef6a1baa7e77050825cef520e36f66ed6b",
+          "hash": "f8826954a70cd6ddbb0bb18940bd90647a1fc12202c604a51dc4ac62801c7691",
           "path": ".github/workflows/release.yml"
         },
         {
@@ -4251,7 +4251,7 @@
           "path": ".gitignore"
         },
         {
-          "hash": "77c1d86d513bbc5175386ad5267aba8cb70ec1341440fd071f6f4dcdde7c78dd",
+          "hash": "ff55d8e1f46ca1cd237b4245f23d9785966f4719dabc46691f032481e4408743",
           "path": "CHANGELOG.md"
         },
         {
@@ -4271,35 +4271,35 @@
           "path": "LICENSE"
         },
         {
-          "hash": "790e1db96062b509afe17c6e2f088e4a4e7f35c023a80f279913e75c16c8d78a",
+          "hash": "f1013dd66e2a7a9cc55f6d2da59fb544efd7f14a2ad514abb2bd0cd0030e6a16",
           "path": "README.es.md"
         },
         {
-          "hash": "c358175445e5bb537d878583ea27941204b431d8b09646466a9fc11ee11f4d89",
+          "hash": "e530d10bb76526ce44dfb88ff0d0fdc295eb63dc4dd6705f5708c444c761d11f",
           "path": "README.fr.md"
         },
         {
-          "hash": "fef6433d1bd43030e5a1e0311538382282404188c9b28be919ce8daacb8e78ae",
+          "hash": "12340574f1181127514cd9dc335fac45f760e60f09bb3ea3398c0b9b81bc5edb",
           "path": "README.hi.md"
         },
         {
-          "hash": "30151ad158e80b909e10a75a82a6eeccceeeb56b84ddb4ea0d785d399b0169e2",
+          "hash": "7963e1f69e1cc8494db1a2cfd07cd77f281e0d3768d677c225c7897963442103",
           "path": "README.it.md"
         },
         {
-          "hash": "5cb361f881fd9c55a784141dd4bba34f0689b786720ba59a121e1bf15400b1c2",
+          "hash": "2d9790b0f6c091e7e3c2abfe735f590df41a6aa11fb745194a574dcc1be8b5f2",
           "path": "README.ja.md"
         },
         {
-          "hash": "d723107b6ae253b82ddcd2f0477d6a2a04b42e92dd980faf710719016256ce9b",
+          "hash": "466e10613ab9beb9fb75d1b21dade767eb436dd1c78cb9975d3cd44fad217a1b",
           "path": "README.md"
         },
         {
-          "hash": "5f8fcf83622871824159515ca77625eb60f38e4484473b8d9b63948cf0130377",
+          "hash": "086336d84934b333c2d55f250125cd2b30f38002234a1827e20a943b1294c252",
           "path": "README.pt-BR.md"
         },
         {
-          "hash": "25fb4d94ff675d2d4e5821ae38831a04fc576b7c9e75a29acf93eeb596e03c9b",
+          "hash": "a031f322b9e4d0f129c5c878afcc4da2fc7191a397da5c104a0570a67680da97",
           "path": "README.zh.md"
         },
         {
@@ -4307,20 +4307,24 @@
           "path": "ROADMAP.md"
         },
         {
-          "hash": "b9a7590d19c77a60912a1d458d406b1c57cb97dc42e7b65800217692584e6afb",
+          "hash": "55712ae10536f35eae91f0a20cb229e500cb0d72bad1c669df5b7143ae20edee",
           "path": "SCORECARD.md"
         },
         {
-          "hash": "5a35287e886241ad34811d3d48e964e6aee4ecdb950360914ea439f13ba3d0f9",
+          "hash": "f71529fb9597b0e51a98fab2ce22818a20be4841ebdf670287407a177f5c1380",
           "path": "SECURITY.md"
         },
         {
-          "hash": "a7a963d80d879be958e35c8a93432b551d0bff10eab9b16cbf2233ff6049db6b",
+          "hash": "a27f5ce4d124b44eaea3a3b2809d2cc127a758ca2b0782e528a77f69891c723e",
           "path": "SHIP_GATE.md"
         },
         {
-          "hash": "7f8ec9d03ed786108b134703edd4df53a13a641ea281db2c8eb74b925942e260",
+          "hash": "479e6baef0ae3b3699b69b4553d0d34de85d6ed548eab251237909f6e2c06f1b",
           "path": "THIRD_PARTY_NOTICES.md"
+        },
+        {
+          "hash": "91a2f490382bc505acc6e46e28b9ba924f677d0fc412604596d3c269029ac13a",
+          "path": "codecov.yml"
         },
         {
           "hash": "cd9091ef85753eecc8f646cf29740540c948110df2c420b0bc1cb937162c3219",
@@ -4363,11 +4367,11 @@
           "path": "eslint.config.mjs"
         },
         {
-          "hash": "ba868620821be52b257ce3f1bb54ae8f868fbd55ccd98985325d401cb2a51b36",
+          "hash": "9b9372d080d20f8966c1a280e527c63f69529c293aec4da2fb7ceed0abfc6a62",
           "path": "package-lock.json"
         },
         {
-          "hash": "47876ab48244548d4339b41c02de3cc4d80ce70dcac397b5e9c3e5958f582a8f",
+          "hash": "b488d87264bd62bafa86cfa81aef92e11154b5f2213637d1db8612772686c7ee",
           "path": "package.json"
         },
         {
@@ -4878,7 +4882,7 @@
           "sequences": []
         },
         {
-          "hash": "2c050acdf7360aeb176d6c43f34ad6cf7f2d76c3a70e8bb2cb609b9ebdbb6fcb",
+          "hash": "4bef51dc47a5cca1de1681b20c221c56fa2a47ed020dfc3c9be7c37a01d57bc7",
           "path": "scripts/stage-scoped.mjs"
         },
         {
@@ -15395,7 +15399,7 @@
           "path": "site/src/content.config.ts"
         },
         {
-          "hash": "f7963f3926d183dacf982c35adcfce3f3b3caeff58bbd2e59118c43b4606ce82",
+          "hash": "903da2a784c95d431270b7a09a4817b6a2f7a9d6605faba98358858c8a3b8ea2",
           "path": "site/src/content/docs/handbook/architecture.md"
         },
         {
@@ -15411,11 +15415,11 @@
           "path": "site/src/content/docs/handbook/engine-exports.md"
         },
         {
-          "hash": "9f4df9efb71bf79cc2091cd07765fb7bfc0c2e592417311086d1b75dbbecaf8f",
+          "hash": "d0998d2a6ce8140b7ed6e49ef081242b966a67d76c13e9125d4dc9097526d491",
           "path": "site/src/content/docs/handbook/getting-started.mdx"
         },
         {
-          "hash": "c41e0fdc584ee3b93e1b7e402e7fde0735961dc60c83cddf268df5765b7e9497",
+          "hash": "f8528a1d6af8a818cb8fce396e465107f31d66da87b899034dec460375eae72c",
           "path": "site/src/content/docs/handbook/index.md"
         },
         {
@@ -15431,7 +15435,7 @@
           "path": "site/src/content/docs/handbook/reference.md"
         },
         {
-          "hash": "316eadc1ba7f123bc34ec3d0f34875c03762d0315739fb5eb72ba4c9fb68fd40",
+          "hash": "6a834ef69ce1fecfdb07a7fe4c069817a01a15f3cfad87e2d19401cdddf70209",
           "path": "site/src/content/docs/handbook/security.md"
         },
         {
@@ -15560,7 +15564,7 @@
         },
         {
           "constantOnly": true,
-          "hash": "f21bb106e8eec41cd07353a7cfb7f75397855efdc9c37af193683df720761a79",
+          "hash": "b2eb40b941790fb2cfb00b304b4af29b6900e39c23505ed6bf22e182ca898983",
           "importNames": [
             {
               "form": "import",
@@ -18830,7 +18834,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "d1ac6b5066abc52afa7c7d30ae52f355ff979a3fb5270351ac2921c13784443e",
+          "hash": "cc9f4e6516cfbe086fbf5f01918fc9acb3782039655141169cffa8e6104b0c71",
           "importNames": [
             {
               "form": "import",
@@ -19165,11 +19169,11 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "d03d20e00861c6be75779b0e6f560da55f164661a40d7a6de8ab7804e1567a9b",
+          "hash": "76d7308f30eabd128829620ad437d1d15c0a2a6b53e259ca72ccc58d3612ed63",
           "importNames": [
             {
               "form": "import",
-              "line": 5,
+              "line": 7,
               "names": [
                 {
                   "name": "afterEach"
@@ -20679,6 +20683,28 @@
           "dir": "",
           "job": "build-and-test",
           "programs": [
+            "npx"
+          ],
+          "step": "Audit release checklist"
+        },
+        {
+          "dir": "",
+          "job": "build-and-test",
+          "programs": [
+            "cd",
+            "echo",
+            "node",
+            "npm",
+            "openssl",
+            "shopt",
+            "test"
+          ],
+          "step": "Record the reviewed npm archive"
+        },
+        {
+          "dir": "",
+          "job": "build-and-test",
+          "programs": [
             "cd",
             "mkdir",
             "python3",
@@ -20915,6 +20941,22 @@
               "version": "24"
             }
           ]
+        },
+        {
+          "basis": "declared",
+          "name": "coverage",
+          "runsOn": [
+            {
+              "labels": [
+                "ubuntu-latest"
+              ],
+              "platform": {
+                "cpu": "x64",
+                "libc": "glibc",
+                "os": "linux"
+              }
+            }
+          ]
         }
       ],
       "landings": [],
@@ -20950,7 +20992,8 @@
       ],
       "name": "CI",
       "permissions": [
-        "contents:read"
+        "contents:read",
+        "id-token:write"
       ],
       "programs": [
         "git"
@@ -21043,6 +21086,11 @@
           "path": "scripts/",
           "runKind": "checks",
           "via": "eslint eslint.config.mjs"
+        },
+        {
+          "job": "build-and-test",
+          "path": "scripts/stage-scoped.mjs",
+          "runKind": "executes"
         },
         {
           "job": "build-and-test",
@@ -21807,7 +21855,7 @@
           "via": "eslint eslint.config.mjs"
         }
       ],
-      "runsCount": 103,
+      "runsCount": 104,
       "secrets": [],
       "sends": {
         "deploysPages": false,
@@ -21884,8 +21932,10 @@
       ],
       "uses": [
         "actions/checkout",
+        "actions/download-artifact",
         "actions/setup-node",
-        "actions/upload-artifact"
+        "actions/upload-artifact",
+        "codecov/codecov-action"
       ],
       "usesWorkflowToken": false
     },
@@ -22669,6 +22719,7 @@
             "cd",
             "node",
             "npm",
+            "openssl",
             "sha256sum",
             "tar",
             "test"
@@ -22679,6 +22730,7 @@
           "dir": "",
           "job": "publish",
           "programs": [
+            "openssl",
             "sha256sum",
             "test"
           ],
@@ -22699,7 +22751,8 @@
           "programs": [
             "1",
             "echo",
-            "npm"
+            "npm",
+            "test"
           ],
           "step": "Publish verified tarball to npm with provenance (OIDC trusted publisher)"
         },
@@ -25414,10 +25467,10 @@
       "to": "shared"
     }
   ],
-  "engine": "1.29.0",
+  "engine": "1.30.0",
   "generatedFrom": {
-    "commit": "61d13967b8bb1a88b14a7a4de2c1ce4b6ac847a4",
-    "tracked": 325
+    "commit": "1a450fcf7d139bd03a7b6ce8845d1160faf48ddb",
+    "tracked": 326
   },
   "landings": [
     {
@@ -26664,7 +26717,7 @@
       "path": "package.json",
       "role": "root",
       "roleFrom": "the root manifest",
-      "version": "1.2.0"
+      "version": "1.2.1"
     },
     {
       "name": "site",
@@ -26794,7 +26847,7 @@
       "name": "ws",
       "purl": "pkg:npm/ws",
       "range": "^8.23.1",
-      "version": "8.23.1",
+      "version": "8.23.4",
       "versionFrom": "package-lock.json"
     },
     {
@@ -26823,8 +26876,8 @@
       "manifest": "package.json",
       "name": "@dogfood-lab/atlas",
       "purl": "pkg:npm/%40dogfood-lab/atlas",
-      "range": "1.29.0",
-      "version": "1.29.0",
+      "range": "1.30.0",
+      "version": "1.30.0",
       "versionFrom": "package-lock.json"
     },
     {

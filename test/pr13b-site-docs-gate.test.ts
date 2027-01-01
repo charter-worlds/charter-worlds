@@ -390,12 +390,12 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       );
       writeFileSync(
         join(fakeRootDocs, 'README.ja.md'),
-        readFileSync(join(fakeRootDocs, 'README.ja.md'), 'utf8').replace('590/590', '554/554'),
+        readFileSync(join(fakeRootDocs, 'README.ja.md'), 'utf8').replace('592/592', '554/554'),
         'utf8',
       );
       writeFileSync(
         join(fakeRootDocs, 'README.pt-BR.md'),
-        readFileSync(join(fakeRootDocs, 'README.pt-BR.md'), 'utf8').replace('80,65%', '80,82%'),
+        readFileSync(join(fakeRootDocs, 'README.pt-BR.md'), 'utf8').replace('80,78%', '80,82%'),
         'utf8',
       );
       const pkgVersion = JSON.parse(readFileSync(join(fakeRootDocs, 'package.json'), 'utf8')).version as string;
@@ -476,7 +476,7 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       writeFileSync(
         shipGatePath,
         readFileSync(shipGatePath, 'utf8')
-          .replace('590/590', '429/429')
+          .replace('592/592', '429/429')
           .replace('`87` dual-theme', '`80` dual-theme'),
         'utf8',
       );
@@ -484,7 +484,7 @@ describe('PR 13B — scripts/verify-site-docs.mjs Anti-Drift Gate', () => {
       const handbookSecPath = join(fakeSite, 'src', 'content', 'docs', 'handbook', 'security.md');
       writeFileSync(
         handbookSecPath,
-        readFileSync(handbookSecPath, 'utf8').replace('`590` Vitest', '`429` Vitest'),
+        readFileSync(handbookSecPath, 'utf8').replace('`592` Vitest', '`429` Vitest'),
         'utf8',
       );
 

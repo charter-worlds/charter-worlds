@@ -68,8 +68,8 @@ Pick the workflow that matches what you are building today:
 
 | Goal | Starting Command | Runtime Payload | Key Chapters |
 | :--- | :--- | :--- | :--- |
-| **Pure 3DGS Walkthrough** *(architecture, museum, portals & clues)* | `npx charter-worlds init ./tour --demo` | `26.39 KiB` gz9 core (`0 B` RPG JS) | [Getting Started](getting-started/) → [Spatial Studio](usage/) → [Web Player](web-player-and-saves/) |
-| **Living RPG World** *(NPCs, quests, combat, parley, saves, voices)* | `npx charter-worlds init ./world --demo --living` | `26.39 KiB` core + lazy `5.49 KiB` standee + `123.20 KiB` RPG | [Getting Started](getting-started/) → [Living Worlds](living-worlds/) → [Combat & Memory](combat-and-equipment/) → [Town Auditor](town-audit/) |
+| **Pure 3DGS Walkthrough** *(architecture, museum, portals & clues)* | `npx @charter-worlds/charter-worlds init ./tour --demo` | `26.39 KiB` gz9 core (`0 B` RPG JS) | [Getting Started](getting-started/) → [Spatial Studio](usage/) → [Web Player](web-player-and-saves/) |
+| **Living RPG World** *(NPCs, quests, combat, parley, saves, voices)* | `npx @charter-worlds/charter-worlds init ./world --demo --living` | `26.39 KiB` core + lazy `5.49 KiB` standee + `123.20 KiB` RPG | [Getting Started](getting-started/) → [Living Worlds](living-worlds/) → [Combat & Memory](combat-and-equipment/) → [Town Auditor](town-audit/) |
 | **Local RTX or Colab Room Bake** *(video/photos to SH0 `.spz` v3)* | `charter-worlds doctor --bake` or `--colab` | Apache-2.0 (`~2.3–2.9 MiB` / 150k-splat room) | [Local RTX & Colab Baking](local-baking/) → [Spatial Studio](usage/) |
 | **Multi-Engine Asset Pack** *(Godot 4, Unity 6, UE5, Blender 5.3)* | `charter-worlds export engine ./world --target <engine>` | SH0 splats + `room.collision.glb` + trigger scripts | [Multi-Engine Exports](engine-exports/) → [Frozen v1.0 Contracts](contracts-and-schemas/) |
 
