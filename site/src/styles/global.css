@@ -25,3 +25,8 @@ pre,
     scroll-behavior: auto !important;
   }
 }
+
+header > a:first-child > span[aria-hidden] {
+  background: center / contain no-repeat url('../assets/lantern.svg');
+  color: transparent;
+}
