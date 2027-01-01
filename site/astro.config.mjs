@@ -12,9 +12,10 @@ export default defineConfig({
       title: 'Charter Worlds',
       description:
         'Local-first 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, author standees, multi-state props, combat, parley, 5-slot equipment, NPC memory, quests, 4-tier saves & -18 LUFS voices, publish a 26.39 KiB Web Player, and export frozen cw_schema_version 1.0 packs for Godot 4, Unity 6, UE5, and glTF / Blender 5.3.',
+      favicon: '/favicon.svg',
       disable404Route: true,
       logo: {
-        src: './src/assets/logo.png',
+        src: './src/assets/lantern.svg',
         alt: 'Charter Worlds',
         href: '/charter-worlds/',
         replacesTitle: false,

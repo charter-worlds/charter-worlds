@@ -9,13 +9,13 @@ export const config: SiteConfig = {
   handbookUrl: 'handbook/',
   handbookLabel: 'Handbook',
   repoUrl: 'https://github.com/charter-worlds/charter-worlds',
-  packageUrl: 'https://www.npmjs.com/package/charter-worlds',
+  packageUrl: 'https://www.npmjs.com/package/@charter-worlds/charter-worlds',
   packageLabel: 'npm',
   footerText:
     'MIT Licensed — built by <a href="https://mcp-tool-shop.github.io/" style="color:var(--color-muted);text-decoration:underline">MCP Tool Shop</a>',
 
   hero: {
-    badge: 'v1.2.0 · MIT',
+    badge: 'v1.2.1 · MIT',
     headline: 'Living 3DGS worlds,',
     headlineAccent: 'baked, populated & shipped anywhere.',
     description:
@@ -23,8 +23,8 @@ export const config: SiteConfig = {
     primaryCta: { href: './demo/', label: 'Play Live Living Showcase →' },
     secondaryCta: { href: 'handbook/', label: 'Read the Handbook' },
     previews: [
-      { label: 'Living Demo', code: 'npx charter-worlds init ./my-world --demo --living' },
-      { label: 'Genre Town', code: 'npx charter-worlds init ./frontier --genre frontier --town --pretty' },
+      { label: 'Living Demo', code: 'npx @charter-worlds/charter-worlds init ./my-world --demo --living' },
+      { label: 'Genre Town', code: 'npx @charter-worlds/charter-worlds init ./frontier --genre frontier --town --pretty' },
       { label: 'Web Player', code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only' },
     ],
   },
@@ -64,11 +64,11 @@ export const config: SiteConfig = {
       cards: [
         {
           title: 'Scaffold, Audit, Import Sprites & Bake Locally ($0)',
-          code: 'npx charter-worlds init ./my-world --demo --living\ncharter-worlds audit ./my-world --commercial-only --strict\ncharter-worlds import-sprite ./my-world --room chapel-nave --occupant warden --frames-dir ./warden-8dir --license MIT\ncharter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000',
+          code: 'npx @charter-worlds/charter-worlds init ./my-world --demo --living\ncharter-worlds audit ./my-world --commercial-only --strict\ncharter-worlds import-sprite ./my-world --room chapel-nave --occupant warden --frames-dir ./warden-8dir --license MIT\ncharter-worlds bake ./clip.mp4 --room chapel-nave --data-dir ./my-world --preset balanced-10k --max-splats 150000',
         },
         {
           title: 'Export Web Player, Game Engines & Verify Provenance',
-          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only\ngh attestation verify charter-worlds-1.2.0.tgz --repo charter-worlds/charter-worlds',
+          code: 'charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only\ncharter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only\ncharter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only\ngh attestation verify charter-worlds-charter-worlds-1.2.1.tgz --repo charter-worlds/charter-worlds',
         },
       ],
     },

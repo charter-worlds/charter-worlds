@@ -1,6 +1,6 @@
 {
   "name": "charter-worlds",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "license": "MIT",
   "author": "mcp-tool-shop <64996768+mcp-tool-shop@users.noreply.github.com>",
   "description": "Local-first 3DGS & Living Worlds studio — bake Apache-2.0 rooms locally or on Colab, author standees, props, combat, quests, saves & -18 LUFS voices, publish a sub-27 KiB Web Player, and export Godot 4, Unity 6, UE5 & glTF packs",
@@ -129,7 +129,7 @@
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
-    "@dogfood-lab/atlas": "1.29.0",
+    "@dogfood-lab/atlas": "1.30.0",
     "@eslint/js": "^10.0.1",
     "@google/genai": "^3.8.0",
     "@mcptoolshop/voice-soundboard-core": "^1.2.0",

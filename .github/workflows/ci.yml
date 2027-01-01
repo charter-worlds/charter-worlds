@@ -49,7 +49,7 @@ jobs:
         run: npm run verify:notices
 
       - name: Run Vitest coverage report
-        run: npm run test:coverage
+        run: npm run test:coverage -- --coverage.reporter=text --coverage.reporter=lcov --coverage.reporter=json-summary
 
       - name: Verify cross-platform reproducible build
         if: matrix.node-version == 24
@@ -91,6 +91,36 @@ jobs:
       - name: Verify Handbook links, Pagefind, CLI, 30 audit codes & serializer parity
         if: matrix.node-version == 24
         run: npm run verify:docs
+
+      - name: Audit release checklist
+        if: matrix.node-version == 24
+        run: npx --yes @mcptoolshop/shipcheck@1.0.13 audit
+      - name: Record the reviewed npm archive
+        if: matrix.node-version == 24
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/charter-scoped"
+          npm pack --ignore-scripts --dry-run --json | node scripts/stage-scoped.mjs "$stage"
+          (cd "$stage" && npm pack --ignore-scripts --pack-destination "$GITHUB_WORKSPACE")
+          shopt -s nullglob
+          archives=(charter-worlds-charter-worlds-*.tgz)
+          test "${#archives[@]}" -eq 1
+          echo "sha512-$(openssl dgst -sha512 -binary "${archives[0]}" | openssl base64 -A)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.node-version == 24 && github.event.repository.private == false && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+        with:
+          name: verified-package
+          path: charter-worlds-charter-worlds-*.tgz
+          retention-days: 2
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: matrix.node-version == 24 && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+        with:
+          name: coverage
+          path: coverage/lcov.info
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Python Track B syntax & offline CPU dry-run
         if: matrix.node-version == 24
@@ -245,3 +275,25 @@ jobs:
             playwright-report/
           if-no-files-found: warn
           retention-days: 14
+
+  coverage:
+    needs: build-and-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: coverage
+      - uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32
+        with:
+          use_oidc: true
+          files: ./lcov.info
+          disable_search: true
+          fail_ci_if_error: true

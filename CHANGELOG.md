@@ -5,6 +5,14 @@ All notable changes to **Charter Worlds** are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2027-01-01
+
+### Changed
+
+- Use `@charter-worlds/charter-worlds` for new npm installs. The executable is still `charter-worlds`. Existing projects and saved worlds need no conversion.
+- Updated the locked WebSocket dependency to 8.23.4 and refreshed the Atlas and lint dependencies.
+- The release workflow stages the scoped archive and generates its software bill of materials from the same package metadata.
+
 ## [1.2.0] - 2026-12-30
 
 ### Added

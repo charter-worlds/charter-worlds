@@ -2,7 +2,7 @@
 
 **Repo:** `charter-worlds/charter-worlds`
 **Date:** `2026-12-25`
-**Version:** `1.2.0` (`@latest`)
+**Version:** `1.2.1` (release candidate)
 **Type tags:** `[all]` `[npm]` `[cli]`
 
 ## Pre-Remediation Assessment (v0.1.0 Baseline)
@@ -20,7 +20,7 @@
 
 1. **Zero Advisories & Verifiable Supply Chain:** `0` vulnerabilities across root and `site/`, `13` strictly permissive runtime dependencies (`0` React, optional `@google/genai` & `@mcptoolshop/voice-soundboard-core` peers), offline `48`-component CycloneDX SBOM, `THIRD_PARTY_NOTICES.md`, `OSPS-BR-07.02` / `OSPS-VM-05` policies, and pre-release-safe Node 24 OIDC Immutable Releases (`--tag next` for `-rc.*`).
 2. **12-Wave Dogfood Swarm (`swarm-1798222617-1f6d`, `210` Items Resolved, `0` CRIT / `0` HIGH Open):** Completed Health Pass Stages A–D (`160` security, humanization, WCAG 2.1 AA contrast/motion/focus-trap, and code-splitting fixes) plus the 28-feature `1.x`-compatible Feature Pass (`init --genre --town`, headless `audit`, `import-sprite` turnaround/prop-strip stitcher, local sequential `bake --batch`, `GET /api/health`, Studio `Ctrl+K` quick-jump + `25`-step undo/redo + live `StandeeTurntablePreview`, Web Player lazy `?` Help + Town Map Fast-Travel + Standard Gamepad + Combat Log, and `38` SPDX commercial/NC generator checks).
-3. **Measured Verification Gates (`100%` `shipcheck audit` & `shipcheck pack`):** `590/590` Vitest tests across `86` suites (`18` `fast-check` fuzz suites) + `30/30` Python CPU bench tests, `89.61%` statement / `80.65%` branch V8 coverage, `26.39 KiB` (`27,026 B` gz9) core Web Player, `14`-page Starlight handbook (`VERIFY_SITE_DOCS_OK`), `@dogfood-lab/atlas@1.29.0` 14-part boundary enforcement (`unassigned: 0`), `SOAK_CHECKS_OK`, `REPRODUCIBLE_BUILD_OK`, and 8-language README translations.
+3. **Measured Verification Gates (`100%` `shipcheck audit` & `shipcheck pack`):** `592/592` Vitest tests across `87` suites (`18` `fast-check` fuzz suites) + `30/30` Python CPU bench tests, `89.63%` statement / `80.78%` branch V8 coverage, `26.39 KiB` (`27,026 B` gz9) core Web Player, `14`-page Starlight handbook (`VERIFY_SITE_DOCS_OK`), `@dogfood-lab/atlas@1.30.0` 14-part boundary enforcement (`unassigned: 0`), `SOAK_CHECKS_OK`, `REPRODUCIBLE_BUILD_OK`, and 8-language README translations.
 
 ## Post-Remediation (`shipcheck audit`: 27 Checked / 0 Unchecked / 10 Skipped — 100%)
 

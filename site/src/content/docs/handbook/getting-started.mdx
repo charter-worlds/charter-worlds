@@ -9,6 +9,18 @@ This guide takes you from zero to walking, editing, and exporting a multi-room 3
 
 ---
 
+## Use the scoped package
+
+For a new project, use `npx @charter-worlds/charter-worlds --help`. If you installed the old package locally, run the following commands from the project directory. Keep your world files in place. Both packages provide the same command, so install one name per project.
+
+```sh
+npm remove charter-worlds
+npm install @charter-worlds/charter-worlds
+npx --no-install charter-worlds --version
+```
+
+The CLI name stays `charter-worlds`. In JavaScript or TypeScript, change package imports to `@charter-worlds/charter-worlds`.
+
 ## Prerequisites
 
 | Requirement | Version / Details | When Needed |
@@ -29,28 +41,28 @@ This guide takes you from zero to walking, editing, and exporting a multi-room 3
     Scaffolds ***The Chapel Threshold*** (`cloister-chapel-demo`): 3 rooms (`Cloister Courtyard` 3DGS → `Chapel Nave` 3DGS → `Crypt Threshold` 2D anchor), 4 NPCs, 7 MIT WebP standees &amp; 2-frame props, 7 items (4 equippable + 1 consumable), 1 multi-stage quest, combat, and peaceful parley.
 
 ```bash
-npx charter-worlds init ./my-world --demo --living
+npx @charter-worlds/charter-worlds init ./my-world --demo --living
 ```
   </TabItem>
   <TabItem label="Pure 3DGS Walkthrough">
     Scaffolds a 3-room pure architectural walkthrough (`20.4k–21.8k` thin-surfel `.spz` v3 rooms, 3D doorway portals, clues, and `0 B` RPG JS payload).
 
 ```bash
-npx charter-worlds init ./my-walkthrough --demo
+npx @charter-worlds/charter-worlds init ./my-walkthrough --demo
 ```
   </TabItem>
   <TabItem label="Genre Town">
     Bootstraps a solvable 3-room starter town tailored to `gothic`, `frontier`, `scifi`, or `noir` lighting, Foley, and exits.
 
 ```bash
-npx charter-worlds init ./my-town --genre gothic --town --pretty
+npx @charter-worlds/charter-worlds init ./my-town --genre gothic --town --pretty
 ```
   </TabItem>
   <TabItem label="Blank Project">
     Creates a clean 1-room starter workspace ready for your own `.spz`/`.ply` scan or `charter-worlds bake` output.
 
 ```bash
-npx charter-worlds init ./my-blank
+npx @charter-worlds/charter-worlds init ./my-blank
 ```
   </TabItem>
 </Tabs>
@@ -66,8 +78,8 @@ npx charter-worlds init ./my-blank
 Scaffold the Living Showcase and boot the read-only local Player server on `http://127.0.0.1:4315`:
 
 ```bash
-npx charter-worlds init ./my-world --demo --living
-npx charter-worlds play cloister-chapel-demo --data-dir ./my-world
+npx @charter-worlds/charter-worlds init ./my-world --demo --living
+npx @charter-worlds/charter-worlds play cloister-chapel-demo --data-dir ./my-world
 ```
 
 Click **Enter The Chapel Threshold** once the browser loads. Move with <span class="cw-kbd">W</span> <span class="cw-kbd">A</span> <span class="cw-kbd">S</span> <span class="cw-kbd">D</span>, look with arrows or mouse drag (<span class="cw-kbd">L</span> toggles FPS pointer-lock), interact with <span class="cw-kbd">E</span>, open Bag &amp; 5-Slot Equipment with <span class="cw-kbd">I</span>, Quest Journal with <span class="cw-kbd">J</span>, and Town Map with <span class="cw-kbd">M</span>.
@@ -116,7 +128,7 @@ Click **Enter The Chapel Threshold** once the browser loads. Move with <span cla
 Stop `play` (<span class="cw-kbd">Ctrl+C</span>) and boot the full authoring Studio on `http://127.0.0.1:4310`:
 
 ```bash
-npx charter-worlds --data-dir ./my-world
+npx @charter-worlds/charter-worlds --data-dir ./my-world
 ```
 
 - **Left Rail (`Town & Room Graph`):** Switch between rooms, wire exits, or import/re-import a `world-forge` `.wfproject.json`.
@@ -135,35 +147,35 @@ Ship your world directly from the workspace folder — enforcing commercial-safe
     Exports a static GitHub Pages folder plus a root-`index.html` `.zip` ready for itch.io upload.
 
 ```bash
-npx charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
+npx @charter-worlds/charter-worlds export player ./my-world --out ./dist-player --zip ./demo-itch.zip --commercial-only
 ```
   </TabItem>
   <TabItem label="Godot 4">
     Exports SH0 splats, co-registered `room.collision.glb`, `world.cw.json`, and zero-plugin GDScript templates.
 
 ```bash
-npx charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only
+npx @charter-worlds/charter-worlds export engine ./my-world --target godot --out ./godot-pack --commercial-only
 ```
   </TabItem>
   <TabItem label="Unity 6">
     Exports a zipped Unity 6 package with co-registered collision meshes and C# trigger scripts.
 
 ```bash
-npx charter-worlds export engine ./my-world --target unity --zip ./unity-pack.zip --commercial-only
+npx @charter-worlds/charter-worlds export engine ./my-world --target unity --zip ./unity-pack.zip --commercial-only
 ```
   </TabItem>
   <TabItem label="Unreal Engine 5">
     Exports co-registered UE5 assets, `CW_*` extras metadata, and starter Blueprint/actor import guides.
 
 ```bash
-npx charter-worlds export engine ./my-world --target ue5 --out ./ue5-pack --commercial-only
+npx @charter-worlds/charter-worlds export engine ./my-world --target ue5 --out ./ue5-pack --commercial-only
 ```
   </TabItem>
   <TabItem label="glTF / Blender 5.3">
     Exports standards-compliant glTF 2.0 + SH0 splat bundles ready for Blender 5.3 inspection.
 
 ```bash
-npx charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only
+npx @charter-worlds/charter-worlds export engine ./my-world --target gltf --out ./gltf-pack --commercial-only
 ```
   </TabItem>
 </Tabs>

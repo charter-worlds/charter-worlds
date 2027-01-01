@@ -1,23 +1,24 @@
 # charter-worlds: how it works
 
-Mapped at 2026-12-29 from commit 7b6ca84 by Atlas 1.29.0.
+Mapped at 2027-01-01 from commit 1a450fc by Atlas 1.30.0.
 
 ## What this is
 
 Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter (written by a person)
 
-14 parts, mostly TypeScript (213 files), Python (10), JavaScript (8), CSS (4), Astro (2) and HTML (2). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen by the tag. It deploys a site to GitHub Pages. People run charter-worlds.
+14 parts, mostly TypeScript (218 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2026-12-29 (138b030)
+## What changed since 2027-01-01 (61d1396)
 
-Nothing structural changed since 2026-12-29; 7 files removed.
+- CI now also runs scripts/stage-scoped.mjs.
+- 1 file added and 25 changed content, across 5 parts.
 
 ## What comes in
 
-1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/verify-notices.mjs, scripts/verify-reproducible-build.mjs and 203 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 95 more.
-2. **Release.** When a tag matching `v*` is pushed; or by hand. Runs scripts/generate-prod-sbom.mjs, scripts/verify-notices.mjs, scripts/verify-reproducible-build.mjs and 202 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 95 more.
-3. **Stabilization Soak.** On a schedule (`17 7 * * *`); or by hand. Runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 135 more.
-4. **Deploy site to GitHub Pages.** On a push to main touching 19 paths; or by hand. Runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 117 more.
+1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 209 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more.
+2. **Release.** By hand. On a tag push, it runs scripts/generate-prod-sbom.mjs, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 208 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more.
+3. **Stabilization Soak.** On a schedule (`17 7 * * *`); or by hand. Runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 136 more.
+4. **Deploy site to GitHub Pages.** On a push to main touching 19 paths; or by hand. Runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 118 more.
 5. **Fuzz.** On a schedule (`17 5 * * 0`), Sunday at 05:17 UTC; or by hand. Runs test/fuzz/colmap-parser.fuzz.test.ts, test/fuzz/image-codecs.fuzz.test.ts, test/fuzz/importers-and-paths.fuzz.test.ts and 15 more.
 6. **CodeQL.** On a pull request to main; on a push to main; on a schedule (`37 6 * * 1`), Monday at 06:37 UTC; or by hand. Runs no file this map can see.
 7. **Dependency Review.** On a pull request. Runs no file this map can see.
@@ -27,7 +28,7 @@ Nothing structural changed since 2026-12-29; 7 files removed.
 
 ## What happens through CI
 
-1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, scripts/verify-notices.mjs, scripts/verify-reproducible-build.mjs and scripts/verify-site-docs.mjs in scripts, src/server/cli.ts in server, vite.config.ts and vite.player.config.ts in the repository root, site/astro.config.mjs and site/src/ in the site, and 195 files in 2 more places; it checks eslint.config.mjs, playwright.config.ts and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
+1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, 4 files in scripts, src/server/cli.ts in server, vite.config.ts and vite.player.config.ts in the repository root, site/astro.config.mjs and site/src/ in the site, and 200 files in 2 more places; it checks eslint.config.mjs, playwright.config.ts and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
    1. Inside src/server/cli.ts, `runCli` does, in order:
       1. `auditProjectWorkspace`
       2. `bridgeStarterPack`
@@ -49,6 +50,7 @@ Nothing structural changed since 2026-12-29; 7 files removed.
    9. **`bakeTownLocal`** runs, in order: `inspectColmapDir`, `ingestSplatStream`, `decodeSplatBytes` (shared) and `extractWalkGrid`.
    10. **`bakeRoomLocal`** runs, in order: `inspectColmapDir`, `ingestSplatStream`, `decodeSplatBytes` (shared) and `extractWalkGrid`.
 2. It runs git.
+3. It uploads coverage to Codecov.
 
 ## Who reads the results
 
@@ -56,11 +58,11 @@ CI writes nothing this map can see.
 
 ## The other doors
 
-**Release** runs scripts/generate-prod-sbom.mjs, scripts/verify-notices.mjs, scripts/verify-reproducible-build.mjs and 202 more, checks eslint.config.mjs, playwright.config.ts, scripts/ and 95 more, runs git, publishes a package to npm, chosen by the tag, creates a GitHub release, and uploads files to the release.
+**Release** runs scripts/generate-prod-sbom.mjs, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 208 more and checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more on a tag push, runs git, publishes a package to npm, chosen at run time, creates a GitHub release, and uploads files to the release.
 
-**Stabilization Soak** runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 135 more, and runs git.
+**Stabilization Soak** runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 136 more, and runs git.
 
-**Deploy site to GitHub Pages** runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 117 more, and deploys the site on main.
+**Deploy site to GitHub Pages** runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 118 more, and deploys the site on main.
 
 **Fuzz** runs test/fuzz/colmap-parser.fuzz.test.ts, test/fuzz/image-codecs.fuzz.test.ts, test/fuzz/importers-and-paths.fuzz.test.ts and 15 more, and reaches adapters, server and shared.
 
@@ -91,7 +93,7 @@ CI writes nothing this map can see.
 - **src/client/components/stage/StudioDialogueDrawer.tsx** and **src/player/dialogue-drawer.ts** changed together in 5 of 7 commits, and the client part and the player part import each other.
 - **src/player/dialogue-drawer.ts** and **src/player/drawer-a11y.ts** changed together in 5 of 7 commits, inside the player part.
 - **src/client/components/stage/StudioRpgDrawers.tsx** and **src/player/drawer-a11y.ts** changed together in 4 of 6 commits, and the client part and the player part import each other.
-- **src/shared/standee-math.ts** and **src/shared/walk-grid-runtime.ts** changed together in 4 of 6 commits, inside the shared part.
+- **src/server/engine-templates/guides.ts** and **src/shared/glb-writer.ts** changed together in 4 of 6 commits, and the server part imports the shared part.
 
 Confidence is low: fewer than 25 source files reach 10 revisions in the window.
 
@@ -127,12 +129,12 @@ Read those in order to follow one pull request end to end.
 ## What this map cannot see
 
 - 10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.
-- 21 writes and 48 reads use paths built at run time and are not named here.
-- 79 writes and 144 reads go to a path their caller passes, not to this repository.
+- 21 writes and 51 reads use paths built at run time and are not named here.
+- 84 writes and 146 reads go to a path their caller passes, not to this repository.
 - 13 writes and 24 reads go to a temporary directory, not to this repository.
 - 15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.
 - 8 reads go to the directory the command is run in, not to this repository.
-- 75 commands are built at run time and not followed, 62 of them in tests.
+- 80 commands are built at run time and not followed, 67 of them in tests.
 - Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window.
 
 Regenerate with `npx --yes @dogfood-lab/atlas map`.

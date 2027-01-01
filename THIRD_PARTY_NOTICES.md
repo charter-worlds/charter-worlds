@@ -29,7 +29,7 @@ The `charter-worlds` local authoring Studio and CLI (`package.json` `"dependenci
 | [`@ai-rpg-engine/presentation`](https://github.com/mcp-tool-shop-org/ai-rpg-engine) | `4.1.0` | `MIT` | Structured combat/action narration formatting for WCAG-safe RPG HUDs |
 | [`@mcptoolshop/roll`](https://github.com/mcp-tool-shop-org/roll) | `2.1.7` | `MIT` | Pure deterministic dice expression evaluator for RPG dialogue & prop skill checks |
 | [`@mcptoolshop/colab-compute`](https://github.com/mcp-tool-shop-org/colab-compute) | `0.2.0` | `MIT` | CLI-only Google Colab Compute Units room & batch town baking (`bake --colab`) |
-| [`ws`](https://github.com/websockets/ws) | `8.23.1` | `MIT` | Loopback WebSocket stage relay (`/api/stage`) |
+| [`ws`](https://github.com/websockets/ws) | `8.23.4` | `MIT` | Loopback WebSocket stage relay (`/api/stage`) |
 | [`zod`](https://github.com/colinhacks/zod) | `4.6.7` | `MIT` | Runtime schema validation (`z.config({ jitless: true })`) |
 | [`sharp`](https://github.com/lovell/sharp) | `0.35.6` | `Apache-2.0` | Server/CLI 16:9 JPEG anchor compression (`anchor-codec.ts`), straight-RGBA dilated WebP standee encoding (`sprite-codec.ts`), and offline demo synthesis (`demo-splats.ts`, `demo-living.ts`) |
 
