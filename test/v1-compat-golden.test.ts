@@ -140,8 +140,35 @@ describe('PR 13A — Golden v0.9.0-v0.12.0 Compatibility Fixtures, Locked Hashes
       }
     }
 
-    // Save v12 + matching synthesized sprites, splats, and crypt anchor
-    store.saveProject(v12);
+    // Save v12 + matching synthesized sprites, splats, and crypt anchor.
+    // Sync the temp export copy's standeeVisual digests to the freshly synthesized sprite
+    // buffers written to disk (the frozen golden fixture & GOLDEN_V12_PACK_HASH remain untouched).
+    const { createHash } = await import('node:crypto');
+    const spriteMetaByPath = new Map(
+      livingAssets.sprites.map((sp) => [
+        sp.relativePath,
+        {
+          byteLength: sp.buffer.byteLength,
+          sha256: createHash('sha256').update(sp.buffer).digest('hex'),
+        },
+      ]),
+    );
+    const v12ForExport = structuredClone(v12);
+    for (const room of v12ForExport.rooms) {
+      for (const anchor of [
+        ...Object.values(room.neural.bakedSplat?.occupantAnchors ?? {}),
+        ...Object.values(room.neural.bakedSplat?.hotspotAnchors ?? {}),
+      ]) {
+        const visual = anchor.standeeVisual;
+        if (!visual) continue;
+        const meta = spriteMetaByPath.get(visual.relativePath);
+        if (meta) {
+          visual.byteLength = meta.byteLength;
+          visual.sha256 = meta.sha256;
+        }
+      }
+    }
+    store.saveProject(v12ForExport);
     const v12Dir = join(root, 'worlds', v12.id);
     mkdirSync(join(v12Dir, 'splats'), { recursive: true });
     mkdirSync(join(v12Dir, 'sprites'), { recursive: true });
