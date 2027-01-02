@@ -580,9 +580,6 @@ function extractEffectsDelta(
       if (takeItemId) {
         consumesItems.set(takeItemId, (consumesItems.get(takeItemId) ?? 0) + takeCount);
       }
-      if (giveItemId) {
-        grantsItems.push({ itemId: giveItemId, amount: giveCount });
-      }
       if (takeItemId && giveItemId) {
         barterSwaps.push({ takeItemId, takeCount, giveItemId, giveCount });
       }
@@ -700,8 +697,20 @@ function runReachabilityFixpoint(
   const obtainableFlags = new Set<string>();
   const clearedFlags = new Set<string>();
   const internalPropClearFlags = new Set<string>();
+  const baseItemSupply = new Map<string, ItemSupplyValue>();
   const itemSupply = new Map<string, ItemSupplyValue>();
   const firedItemSources = new Map<string, ItemSupplyValue>();
+  const startingUniqueItems = new Set<string>();
+  let pendingUniqueConsumerPass = false;
+  interface ActiveBarterOffer {
+    key: string;
+    takeItemId: string;
+    takeCount: number;
+    giveItemId: string;
+    giveCount: number;
+    maxStock: number;
+  }
+  const activeBarters = new Map<string, ActiveBarterOffer>();
   const reachablePropStates = new Map<string, Set<string>>();
   const reachableDialogueNodes = new Map<string, Set<string>>();
   const reachableQuestStages = new Map<string, Set<string>>();
@@ -833,6 +842,189 @@ function runReachabilityFixpoint(
     return [...out].sort();
   };
 
+  const recomputeItemSupply = (): boolean => {
+    const next = new Map<string, ItemSupplyValue>(baseItemSupply);
+    if (activeBarters.size > 0) {
+      const offers = [...activeBarters.values()].sort((a, b) => cmpUtf16(a.key, b.key));
+
+      // Phase A: Detect reachable strictly-profitable cycles of repeatable (maxStock = Infinity)
+      // barter offers via Bellman-Ford on -ln(giveCount / takeCount) so arbitrage terminates in O(1)
+      // while reversible / lossy cycles (product <= 1) never inflate supply or hang.
+      const infOffers = offers.filter((o) => o.maxStock === Number.POSITIVE_INFINITY);
+      if (infOffers.length > 0) {
+        const infByTake = new Map<string, ActiveBarterOffer[]>();
+        const allItems = new Set<string>(baseItemSupply.keys());
+        for (const o of infOffers) {
+          allItems.add(o.takeItemId);
+          allItems.add(o.giveItemId);
+          let list = infByTake.get(o.takeItemId);
+          if (!list) {
+            list = [];
+            infByTake.set(o.takeItemId, list);
+          }
+          list.push(o);
+        }
+        const reachableSeed = new Map<string, ItemSupplyValue>(baseItemSupply);
+        const seedQueue = [...allItems].sort(cmpUtf16);
+        const seedVisits = new Map<string, number>();
+        while (seedQueue.length > 0) {
+          const u = seedQueue.shift()!;
+          const supU = reachableSeed.get(u);
+          if (!supU || (typeof supU === 'number' && supU <= 0)) continue;
+          const visits = (seedVisits.get(u) ?? 0) + 1;
+          if (visits > allItems.size) continue;
+          seedVisits.set(u, visits);
+          for (const o of infByTake.get(u) ?? []) {
+            if (supU !== 'inf' && supU < o.takeCount) continue;
+            const isGiveUnique = itemDefById.get(o.giveItemId)?.unique === true;
+            const produced: ItemSupplyValue = isGiveUnique
+              ? 1
+              : supU === 'inf'
+                ? 'inf'
+                : Math.floor(supU / o.takeCount) * o.giveCount;
+            const curV = reachableSeed.get(o.giveItemId);
+            if (
+              curV === undefined ||
+              (produced === 'inf' && curV !== 'inf') ||
+              (typeof produced === 'number' && typeof curV === 'number' && produced > curV)
+            ) {
+              reachableSeed.set(o.giveItemId, produced);
+              seedQueue.push(o.giveItemId);
+            }
+          }
+        }
+        const nodes = [...allItems].sort(cmpUtf16);
+        const activeInf = infOffers.filter((o) => {
+          const s = reachableSeed.get(o.takeItemId);
+          return s === 'inf' || (typeof s === 'number' && s >= o.takeCount);
+        });
+        if (activeInf.length > 0) {
+          const dist = new Map<string, number>();
+          for (const n of nodes) dist.set(n, 0);
+          for (let i = 0; i < nodes.length - 1; i++) {
+            let relaxed = false;
+            for (const o of activeInf) {
+              const w = -Math.log(o.giveCount / o.takeCount);
+              const du = dist.get(o.takeItemId)!;
+              const dv = dist.get(o.giveItemId)!;
+              if (du + w < dv - 1e-9) {
+                dist.set(o.giveItemId, du + w);
+                relaxed = true;
+              }
+            }
+            if (!relaxed) break;
+          }
+          const arbNodes = new Set<string>();
+          for (const o of activeInf) {
+            const w = -Math.log(o.giveCount / o.takeCount);
+            if (dist.get(o.takeItemId)! + w < dist.get(o.giveItemId)! - 1e-9) {
+              arbNodes.add(o.takeItemId);
+              arbNodes.add(o.giveItemId);
+            }
+          }
+          const arbQueue = [...arbNodes].sort(cmpUtf16);
+          while (arbQueue.length > 0) {
+            const u = arbQueue.shift()!;
+            if (itemDefById.get(u)?.unique !== true) {
+              next.set(u, 'inf');
+            }
+            for (const o of infByTake.get(u) ?? []) {
+              if (!arbNodes.has(o.giveItemId) && itemDefById.get(o.giveItemId)?.unique !== true) {
+                arbNodes.add(o.giveItemId);
+                arbQueue.push(o.giveItemId);
+              }
+            }
+          }
+        }
+      }
+
+      // Phase B: Cycle-free bounded simple-path supply derivation so finite/lossy/reversible swaps
+      // never feed an item's own output back into its input supply.
+      const offersByGive = new Map<string, ActiveBarterOffer[]>();
+      const allGiveItems = new Set<string>();
+      for (const o of offers) {
+        allGiveItems.add(o.giveItemId);
+        let list = offersByGive.get(o.giveItemId);
+        if (!list) {
+          list = [];
+          offersByGive.set(o.giveItemId, list);
+        }
+        list.push(o);
+      }
+
+      let dfsBudget = 512;
+      const computeMaxItemSupply = (target: string, onPath: Set<string>): ItemSupplyValue => {
+        if (itemDefById.get(target)?.unique === true) {
+          if (baseItemSupply.has(target) || next.get(target) === 1) return 1;
+          if (dfsBudget <= 0) return 0;
+          dfsBudget -= 1;
+          const incoming = offersByGive.get(target);
+          if (!incoming || incoming.length === 0) return 0;
+          onPath.add(target);
+          try {
+            for (const o of incoming) {
+              if (onPath.has(o.takeItemId)) continue;
+              const takeSup = computeMaxItemSupply(o.takeItemId, onPath);
+              if (takeSup === 'inf' || takeSup >= o.takeCount) return 1;
+            }
+          } finally {
+            onPath.delete(target);
+          }
+          return 0;
+        }
+        if (next.get(target) === 'inf') return 'inf';
+        if (dfsBudget <= 0) return baseItemSupply.get(target) ?? 0;
+        dfsBudget -= 1;
+
+        const base = baseItemSupply.get(target) ?? 0;
+        if (base === 'inf') return 'inf';
+        let total = base;
+        const incoming = offersByGive.get(target);
+        if (!incoming || incoming.length === 0) return total;
+
+        onPath.add(target);
+        try {
+          for (const o of incoming) {
+            if (onPath.has(o.takeItemId)) continue;
+            const takeSup = computeMaxItemSupply(o.takeItemId, onPath);
+            if (takeSup === 'inf') {
+              if (o.maxStock === Number.POSITIVE_INFINITY) {
+                return 'inf';
+              }
+              total += o.maxStock * o.giveCount;
+            } else if (takeSup >= o.takeCount) {
+              const trades = Math.min(o.maxStock, Math.floor(takeSup / o.takeCount));
+              total += trades * o.giveCount;
+            }
+          }
+        } finally {
+          onPath.delete(target);
+        }
+        return total;
+      };
+
+      for (const giveId of [...allGiveItems].sort(cmpUtf16)) {
+        if (next.get(giveId) === 'inf') continue;
+        dfsBudget = 512;
+        const derived = computeMaxItemSupply(giveId, new Set());
+        if (derived === 'inf' || derived > 0) {
+          next.set(giveId, derived);
+        }
+      }
+    }
+
+    let updated = false;
+    for (const [k, v] of next) {
+      const prev = itemSupply.get(k);
+      if (prev === v || prev === 'inf') continue;
+      if (v === 'inf' || prev === undefined || v > prev) {
+        itemSupply.set(k, v);
+        updated = true;
+      }
+    }
+    return updated;
+  };
+
   const grantItemOnce = (sourceKey: string, itemId: string, amount: ItemSupplyValue): boolean => {
     const k = `${sourceKey}::${itemId}`;
     const isUnique = itemDefById.get(itemId)?.unique === true;
@@ -843,7 +1035,7 @@ function runReachabilityFixpoint(
       if (effectiveAmount !== 'inf' && effectiveAmount <= prevGranted) return false;
     }
     firedItemSources.set(k, effectiveAmount);
-    const prevTotal = itemSupply.get(itemId);
+    const prevTotal = baseItemSupply.get(itemId);
     let nextTotal: ItemSupplyValue;
     if (isUnique) {
       nextTotal = 1;
@@ -854,7 +1046,8 @@ function runReachabilityFixpoint(
       nextTotal = (prevTotal ?? 0) + (effectiveAmount - prevSrc);
     }
     if (nextTotal === prevTotal) return false;
-    itemSupply.set(itemId, nextTotal);
+    baseItemSupply.set(itemId, nextTotal);
+    recomputeItemSupply();
     return true;
   };
 
@@ -865,7 +1058,11 @@ function runReachabilityFixpoint(
       sites = new Map<string, number>();
       reachableConsumptionSites.set(itemId, sites);
     }
-    sites.set(siteKey, Math.max(sites.get(siteKey) ?? 0, count));
+    const prev = sites.get(siteKey);
+    sites.set(siteKey, Math.max(prev ?? 0, count));
+    if (prev === undefined && startingUniqueItems.has(itemId)) {
+      pendingUniqueConsumerPass = true;
+    }
   };
 
   const recordRequirementSite = (siteKey: string, itemId: string, count: number): void => {
@@ -923,7 +1120,10 @@ function runReachabilityFixpoint(
   const startingInv = project.rpg?.startingInventory ?? [];
   for (let i = 0; i < startingInv.length; i++) {
     const id = startingInv[i]!.trim();
-    if (id) grantItemOnce(`starting-inv:${i}`, id, 1);
+    if (id) {
+      if (itemDefById.get(id)?.unique === true) startingUniqueItems.add(id);
+      grantItemOnce(`starting-inv:${i}`, id, 1);
+    }
   }
   for (const itemDef of project.rpg?.items ?? []) {
     if (itemDef.initialSupply !== undefined && (itemDef.initialSupply === 'inf' || itemDef.initialSupply > 0)) {
@@ -1010,6 +1210,7 @@ function runReachabilityFixpoint(
   let changed = true;
   while (changed) {
     changed = false;
+    pendingUniqueConsumerPass = false;
 
     // A. Reachable rooms: occupants' dialogues, interactables, rpgTriggers, and prop state machines
     for (const roomId of reachableRooms) {
@@ -1307,6 +1508,17 @@ function runReachabilityFixpoint(
           const choiceCondReq = extractConditionRequirements(choice.condition, defaultSpeaker);
           const choiceDelta = extractEffectsDelta(choice.effects, defaultSpeaker);
           if (!checkItemMapSatisfied(choiceDelta.consumesItems)) continue;
+          const blockedAlreadyOwnedUnique = choiceDelta.barterSwaps.some((swap) => {
+            if (itemDefById.get(swap.giveItemId)?.unique !== true) return false;
+            if (!startingUniqueItems.has(swap.giveItemId)) return false;
+            const sites = reachableConsumptionSites.get(swap.giveItemId);
+            if (!sites) return true;
+            for (const site of sites.keys()) {
+              if (site !== choiceSiteKey) return false;
+            }
+            return true;
+          });
+          if (blockedAlreadyOwnedUnique) continue;
 
           for (const [itemId, count] of choiceDelta.consumesItems) {
             recordConsumptionSite(choiceSiteKey, itemId, count);
@@ -1333,36 +1545,28 @@ function runReachabilityFixpoint(
                 changed = true;
               }
             }
-            // Repeatable barter stock alignment with CharterRpgSession (`maxPurchases` / finite or infinite currency)
+            // Cycle-safe barter stock alignment with CharterRpgSession (`maxPurchases`, unique cap, and non-inflationary supply)
+            let barterAdded = false;
             for (let bi = 0; bi < choiceDelta.barterSwaps.length; bi++) {
               const swap = choiceDelta.barterSwaps[bi]!;
+              const barterKey = `${choiceSiteKey}:barter:${bi}`;
+              if (activeBarters.has(barterKey)) continue;
               const giveDef = itemDefById.get(swap.giveItemId);
               const maxStock = giveDef?.unique
                 ? 1
                 : choice.maxPurchases ?? (isSelfGuarded ? 1 : Number.POSITIVE_INFINITY);
-              if (maxStock <= 1) continue;
-              const takeSup = itemSupply.get(swap.takeItemId);
-              if (takeSup === 'inf') {
-                const totalGive: ItemSupplyValue =
-                  maxStock === Number.POSITIVE_INFINITY ? 'inf' : (maxStock - 1) * swap.giveCount;
-                if (grantItemOnce(`${choiceSiteKey}:barter:${bi}`, swap.giveItemId, totalGive)) {
-                  changed = true;
-                }
-              } else if (typeof takeSup === 'number' && takeSup >= swap.takeCount) {
-                const times = Math.min(maxStock, Math.floor(takeSup / swap.takeCount));
-                if (times > 1) {
-                  // Total grant across repeatable swaps (grantItemOnce tracks incremental delta cleanly)
-                  if (
-                    grantItemOnce(
-                      `${choiceSiteKey}:barter:${bi}`,
-                      swap.giveItemId,
-                      (times - 1) * swap.giveCount,
-                    )
-                  ) {
-                    changed = true;
-                  }
-                }
-              }
+              activeBarters.set(barterKey, {
+                key: barterKey,
+                takeItemId: swap.takeItemId,
+                takeCount: swap.takeCount,
+                giveItemId: swap.giveItemId,
+                giveCount: swap.giveCount,
+                maxStock,
+              });
+              barterAdded = true;
+            }
+            if (barterAdded && recomputeItemSupply()) {
+              changed = true;
             }
             for (let ai = 0; ai < choiceDelta.attitudeDeltas.length; ai++) {
               const ad = choiceDelta.attitudeDeltas[ai]!;
@@ -1617,6 +1821,10 @@ function runReachabilityFixpoint(
           }
         }
       }
+    }
+    if (pendingUniqueConsumerPass) {
+      pendingUniqueConsumerPass = false;
+      changed = true;
     }
   }
 
@@ -3043,8 +3251,8 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
             : choice.maxPurchases ?? (isSelfGuarded ? 1 : Number.POSITIVE_INFINITY);
           if (maxStock === Number.POSITIVE_INFINITY) {
             addGlobalSupply(swap.giveItemId, 'inf');
-          } else if (maxStock > 1) {
-            addGlobalSupply(swap.giveItemId, (maxStock - 1) * swap.giveCount);
+          } else {
+            addGlobalSupply(swap.giveItemId, maxStock * swap.giveCount);
           }
         }
         for (const f of choice.skillCheck?.failSetsFlags ?? []) {
@@ -4547,9 +4755,9 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
 
   // Slain hostile dialogue ablation (a417f5cf): if a hostile has a dialogue and cannot be pacified,
   // progression cannot require BOTH slaying that hostile AND subsequently speaking with them.
-  for (const room of project.rooms) {
+  for (const room of [...project.rooms].sort((a, b) => cmpUtf16(a.id, b.id))) {
     if (!pass1.reachableRooms.has(room.id)) continue;
-    for (const occ of room.occupants) {
+    for (const occ of [...room.occupants].sort((a, b) => cmpUtf16(a.id, b.id))) {
       if (occ.role !== 'hostile') continue;
       const eid = occ.engineEntityId ?? occ.id;
       const dlgId = occ.dialogueId?.trim() || room.neural.bakedSplat?.occupantAnchors?.[occ.id]?.dialogueId?.trim();
@@ -4622,11 +4830,13 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
   }
 
   // Phase 12 Check 2b: OVERTUNED_MANDATORY_ENCOUNTER (Warning via combatWinsDisabled Horn ablation)
-  const roomsWithValidHostiles = project.rooms.filter(
-    (r) =>
-      pass1.reachableRooms.has(r.id) &&
-      r.occupants.some((o) => o.role === 'hostile' && !impossibleHostileIds.has(o.engineEntityId ?? o.id)),
-  );
+  const roomsWithValidHostiles = [...project.rooms]
+    .sort((a, b) => cmpUtf16(a.id, b.id))
+    .filter(
+      (r) =>
+        pass1.reachableRooms.has(r.id) &&
+        r.occupants.some((o) => o.role === 'hostile' && !impossibleHostileIds.has(o.engineEntityId ?? o.id)),
+    );
   if (roomsWithValidHostiles.length > 0) {
     const noCombatPass = runReachabilityFixpoint(project, roomById, dialogueById, {
       pessimisticSkillChecks: false,
