@@ -1210,7 +1210,6 @@ function runReachabilityFixpoint(
   let changed = true;
   while (changed) {
     changed = false;
-    pendingUniqueConsumerPass = false;
 
     // A. Reachable rooms: occupants' dialogues, interactables, rpgTriggers, and prop state machines
     for (const roomId of reachableRooms) {
