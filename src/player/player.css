@@ -338,9 +338,9 @@ button:focus-visible {
   transform: translateY(1px);
 }
 
-.player-touch-pad {
+.player-touch-pad,
+.player-look-pad {
   position: absolute;
-  left: 14px;
   bottom: 14px;
   z-index: var(--z-hud);
   pointer-events: none;
@@ -351,6 +351,14 @@ button:focus-visible {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.player-touch-pad {
+  left: 14px;
+}
+
+.player-look-pad {
+  right: 14px;
 }
 
 .player-touch-row {
@@ -663,7 +671,8 @@ button:focus-visible {
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
 }
 
-.player-viewport:has(#touch-pad:not([hidden])) .player-lore-card {
+.player-viewport:has(#touch-pad:not([hidden])) .player-lore-card,
+.player-viewport:has(#look-pad:not([hidden])) .player-lore-card {
   bottom: 126px;
 }
 

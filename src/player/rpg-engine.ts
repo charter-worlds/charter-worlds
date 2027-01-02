@@ -45,7 +45,11 @@ import {
   type SaveSlotId,
   type SaveSlotStorageEnv,
 } from './save-slot-manager.js';
-import { toRelativeAssetUrl } from '../shared/player-state.js';
+import {
+  matchesCharShortcut,
+  toRelativeAssetUrl,
+  type SingleKeyShortcutMode,
+} from '../shared/player-state.js';
 import {
   VoiceStemPlayer,
   type VoiceAudioBusHost,
@@ -198,6 +202,7 @@ export async function createLazyPlayerRpgController(params: {
   storageEnv?: SaveSlotStorageEnv;
   probeTimeoutMs?: number;
   autosaveDebounceMs?: number;
+  getShortcutMode?: () => SingleKeyShortcutMode;
   callbacks: LazyPlayerRpgHostCallbacks;
 }): Promise<LazyPlayerRpgController | null> {
   let compiledPack = params.compiledPack;
@@ -1517,16 +1522,18 @@ export async function createLazyPlayerRpgController(params: {
       return res;
     },
     handleKeyDown: (ev) => {
-      if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-      if (encounterHud.isOpen()) return encounterHud.handleKeyDown(ev);
-      if (dialogueDrawer.isOpen()) return dialogueDrawer.handleKeyDown(ev);
-      if (propDrawer.isOpen()) return propDrawer.handleKeyDown(ev);
-      if (bagDrawer.isOpen()) return bagDrawer.handleKeyDown(ev);
-      if (questsDrawer.isOpen()) return questsDrawer.handleKeyDown(ev);
+      const scMode: SingleKeyShortcutMode = params.getShortcutMode?.() ?? 'single';
+      if (ev.ctrlKey || ev.metaKey) return false;
+      if (encounterHud.isOpen()) return encounterHud.handleKeyDown(ev, scMode);
+      if (dialogueDrawer.isOpen()) return dialogueDrawer.handleKeyDown(ev, scMode);
+      if (propDrawer.isOpen()) return propDrawer.handleKeyDown(ev, scMode);
+      if (bagDrawer.isOpen()) return bagDrawer.handleKeyDown(ev, scMode);
+      if (questsDrawer.isOpen()) return questsDrawer.handleKeyDown(ev, scMode);
       if (savesDrawer.isOpen()) return savesDrawer.handleKeyDown(ev);
 
       const target = ev.target instanceof Element ? ev.target : null;
       if (target?.closest('input, textarea, select')) return false;
+      if (!matchesCharShortcut(ev, scMode)) return false;
 
       if (ev.code === 'KeyI' && !ev.repeat) {
         ev.preventDefault();

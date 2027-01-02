@@ -1369,4 +1369,618 @@ describe('PR 10A 5-Pass Polynomial Auditor (Living Worlds)', () => {
       ),
     ).toBe(false);
   });
+
+  it('[2b47ad7d] catches dynamic propMachine chokepoints, unreachable occupant anchors, and one-way return-trip traps', () => {
+    const makeCorridor = () => {
+      const width = 12;
+      const height = 20;
+      const cells = new Uint16Array(width * height);
+      cells.fill(WALK_CELL_BLOCKED);
+      let reachableCellCount = 0;
+      for (let gz = 1; gz <= 17; gz++) {
+        cells[gz * width + 5] = 100;
+        cells[gz * width + 6] = 100;
+        reachableCellCount += 2;
+      }
+      return {
+        version: 1 as const,
+        width,
+        height,
+        cellSizeMeters: 0.5,
+        originX: -3.0,
+        originY: -1,
+        originZ: 0.0,
+        heightStepMeters: 0.01,
+        reachableCellCount,
+        sourceTransformHash: '0'.repeat(64),
+        rleBase64: encodeWalkGridRle(cells),
+      };
+    };
+
+    // 1. Dynamic propMachine barrier blocks corridor; lever behind gate = soft-lock, lever before gate = solvable
+    const makeGateTown = (leverInRoom0: boolean) => {
+      const r0 = makeRoom('r0', 'Gatehouse', {
+        interactables: [
+          { id: 'portcullis', name: 'Portcullis', visualPrompt: 'iron gate', distanceHint: 'midground' },
+          ...(leverInRoom0
+            ? [
+                {
+                  id: 'lever',
+                  name: 'Gate Lever',
+                  visualPrompt: 'wall lever',
+                  distanceHint: 'midground' as const,
+                  setsFlag: 'gate_lever_pulled',
+                },
+              ]
+            : []),
+        ],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            walkGrid: makeCorridor(),
+            spawnPose: { position: [0, 1.6, 1.0], yawDeg: 0, moveRadiusMeters: 8 },
+            portalAnchors: {
+              'r0--r1': { position: [0, 1.0, 7.5], triggerRadiusMeters: 0.75, walkThroughEnabled: true },
+            },
+            hotspotAnchors: {
+              portcullis: {
+                position: [0, 0, 4.0],
+                propMachine: {
+                  initialState: 'closed',
+                  states: [
+                    { id: 'closed', visible: true, collisionRadiusMeters: 0.35 },
+                    { id: 'open', visible: true, collisionRadiusMeters: 0 },
+                  ],
+                  transitions: [
+                    {
+                      id: 'raise-gate',
+                      fromState: 'closed',
+                      toState: 'open',
+                      requiresFlags: ['gate_lever_pulled'],
+                    },
+                  ],
+                },
+              },
+              ...(leverInRoom0 ? { lever: { position: [0, 1.0, 2.0] } } : {}),
+            },
+          }),
+        },
+      });
+      const r1 = makeRoom('r1', 'Inner Keep', {
+        interactables: leverInRoom0
+          ? []
+          : [
+              {
+                id: 'lever',
+                name: 'Gate Lever',
+                visualPrompt: 'wall lever',
+                distanceHint: 'midground',
+                setsFlag: 'gate_lever_pulled',
+              },
+            ],
+      });
+      return makeLivingProject([r0, r1], [
+        {
+          id: 'r0--r1',
+          fromRoomId: 'r0',
+          toRoomId: 'r1',
+          bidirectional: true,
+          kind: 'gate',
+          visualPortalPrompt: 'iron gate',
+          transitionLabel: 'Enter Inner Keep',
+        },
+      ]);
+    };
+
+    const lockedGateAudit = auditTownReachability(makeGateTown(false));
+    expect(lockedGateAudit.solvable).toBe(false);
+    expect(lockedGateAudit.reachableRoomIds).toEqual(['r0']);
+    // Internal synthetic prop-clear flags must never leak into obtainableFlags
+    expect(lockedGateAudit.obtainableFlags.some((f) => f.startsWith('__cw_prop_clear:'))).toBe(false);
+
+    const solvableGateAudit = auditTownReachability(makeGateTown(true));
+    expect(solvableGateAudit.solvable).toBe(true);
+    expect(solvableGateAudit.reachableRoomIds).toEqual(['r0', 'r1']);
+    expect(solvableGateAudit.obtainableFlags.some((f) => f.startsWith('__cw_prop_clear:'))).toBe(false);
+
+    // 2. Unreachable occupantAnchor on WalkGrid (behind blocked wall) -> error; reachable anchor -> passes
+    const makeOccupantReachTown = (anchorX: number) => {
+      const r0 = makeRoom('r0', 'Corridor', {
+        occupants: [
+          {
+            id: 'sage',
+            name: 'Trapped Sage',
+            role: 'npc',
+            appearancePrompt: 'robed sage',
+            waitForTrigger: true,
+          },
+        ],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            walkGrid: makeCorridor(),
+            spawnPose: { position: [0, 1.6, 1.0], yawDeg: 0, moveRadiusMeters: 8 },
+            occupantAnchors: {
+              sage: {
+                position: [anchorX, 0, 4.0],
+                facingYawDeg: 0,
+                collisionRadiusMeters: 0.3,
+                interactRadiusMeters: 0.9,
+                solid: false,
+              },
+            },
+          }),
+        },
+      });
+      return makeLivingProject([r0], []);
+    };
+
+    const trappedOccAudit = auditTownReachability(makeOccupantReachTown(2.5));
+    expect(trappedOccAudit.solvable).toBe(false);
+    expect(
+      trappedOccAudit.findings.some(
+        (f) => f.code === 'WALKGRID_PATH_UNREACHABLE' && f.occupantId === 'sage',
+      ),
+    ).toBe(true);
+    expect(auditTownReachability(makeOccupantReachTown(0)).solvable).toBe(true);
+
+    // 3. One-way chute return-trip trap: r0 -> r1 (one-way) sets vault_unlocked, r0 -> r2 requires vault_unlocked
+    const makeOneWayTown = (includeReturn: boolean) => {
+      const r0 = makeRoom('r0', 'Upper Hall');
+      const r1 = makeRoom('r1', 'Pit', {
+        interactables: [
+          {
+            id: 'pit-switch',
+            name: 'Pit Switch',
+            visualPrompt: 'rusted switch',
+            distanceHint: 'midground',
+            setsFlag: 'vault_unlocked',
+          },
+        ],
+      });
+      const r2 = makeRoom('r2', 'Vault');
+      return makeLivingProject([r0, r1, r2], [
+        {
+          id: 'r0--r1',
+          fromRoomId: 'r0',
+          toRoomId: 'r1',
+          bidirectional: false,
+          kind: 'stairs',
+          visualPortalPrompt: 'one-way chute',
+          transitionLabel: 'Drop to Pit',
+        },
+        ...(includeReturn
+          ? [
+              {
+                id: 'r1--r0',
+                fromRoomId: 'r1',
+                toRoomId: 'r0',
+                bidirectional: false,
+                kind: 'stairs' as const,
+                visualPortalPrompt: 'ladder up',
+                transitionLabel: 'Climb Back',
+              },
+            ]
+          : []),
+        {
+          id: 'r0--r2',
+          fromRoomId: 'r0',
+          toRoomId: 'r2',
+          bidirectional: true,
+          kind: 'door',
+          visualPortalPrompt: 'vault door',
+          transitionLabel: 'Enter Vault',
+          requiresFlag: 'vault_unlocked',
+        },
+      ]);
+    };
+
+    const sinkTrapAudit = auditTownReachability(makeOneWayTown(false));
+    expect(sinkTrapAudit.solvable).toBe(false);
+    expect(
+      sinkTrapAudit.findings.some((f) => f.code === 'CIRCULAR_FLAG_SOFTLOCK' && f.roomId === 'r2'),
+    ).toBe(true);
+    expect(auditTownReachability(makeOneWayTown(true)).solvable).toBe(true);
+  });
+
+  it('[94ae3c37] enforces unique item caps, mandatory consumable errors, repeatable barter stock, and usable item flags', () => {
+    // 1. unique: true caps simultaneous possession at 1 even with 2 pickups
+    const uniqueRoom = makeRoom('r0', 'Archive', {
+      interactables: [
+        { id: 'seal-a', name: 'Seal A', visualPrompt: 'seal', distanceHint: 'midground' },
+        { id: 'seal-b', name: 'Seal B', visualPrompt: 'seal', distanceHint: 'midground' },
+        { id: 'double-lock', name: 'Double Seal Lock', visualPrompt: 'lock', distanceHint: 'midground' },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            'seal-a': { position: [0, 1, -2], rpgTrigger: { verb: 'take', grantsItems: ['royal-seal'] } },
+            'seal-b': { position: [1, 1, -2], rpgTrigger: { verb: 'take', grantsItems: ['royal-seal'] } },
+            'double-lock': {
+              position: [2, 1, -2],
+              rpgTrigger: { verb: 'use', requiresItems: ['royal-seal', 'royal-seal'] },
+            },
+          },
+        }),
+      },
+    });
+    const uniqueAudit = auditTownReachability(
+      makeLivingProject([uniqueRoom], [], {
+        items: [{ id: 'royal-seal', name: 'Royal Seal', unique: true }],
+      }),
+    );
+    expect(uniqueAudit.solvable).toBe(false);
+    expect(uniqueAudit.obtainableItems['royal-seal']).toBe(1);
+    expect(
+      uniqueAudit.findings.some(
+        (f) => f.code === 'INSUFFICIENT_ITEM_SUPPLY' && f.itemId === 'royal-seal',
+      ),
+    ).toBe(true);
+
+    // 2. Mandatory SHARED_CONSUMABLE_CONTENTION promoted to blocking error
+    const contRoom = makeRoom('r0', 'Fork', {
+      interactables: [
+        { id: 'lock-a', name: 'Lock A', visualPrompt: 'lock A', distanceHint: 'midground', setsFlag: 'wing_a_open' },
+        { id: 'lock-b', name: 'Lock B', visualPrompt: 'lock B', distanceHint: 'midground', setsFlag: 'wing_b_open' },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            'lock-a': {
+              position: [0, 1, -2],
+              rpgTrigger: { verb: 'use', consumesItems: ['gate-key'] },
+            },
+            'lock-b': {
+              position: [1, 1, -2],
+              rpgTrigger: { verb: 'use', consumesItems: ['gate-key'] },
+            },
+          },
+        }),
+      },
+    });
+    const contAudit = auditTownReachability(
+      makeLivingProject(
+        [contRoom, makeRoom('r1', 'Wing A'), makeRoom('r2', 'Wing B')],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'door',
+            visualPortalPrompt: 'door A',
+            transitionLabel: 'Wing A',
+            requiresFlag: 'wing_a_open',
+          },
+          {
+            id: 'r0--r2',
+            fromRoomId: 'r0',
+            toRoomId: 'r2',
+            bidirectional: true,
+            kind: 'door',
+            visualPortalPrompt: 'door B',
+            transitionLabel: 'Wing B',
+            requiresFlag: 'wing_b_open',
+          },
+        ],
+        {
+          startingInventory: ['gate-key'],
+          items: [{ id: 'gate-key', name: 'Gate Key' }],
+        },
+      ),
+    );
+    expect(contAudit.solvable).toBe(false);
+    expect(
+      contAudit.findings.some(
+        (f) => f.code === 'SHARED_CONSUMABLE_CONTENTION' && f.severity === 'error' && f.itemId === 'gate-key',
+      ),
+    ).toBe(true);
+
+    // 3. Repeatable barter-swap stock + usable item setsFlag pass with zero false errors
+    const barterRoom = makeRoom('r0', 'Market', {
+      occupants: [
+        {
+          id: 'peddler',
+          name: 'Torch Peddler',
+          role: 'merchant',
+          appearancePrompt: 'lantern vendor',
+          waitForTrigger: true,
+          dialogueId: 'peddler-shop',
+        },
+      ],
+      interactables: [
+        { id: 'sconces', name: 'Twin Sconces', visualPrompt: 'sconces', distanceHint: 'midground', setsFlag: 'sconces_lit' },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            sconces: {
+              position: [0, 1, -2],
+              rpgTrigger: { verb: 'use', requiresItems: ['torch', 'torch'] },
+            },
+          },
+        }),
+      },
+    });
+    const barterAudit = auditTownReachability(
+      makeLivingProject(
+        [barterRoom, makeRoom('r1', 'Crypt')],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'archway',
+            visualPortalPrompt: 'lit crypt arch',
+            transitionLabel: 'Enter Crypt',
+            requiresFlag: 'brazier_lit',
+          },
+        ],
+        {
+          items: [
+            { id: 'coin', name: 'Coin', initialSupply: 'inf' },
+            { id: 'torch', name: 'Torch' },
+            {
+              id: 'oil-flask',
+              name: 'Oil Flask',
+              initialSupply: 1,
+              usable: { useText: 'You pour oil into the brazier.', setsFlag: 'brazier_lit', consumeOnUse: true },
+            },
+          ],
+          dialogues: [
+            {
+              id: 'peddler-shop',
+              speakers: ['peddler'],
+              entryNodeId: 'root',
+              nodes: {
+                root: {
+                  id: 'root',
+                  text: 'Need torches?',
+                  choices: [
+                    {
+                      id: 'buy-torch',
+                      text: 'Buy Torch',
+                      nextNodeId: 'root',
+                      effects: [
+                        {
+                          type: 'barter-swap',
+                          params: { takeItemId: 'coin', takeCount: 1, giveItemId: 'torch', giveCount: 1 },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      ),
+    );
+    expect(barterAudit.solvable).toBe(true);
+    expect(barterAudit.reachableRoomIds).toEqual(['r0', 'r1']);
+    expect(barterAudit.findings.some((f) => f.severity === 'error')).toBe(false);
+  });
+
+  it('[a417f5cf] catches negated startingFlags, non-dialogue flag conflicts, and slain-hostile dialogue traps', () => {
+    // 1. Negated startingFlag blocks progression until a reachable clear-flag effect clears it
+    const makeCurseTown = (hasClearer: boolean) => {
+      const r0 = makeRoom('r0', 'Chapel', {
+        occupants: [
+          {
+            id: 'priest',
+            name: 'Priest',
+            role: 'npc',
+            appearancePrompt: 'robed priest',
+            waitForTrigger: true,
+            dialogueId: 'priest-dlg',
+          },
+        ],
+      });
+      const r1 = makeRoom('r1', 'Sanctuary');
+      return makeLivingProject(
+        [r0, r1],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'door',
+            visualPortalPrompt: 'sanctuary door',
+            transitionLabel: 'Enter Sanctuary',
+            requiresFlag: 'blessed_entry',
+          },
+        ],
+        {
+          startingFlags: ['curse_active'],
+          dialogues: [
+            {
+              id: 'priest-dlg',
+              speakers: ['priest'],
+              entryNodeId: 'root',
+              nodes: {
+                root: {
+                  id: 'root',
+                  text: 'Speak.',
+                  choices: [
+                    ...(hasClearer
+                      ? [
+                          {
+                            id: 'cleanse',
+                            text: 'Cleanse Curse',
+                            nextNodeId: 'root',
+                            effects: [{ type: 'clear-flag' as const, params: { flag: 'curse_active' } }],
+                          },
+                        ]
+                      : []),
+                    {
+                      id: 'bless',
+                      text: 'Receive Blessing',
+                      nextNodeId: 'root',
+                      condition: { type: 'not-flag', params: { flag: 'curse_active' } },
+                      effects: [{ type: 'set-flag', params: { flag: 'blessed_entry' } }],
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      );
+    };
+
+    const blockedCurse = auditTownReachability(makeCurseTown(false));
+    expect(blockedCurse.solvable).toBe(false);
+    expect(blockedCurse.reachableRoomIds).toEqual(['r0']);
+
+    const clearedCurse = auditTownReachability(makeCurseTown(true));
+    expect(clearedCurse.solvable).toBe(true);
+    expect(clearedCurse.reachableRoomIds).toEqual(['r0', 'r1']);
+
+    // 2. Non-dialogue flag conflict: mandatory interactable sets alarm_raised while later gate needs not-flag alarm_raised
+    const conflictRoom0 = makeRoom('r0', 'Courtyard', {
+      interactables: [
+        {
+          id: 'loud-bell',
+          name: 'Bell Pull',
+          visualPrompt: 'bell rope',
+          distanceHint: 'midground',
+          setsFlag: 'alarm_raised',
+        },
+      ],
+    });
+    const conflictRoom1 = makeRoom('r1', 'Keep', {
+      occupants: [
+        {
+          id: 'sentry',
+          name: 'Sentry',
+          role: 'npc',
+          appearancePrompt: 'watchman',
+          waitForTrigger: true,
+          dialogueId: 'sentry-dlg',
+        },
+      ],
+    });
+    const conflictAudit = auditTownReachability(
+      makeLivingProject(
+        [conflictRoom0, conflictRoom1, makeRoom('r2', 'Treasury')],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'gate',
+            visualPortalPrompt: 'keep gate',
+            transitionLabel: 'Enter Keep',
+            requiresFlag: 'alarm_raised',
+          },
+          {
+            id: 'r1--r2',
+            fromRoomId: 'r1',
+            toRoomId: 'r2',
+            bidirectional: true,
+            kind: 'door',
+            visualPortalPrompt: 'treasury door',
+            transitionLabel: 'Enter Treasury',
+            requiresFlag: 'quiet_pass',
+          },
+        ],
+        {
+          dialogues: [
+            {
+              id: 'sentry-dlg',
+              speakers: ['sentry'],
+              entryNodeId: 'root',
+              nodes: {
+                root: {
+                  id: 'root',
+                  text: 'Halt.',
+                  choices: [
+                    {
+                      id: 'slip-past',
+                      text: 'Slip Past Quietly',
+                      nextNodeId: 'root',
+                      condition: { type: 'not-flag', params: { flag: 'alarm_raised' } },
+                      effects: [{ type: 'set-flag', params: { flag: 'quiet_pass' } }],
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      ),
+    );
+    expect(conflictAudit.solvable).toBe(false);
+    expect(
+      conflictAudit.findings.some(
+        (f) => f.code === 'CONJUNCTIVE_MUTEX_SOFTLOCK' && f.roomId === 'r2',
+      ),
+    ).toBe(true);
+
+    // 3. Slain hostile dialogue blocking: dialogue requires defeating the hostile speaker with no pacify path
+    const slainRoom0 = makeRoom('r0', 'Arena', {
+      occupants: [
+        {
+          id: 'captain',
+          name: 'Iron Captain',
+          role: 'hostile',
+          appearancePrompt: 'armored captain',
+          waitForTrigger: true,
+          combatStats: { maxHp: 12, maxStamina: 6, might: 3, agility: 3, will: 3 },
+          defeatSetsFlag: 'captain_slain',
+          dialogueId: 'captain-dlg',
+        },
+      ],
+    });
+    const slainAudit = auditTownReachability(
+      makeLivingProject(
+        [slainRoom0, makeRoom('r1', 'Trophy Room')],
+        [
+          {
+            id: 'r0--r1',
+            fromRoomId: 'r0',
+            toRoomId: 'r1',
+            bidirectional: true,
+            kind: 'door',
+            visualPortalPrompt: 'trophy door',
+            transitionLabel: 'Enter Trophy Room',
+            requiresFlag: 'captain_confession',
+          },
+        ],
+        {
+          playerCombatStats: { maxHp: 25, maxStamina: 8, might: 6, agility: 5, will: 4 },
+          dialogues: [
+            {
+              id: 'captain-dlg',
+              speakers: ['captain'],
+              entryNodeId: 'root',
+              nodes: {
+                root: {
+                  id: 'root',
+                  text: 'Yield!',
+                  choices: [
+                    {
+                      id: 'after-death',
+                      text: 'Demand secret after slaying',
+                      nextNodeId: 'root',
+                      condition: { type: 'has-flag', params: { flag: 'defeated:captain' } },
+                      effects: [{ type: 'set-flag', params: { flag: 'captain_confession' } }],
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      ),
+    );
+    expect(slainAudit.solvable).toBe(false);
+    expect(slainAudit.reachableRoomIds).toEqual(['r0']);
+  });
 });

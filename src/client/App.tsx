@@ -5,6 +5,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { selectDefaultArtPreset } from '../shared/art-presets.js';
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../shared/player-state.js';
 import type {
   RpgAvailableActionChip,
   RpgSessionState,
@@ -281,6 +282,7 @@ export const App: React.FC = () => {
   const [auditModalOpen, setAuditModalOpen] = useState(false);
   const [auditSeverityFilter, setAuditSeverityFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
   const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const [shortcutMode, setShortcutMode] = useState<SingleKeyShortcutMode>('single');
   const [auditFocusTarget, setAuditFocusTarget] = useState<StudioAuditFocusTarget | null>(null);
   const auditFocusNonceRef = useRef(0);
   const modalReturnFocusRef = useRef<HTMLElement | null>(null);
@@ -519,8 +521,7 @@ export const App: React.FC = () => {
 
       if (
         e.key === '/' &&
-        !mod &&
-        !e.altKey &&
+        matchesCharShortcut(e, shortcutMode) &&
         project &&
         !rpgState?.active &&
         !anyAppModalOpen &&
@@ -609,6 +610,7 @@ export const App: React.FC = () => {
     project,
     quickJumpOpen,
     rpgState?.active,
+    shortcutMode,
     workerModalOpen,
   ]);
 
@@ -1985,6 +1987,18 @@ export const App: React.FC = () => {
             >
               ↷ Redo
             </button>
+            <select
+              id="studio-shortcut-mode-select"
+              className="sm"
+              aria-label="Single-key shortcuts mode"
+              title="Configure single-key shortcuts (WCAG 2.1.4): Single-key, require Alt+Key, or Off"
+              value={shortcutMode}
+              onChange={(e) => setShortcutMode(e.target.value as SingleKeyShortcutMode)}
+            >
+              <option value="single">Keys: Single</option>
+              <option value="alt">Keys: Alt+Key</option>
+              <option value="off">Keys: Off</option>
+            </select>
             <button
               type="button"
               className="sm"
@@ -2062,6 +2076,7 @@ export const App: React.FC = () => {
           rpgState={rpgState}
           rpgBusy={rpgBusy}
           rpgError={rpgError}
+          shortcutMode={shortcutMode}
           onStartRpg={handleStartRpg}
           onStopRpg={handleStopRpg}
           onSubmitRpgAction={handleSubmitRpgAction}

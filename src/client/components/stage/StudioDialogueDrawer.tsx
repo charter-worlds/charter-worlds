@@ -4,6 +4,7 @@
 // XSS-safe WCAG 2.1 AA keyboard-accessible Dialogue Drawer for Studio In-Process Play Mode.
 
 import React, { useEffect, useRef } from 'react';
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../../../shared/player-state.js';
 import type { ActiveDialogueView, NpcAttitudeView } from '../../../shared/rpg-types.js';
 import { resolveDispositionPillLabel } from '../../../player/dialogue-drawer.js';
 import { captureStudioModalOpener } from '../../modal-focus.js';
@@ -13,6 +14,7 @@ export interface StudioDialogueDrawerProps {
   attitude?: NpcAttitudeView | null;
   canConfrontHostile?: boolean;
   busy: boolean;
+  shortcutMode?: SingleKeyShortcutMode;
   hasVoice?: boolean;
   voiceSpeaking?: boolean;
   onReplayVoice?: () => void;
@@ -27,6 +29,7 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
   attitude,
   canConfrontHostile = false,
   busy,
+  shortcutMode = 'single',
   hasVoice = false,
   voiceSpeaking = false,
   onReplayVoice,
@@ -110,28 +113,30 @@ export const StudioDialogueDrawer: React.FC<StudioDialogueDrawerProps> = ({
         return;
       }
 
-      let digitIdx = -1;
-      if (ev.code.startsWith('Digit') && ev.code.length === 6) {
-        digitIdx = Number(ev.code.charAt(5)) - 1;
-      } else if (ev.key >= '1' && ev.key <= '9') {
-        digitIdx = Number(ev.key) - 1;
-      }
-      if (!busy && digitIdx >= 0 && digitIdx < 9 && dialogue.choices.length > 0) {
-        const ch = dialogue.choices[digitIdx];
-        if (
-          ch &&
-          !ch.soldOut &&
-          !ch.blockedEquippedOnly &&
-          !(ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable)
-        ) {
-          ev.preventDefault();
-          onChoose(ch.id);
+      if (!busy && matchesCharShortcut(ev, shortcutMode)) {
+        let digitIdx = -1;
+        if (ev.code.startsWith('Digit') && ev.code.length === 6) {
+          digitIdx = Number(ev.code.charAt(5)) - 1;
+        } else if (ev.key >= '1' && ev.key <= '9') {
+          digitIdx = Number(ev.key) - 1;
+        }
+        if (digitIdx >= 0 && digitIdx < 9 && dialogue.choices.length > 0) {
+          const ch = dialogue.choices[digitIdx];
+          if (
+            ch &&
+            !ch.soldOut &&
+            !ch.blockedEquippedOnly &&
+            !(ch.skillCheck?.alreadyFailed && !ch.skillCheck.retryable)
+          ) {
+            ev.preventDefault();
+            onChoose(ch.id);
+          }
         }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [busy, dialogue, onChoose, onClose]);
+  }, [busy, dialogue, onChoose, onClose, shortcutMode]);
 
   if (!dialogue) return null;
 

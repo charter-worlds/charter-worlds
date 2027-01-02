@@ -4,6 +4,7 @@
 // Lazy-only XSS-safe (`textContent`-only, zero `innerHTML`, zero inline `style="..."`)
 // diegetic keyboard-first WCAG 2.1 AA Encounter HUD for `dist/player/assets/rpg-engine-*.js`.
 
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../shared/player-state.js';
 import type {
   EncounterActionVerb,
   EncounterCombatantView,
@@ -595,13 +596,14 @@ export class EncounterHudController {
     ).filter((el) => !el.hidden && (!el.closest || !el.closest('[hidden]')));
   }
 
-  handleKeyDown(ev: KeyboardEvent): boolean {
+  handleKeyDown(ev: KeyboardEvent, shortcutMode: SingleKeyShortcutMode = 'single'): boolean {
     if (!this.open || !this.currentInput) return false;
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+    if (ev.ctrlKey || ev.metaKey) return false;
     const enc = this.currentInput.encounter;
     const activeEl = document.activeElement;
 
     if (
+      !ev.altKey &&
       activeEl instanceof HTMLElement &&
       this.targetsEl.contains(activeEl) &&
       (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown')
@@ -611,7 +613,7 @@ export class EncounterHudController {
       return true;
     }
 
-    if (ev.key === 'Tab') {
+    if (ev.key === 'Tab' && !ev.altKey) {
       const focusables = this.getFocusableControls();
       if (focusables.length > 0) {
         const idx = focusables.indexOf(activeEl as HTMLElement);
@@ -630,10 +632,11 @@ export class EncounterHudController {
 
     if (enc.outcome === 'victory' || enc.outcome === 'pacified') {
       if (
-        ev.key === 'Escape' ||
-        ((ev.key === 'Enter' || ev.key === ' ') &&
-          activeEl !== this.logSummaryEl &&
-          activeEl !== this.audioMuteBtn)
+        !ev.altKey &&
+        (ev.key === 'Escape' ||
+          ((ev.key === 'Enter' || ev.key === ' ') &&
+            activeEl !== this.logSummaryEl &&
+            activeEl !== this.audioMuteBtn))
       ) {
         ev.preventDefault();
         this.callbacks.onContinueAfterVictory();
@@ -642,27 +645,29 @@ export class EncounterHudController {
     }
 
     if (enc.outcome === 'defeat') {
-      if ((ev.key === '1' || ev.code === 'Digit1') && enc.canRewind) {
-        ev.preventDefault();
-        this.callbacks.onRewind();
-      } else if (ev.key === '2' || ev.code === 'Digit2') {
-        ev.preventDefault();
-        this.callbacks.onPressOnWounded();
-      } else if ((ev.key === '3' || ev.code === 'Digit3') && this.currentInput.hasSavedSlots) {
-        ev.preventDefault();
-        this.callbacks.onOpenLoadSave();
+      if (matchesCharShortcut(ev, shortcutMode)) {
+        if ((ev.key === '1' || ev.code === 'Digit1') && enc.canRewind) {
+          ev.preventDefault();
+          this.callbacks.onRewind();
+        } else if (ev.key === '2' || ev.code === 'Digit2') {
+          ev.preventDefault();
+          this.callbacks.onPressOnWounded();
+        } else if ((ev.key === '3' || ev.code === 'Digit3') && this.currentInput.hasSavedSlots) {
+          ev.preventDefault();
+          this.callbacks.onOpenLoadSave();
+        }
       }
       return true;
     }
 
-    if (ev.key === 'Escape') {
+    if (ev.key === 'Escape' && !ev.altKey) {
       ev.preventDefault();
       if (this.itemPickerOpen) this.closeItemPicker(this.currentInput.consumables);
       return true;
     }
     if (ev.repeat) return true;
 
-    if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+    if (!ev.altKey && (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
       if (this.resolveLivingHostiles(enc).length > 1) {
         ev.preventDefault();
         this.cycleTarget(enc, ev.key === 'ArrowRight' ? 1 : -1, false);
@@ -670,10 +675,12 @@ export class EncounterHudController {
       }
     }
 
-    const mappedVerb = ACTION_HOTKEYS[ev.code] ?? ACTION_HOTKEYS[ev.key];
-    if (mappedVerb) {
-      ev.preventDefault();
-      this.actionsEl.querySelector<HTMLButtonElement>(`[data-enc-verb="${mappedVerb}"]`)?.click();
+    if (matchesCharShortcut(ev, shortcutMode)) {
+      const mappedVerb = ACTION_HOTKEYS[ev.code] ?? ACTION_HOTKEYS[ev.key];
+      if (mappedVerb) {
+        ev.preventDefault();
+        this.actionsEl.querySelector<HTMLButtonElement>(`[data-enc-verb="${mappedVerb}"]`)?.click();
+      }
     }
     return true;
   }

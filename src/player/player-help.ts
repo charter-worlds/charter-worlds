@@ -3,11 +3,14 @@
 // src/player/player-help.ts
 // Lazy Controls, Session Comfort & Accessibility Help Sheet (? / H). Zero innerHTML, zero inline styles, zero storage.
 
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../shared/player-state.js';
+
 export type LookSensitivity = 0.5 | 1 | 1.5;
 
 export interface PlayerComfortState {
   lookSensitivity: LookSensitivity;
   invertY: boolean;
+  shortcutMode?: SingleKeyShortcutMode;
 }
 
 export interface PlayerHelpCapabilities {
@@ -120,7 +123,7 @@ export function createPlayerHelpController(
         gp = false;
       }
     }
-    const rm = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const rm = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     body.textContent = '';
 
     const grid = mk('div', 'cw-help-grid');
@@ -161,6 +164,36 @@ export function createPlayerHelpController(
     }
     sw.append(sl, sg);
 
+    const scw = mk('div', 'cw-help-sens');
+    const scl = mk('span', 'cw-help-lbl', 'Shortcuts');
+    scl.id = 'cw-help-sc';
+    const scg = mk('div', 'cw-help-sens');
+    set(scg, 'role', 'group');
+    set(scg, 'aria-labelledby', 'cw-help-sc');
+    const scBtns: HTMLButtonElement[] = [];
+    const curSc: SingleKeyShortcutMode = comfort.shortcutMode ?? 'single';
+    for (const [val, lbl] of [
+      ['single', 'Single'],
+      ['alt', 'Alt+Key'],
+      ['off', 'Off'],
+    ] as const) {
+      const on = curSc === val;
+      const b = mk('button', `player-btn sm cw-help-sb${on ? ' active' : ''}`, lbl);
+      b.type = 'button';
+      set(b, 'data-shortcut-mode', val);
+      set(b, 'aria-pressed', String(on));
+      b.onclick = () => {
+        comfort.shortcutMode = val;
+        for (const x of scBtns) {
+          set(x, 'aria-pressed', String(x === b));
+          x.classList.toggle('active', x === b);
+        }
+      };
+      scBtns.push(b);
+      scg.appendChild(b);
+    }
+    scw.append(scl, scg);
+
     const il = mk('label', 'cw-help-chk');
     const inv = mk('input');
     inv.type = 'checkbox';
@@ -170,7 +203,7 @@ export function createPlayerHelpController(
       comfort.invertY = inv.checked;
     };
     il.append(inv, mk('span', '', 'Invert Y'));
-    row.append(sw, il);
+    row.append(sw, scw, il);
     cs.append(mk('h3', 'cw-help-h', 'Session Comfort'), row);
 
     const bar = mk('div', 'cw-help-bar');
@@ -193,18 +226,23 @@ export function createPlayerHelpController(
     },
     close,
     handleKeyDown: (ev) => {
-      if (!isOpen || ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-      if (ev.key === 'Escape') {
+      if (!isOpen || ev.ctrlKey || ev.metaKey) return false;
+      if (ev.key === 'Escape' && !ev.altKey) {
         ev.preventDefault();
         close();
-      } else if (ev.key === 'Tab') {
+      } else if (ev.key === 'Tab' && !ev.altKey) {
         const f = Array.from(card.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),[tabindex="0"]')).filter((n) => !n.hidden && !n.closest('[hidden]'));
         if (f.length) {
           const i = f.indexOf(document.activeElement as HTMLElement);
           ev.preventDefault();
           f[ev.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : i < 0 || i >= f.length - 1 ? 0 : i + 1]!.focus();
         }
-      } else if (!(ev.target instanceof Element && ev.target.closest('input,textarea,select')) && !ev.repeat && (ev.key === '?' || ev.code === 'KeyH')) {
+      } else if (
+        !(ev.target instanceof Element && ev.target.closest('input,textarea,select')) &&
+        !ev.repeat &&
+        matchesCharShortcut(ev, comfort.shortcutMode ?? 'single') &&
+        (ev.key === '?' || ev.code === 'KeyH')
+      ) {
         ev.preventDefault();
         close();
       }

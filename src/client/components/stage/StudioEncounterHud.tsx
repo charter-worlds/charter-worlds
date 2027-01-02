@@ -4,6 +4,7 @@
 // WCAG 2.1 AA keyboard-first Studio Play Mode Encounter HUD with full standalone Web Player parity.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../../../shared/player-state.js';
 import type {
   EncounterActionVerb,
   EncounterStateView,
@@ -18,6 +19,7 @@ export interface StudioEncounterHudProps {
   loadout?: EquipmentLoadoutView | null;
   consumables: readonly InventoryItemView[];
   busy: boolean;
+  shortcutMode?: SingleKeyShortcutMode;
   onAction(verb: EncounterActionVerb, opts?: { targetId?: string; itemId?: string }): void;
   onRewind(): void;
   onPressOnWounded(): void;
@@ -30,6 +32,7 @@ export const StudioEncounterHud: React.FC<StudioEncounterHudProps> = ({
   loadout,
   consumables,
   busy,
+  shortcutMode = 'single',
   onAction,
   onRewind,
   onPressOnWounded,
@@ -147,15 +150,17 @@ export const StudioEncounterHud: React.FC<StudioEncounterHudProps> = ({
       }
 
       if (encounter.outcome === 'defeat') {
-        if ((ev.key === '1' || ev.code === 'Digit1') && encounter.canRewind) {
-          ev.preventDefault();
-          onRewind();
-        } else if (ev.key === '2' || ev.code === 'Digit2') {
-          ev.preventDefault();
-          onPressOnWounded();
-        } else if (ev.key === '3' || ev.code === 'Digit3') {
-          ev.preventDefault();
-          onOpenLoadSave();
+        if (matchesCharShortcut(ev, shortcutMode)) {
+          if ((ev.key === '1' || ev.code === 'Digit1') && encounter.canRewind) {
+            ev.preventDefault();
+            onRewind();
+          } else if (ev.key === '2' || ev.code === 'Digit2') {
+            ev.preventDefault();
+            onPressOnWounded();
+          } else if (ev.key === '3' || ev.code === 'Digit3') {
+            ev.preventDefault();
+            onOpenLoadSave();
+          }
         }
         return;
       }
@@ -167,7 +172,7 @@ export const StudioEncounterHud: React.FC<StudioEncounterHudProps> = ({
         return;
       }
 
-      if (ev.repeat) return;
+      if (ev.repeat || !matchesCharShortcut(ev, shortcutMode)) return;
 
       if (ev.key === '1' || ev.code === 'Digit1') {
         ev.preventDefault();
@@ -203,6 +208,7 @@ export const StudioEncounterHud: React.FC<StudioEncounterHudProps> = ({
     onOpenLoadSave,
     onPressOnWounded,
     onRewind,
+    shortcutMode,
   ]);
 
   if (!encounter) return null;
