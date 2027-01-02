@@ -125,7 +125,7 @@ async function bootPlayer(): Promise<void> {
   const viewportFrameEl = byId('viewport-frame');
   const headerEl = titleEl.closest('header');
   const footerEl = exitBarEl.parentElement;
-  const skipLinkEl = document.getElementById('skip-to-stage');
+  const skipLinkEl = byId('skip-to-stage');
 
   const setStatus = (text: string, state = ''): void => {
     statusEl.textContent = text;
@@ -142,13 +142,10 @@ async function bootPlayer(): Promise<void> {
     project = validatePlayerProject(await res.json());
   } catch (err) {
     setStatus(`Load error: ${err instanceof Error ? err.message : String(err)}`, 'error');
-    bootOverlayEl.setAttribute('role', 'alert');
-    statusEl.role = 'alert';
+    bootOverlayEl.role = statusEl.role = 'alert';
     bootOverlayEl.ariaLive = statusEl.ariaLive = 'assertive';
     bootOverlayEl.removeAttribute('aria-modal');
-    if (skipLinkEl) skipLinkEl.inert = false;
-    if (headerEl) headerEl.inert = false;
-    if (footerEl) footerEl.inert = false;
+    for (const el of [skipLinkEl, headerEl, footerEl]) if (el) el.inert = false;
     bootTitleEl.textContent = 'Unable to Load World';
     bootSubtitleEl.textContent = 'Serve over HTTP.';
     bootEnterBtn.hidden = bootEnterBtn.disabled = false;

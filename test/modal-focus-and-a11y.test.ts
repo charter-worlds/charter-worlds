@@ -1010,7 +1010,7 @@ describe('Modal focus helpers, hidden file inputs, inert regions, and in-modal a
       '<main id="player-main-stage" tabindex="-1" class="player-main" aria-label="Walkable 3D World Stage">',
     );
     const playerMain = readFileSync(resolve(process.cwd(), 'src/player/main.ts'), 'utf8');
-    expect(playerMain).toContain("const skipLinkEl = document.getElementById('skip-to-stage');");
+    expect(playerMain).toContain("const skipLinkEl = byId('skip-to-stage');");
     expect(playerMain).toContain('[skipLinkEl, headerEl, footerEl,');
     const playerCss = readFileSync(resolve(process.cwd(), 'src/player/player.css'), 'utf8');
     expect(playerCss).toContain('.skip-link');
