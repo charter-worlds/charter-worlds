@@ -185,12 +185,19 @@ describe('PR 12A — Phase 12 Polynomial town-audit.ts Checks (Checks 1-5)', () 
     expect(resImp.findings.some((f) => f.code === 'MATHEMATICALLY_IMPOSSIBLE_ENCOUNTER')).toBe(true);
     expect(resImp.findings.some((f) => f.code === 'UNRESOLVABLE_HOSTILE_CHOKEPOINT')).toBe(true);
 
-    // 2b. Overtuned mandatory encounter (> 2x party EHP expected damage) blocking vault with NO parley -> Warning
+    // 2b. Overtuned-but-winnable mandatory encounter (2x < expectedDamage <= 4x party EHP) with NO parley -> Warning
     const overtuned = makeBaseAuditTown();
-    overtuned.rooms[0]!.occupants[0]!.combatStats = { maxHp: 120, maxStamina: 8, might: 18, agility: 6, will: 4 };
+    overtuned.rooms[0]!.occupants[0]!.combatStats = { maxHp: 35, maxStamina: 8, might: 8, agility: 5, will: 4 };
     const resOver = auditTownReachability(overtuned);
     expect(resOver.solvable).toBe(true); // Warning, not Error
     expect(resOver.findings.some((f) => f.code === 'OVERTUNED_MANDATORY_ENCOUNTER' && f.severity === 'warning')).toBe(true);
+
+    // 2b-ii. Unwinnable mandatory boss (> 4x party EHP expected damage) with NO parley -> blocking Error (a417f5cf)
+    const unwinnableBoss = makeBaseAuditTown();
+    unwinnableBoss.rooms[0]!.occupants[0]!.combatStats = { maxHp: 120, maxStamina: 8, might: 18, agility: 6, will: 4 };
+    const resUnwinnable = auditTownReachability(unwinnableBoss);
+    expect(resUnwinnable.solvable).toBe(false);
+    expect(resUnwinnable.findings.some((f) => f.code === 'OVERTUNED_MANDATORY_ENCOUNTER' && f.severity === 'error')).toBe(true);
 
     // 2c. Same overtuned boss WITH peaceful Route B (`pacify-hostile` dialogue) -> ZERO warning (bypassable!)
     const parleyBypass = structuredClone(overtuned);
