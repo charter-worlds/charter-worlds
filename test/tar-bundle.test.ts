@@ -20,10 +20,16 @@ import {
   decodeSafeUstar,
   encodeDeterministicUstar,
   exportProjectBundle,
+  exportProjectBundleAsync,
   gzipDeterministic,
+  gzipDeterministicAsync,
   importProjectBundle,
+  importProjectBundleAsync,
   inspectProjectBundle,
+  verifyAndDecodeProjectBundleAsync,
 } from '../src/server/tar-bundle.js';
+import { encodeDeterministicZip, encodeDeterministicZipAsync } from '../src/server/zip-writer.js';
+import { exportEnginePack, exportEnginePackAsync } from '../src/server/engine-exporter.js';
 import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { buildSilencePcm16MonoWav } from '../src/server/voice-audio.js';
 import {
@@ -1085,5 +1091,68 @@ describe('PR 4B Deterministic .cwbundle.tgz Export/Import, Security Bounds, HTTP
     } catch (err) {
       expect((err as TarBundleError).code).toBe('MISSING_ASSET');
     }
+
+    // Async verification & import paths must enforce the same MISSING_ASSET guard
+    await expect(verifyAndDecodeProjectBundleAsync(brokenTgz)).rejects.toMatchObject({
+      name: 'TarBundleError',
+      code: 'MISSING_ASSET',
+    });
+    await expect(importProjectBundleAsync(destStore, brokenTgz)).rejects.toMatchObject({
+      name: 'TarBundleError',
+      code: 'MISSING_ASSET',
+    });
+  });
+
+  it('[14b8172e] async archive compression/decompression produces byte-identical .tgz/.zip outputs off the event loop', async () => {
+    const base = createTempDir('charter-async-arch-');
+    const store = new ProjectStore({ worldsDir: join(base, 'worlds') });
+    const town = createStarterTownProject('Async Archive Cove');
+    store.saveProject(town);
+
+    const plyBuf = Buffer.from(generateSyntheticChapelSplatPly(42));
+    await store.saveRoomSplat({
+      projectId: town.id,
+      roomId: 'market-square',
+      buffer: plyBuf,
+      formatHint: 'ply',
+      generatorId: 'lingbot-world-1',
+    });
+
+    const payload = Buffer.from('charter-worlds-async-test-'.repeat(2000), 'utf8');
+    const gzSync = gzipDeterministic(payload);
+    const gzAsync = await gzipDeterministicAsync(payload);
+    expect(gzAsync.equals(gzSync)).toBe(true);
+
+    const zipEntries = [
+      { path: 'a.txt', data: payload },
+      { path: 'nested/b.json', data: Buffer.from(JSON.stringify({ ok: true, pad: 'x'.repeat(4096) })) },
+    ];
+    const zipSync = encodeDeterministicZip(zipEntries);
+    const zipAsync = await encodeDeterministicZipAsync(zipEntries);
+    expect(zipAsync.equals(zipSync)).toBe(true);
+
+    const expSync = exportProjectBundle(store, town.id, { exportedAt: '2026-12-10T00:00:00.000Z' });
+    const expAsync = await exportProjectBundleAsync(store, town.id, { exportedAt: '2026-12-10T00:00:00.000Z' });
+    expect(expAsync.sha256).toBe(expSync.sha256);
+    expect(expAsync.tgzBuffer.equals(expSync.tgzBuffer)).toBe(true);
+
+    const destStore = new ProjectStore({ worldsDir: join(base, 'dest-worlds') });
+    const impAsync = await importProjectBundleAsync(destStore, expAsync.tgzBuffer, {
+      projectId: 'async-reimported',
+    });
+    expect(impAsync.project.id).toBe('async-reimported');
+
+    const engSync = exportEnginePack(store, town.id, {
+      target: 'unity',
+      returnZipBuffer: true,
+      exportedAt: '2026-12-10T00:00:00.000Z',
+    });
+    const engAsync = await exportEnginePackAsync(store, town.id, {
+      target: 'unity',
+      returnZipBuffer: true,
+      exportedAt: '2026-12-10T00:00:00.000Z',
+    });
+    expect(engAsync.zipSha256).toBe(engSync.zipSha256);
+    expect(engAsync.zipBuffer!.equals(engSync.zipBuffer!)).toBe(true);
   });
 });

@@ -7,7 +7,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gunzip, gunzipSync, gzip, gzipSync } from 'node:zlib';
+
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 import {
   BundleManifestSchema,
   WalkWorldProjectSchema,
@@ -291,9 +295,7 @@ export function encodeDeterministicUstar(entries: readonly TarEntryInput[]): Buf
   return Buffer.concat(chunks);
 }
 
-/** Compresses a tar buffer into a deterministic .tgz stream (zeroed MTIME bytes 4..7, OS=Unix 0x03). */
-export function gzipDeterministic(tarBuf: Buffer): Buffer {
-  const gz = gzipSync(tarBuf, { level: 6 });
+function normalizeDeterministicGzipHeader(gz: Buffer): Buffer {
   if (gz.byteLength >= 10 && gz[0] === 0x1f && gz[1] === 0x8b) {
     gz[4] = 0;
     gz[5] = 0;
@@ -302,6 +304,16 @@ export function gzipDeterministic(tarBuf: Buffer): Buffer {
     gz[9] = 3; // Unix OS byte for cross-platform byte determinism
   }
   return gz;
+}
+
+/** Compresses a tar buffer into a deterministic .tgz stream (zeroed MTIME bytes 4..7, OS=Unix 0x03). */
+export function gzipDeterministic(tarBuf: Buffer): Buffer {
+  return normalizeDeterministicGzipHeader(gzipSync(tarBuf, { level: 6 }));
+}
+
+/** Non-blocking async variant of `gzipDeterministic` offloading gzip compression to libuv worker threads. */
+export async function gzipDeterministicAsync(tarBuf: Buffer): Promise<Buffer> {
+  return normalizeDeterministicGzipHeader(await gzipAsync(tarBuf, { level: 6 }));
 }
 
 function readCString(buf: Buffer, offset: number, length: number): string {
@@ -960,46 +972,37 @@ export function exportProjectBundle(
   };
 }
 
-/**
- * Strictly verifies and decodes a `.cwbundle.tgz` archive entirely in memory (zero disk writes).
- * Enforces compressed upload cap, gzip bomb cap (256 MiB), regular-file-only tar entries,
- * allowed asset path whitelist, and SHA-256 + byteLength verification for every file.
- */
-export function verifyAndDecodeProjectBundle(
-  tgzBytes: Buffer | Uint8Array,
-  options?: VerifyBundleOptions,
+/** Non-blocking async variant of `exportProjectBundle` offloading gzip compression off the event loop. */
+export async function exportProjectBundleAsync(
+  store: ProjectStore,
+  projectId: string,
+  options?: ExportBundleOptions,
+): Promise<ExportBundleResult> {
+  const collected = collectExportProjectAssets(store, projectId, options);
+  const { auditSummary } = runExportPreflightGate(collected.project, {
+    allowUnsolvable: options?.allowUnsolvable,
+  });
+  const manifest = BundleManifestSchema.parse({
+    ...collected.manifest,
+    auditSummary,
+  });
+  const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+  const entries = collected.entries.map((entry) =>
+    entry.path === 'bundle-manifest.json' ? { path: entry.path, data: manifestBuf } : entry,
+  );
+  const tarBuf = encodeDeterministicUstar(entries);
+  const tgzBuffer = await gzipDeterministicAsync(tarBuf);
+  return {
+    tgzBuffer,
+    manifest,
+    sha256: sha256Hex(tgzBuffer),
+  };
+}
+
+function verifyDecodedTarBundle(
+  rawBuf: Buffer,
+  tarBuf: Buffer,
 ): DecodedProjectBundle {
-  const maxCompressed = options?.maxCompressedBytes ?? BUNDLE_MAX_COMPRESSED_BYTES;
-  const maxDecompressed = options?.maxDecompressedBytes ?? BUNDLE_MAX_DECOMPRESSED_BYTES;
-  const rawBuf = Buffer.isBuffer(tgzBytes) ? tgzBytes : Buffer.from(tgzBytes);
-
-  if (rawBuf.byteLength === 0) {
-    throw new TarBundleError('INVALID_GZIP', 'Bundle payload is empty');
-  }
-  if (rawBuf.byteLength > maxCompressed) {
-    throw new TarBundleError(
-      'PAYLOAD_TOO_LARGE',
-      `Compressed bundle (${rawBuf.byteLength} bytes) exceeds ${maxCompressed} byte limit`,
-    );
-  }
-
-  let tarBuf: Buffer;
-  try {
-    tarBuf = gunzipSync(rawBuf, { maxOutputLength: maxDecompressed });
-  } catch (err) {
-    const e = err as { code?: string; message?: string };
-    if (e.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength/i.test(e.message ?? '')) {
-      throw new TarBundleError(
-        'GZIP_BOMB',
-        `Decompressed bundle exceeds ${maxDecompressed} byte safety ceiling`,
-      );
-    }
-    throw new TarBundleError(
-      'INVALID_GZIP',
-      `Failed to decompress gzip bundle: ${e.message ?? String(err)}`,
-    );
-  }
-
   const extracted = decodeSafeUstar(tarBuf);
   const manifestRaw = extracted.get('bundle-manifest.json');
   if (!manifestRaw) {
@@ -1108,6 +1111,88 @@ export function verifyAndDecodeProjectBundle(
 }
 
 /**
+ * Strictly verifies and decodes a `.cwbundle.tgz` archive entirely in memory (zero disk writes).
+ * Enforces compressed upload cap, gzip bomb cap (256 MiB), regular-file-only tar entries,
+ * allowed asset path whitelist, and SHA-256 + byteLength verification for every file.
+ */
+export function verifyAndDecodeProjectBundle(
+  tgzBytes: Buffer | Uint8Array,
+  options?: VerifyBundleOptions,
+): DecodedProjectBundle {
+  const maxCompressed = options?.maxCompressedBytes ?? BUNDLE_MAX_COMPRESSED_BYTES;
+  const maxDecompressed = options?.maxDecompressedBytes ?? BUNDLE_MAX_DECOMPRESSED_BYTES;
+  const rawBuf = Buffer.isBuffer(tgzBytes) ? tgzBytes : Buffer.from(tgzBytes);
+
+  if (rawBuf.byteLength === 0) {
+    throw new TarBundleError('INVALID_GZIP', 'Bundle payload is empty');
+  }
+  if (rawBuf.byteLength > maxCompressed) {
+    throw new TarBundleError(
+      'PAYLOAD_TOO_LARGE',
+      `Compressed bundle (${rawBuf.byteLength} bytes) exceeds ${maxCompressed} byte limit`,
+    );
+  }
+
+  let tarBuf: Buffer;
+  try {
+    tarBuf = gunzipSync(rawBuf, { maxOutputLength: maxDecompressed });
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    if (e.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength/i.test(e.message ?? '')) {
+      throw new TarBundleError(
+        'GZIP_BOMB',
+        `Decompressed bundle exceeds ${maxDecompressed} byte safety ceiling`,
+      );
+    }
+    throw new TarBundleError(
+      'INVALID_GZIP',
+      `Failed to decompress gzip bundle: ${e.message ?? String(err)}`,
+    );
+  }
+
+  return verifyDecodedTarBundle(rawBuf, tarBuf);
+}
+
+/** Non-blocking async variant of `verifyAndDecodeProjectBundle` offloading gunzip off the event loop. */
+export async function verifyAndDecodeProjectBundleAsync(
+  tgzBytes: Buffer | Uint8Array,
+  options?: VerifyBundleOptions,
+): Promise<DecodedProjectBundle> {
+  const maxCompressed = options?.maxCompressedBytes ?? BUNDLE_MAX_COMPRESSED_BYTES;
+  const maxDecompressed = options?.maxDecompressedBytes ?? BUNDLE_MAX_DECOMPRESSED_BYTES;
+  const rawBuf = Buffer.isBuffer(tgzBytes) ? tgzBytes : Buffer.from(tgzBytes);
+
+  if (rawBuf.byteLength === 0) {
+    throw new TarBundleError('INVALID_GZIP', 'Bundle payload is empty');
+  }
+  if (rawBuf.byteLength > maxCompressed) {
+    throw new TarBundleError(
+      'PAYLOAD_TOO_LARGE',
+      `Compressed bundle (${rawBuf.byteLength} bytes) exceeds ${maxCompressed} byte limit`,
+    );
+  }
+
+  let tarBuf: Buffer;
+  try {
+    tarBuf = await gunzipAsync(rawBuf, { maxOutputLength: maxDecompressed });
+  } catch (err) {
+    const e = err as { code?: string; message?: string };
+    if (e.code === 'ERR_BUFFER_TOO_LARGE' || /maxOutputLength/i.test(e.message ?? '')) {
+      throw new TarBundleError(
+        'GZIP_BOMB',
+        `Decompressed bundle exceeds ${maxDecompressed} byte safety ceiling`,
+      );
+    }
+    throw new TarBundleError(
+      'INVALID_GZIP',
+      `Failed to decompress gzip bundle: ${e.message ?? String(err)}`,
+    );
+  }
+
+  return verifyDecodedTarBundle(rawBuf, tarBuf);
+}
+
+/**
  * Inspects a `.cwbundle.tgz` archive purely in memory (zero disk writes), reporting
  * room/splat/anchor/portal counts, SHA-256 integrity, and commercial-license audit status.
  */
@@ -1156,21 +1241,12 @@ export function inspectProjectBundle(
   };
 }
 
-/**
- * Verifies and atomically imports a `.cwbundle.tgz` archive into `ProjectStore`.
- * Enforces gzip bomb cap (256 MiB), regular-file-only tar entries, strict SHA-256 + byteLength
- * manifest verification, and atomic staging so failed imports leave zero partial writes on disk.
- */
-export function importProjectBundle(
+function persistDecodedProjectBundle(
   store: ProjectStore,
-  tgzBytes: Buffer | Uint8Array,
+  decoded: DecodedProjectBundle,
   options?: ImportBundleOptions,
 ): ImportBundleResult {
-  const { project: parsedProject, manifest, files: extracted } = verifyAndDecodeProjectBundle(
-    tgzBytes,
-    options,
-  );
-
+  const { project: parsedProject, manifest, files: extracted } = decoded;
   const worldsDirReal = store.getWorldsDirReal();
   let targetProjectId: string;
   if (options?.projectId !== undefined) {
@@ -1249,4 +1325,28 @@ export function importProjectBundle(
     manifest,
     omittedAssets: manifest.omittedAssets,
   };
+}
+
+/**
+ * Verifies and atomically imports a `.cwbundle.tgz` archive into `ProjectStore`.
+ * Enforces gzip bomb cap (256 MiB), regular-file-only tar entries, strict SHA-256 + byteLength
+ * manifest verification, and atomic staging so failed imports leave zero partial writes on disk.
+ */
+export function importProjectBundle(
+  store: ProjectStore,
+  tgzBytes: Buffer | Uint8Array,
+  options?: ImportBundleOptions,
+): ImportBundleResult {
+  const decoded = verifyAndDecodeProjectBundle(tgzBytes, options);
+  return persistDecodedProjectBundle(store, decoded, options);
+}
+
+/** Non-blocking async variant of `importProjectBundle` offloading gunzip off the event loop. */
+export async function importProjectBundleAsync(
+  store: ProjectStore,
+  tgzBytes: Buffer | Uint8Array,
+  options?: ImportBundleOptions,
+): Promise<ImportBundleResult> {
+  const decoded = await verifyAndDecodeProjectBundleAsync(tgzBytes, options);
+  return persistDecodedProjectBundle(store, decoded, options);
 }

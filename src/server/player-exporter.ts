@@ -40,7 +40,7 @@ import {
   runExportPreflightGate,
   verifyAndDecodeProjectBundle,
 } from './tar-bundle.js';
-import { encodeDeterministicZip, type ZipEntryInput } from './zip-writer.js';
+import { encodeDeterministicZip, encodeDeterministicZipAsync, type ZipEntryInput } from './zip-writer.js';
 
 const THIS_DIR = dirname(fileURLToPath(import.meta.url));
 const PACKAGE_ROOT = resolve(THIS_DIR, '../..');
@@ -179,11 +179,16 @@ const RPG_CHUNK_PATH_RE = /^assets\/rpg-engine-.*\.js$/;
  * and `rpg/` so exported bundles carry zero RPG runtime bytes. RPG-enabled worlds include
  * `assets/rpg-engine-*.js` and `rpg/content-pack.json` with verified SHA-256 entries in `bundle-manifest.json`.
  */
-export function exportStaticPlayer(
+function prepareStaticPlayerEntries(
   store: ProjectStore,
   projectId: string,
   options: ExportStaticPlayerOptions,
-): ExportStaticPlayerResult {
+): {
+  collected: ReturnType<typeof collectExportProjectAssets>;
+  finalManifest: BundleManifest;
+  allEntries: ZipEntryInput[];
+  resolvedOutDir?: string;
+} {
   const collected = collectExportProjectAssets(store, projectId, {
     commercialOnly: options.commercialOnly,
     stripNc: options.stripNc,
@@ -285,6 +290,20 @@ export function exportStaticPlayer(
     resolvedOutDir = outReal;
   }
 
+  return { collected, finalManifest, allEntries, resolvedOutDir };
+}
+
+export function exportStaticPlayer(
+  store: ProjectStore,
+  projectId: string,
+  options: ExportStaticPlayerOptions,
+): ExportStaticPlayerResult {
+  const { collected, finalManifest, allEntries, resolvedOutDir } = prepareStaticPlayerEntries(
+    store,
+    projectId,
+    options,
+  );
+
   let zipBuffer: Buffer | undefined;
   let zipSha256: string | undefined;
   let zipBytes: number | undefined;
@@ -292,6 +311,48 @@ export function exportStaticPlayer(
 
   if (options.zipPath || options.returnZipBuffer) {
     zipBuffer = encodeDeterministicZip(allEntries);
+    zipSha256 = sha256Hex(zipBuffer);
+    zipBytes = zipBuffer.byteLength;
+    if (options.zipPath) {
+      resolvedZipPath = resolve(options.zipPath);
+      mkdirSync(dirname(resolvedZipPath), { recursive: true });
+      writeFileSync(resolvedZipPath, zipBuffer);
+    }
+  }
+
+  return {
+    projectId: collected.project.id,
+    projectName: collected.project.name,
+    fileCount: allEntries.length,
+    outDir: resolvedOutDir,
+    zipPath: resolvedZipPath,
+    zipBuffer: options.returnZipBuffer ? zipBuffer : undefined,
+    zipSha256,
+    zipBytes,
+    manifest: finalManifest,
+    omittedAssets: finalManifest.omittedAssets,
+  };
+}
+
+/** Non-blocking async variant of `exportStaticPlayer` offloading PKZIP DEFLATE off the event loop. */
+export async function exportStaticPlayerAsync(
+  store: ProjectStore,
+  projectId: string,
+  options: ExportStaticPlayerOptions,
+): Promise<ExportStaticPlayerResult> {
+  const { collected, finalManifest, allEntries, resolvedOutDir } = prepareStaticPlayerEntries(
+    store,
+    projectId,
+    options,
+  );
+
+  let zipBuffer: Buffer | undefined;
+  let zipSha256: string | undefined;
+  let zipBytes: number | undefined;
+  let resolvedZipPath: string | undefined;
+
+  if (options.zipPath || options.returnZipBuffer) {
+    zipBuffer = await encodeDeterministicZipAsync(allEntries);
     zipSha256 = sha256Hex(zipBuffer);
     zipBytes = zipBuffer.byteLength;
     if (options.zipPath) {

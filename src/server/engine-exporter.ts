@@ -44,13 +44,15 @@ import { resolveContainedPath } from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   bakeNormalizedSplat,
+  decodeSplatAsyncForBake,
   decodeSplatSyncForBake,
   encodeBakedPlyRdf,
   encodeBakedSplatGlb,
   encodeBakedSpzV3,
+  encodeBakedSpzV3Async,
 } from './splat-baker.js';
 import { collectExportProjectAssets, runExportPreflightGate } from './tar-bundle.js';
-import { encodeDeterministicZip, type ZipEntryInput } from './zip-writer.js';
+import { encodeDeterministicZip, encodeDeterministicZipAsync, type ZipEntryInput } from './zip-writer.js';
 
 export type EngineExportTarget = 'godot' | 'unity' | 'ue5' | 'gltf';
 
@@ -259,11 +261,28 @@ function sha256Hex(buf: Buffer): string {
  * (`--out`) and/or deterministic PKZIP archive (`--zip` / in-memory buffer for Studio HTTP download).
  * Enforces identical `--commercial-only` / `--strip-nc` SPDX license gates as `.cwbundle.tgz`.
  */
-export function exportEnginePack(
+interface EnginePackPrecomputedSplats {
+  readonly decodedByRoom?: ReadonlyMap<string, ReturnType<typeof decodeSplatSyncForBake>>;
+  readonly unitySpzByRoom?: ReadonlyMap<string, Buffer>;
+}
+
+interface PreparedEnginePackData {
+  readonly target: EngineExportTarget;
+  readonly projectId: string;
+  readonly projectName: string;
+  readonly bakedRoomCount: number;
+  readonly allEntries: ZipEntryInput[];
+  readonly resolvedOutDir?: string;
+  readonly manifest: EngineWorldManifest;
+  readonly omittedAssets: BundleOmittedAsset[];
+}
+
+function prepareEnginePackEntries(
   store: ProjectStore,
   projectId: string,
   options: ExportEnginePackOptions,
-): ExportEnginePackResult {
+  precomputed?: EnginePackPrecomputedSplats,
+): PreparedEnginePackData {
   const { target } = options;
   if (!isEngineExportTarget(target)) {
     throw new Error(
@@ -298,7 +317,9 @@ export function exportEnginePack(
     const rawSplatAsset = collected.assetEntries.get(splat.relativePath);
     if (!rawSplatAsset) continue;
 
-    const decodedSource = decodeSplatSyncForBake(rawSplatAsset.data, splat.format);
+    const decodedSource =
+      precomputed?.decodedByRoom?.get(room.id) ??
+      decodeSplatSyncForBake(rawSplatAsset.data, splat.format);
     const expectedHash = computeWalkGridTransformHash(
       splat.transform,
       splat.cropBox,
@@ -384,7 +405,7 @@ export function exportEnginePack(
           splatFile = `StreamingAssets/CharterWorlds/${room.id}.spz`;
           collisionGlbFile = `Collisions/${room.id}.collision.glb`;
           splatFormat = 'spz-v3-rub';
-          splatBuf = encodeBakedSpzV3(baked.cloud);
+          splatBuf = precomputed?.unitySpzByRoom?.get(room.id) ?? encodeBakedSpzV3(baked.cloud);
         } else if (target === 'ue5') {
           splatFile = `rooms/${room.id}.ply`;
           collisionGlbFile = `rooms/${room.id}.collision.glb`;
@@ -835,13 +856,31 @@ export function exportEnginePack(
     resolvedOutDir = outReal;
   }
 
+  return {
+    target,
+    projectId: project.id,
+    projectName: project.name,
+    bakedRoomCount,
+    allEntries,
+    resolvedOutDir,
+    manifest,
+    omittedAssets: collected.manifest.omittedAssets,
+  };
+}
+
+export function exportEnginePack(
+  store: ProjectStore,
+  projectId: string,
+  options: ExportEnginePackOptions,
+): ExportEnginePackResult {
+  const prepared = prepareEnginePackEntries(store, projectId, options);
   let zipBuffer: Buffer | undefined;
   let zipSha256: string | undefined;
   let zipBytes: number | undefined;
   let resolvedZipPath: string | undefined;
 
   if (options.zipPath || options.returnZipBuffer) {
-    zipBuffer = encodeDeterministicZip(allEntries);
+    zipBuffer = encodeDeterministicZip(prepared.allEntries);
     zipSha256 = sha256Hex(zipBuffer);
     zipBytes = zipBuffer.byteLength;
     if (options.zipPath) {
@@ -852,17 +891,99 @@ export function exportEnginePack(
   }
 
   return {
-    target,
-    projectId: project.id,
-    projectName: project.name,
-    fileCount: allEntries.length,
-    bakedRoomCount,
-    outDir: resolvedOutDir,
+    target: prepared.target,
+    projectId: prepared.projectId,
+    projectName: prepared.projectName,
+    fileCount: prepared.allEntries.length,
+    bakedRoomCount: prepared.bakedRoomCount,
+    outDir: prepared.resolvedOutDir,
     zipPath: resolvedZipPath,
     zipBuffer: options.returnZipBuffer ? zipBuffer : undefined,
     zipSha256,
     zipBytes,
-    manifest,
-    omittedAssets: collected.manifest.omittedAssets,
+    manifest: prepared.manifest,
+    omittedAssets: prepared.omittedAssets,
+  };
+}
+
+/**
+ * Non-blocking async variant of `exportEnginePack` used by Studio HTTP endpoints so `.spz`
+ * decompression/re-encoding and PKZIP DEFLATE run on libuv worker threads off the event loop.
+ */
+export async function exportEnginePackAsync(
+  store: ProjectStore,
+  projectId: string,
+  options: ExportEnginePackOptions,
+): Promise<ExportEnginePackResult> {
+  const { target } = options;
+  if (!isEngineExportTarget(target)) {
+    throw new Error(
+      `Unsupported engine export target "${String(target)}" (expected godot, unity, ue5, or gltf)`,
+    );
+  }
+  const exportedAt = options.exportedAt ?? '2026-12-10T00:00:00.000Z';
+  const collected = collectExportProjectAssets(store, projectId, {
+    commercialOnly: options.commercialOnly,
+    stripNc: options.stripNc,
+    exportedAt,
+  });
+
+  const decodedByRoom = new Map<string, ReturnType<typeof decodeSplatSyncForBake>>();
+  const unitySpzByRoom = new Map<string, Buffer>();
+  for (const room of collected.project.rooms) {
+    const splat = room.neural.bakedSplat;
+    if (!splat) continue;
+    const raw = collected.assetEntries.get(splat.relativePath);
+    if (!raw) continue;
+    const decoded = await decodeSplatAsyncForBake(raw.data, splat.format);
+    decodedByRoom.set(room.id, decoded);
+    if (target === 'unity') {
+      const baked = bakeNormalizedSplat(decoded.cloud, {
+        transform: splat.transform,
+        cropBox: splat.cropBox,
+        atmosphere: splat.atmosphere,
+        pruneAlphaBelow: 0,
+        shDegreeIn: decoded.shDegreeIn,
+      });
+      unitySpzByRoom.set(room.id, await encodeBakedSpzV3Async(baked.cloud));
+    }
+  }
+
+  const prepared = prepareEnginePackEntries(
+    store,
+    projectId,
+    { ...options, exportedAt },
+    { decodedByRoom, unitySpzByRoom },
+  );
+
+  let zipBuffer: Buffer | undefined;
+  let zipSha256: string | undefined;
+  let zipBytes: number | undefined;
+  let resolvedZipPath: string | undefined;
+
+  if (options.zipPath || options.returnZipBuffer) {
+    zipBuffer = await encodeDeterministicZipAsync(prepared.allEntries);
+    zipSha256 = sha256Hex(zipBuffer);
+    zipBytes = zipBuffer.byteLength;
+    if (options.zipPath) {
+      resolvedZipPath = resolve(options.zipPath);
+      mkdirSync(dirname(resolvedZipPath), { recursive: true });
+      writeFileSync(resolvedZipPath, zipBuffer);
+    }
+  }
+
+  return {
+    target: prepared.target,
+    projectId: prepared.projectId,
+    projectName: prepared.projectName,
+    fileCount: prepared.allEntries.length,
+    bakedRoomCount: prepared.bakedRoomCount,
+    outDir: prepared.resolvedOutDir,
+    zipPath: resolvedZipPath,
+    zipBuffer: options.returnZipBuffer ? zipBuffer : undefined,
+    zipSha256,
+    zipBytes,
+    manifest: prepared.manifest,
+    omittedAssets: prepared.omittedAssets,
   };
 }

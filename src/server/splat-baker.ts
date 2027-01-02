@@ -6,7 +6,11 @@
 // emitting standards-compliant .spz v3 (RUB m), .ply (Inria/COLMAP RDF m via C=diag(1,-1,-1)),
 // or ratified Khronos KHR_gaussian_splatting .splat.glb (RH +Y-up m, (x,y,z,w) ROTATION).
 
-import { gunzipSync, gzipSync } from 'node:zlib';
+import { promisify } from 'node:util';
+import { gunzip, gunzipSync, gzip, gzipSync } from 'node:zlib';
+
+const gzipAsync = promisify(gzip);
+const gunzipAsync = promisify(gunzip);
 import {
   GLB_CHUNK_BIN,
   GLB_CHUNK_JSON,
@@ -64,8 +68,7 @@ function clamp01(v: number): number {
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-function gzipDeterministic(buf: Uint8Array): Buffer {
-  const gz = gzipSync(buf, { level: 6 });
+function normalizeGzipHeader(gz: Buffer): Buffer {
   // Zero gzip MTIME (bytes 4..7) and set OS byte 9 = 0xff (unknown) for bit-for-bit determinism across OSes
   gz[4] = 0;
   gz[5] = 0;
@@ -73,6 +76,14 @@ function gzipDeterministic(buf: Uint8Array): Buffer {
   gz[7] = 0;
   gz[9] = 0xff;
   return gz;
+}
+
+function gzipDeterministic(buf: Uint8Array): Buffer {
+  return normalizeGzipHeader(gzipSync(buf, { level: 6 }));
+}
+
+async function gzipDeterministicAsync(buf: Uint8Array): Promise<Buffer> {
+  return normalizeGzipHeader(await gzipAsync(buf, { level: 6 }));
 }
 
 /**
@@ -165,6 +176,28 @@ export function decodeSplatSyncForBake(
     );
   }
 
+  const cloud = decodeSpzUncompressed(uncompressed);
+  const view = new DataView(
+    uncompressed.buffer,
+    uncompressed.byteOffset,
+    uncompressed.byteLength,
+  );
+  const shDegreeIn =
+    uncompressed.byteLength >= 16 && view.getUint32(0, true) === SPZ_MAGIC
+      ? view.getUint8(12)
+      : 0;
+  return { cloud, shDegreeIn };
+}
+
+/** Non-blocking async variant of `decodeSplatSyncForBake` offloading `.spz` gunzip to libuv threads. */
+export async function decodeSplatAsyncForBake(
+  rawBytes: Uint8Array,
+  formatHint?: SplatFormat,
+): Promise<{ cloud: DecodedSplatCloud; shDegreeIn: number }> {
+  if (isZstdBytes(rawBytes) || isPlyBytes(rawBytes) || isRawSpzBytes(rawBytes) || !isGzipBytes(rawBytes)) {
+    return decodeSplatSyncForBake(rawBytes, formatHint);
+  }
+  const uncompressed = await gunzipAsync(rawBytes);
   const cloud = decodeSpzUncompressed(uncompressed);
   const view = new DataView(
     uncompressed.buffer,
@@ -343,6 +376,15 @@ export function bakeNormalizedSplat(
 export function encodeBakedSpzV3(bakedCloud: DecodedSplatCloud, fractionalBits = 12): Buffer {
   const uncompressed = encodeSpzV3Uncompressed(bakedCloud, fractionalBits);
   return gzipDeterministic(uncompressed);
+}
+
+/** Non-blocking async `.spz` v3 encoder offloading gzip compression to libuv worker threads. */
+export async function encodeBakedSpzV3Async(
+  bakedCloud: DecodedSplatCloud,
+  fractionalBits = 12,
+): Promise<Buffer> {
+  const uncompressed = encodeSpzV3Uncompressed(bakedCloud, fractionalBits);
+  return gzipDeterministicAsync(uncompressed);
 }
 
 /**
