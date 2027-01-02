@@ -1042,6 +1042,36 @@ const STARTER_TOWN_PALETTES: Readonly<Record<StarterTownTemplateId, StarterTownT
       fogDensity: 0.018,
     },
   },
+  'gothic-cloister': {
+    floorA: [0.18, 0.2, 0.25],
+    floorB: [0.13, 0.15, 0.2],
+    pathColor: [0.24, 0.26, 0.32],
+    wallColor: [0.22, 0.24, 0.3],
+    trimColor: [0.14, 0.15, 0.19],
+    accentGlow: [0.98, 0.72, 0.3],
+    doorColor: [0.2, 0.14, 0.1],
+    skyOrCeiling: [0.06, 0.08, 0.14],
+    propPrimary: [0.28, 0.31, 0.38],
+    propSecondary: [0.76, 0.56, 0.26],
+    exteriorAtmosphere: {
+      exposure: 1.03,
+      tint: [0.94, 0.97, 1.05],
+      fogColor: [0.05, 0.07, 0.12],
+      fogDensity: 0.028,
+    },
+    interiorPrimaryAtmosphere: {
+      exposure: 1.05,
+      tint: [1.04, 0.98, 0.9],
+      fogColor: [0.08, 0.06, 0.06],
+      fogDensity: 0.02,
+    },
+    interiorSecondaryAtmosphere: {
+      exposure: 1.02,
+      tint: [0.99, 0.97, 0.95],
+      fogColor: [0.06, 0.06, 0.08],
+      fogDensity: 0.02,
+    },
+  },
   'scifi-outpost': {
     floorA: [0.22, 0.25, 0.29],
     floorB: [0.16, 0.19, 0.23],
@@ -1136,6 +1166,7 @@ const STARTER_TOWN_PALETTES: Readonly<Record<StarterTownTemplateId, StarterTownT
 
 const STARTER_TOWN_BASE_SEEDS: Readonly<Record<StarterTownTemplateId, number>> = {
   'harbor-frontier': 3101,
+  'gothic-cloister': 2001,
   'scifi-outpost': 4201,
   'noir-district': 5301,
   'desert-frontier': 6401,

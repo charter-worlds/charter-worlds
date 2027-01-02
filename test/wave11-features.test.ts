@@ -1869,8 +1869,9 @@ describe('Wave 11 — shared prompt-compiler, schema templates, standee-math, pl
     expect(() => lintRoomSeed(project, 'nonexistent-room')).toThrow();
   });
 
-  it('exposes all 4 starter town templates and selects templates by genre', () => {
-    expect(STARTER_TOWN_TEMPLATES).toHaveLength(4);
+  it('exposes all 5 starter town templates and selects templates by genre', () => {
+    expect(STARTER_TOWN_TEMPLATES).toHaveLength(5);
+    expect(selectStarterTownTemplateForGenre('dark gothic')).toBe('gothic-cloister');
     expect(selectStarterTownTemplateForGenre('orbital sci-fi station')).toBe('scifi-outpost');
     expect(selectStarterTownTemplateForGenre('hardboiled noir detective')).toBe('noir-district');
     expect(selectStarterTownTemplateForGenre('arid desert canyon western')).toBe('desert-frontier');
@@ -1881,6 +1882,12 @@ describe('Wave 11 — shared prompt-compiler, schema templates, standee-math, pl
       expect(proj.rooms).toHaveLength(3);
       expect(proj.exits.length).toBeGreaterThanOrEqual(2);
       expect(proj.rooms.some((r) => r.id === proj.startingRoomId)).toBe(true);
+      for (const room of proj.rooms) {
+        for (const ia of room.interactables) {
+          expect(ia.inspectText?.trim().length).toBeGreaterThan(0);
+          expect(ia.setsFlag?.trim().length).toBeGreaterThan(0);
+        }
+      }
     }
   });
 
