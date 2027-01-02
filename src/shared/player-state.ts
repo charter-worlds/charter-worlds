@@ -330,7 +330,7 @@ export interface AcousticFilterSpec {
 }
 
 export const ACOUSTIC_PROFILE_SPECS: Readonly<Record<RoomAcousticProfile, AcousticFilterSpec>> =
-  Object.freeze({
+  /*#__PURE__*/ Object.freeze({
     'stone-hall': { freqHz: 340, q: 1.1, gain: 0.11 },
     'open-air': { freqHz: 620, q: 0.7, gain: 0.12 },
     hearth: { freqHz: 240, q: 1.8, gain: 0.13 },
@@ -366,28 +366,18 @@ export function inferRoomAcousticProfile(
 
 export type SingleKeyShortcutMode = 'single' | 'alt' | 'off';
 
-/**
- * WCAG 2.2 SC 2.1.4 character-key shortcut matcher shared by Web Player and Studio.
- * - 'single': unmodified character keys active (default)
- * - 'alt': requires Alt modifier so single-letter speech/typing never misfires
- * - 'off': disables character-key shortcuts entirely (Escape/Tab/Arrow/Enter remain active)
- */
+/** WCAG 2.2 SC 2.1.4 character-key shortcut matcher shared by Web Player and Studio. */
 export function matchesCharShortcut(
   ev: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean },
   mode: SingleKeyShortcutMode = 'single',
 ): boolean {
-  if (ev.ctrlKey || ev.metaKey || mode === 'off') return false;
-  return mode === 'alt' ? Boolean(ev.altKey) : !ev.altKey;
+  return !ev.ctrlKey && !ev.metaKey && mode !== 'off' && (mode === 'alt' ? Boolean(ev.altKey) : !ev.altKey);
 }
 
-const INTERACTIVE_TARGET_SELECTOR =
-  'button, a[href], input, textarea, select, [role="button"], [role="link"], [role="tab"], [tabindex]:not([tabindex="-1"])';
+const INPUT_SEL = 'input,textarea,select,[contenteditable]';
+const INTERACTIVE_SEL = `${INPUT_SEL},button,a[href],[role="button"],[role="link"],[role="tab"],[tabindex]:not([tabindex="-1"])`;
 
-/**
- * WCAG 2.2 SC 2.1.1 guard for non-modal `#lore-card` dismissal:
- * never hijack Enter or Space when focus is on an interactive control, and respect
- * the user's single-key shortcut preference for `KeyE`.
- */
+/** WCAG 2.2 SC 2.1.1 guard for non-modal `#lore-card` dismissal. */
 export function shouldDismissLoreCardOnKey(
   ev: {
     code?: string;
@@ -401,15 +391,11 @@ export function shouldDismissLoreCardOnKey(
   shortcutMode: SingleKeyShortcutMode = 'single',
 ): boolean {
   if (ev.repeat) return false;
-  if (ev.code === 'Space' || ev.code === 'Enter' || ev.key === 'Enter' || ev.key === ' ') {
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-    return !target?.closest(INTERACTIVE_TARGET_SELECTOR);
+  const k = ev.code || ev.key;
+  if (k === 'Space' || k === 'Enter' || k === ' ') {
+    return !(ev.ctrlKey || ev.metaKey || ev.altKey || target?.closest(INTERACTIVE_SEL));
   }
-  if (ev.code === 'KeyE') {
-    if (target?.closest('input, textarea, select, [contenteditable]')) return false;
-    return matchesCharShortcut(ev, shortcutMode);
-  }
-  return false;
+  return k === 'KeyE' && !target?.closest(INPUT_SEL) && matchesCharShortcut(ev, shortcutMode);
 }
 
 export interface FallbackRoomOccupantItem {
@@ -427,24 +413,21 @@ export function getFallbackRoomOccupants(
   activeFlags: ReadonlySet<string>,
   activeRoomIs3D: boolean,
 ): FallbackRoomOccupantItem[] {
-  const pinnedIds = new Set(Object.keys(room.neural.bakedSplat?.occupantAnchors ?? {}));
+  const anchors = room.neural.bakedSplat?.occupantAnchors;
   const out: FallbackRoomOccupantItem[] = [];
-  for (const occ of room.occupants) {
-    if (activeRoomIs3D && pinnedIds.has(occ.id)) continue;
-    const entityId = occ.engineEntityId ?? occ.id;
-    const isDefeated =
-      activeFlags.has(`defeated:${entityId}`) || activeFlags.has(`defeated:${occ.id}`);
-    const isPacified =
-      activeFlags.has(`pacified:${entityId}`) || activeFlags.has(`pacified:${occ.id}`);
-    if (isDefeated && !isPacified) continue;
-    const anchor = room.neural.bakedSplat?.occupantAnchors?.[occ.id];
-    const dialogueId = anchor?.dialogueId ?? occ.dialogueId;
-    const directConfront = occ.role === 'hostile' && !isDefeated && !isPacified && !dialogueId;
-    const label = anchor?.label?.trim() || occ.name;
+  for (const occupant of room.occupants) {
+    const anchor = anchors?.[occupant.id];
+    if (activeRoomIs3D && anchor) continue;
+    const eid = occupant.engineEntityId ?? occupant.id;
+    const has = (p: string) => activeFlags.has(`${p}:${eid}`) || activeFlags.has(`${p}:${occupant.id}`);
+    const defeated = has('defeated');
+    const pacified = has('pacified');
+    if (defeated && !pacified) continue;
+    const dialogueId = anchor?.dialogueId ?? occupant.dialogueId;
     out.push({
-      occupant: occ,
-      actionVerb: directConfront ? 'confront' : 'talk',
-      label,
+      occupant,
+      actionVerb: occupant.role === 'hostile' && !defeated && !pacified && !dialogueId ? 'confront' : 'talk',
+      label: anchor?.label?.trim() || occupant.name,
     });
   }
   return out;
