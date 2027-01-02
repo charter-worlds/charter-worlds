@@ -66,7 +66,7 @@ async function fetchRelativeBytes(relPath: string): Promise<Uint8Array> {
   // Ignore Content-Type header (itch.io & GitHub Pages often serve .spz/.ply as application/octet-stream)
   const res = await fetch(toRelativeAssetUrl(relPath));
   if (!res.ok) {
-    throw new Error(`Failed to fetch ${relPath} (HTTP ${res.status})`);
+    throw new Error(`HTTP ${res.status}: ${relPath}`);
   }
   return new Uint8Array(await res.arrayBuffer());
 }
@@ -142,7 +142,8 @@ async function bootPlayer(): Promise<void> {
     project = validatePlayerProject(await res.json());
   } catch (err) {
     setStatus(`Load error: ${err instanceof Error ? err.message : String(err)}`, 'error');
-    bootOverlayEl.role = statusEl.role = 'alert';
+    bootOverlayEl.setAttribute('role', 'alert');
+    statusEl.role = 'alert';
     bootOverlayEl.ariaLive = statusEl.ariaLive = 'assertive';
     bootOverlayEl.removeAttribute('aria-modal');
     for (const el of [skipLinkEl, headerEl, footerEl]) if (el) el.inert = false;
@@ -400,8 +401,8 @@ async function bootPlayer(): Promise<void> {
       });
     } catch (err) {
       rpg = null;
-      console.error('Failed to load RPG engine:', err);
-      rpgLoadWarn = 'RPG features unavailable — running in walkthrough mode.';
+      console.error(err);
+      rpgLoadWarn = 'RPG unavailable — walkthrough mode.';
     }
   }
 
