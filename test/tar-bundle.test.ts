@@ -22,6 +22,7 @@ import {
   exportProjectBundle,
   gzipDeterministic,
   importProjectBundle,
+  inspectProjectBundle,
 } from '../src/server/tar-bundle.js';
 import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { buildSilencePcm16MonoWav } from '../src/server/voice-audio.js';
@@ -929,6 +930,160 @@ describe('PR 4B Deterministic .cwbundle.tgz Export/Import, Security Bounds, HTTP
         { encoding: 'utf8' },
       );
       expect(JSON.parse(impOut.trim()).projectId).toBe('chapel-subproc');
+    }
+  });
+
+  it('[c12bddac] handles 48-character room/occupant/hotspot/state IDs within USTAR limits and rejects bundles with missing declared assets on inspect/import', async () => {
+    const base = createTempDir('charter-long-ids-');
+    const store = new ProjectStore({ worldsDir: join(base, 'worlds') });
+
+    const longRoomId = 'room-' + 'a'.repeat(43); // 48 chars
+    const longOtherRoomId = 'room-' + 'b'.repeat(43); // 48 chars
+    const longOccId = 'occ-' + 'c'.repeat(44); // 48 chars
+    const longHotspotId = 'prop-' + 'd'.repeat(43); // 48 chars
+    const longStateId = 'state-' + 'e'.repeat(18); // 24 chars
+
+    const town = createStarterTownProject('Long Identifier Harbor');
+    const r0 = town.rooms[0]!;
+    r0.id = longRoomId;
+    r0.occupants = [
+      {
+        id: longOccId,
+        name: 'Long Id Watchman',
+        role: 'npc',
+        appearancePrompt: 'lantern watchman',
+        waitForTrigger: true,
+      },
+    ];
+    r0.interactables = [
+      {
+        id: longHotspotId,
+        name: 'Long Id Mechanism',
+        visualPrompt: 'brass mechanism',
+        distanceHint: 'midground',
+      },
+    ];
+    town.startingRoomId = longRoomId;
+    town.rooms = [r0];
+    town.exits = [];
+    town.buildings = [];
+    town.hubs = [];
+    store.saveProject(town);
+
+    const img = await generateSyntheticRoomImage(31, 640, 360);
+    const entrySaved = await store.saveRoomAnchor({
+      projectId: town.id,
+      roomId: longRoomId,
+      slot: `entry:${longOtherRoomId}`,
+      imageBuffer: img,
+      providerId: 'zing-0.5',
+    });
+    const entryFilename = entrySaved.anchorRef.relativePath.replace(/^anchors\//, '');
+    expect(Buffer.byteLength(entryFilename, 'utf8')).toBeLessThanOrEqual(88);
+    expect(Buffer.byteLength(entrySaved.anchorRef.relativePath, 'utf8')).toBeLessThanOrEqual(100);
+    expect(store.readAnchorBuffer(town.id, entryFilename)).not.toBeNull();
+
+    const plyBuf = Buffer.from(generateSyntheticChapelSplatPly(42));
+    await store.saveRoomSplat({
+      projectId: town.id,
+      roomId: longRoomId,
+      buffer: plyBuf,
+      formatHint: 'ply',
+      generatorId: 'lingbot-world-1',
+      hotspotAnchors: {
+        [longHotspotId]: {
+          position: [0, 1, -2],
+          propMachine: {
+            initialState: longStateId,
+            states: [{ id: longStateId, visible: true }],
+            transitions: [],
+          },
+        },
+      },
+    });
+
+    const spritePng = await sharp({
+      create: { width: 64, height: 96, channels: 4, background: { r: 100, g: 140, b: 180, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+
+    const occRes = await store.saveOccupantSprite({
+      projectId: town.id,
+      roomId: longRoomId,
+      occupantId: longOccId,
+      buffer: spritePng,
+      license: 'MIT',
+    });
+    const occFile = occRes.standeeVisual.relativePath.replace(/^sprites\//, '');
+    expect(Buffer.byteLength(occFile, 'utf8')).toBeLessThanOrEqual(88);
+    expect(Buffer.byteLength(occRes.standeeVisual.relativePath, 'utf8')).toBeLessThanOrEqual(100);
+    expect(store.readSpriteBuffer(town.id, occFile)).not.toBeNull();
+
+    const propRes = await store.saveHotspotSprite({
+      projectId: town.id,
+      roomId: longRoomId,
+      interactableId: longHotspotId,
+      stateId: longStateId,
+      buffer: spritePng,
+      license: 'MIT',
+    });
+    const propFile = propRes.standeeVisual.relativePath.replace(/^sprites\//, '');
+    expect(Buffer.byteLength(propFile, 'utf8')).toBeLessThanOrEqual(88);
+    expect(Buffer.byteLength(propRes.standeeVisual.relativePath, 'utf8')).toBeLessThanOrEqual(100);
+    expect(store.readSpriteBuffer(town.id, propFile)).not.toBeNull();
+
+    // Export, inspect, and re-import must all succeed with zero FORBIDDEN_TAR_PATH or MISSING_ASSET
+    const exported = exportProjectBundle(store, town.id, { commercialOnly: true });
+    const inspected = inspectProjectBundle(exported.tgzBuffer);
+    expect(inspected.projectId).toBe(town.id);
+    expect(inspected.bakedSplatCount).toBe(1);
+
+    const destStore = new ProjectStore({ worldsDir: join(base, 'dest-worlds') });
+    const reimported = importProjectBundle(destStore, exported.tgzBuffer);
+    expect(destStore.readSpriteBuffer(reimported.project.id, occFile)).not.toBeNull();
+    expect(destStore.readSpriteBuffer(reimported.project.id, propFile)).not.toBeNull();
+
+    // A bundle whose project.charter.json references an asset absent from tar must fail MISSING_ASSET on inspect & import
+    const brokenProj = store.getProject(town.id)!;
+    const brokenProjBuf = Buffer.from(JSON.stringify(brokenProj), 'utf8');
+    const brokenSha = (await import('node:crypto')).createHash('sha256').update(brokenProjBuf).digest('hex');
+    const brokenManifestBuf = Buffer.from(
+      JSON.stringify({
+        schemaVersion: 1,
+        projectId: brokenProj.id,
+        exportedAt: '2026-12-10T00:00:00.000Z',
+        commercialOnly: false,
+        files: [
+          {
+            path: 'project.charter.json',
+            sha256: brokenSha,
+            byteLength: brokenProjBuf.byteLength,
+            license: 'UNSPECIFIED',
+            commercialUseAllowed: true,
+          },
+        ],
+        omittedAssets: [],
+      }),
+      'utf8',
+    );
+    const brokenTgz = gzipDeterministic(
+      encodeDeterministicUstar([
+        { path: 'project.charter.json', data: brokenProjBuf },
+        { path: 'bundle-manifest.json', data: brokenManifestBuf },
+      ]),
+    );
+    expect(() => inspectProjectBundle(brokenTgz)).toThrowError(TarBundleError);
+    try {
+      inspectProjectBundle(brokenTgz);
+    } catch (err) {
+      expect((err as TarBundleError).code).toBe('MISSING_ASSET');
+    }
+    expect(() => importProjectBundle(destStore, brokenTgz)).toThrowError(TarBundleError);
+    try {
+      importProjectBundle(destStore, brokenTgz);
+    } catch (err) {
+      expect((err as TarBundleError).code).toBe('MISSING_ASSET');
     }
   });
 });

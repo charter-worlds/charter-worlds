@@ -1073,6 +1073,30 @@ export function verifyAndDecodeProjectBundle(
     );
   }
 
+  // [c12bddac] Verify every asset declared by project.charter.json is actually present in the bundle archive
+  const declaredAssets = enumerateDeclaredProjectAssets(parsedProject);
+  const missingDeclared: BundleOmittedAsset[] = [];
+  for (const asset of declaredAssets) {
+    if (!extracted.has(asset.path)) {
+      missingDeclared.push({
+        path: asset.path,
+        reason: `Declared ${asset.kind} asset is missing from bundle archive`,
+        license: asset.license,
+      });
+    }
+  }
+  if (missingDeclared.length > 0) {
+    const preview = missingDeclared
+      .slice(0, 5)
+      .map((m) => m.path)
+      .join(', ');
+    throw new TarBundleError(
+      'MISSING_ASSET',
+      `Bundle project.charter.json references ${missingDeclared.length} missing asset(s) absent from archive: ${preview}`,
+      missingDeclared,
+    );
+  }
+
   return {
     project: parsedProject,
     manifest,

@@ -107,6 +107,36 @@ function assertSafeId(value: string, label: string): string {
   return value;
 }
 
+/**
+ * Keeps generated anchor/sprite basenames strictly <= 88 bytes so `anchors/<file>` / `sprites/<file>`
+ * stays <= 96 bytes (within the 100-byte POSIX ustar name field ceiling and the 133-char sprite
+ * filename allowlist) while preserving existing names verbatim for short IDs and staying
+ * collision-free for 48-character IDs.
+ */
+function buildBoundedAssetFilename(
+  segments: readonly string[],
+  identitySeed: string,
+  suffix: string,
+  separator: string = '-',
+  maxBytes: number = 88,
+): string {
+  const cleanSegments = segments.filter((s) => s.length > 0);
+  const direct = `${cleanSegments.join(separator)}${suffix}`;
+  if (Buffer.byteLength(direct, 'utf8') <= maxBytes) {
+    return direct;
+  }
+  const idHash = createHash('sha256').update(identitySeed).digest('hex').slice(0, 8);
+  const hashTag = `${separator}${idHash}`;
+  const available = Math.max(
+    8,
+    maxBytes - Buffer.byteLength(suffix, 'utf8') - Buffer.byteLength(hashTag, 'utf8'),
+  );
+  const sepBudget = Math.max(0, cleanSegments.length - 1) * separator.length;
+  const perSeg = Math.max(4, Math.floor((available - sepBudget) / Math.max(1, cleanSegments.length)));
+  const trimmed = cleanSegments.map((seg) => seg.slice(0, perSeg).replace(/[-._]+$/, '') || seg.slice(0, 1));
+  return `${trimmed.join(separator)}${hashTag}${suffix}`;
+}
+
 function atomicWriteJson(filePath: string, data: unknown): void {
   const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`;
   try {
@@ -392,7 +422,12 @@ export class ProjectStore {
       const shortHash = createHash('sha256').update(variantKey).digest('hex').slice(0, 12);
       safeSlot = `variant-${shortHash}`;
     }
-    const filename = `${safeRoom}.${safeSlot}.jpg`;
+    const filename = buildBoundedAssetFilename(
+      [safeRoom, safeSlot],
+      `${params.roomId}:${params.slot}`,
+      '.jpg',
+      '.',
+    );
 
     const aDir = this.anchorsDir(project.id);
     mkdirSync(aDir, { recursive: true });
@@ -756,7 +791,11 @@ export class ProjectStore {
     const safeProjectId = assertSafeId(project.id, 'projectId');
     const safeRoom = slugifyId(params.roomId, 'room');
     const safeOcc = slugifyId(params.occupantId, 'occ');
-    const filename = `${safeRoom}-${safeOcc}-${encoded.sha256.slice(0, 8)}.webp`;
+    const filename = buildBoundedAssetFilename(
+      [safeRoom, safeOcc],
+      `${params.roomId}:${params.occupantId}`,
+      `-${encoded.sha256.slice(0, 8)}.webp`,
+    );
 
     const sDir = this.spritesDir(project.id);
     mkdirSync(sDir, { recursive: true });
@@ -896,8 +935,12 @@ export class ProjectStore {
     const safeProjectId = assertSafeId(project.id, 'projectId');
     const safeRoom = slugifyId(params.roomId, 'room');
     const safeIa = slugifyId(params.interactableId, 'prop');
-    const safeStateSuffix = requestedStateId ? `-${slugifyId(requestedStateId, 'st').slice(0, 20)}` : '';
-    const filename = `${safeRoom}-prop-${safeIa}${safeStateSuffix}-${encoded.sha256.slice(0, 8)}.webp`;
+    const safeStateSeg = requestedStateId ? slugifyId(requestedStateId, 'st').slice(0, 20) : '';
+    const filename = buildBoundedAssetFilename(
+      safeStateSeg ? [safeRoom, 'prop', safeIa, safeStateSeg] : [safeRoom, 'prop', safeIa],
+      `${params.roomId}:${params.interactableId}:${requestedStateId ?? ''}`,
+      `-${encoded.sha256.slice(0, 8)}.webp`,
+    );
 
     const sDir = this.spritesDir(project.id);
     mkdirSync(sDir, { recursive: true });
