@@ -163,8 +163,24 @@ jobs:
           npm ci --no-fund --no-audit
           npm run build
 
+      - name: Cache Playwright Chromium browser and apt archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/cw-apt-archives
+          key: pw-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-chromium-${{ runner.os }}-
+
       - name: Install Playwright Chromium and OS libraries
-        run: ./node_modules/.bin/playwright install --with-deps chromium
+        run: |
+          sudo rm -f /etc/apt/apt.conf.d/docker-clean
+          printf 'Binary::apt::APT::Keep-Downloaded-Packages "true";\nAPT::Keep-Downloaded-Packages "true";\nAPT::Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | sudo tee /etc/apt/apt.conf.d/99-cw-cache > /dev/null
+          mkdir -p ~/.cache/cw-apt-archives
+          sudo cp -n ~/.cache/cw-apt-archives/*.deb /var/cache/apt/archives/ 2>/dev/null || true
+          ./node_modules/.bin/playwright install --with-deps chromium
+          cp -n /var/cache/apt/archives/*.deb ~/.cache/cw-apt-archives/ 2>/dev/null || true
 
       - name: Run headless Chromium + axe-core WCAG 2.1 AA E2E smoke
         run: npm run test:e2e
@@ -205,11 +221,26 @@ jobs:
       - name: Build client, player, and server bundles
         run: npm run build
 
+      - name: Cache Playwright Firefox browser and apt archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/cw-apt-archives
+          key: pw-firefox-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-firefox-${{ runner.os }}-
+
       - name: Install Playwright Firefox, Xvfb, and Mesa software WebGL2 libraries
         run: |
+          sudo rm -f /etc/apt/apt.conf.d/docker-clean
+          printf 'Binary::apt::APT::Keep-Downloaded-Packages "true";\nAPT::Keep-Downloaded-Packages "true";\nAPT::Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | sudo tee /etc/apt/apt.conf.d/99-cw-cache > /dev/null
+          mkdir -p ~/.cache/cw-apt-archives
+          sudo cp -n ~/.cache/cw-apt-archives/*.deb /var/cache/apt/archives/ 2>/dev/null || true
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1
           ./node_modules/.bin/playwright install --with-deps firefox
+          cp -n /var/cache/apt/archives/*.deb ~/.cache/cw-apt-archives/ 2>/dev/null || true
 
       - name: Run headless Firefox WebGL2 + axe-core WCAG 2.1 AA E2E smoke
         env:
@@ -253,11 +284,26 @@ jobs:
       - name: Build client, player, and server bundles
         run: npm run build
 
+      - name: Cache Playwright WebKit browser and apt archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/ms-playwright
+            ~/.cache/cw-apt-archives
+          key: pw-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            pw-webkit-${{ runner.os }}-
+
       - name: Install Playwright WebKit, Xvfb, and Mesa software WebGL2 libraries
         run: |
+          sudo rm -f /etc/apt/apt.conf.d/docker-clean
+          printf 'Binary::apt::APT::Keep-Downloaded-Packages "true";\nAPT::Keep-Downloaded-Packages "true";\nAPT::Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' | sudo tee /etc/apt/apt.conf.d/99-cw-cache > /dev/null
+          mkdir -p ~/.cache/cw-apt-archives
+          sudo cp -n ~/.cache/cw-apt-archives/*.deb /var/cache/apt/archives/ 2>/dev/null || true
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri libglx-mesa0 libegl1
           ./node_modules/.bin/playwright install --with-deps webkit
+          cp -n /var/cache/apt/archives/*.deb ~/.cache/cw-apt-archives/ 2>/dev/null || true
 
       - name: Run headless WebKit WebGL2 + axe-core WCAG 2.1 AA E2E smoke
         env:

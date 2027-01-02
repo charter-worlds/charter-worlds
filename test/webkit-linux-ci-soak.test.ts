@@ -85,4 +85,26 @@ describe('WebKit Linux CI & macOS Soak configuration', () => {
     expect(webkitProject).toContain("browserName: 'webkit'");
     expect(webkitProject).toContain('headless: !useLinuxXvfb');
   });
+
+  it('[e13d4db1] caches Playwright browsers and Linux apt archives with retry resilience across ci.yml and soak.yml', () => {
+    const ciYml = readFileSync(resolve(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+    const soakYml = readFileSync(resolve(REPO_ROOT, '.github/workflows/soak.yml'), 'utf8').replace(/\r\n/g, '\n');
+
+    for (const job of [
+      extractJobSection(ciYml, 'e2e-browser-smoke'),
+      extractJobSection(ciYml, 'e2e-firefox-smoke'),
+      extractJobSection(ciYml, 'e2e-webkit-smoke'),
+      extractJobSection(soakYml, 'four-runtime-and-live-surface-soak'),
+    ]) {
+      expect(job).toContain('actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+      expect(job).toContain('~/.cache/ms-playwright');
+      expect(job).toContain('~/.cache/cw-apt-archives');
+      expect(job).toContain('APT::Keep-Downloaded-Packages "true"');
+      expect(job).toContain('APT::Acquire::Retries "3"');
+    }
+
+    const macosJob = extractJobSection(soakYml, 'webkit-macos-metal-soak');
+    expect(macosJob).toContain('actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9');
+    expect(macosJob).toContain('~/Library/Caches/ms-playwright');
+  });
 });
