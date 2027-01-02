@@ -361,7 +361,7 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
     }
 
     const expectedTownRoomsByGenre: Record<(typeof genres)[number], readonly string[]> = {
-      gothic: ['market-square', 'anchor-inn', 'clockmaker-workshop'],
+      gothic: ['cloister-square', 'belfry-chapel', 'ossuary-scriptorium'],
       frontier: ['market-square', 'anchor-inn', 'clockmaker-workshop'],
       scifi: ['docking-concourse', 'hydroponics-bay', 'comms-relay'],
       noir: ['rainline-alley', 'precinct-office', 'late-night-diner'],
@@ -380,12 +380,14 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
         projectJsonPath: string;
         roomCount: number;
         splatCount: number;
+        discoverableCount: number;
         solvable: boolean;
       };
       expect(townResult.action).toBe('init');
       expect(townResult.solvable).toBe(true);
       expect(townResult.roomCount).toBe(3);
       expect(townResult.splatCount).toBe(3);
+      expect(townResult.discoverableCount).toBe(3);
 
       const townRaw = JSON.parse(readFileSync(townResult.projectJsonPath, 'utf8'));
       const townParsed = WalkWorldProjectSchema.safeParse(townRaw);
@@ -403,6 +405,15 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
           expect(splat?.provenance.license).toBe('MIT');
           expect(splat?.provenance.commercialUseAllowed).toBe(true);
           expect(splat?.walkGrid).toBeDefined();
+
+          // [9c02457b] Every authored NPC has a 3D occupantAnchor & every interactable has inspectText + setsFlag
+          for (const occ of room.occupants) {
+            expect(splat?.occupantAnchors?.[occ.id]).toBeDefined();
+          }
+          for (const ia of room.interactables) {
+            expect(ia.inspectText?.trim().length).toBeGreaterThan(0);
+            expect(ia.setsFlag?.trim().length).toBeGreaterThan(0);
+          }
 
           const splatPath = join(townDir, 'worlds', project.id, splat!.relativePath);
           expect(existsSync(splatPath)).toBe(true);
@@ -425,8 +436,27 @@ describe('PR 6C CLI Parser, In-Process runCli, and Real dist/server/cli.js Bound
         const townAudit = auditTownReachability(project);
         expect(townAudit.solvable).toBe(true);
         expect(townAudit.reachableRoomIds).toHaveLength(3);
+        expect(townAudit.discoverableCount).toBe(3);
         expect(townAudit.findings.filter((f) => f.severity === 'error')).toHaveLength(0);
         expect(townAudit.findings.filter((f) => f.code === 'ORPHAN_HOTSPOT_ANCHOR')).toHaveLength(0);
+        expect(townAudit.findings.filter((f) => f.code === 'ORPHAN_OCCUPANT_ANCHOR')).toHaveLength(0);
+        expect(townAudit.findings.filter((f) => f.code === 'OCCUPANT_BLOCKS_WALKGRID_PATH')).toHaveLength(0);
+
+        // [9c02457b] Verify engine export preserves all anchored NPCs from starter town
+        const engineOut = makeTempDir(`cw-init-genre-${genre}-gltf-`);
+        const townStore = new ProjectStore({ worldsDir: join(townDir, 'worlds') });
+        const exported = await exportEnginePack(townStore, project.id, {
+          target: 'gltf',
+          outDir: engineOut,
+          commercialOnly: true,
+        });
+        const totalAuthoredOccupants = project.rooms.reduce((sum, r) => sum + r.occupants.length, 0);
+        const totalExportedOccupants = exported.manifest.rooms.reduce(
+          (sum, r) => sum + r.occupants.length,
+          0,
+        );
+        expect(totalAuthoredOccupants).toBeGreaterThanOrEqual(2);
+        expect(totalExportedOccupants).toBe(totalAuthoredOccupants);
       }
     }
   });

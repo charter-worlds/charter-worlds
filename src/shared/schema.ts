@@ -955,6 +955,10 @@ export function createBlankRoomProject(
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Light Brass Lamp',
+            inspectText:
+              'A tarnished brass drafting lamp with soot along the rim; dried ink notes on the parchment beside it mark a shoreline survey.',
+            setsFlag: 'inspected_desk_lamp',
+            iconKind: 'lore',
             impulsePrompt: 'The brass desk lamp flares warmly, casting golden light across the oak drafting table',
           },
         ],
@@ -981,6 +985,7 @@ export function createBlankRoomProject(
 
 export type StarterTownTemplateId =
   | 'harbor-frontier'
+  | 'gothic-cloister'
   | 'scifi-outpost'
   | 'noir-district'
   | 'desert-frontier';
@@ -1003,6 +1008,15 @@ export const STARTER_TOWN_TEMPLATES: readonly StarterTownTemplateMeta[] = [
     description:
       'Coastal crossroads with a cobblestone market square, warm hearth inn, and brass clockmaker workshop.',
     hostPackId: 'salt-road-ledger',
+  },
+  {
+    id: 'gothic-cloister',
+    name: 'Gothic Cloister',
+    defaultProjectName: 'Ashen Cloister',
+    defaultGenre: 'dark gothic',
+    description:
+      'Moonlit limestone parish square linking a candlelit belfry chapel and a vaulted ossuary scriptorium.',
+    hostPackId: 'ashen-cloister',
   },
   {
     id: 'scifi-outpost',
@@ -1038,7 +1052,13 @@ export function selectStarterTownTemplateForGenre(genre: string): StarterTownTem
   if (/\b(sci-?fi|space|outpost|orbital|cyber|cyberpunk|neon|starship|station)\b/.test(g)) {
     return 'scifi-outpost';
   }
-  if (/\b(noir|detective|mystery|victorian|hardboiled)\b/.test(g)) {
+  if (/\b(noir|detective|victorian|hardboiled)\b/.test(g)) {
+    return 'noir-district';
+  }
+  if (/\b(gothic|cloister|monastic|dark\s+fantasy|eldritch|cathedral|crypt|occult|macabre|parish)\b/.test(g)) {
+    return 'gothic-cloister';
+  }
+  if (/\b(mystery)\b/.test(g)) {
     return 'noir-district';
   }
   if (/\b(desert|western|west|dune|oasis|canyon|arid|badlands)\b/.test(g)) {
@@ -1122,6 +1142,10 @@ function buildScifiOutpostTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Cycle Docking Beacon',
+            inspectText:
+              'The guidance switch plate is etched with orbital approach codes; a log strip shows the last shuttle cleared lock three before dusk.',
+            setsFlag: 'inspected_concourse_beacon',
+            iconKind: 'lore',
             impulsePrompt:
               'The amber guidance lamps along the docking pylon brighten in sequence, washing the grated deck in warm orange light',
           },
@@ -1190,6 +1214,10 @@ function buildScifiOutpostTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Open Misting Valve',
+            inspectText:
+              'Cool condensation beads along the brass valve rim; a brass maintenance tag notes mineral-rich condensate drawn from Ring Four.',
+            setsFlag: 'inspected_mister_valve',
+            iconKind: 'lore',
             impulsePrompt:
               'Fine silver mist rises across the citrus leaves, catching warm amber beams from the overhead grow lamps',
           },
@@ -1246,6 +1274,10 @@ function buildScifiOutpostTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Align Dish Gimbal',
+            inspectText:
+              'The relay dial locks onto an outer-rim distress repeater; faint carrier tones pulse on the ceramic calibration scale.',
+            setsFlag: 'inspected_gimbal_switch',
+            iconKind: 'lore',
             impulsePrompt:
               'The brass-and-ceramic antenna gimbal turns smoothly into alignment as cool cyan reflections sweep the acoustic panels',
           },
@@ -1391,6 +1423,10 @@ function buildNoirDistrictTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Check Callbox Lamp',
+            inspectText:
+              'Rainwater beads on the iron callbox door; tucked inside the bezel is a penciled dockside slip timestamped 11:40 PM.',
+            setsFlag: 'inspected_street_callbox',
+            iconKind: 'lore',
             impulsePrompt:
               'The small frosted glass lamp atop the iron callbox flickers to life, casting warm ripples across the wet brick',
           },
@@ -1447,6 +1483,10 @@ function buildNoirDistrictTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Tilt Blinds',
+            inspectText:
+              'Parting the wooden slats reveals the reflection of Pier Nine across the wet roofs and a smudged initial pressed into the sill dust.',
+            setsFlag: 'inspected_blind_cord',
+            iconKind: 'lore',
             impulsePrompt:
               'The wooden venetian blinds tilt smoothly, sweeping bright diagonal bands of streetlamp glow across the mahogany desk',
           },
@@ -1515,6 +1555,10 @@ function buildNoirDistrictTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Pour Hot Coffee',
+            inspectText:
+              'A fresh pot hisses behind the counter beside a matchbook stamped with the Rainline Pier emblem.',
+            setsFlag: 'inspected_coffee_urn',
+            iconKind: 'lore',
             impulsePrompt:
               'Warm curls of white steam billow upward from the chrome urn, catching the golden glow of the diner pendants',
           },
@@ -1660,6 +1704,10 @@ function buildDesertFrontierTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Ring Copper Chimes',
+            inspectText:
+              'Each hammered copper tube is stamped with caravan waypoints marking the high salt pass and the cistern rest stops.',
+            setsFlag: 'inspected_plaza_chimes',
+            iconKind: 'lore',
             impulsePrompt:
               'The hammered copper chimes sway gently in the sunlit breeze, flashing warm bronze highlights across the plastered arcade',
           },
@@ -1728,6 +1776,10 @@ function buildDesertFrontierTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Kindle Hanging Lantern',
+            inspectText:
+              'The pierced brass filigree casts constellation arcs used by night caravans crossing the southern dunes.',
+            setsFlag: 'inspected_brass_lantern',
+            iconKind: 'lore',
             impulsePrompt:
               'Warm star-shaped patterns of amber light bloom outward across the vaulted plaster dome from the pierced brass lantern',
           },
@@ -1784,6 +1836,10 @@ function buildDesertFrontierTemplateBody(projectName: string): Pick<
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Turn Sluice Wheel',
+            inspectText:
+              'Chiseled tally marks beside the bronze lever track the seasonal spring level feeding Sunwell Oasis.',
+            setsFlag: 'inspected_sluice_lever',
+            iconKind: 'lore',
             impulsePrompt:
               'The spoked bronze waterwheel turns smoothly, sending shimmering turquoise ripples along the limestone vault',
           },
@@ -1860,6 +1916,287 @@ function buildDesertFrontierTemplateBody(projectName: string): Pick<
   };
 }
 
+function buildGothicCloisterTemplateBody(projectName: string): Pick<
+  WalkWorldProject,
+  'startingRoomId' | 'districts' | 'rooms' | 'exits' | 'buildings' | 'hubs'
+> {
+  return {
+    startingRoomId: 'cloister-square',
+    districts: [
+      {
+        id: 'cloister-quarter',
+        name: 'Old Cloister Quarter',
+        architecturePrompt:
+          'Weathered limestone arches, pointed gables, damp flagstones, and wrought-iron sconces',
+        moodPrompt: 'Moonlit dusk settling over an austere nocturnal stone parish',
+        safety: 'tense',
+        tags: ['gothic', 'hub'],
+      },
+    ],
+    rooms: [
+      {
+        id: 'cloister-square',
+        name: 'Cloister Square',
+        scaleKind: 'courtyard',
+        districtId: 'cloister-quarter',
+        graphRect: { gridX: 12, gridY: 2, gridWidth: 18, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing on moonlit flagstones inside a weathered gothic cloister square at night',
+        architectureAndMaterials:
+          'Pointed limestone arcades, ivy-draped buttresses, and wrought-iron lantern brackets frame a quiet stone courtyard beneath a vaulted belfry.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'cool silver moonlight across damp limestone flagstones meeting warm amber tallow lantern pools',
+          weatherPrompt: 'Low nocturnal mist threading softly between weathered stone buttresses',
+          foleyAudioCues: [
+            'measured footsteps echoing across damp limestone cobbles',
+            'distant iron bell resonance drifting over the cloister',
+            'night breeze rustling ivy along weathered masonry',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'weathered-font',
+            name: 'Carved Stone Font',
+            visualPrompt:
+              'a mossy octagonal limestone basin etched with worn liturgical reliefs at the center of the courtyard',
+            distanceHint: 'midground',
+          },
+        ],
+        occupants: [
+          {
+            id: 'sexton-alder',
+            name: 'Sexton Alder',
+            role: 'npc',
+            appearancePrompt:
+              'a stooped parish sexton in a heavy charcoal wool cloak holding a ring of blackened iron keys',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Keep your lantern steady, traveler. The belfry chapel candles still burn, and the scriptorium keeper stays late over the ledgers.',
+            engineEntityId: 'sexton-alder',
+          },
+        ],
+        interactables: [
+          {
+            id: 'cloister-cresset',
+            name: 'Wrought-Iron Cresset',
+            visualPrompt: 'a hammered iron tallow cresset mounted beside the carved stone font',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Lift Cloister Lantern',
+            inspectText:
+              'Soot-darkened iron bands clasp the parish crest of three hooded bells; fresh wax drips show the watch passed minutes ago.',
+            setsFlag: 'inspected_cloister_cresset',
+            iconKind: 'lore',
+            impulsePrompt:
+              'The wrought-iron cresset flares warmly, throwing amber shadows across the moonlit limestone arches',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-cloister-cresset',
+              triggerSubject: 'the wrought-iron cresset beside the carved stone font',
+              effectDescription:
+                'its warm tallow flame steadies and brightens against the cool silver mist',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'belfry-chapel',
+        name: 'Belfry Chapel',
+        scaleKind: 'interior-room',
+        districtId: 'cloister-quarter',
+        graphRect: { gridX: 2, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing inside a quiet vaulted gothic belfry chapel lit by tiered beeswax candles',
+        architectureAndMaterials:
+          'Ribbed limestone vaults, scarred oak pews, and narrow lancet windows frame a wrought-iron chandelier and braided bell ropes.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'warm amber candlelight pooling around dark oak pews beneath silver lancet moonbeams',
+          foleyAudioCues: [
+            'soft footsteps echoing off cold flagstone aisles',
+            'quiet crackle of beeswax candles in iron stands',
+            'faint hemp creak of bell ropes swaying overhead',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'chapel-chancel-altar',
+            name: 'Limestone Chancel Altar',
+            visualPrompt:
+              'a weathered limestone altar draped in charcoal linen beneath iron candelabra',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [
+          {
+            id: 'cantor-vesper',
+            name: 'Cantor Vesper',
+            role: 'merchant',
+            appearancePrompt:
+              'a solemn gothic archivist and chandler in dark layered robes tending tallow tapers beside the chancel',
+            waitForTrigger: true,
+            greetingDialogue:
+              'Quiet in the nave tonight. The bell rope holds an old inscription if you care to look closer.',
+            engineEntityId: 'cantor-vesper',
+          },
+        ],
+        interactables: [
+          {
+            id: 'belfry-bell-rope',
+            name: 'Braided Bell Rope',
+            visualPrompt: 'a thick hemp bell rope hanging beside a carved stone pillar',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Inspect Bell Rope',
+            inspectText:
+              'Woven brass thread marks the vigil pull; a Latin date carved into the stone boss beneath reads MDCCXLI.',
+            setsFlag: 'inspected_belfry_bell_rope',
+            iconKind: 'lore',
+            impulsePrompt:
+              'A deep muted bronze resonance vibrates down from the high belfry as candle flames tremble',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-belfry-candles',
+              triggerSubject: 'the iron candelabra along the limestone chancel altar',
+              effectDescription:
+                'the tiered beeswax flames rise together, warming the vaulted stone ribs',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+      {
+        id: 'ossuary-scriptorium',
+        name: 'Ossuary Scriptorium',
+        scaleKind: 'interior-room',
+        districtId: 'cloister-quarter',
+        graphRect: { gridX: 22, gridY: 16, gridWidth: 16, gridHeight: 10 },
+        povOpeningClause:
+          'First-person POV standing inside a vaulted gothic scriptorium lined with iron-bound ledgers',
+        architectureAndMaterials:
+          'Tall stone alcoves stacked with vellum folios, iron inkwells, and oak lectern desks stretch beneath low ribbed arches.',
+        ambient: {
+          timeOfDay: 'night',
+          lightingPrompt:
+            'focused amber tallow lamps gleaming across brass clasps and aged vellum pages',
+          foleyAudioCues: [
+            'dry rustle of parchment folios settling on oak lecterns',
+            'quiet footsteps along worn slate floor slabs',
+            'distant night wind murmuring through a high slit window',
+          ],
+        },
+        landmarks: [
+          {
+            id: 'iron-codex-lectern',
+            name: 'Iron-Clasped Lectern',
+            visualPrompt:
+              'a heavy carved oak lectern holding an open iron-bound parish chronicle beneath a hanging lamp',
+            distanceHint: 'far',
+          },
+        ],
+        occupants: [],
+        interactables: [
+          {
+            id: 'parish-chronicle',
+            name: 'Iron-Bound Parish Chronicle',
+            visualPrompt: 'a thick vellum codex with oxidized brass clasps resting open on the lectern',
+            distanceHint: 'far',
+            actionKey: 'KeyE',
+            actionLabel: 'Read Parish Chronicle',
+            inspectText:
+              'Faded iron-gall ink chronicles the founding of Ashen Cloister and notes a sealed undercroft beneath the north archway.',
+            setsFlag: 'inspected_parish_chronicle',
+            iconKind: 'lore',
+            impulsePrompt:
+              'The iron-bound pages settle open as warm lamp light picks out the gilded vermilion initials',
+          },
+        ],
+        neural: {
+          causalRules: [
+            {
+              id: 'rule-scriptorium-lamp',
+              triggerSubject: 'the carved oak lectern holding the parish chronicle',
+              effectDescription:
+                'warm amber lamp light brightens across the open vellum pages and iron clasps',
+              spawnFarFromPlayer: true,
+              enabled: true,
+            },
+          ],
+          negativePromptHints: [...DEFAULT_NEGATIVE_PROMPT_HINTS],
+        },
+      },
+    ],
+    exits: [
+      {
+        id: 'cloister-square--belfry-chapel',
+        fromRoomId: 'cloister-square',
+        toRoomId: 'belfry-chapel',
+        bidirectional: true,
+        kind: 'archway',
+        visualPortalPrompt:
+          'a pointed limestone chapel archway framed by iron-banded oak doors and glowing lancets',
+        transitionLabel: 'Enter Belfry Chapel',
+        transitionNarration:
+          'Heavy iron hinges yield quietly as beeswax warmth and quiet stone echoes greet you inside the chapel.',
+      },
+      {
+        id: 'cloister-square--ossuary-scriptorium',
+        fromRoomId: 'cloister-square',
+        toRoomId: 'ossuary-scriptorium',
+        bidirectional: true,
+        kind: 'door',
+        visualPortalPrompt:
+          'a recessed vaulted oak doorway beneath a carved limestone lintel and hanging lantern',
+        transitionLabel: 'Enter Ossuary Scriptorium',
+        transitionNarration:
+          'You step down beneath the ribbed arch into the cool hush of vellum and iron-gall ink.',
+      },
+    ],
+    buildings: [
+      {
+        id: 'bldg-belfry-chapel',
+        name: 'Belfry Chapel',
+        exteriorRoomId: 'cloister-square',
+        interiorRoomId: 'belfry-chapel',
+        entryExitId: 'cloister-square--belfry-chapel',
+        facadeVisualPrompt:
+          'the pointed limestone gable facade of the Belfry Chapel with amber rose glass',
+      },
+      {
+        id: 'bldg-ossuary-scriptorium',
+        name: 'Ossuary Scriptorium',
+        exteriorRoomId: 'cloister-square',
+        interiorRoomId: 'ossuary-scriptorium',
+        entryExitId: 'cloister-square--ossuary-scriptorium',
+        facadeVisualPrompt:
+          'the low buttressed limestone facade of the Ossuary Scriptorium with iron lantern brackets',
+      },
+    ],
+    hubs: [
+      {
+        id: 'hub-cloister',
+        name: `${projectName} Square`,
+        roomId: 'cloister-square',
+        services: ['sanctuary', 'archives', 'candles'],
+      },
+    ],
+  };
+}
+
 /**
  * Create a starter 3-room walkable town demonstrating street/courtyard <-> interior links ($0 offline).
  * Defaults to `'harbor-frontier'` when `templateId` is omitted so existing callers behave identically.
@@ -1875,6 +2212,18 @@ export function createStarterTownProject(
   const id = slugifyId(resolvedName, slugifyId(meta.defaultProjectName, 'harbor-crossing'));
   const preset = selectDefaultArtPreset(resolvedGenre);
 
+  if (templateId === 'gothic-cloister') {
+    return WalkWorldProjectSchema.parse({
+      schemaVersion: '1.0.0',
+      id,
+      name: resolvedName,
+      genre: resolvedGenre,
+      tones: [...preset.tones],
+      artPresetId: preset.id,
+      artDirectionPrompt: preset.artDirectionPrompt,
+      ...buildGothicCloisterTemplateBody(resolvedName),
+    });
+  }
   if (templateId === 'scifi-outpost') {
     return WalkWorldProjectSchema.parse({
       schemaVersion: '1.0.0',
@@ -1978,6 +2327,10 @@ export function createStarterTownProject(
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Stoke Brazier',
+            inspectText:
+              'Salt-crusted coals glow inside the watch brazier; the harbor master stamps tide marks along its iron rim each dusk.',
+            setsFlag: 'inspected_square_brazier',
+            iconKind: 'lore',
             impulsePrompt: 'The iron watch brazier surges with bright orange embers, sending warm sparks upward into the mist',
           },
         ],
@@ -2039,6 +2392,10 @@ export function createStarterTownProject(
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Stir Hearth Coals',
+            inspectText:
+              'Spiced harbor broth simmers above oak embers; a folded shipping tally tucked beside the mantle mentions delayed brass clockwork.',
+            setsFlag: 'inspected_hearth_kettle',
+            iconKind: 'lore',
             impulsePrompt: 'Bright golden flames leap up around the iron kettle as steam curls toward the oak mantle',
           },
         ],
@@ -2090,6 +2447,10 @@ export function createStarterTownProject(
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: 'Turn Brass Lever',
+            inspectText:
+              'Fine vernier graduations along the brass lever align the harbor tide rings with the winter solstice eclipse.',
+            setsFlag: 'inspected_orrery_crank',
+            iconKind: 'lore',
             impulsePrompt: 'The geared brass rings of the orrery begin rotating smoothly with a resonant metallic chime',
           },
         ],
