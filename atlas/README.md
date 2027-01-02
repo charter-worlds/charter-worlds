@@ -1,22 +1,28 @@
 # charter-worlds: how it works
 
-Mapped at 2027-01-01 from commit 1a450fc by Atlas 1.30.0.
+Mapped at 2027-01-02 from commit 573d791 by Atlas 1.30.0.
 
 ## What this is
 
 Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter (written by a person)
 
-14 parts, mostly TypeScript (218 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.
+14 parts, mostly TypeScript (219 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2027-01-01 (61d1396)
+## What changed since 2027-01-01 (1a450fc)
 
-- CI now also runs scripts/stage-scoped.mjs.
-- 1 file added and 25 changed content, across 5 parts.
+- CI now also runs test/wave-g9-security-audit.test.ts.
+- Release now also runs test/wave-g9-security-audit.test.ts.
+- ART.md is now read by test/wave-g9-security-audit.test.ts.
+- In src/server/cli.ts, `runCli` gained a step, `getProject`, before `bridgeStarterPack`.
+- In src/server/cli.ts, `runCli` lost a step, `isInitGenreKey`.
+- In src/server/starter-pack-bridge.ts, `bridgeStarterPack` gained a step, `parseWalkWorldProject`, before `includes`.
+- And 2 more changes to the order of work.
+- 2 files added and 59 changed content, across 9 parts.
 
 ## What comes in
 
-1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 209 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more.
-2. **Release.** By hand. On a tag push, it runs scripts/generate-prod-sbom.mjs, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 208 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more.
+1. **CI.** On a pull request; on a push to main; or by hand. Runs bench/colab/run_eval.py, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 210 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 100 more.
+2. **Release.** By hand. On a tag push, it runs scripts/generate-prod-sbom.mjs, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 209 more; checks eslint.config.mjs, playwright.config.ts, scripts/ and 100 more.
 3. **Stabilization Soak.** On a schedule (`17 7 * * *`); or by hand. Runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 136 more.
 4. **Deploy site to GitHub Pages.** On a push to main touching 19 paths; or by hand. Runs scripts/overlay-pages-demo.mjs, scripts/verify-site-docs.mjs, src/server/cli.ts and 118 more.
 5. **Fuzz.** On a schedule (`17 5 * * 0`), Sunday at 05:17 UTC; or by hand. Runs test/fuzz/colmap-parser.fuzz.test.ts, test/fuzz/image-codecs.fuzz.test.ts, test/fuzz/importers-and-paths.fuzz.test.ts and 15 more.
@@ -28,17 +34,17 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 ## What happens through CI
 
-1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, 4 files in scripts, src/server/cli.ts in server, vite.config.ts and vite.player.config.ts in the repository root, site/astro.config.mjs and site/src/ in the site, and 200 files in 2 more places; it checks eslint.config.mjs, playwright.config.ts and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
+1. The workflow runs bench/colab/run_eval.py and bench/colab/test_bench_cpu.py in bench, 4 files in scripts, src/server/cli.ts in server, vite.config.ts and vite.player.config.ts in the repository root, site/astro.config.mjs and site/src/ in the site, and 201 files in 2 more places; it checks eslint.config.mjs, playwright.config.ts and vitest.config.ts in the repository root, scripts/ in scripts, and test/ in test.
    1. Inside src/server/cli.ts, `runCli` does, in order:
       1. `auditProjectWorkspace`
-      2. `bridgeStarterPack`
-      3. `includes` (shared)
-      4. `inspectColmapDir`
-      5. `bakeProjectVoices`
-      6. `isBakePreset`
-      7. `normalizeColabBakeConfig`
-      8. `bakeRoomLocal`
-      9. `isInitGenreKey`
+      2. `getProject` (ProjectStore)
+      3. `bridgeStarterPack`
+      4. `includes` (shared)
+      5. `inspectColmapDir`
+      6. `bakeProjectVoices`
+      7. `isBakePreset`
+      8. `normalizeColabBakeConfig`
+      9. `bakeRoomLocal`
       10. `isInitGenreKey`
    2. Or, when `!(SPDX_ASSET_LICENSES as readonly string[]).includes(trimme…`, `runCli` does `join` (shared) instead.
    3. Or, when `importSpriteCmd`, `runCli` does `getProject` (ProjectStore), `sortDirectionalFramePaths`, `stitchTurnaroundFramesToPng`, `inferAssetLicenseProvenance` (shared), `saveOccupantSprite` (ProjectStore) and `saveHotspotSprite` (ProjectStore) instead.
@@ -58,7 +64,7 @@ CI writes nothing this map can see.
 
 ## The other doors
 
-**Release** runs scripts/generate-prod-sbom.mjs, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 208 more and checks eslint.config.mjs, playwright.config.ts, scripts/ and 99 more on a tag push, runs git, publishes a package to npm, chosen at run time, creates a GitHub release, and uploads files to the release.
+**Release** runs scripts/generate-prod-sbom.mjs, scripts/stage-scoped.mjs, scripts/verify-notices.mjs and 209 more and checks eslint.config.mjs, playwright.config.ts, scripts/ and 100 more on a tag push, runs git, publishes a package to npm, chosen at run time, creates a GitHub release, and uploads files to the release.
 
 **Stabilization Soak** runs scripts/run-soak-checks.mjs, scripts/verify-reproducible-build.mjs, scripts/verify-site-docs.mjs and 136 more, and runs git.
 
@@ -89,11 +95,11 @@ CI writes nothing this map can see.
 
 ## What tends to change together
 
+- **src/player/drawer-a11y.ts** and **src/player/rpg-drawers.ts** changed together in 5 of 6 commits, inside the player part.
+- **src/client/components/stage/StudioDialogueDrawer.tsx** and **src/player/dialogue-drawer.ts** changed together in 6 of 8 commits, and the client part and the player part import each other.
+- **src/player/dialogue-drawer.ts** and **src/player/drawer-a11y.ts** changed together in 6 of 8 commits, inside the player part.
 - **bench/colab/gpu_iris.py** and **bench/colab/gpu_zing.py** changed together in 5 of 7 commits, inside the bench part.
-- **src/client/components/stage/StudioDialogueDrawer.tsx** and **src/player/dialogue-drawer.ts** changed together in 5 of 7 commits, and the client part and the player part import each other.
-- **src/player/dialogue-drawer.ts** and **src/player/drawer-a11y.ts** changed together in 5 of 7 commits, inside the player part.
-- **src/client/components/stage/StudioRpgDrawers.tsx** and **src/player/drawer-a11y.ts** changed together in 4 of 6 commits, and the client part and the player part import each other.
-- **src/server/engine-templates/guides.ts** and **src/shared/glb-writer.ts** changed together in 4 of 6 commits, and the server part imports the shared part.
+- **src/client/components/stage/StudioRpgDrawers.tsx** and **src/player/drawer-a11y.ts** changed together in 5 of 7 commits, and the client part and the player part import each other.
 
 Confidence is low: fewer than 25 source files reach 10 revisions in the window.
 
@@ -118,7 +124,7 @@ No two parts export a helper that looks alike.
 
 ## Hand-authored
 
-People write .github/, docs/, fixtures/, the repository root and site/; 21 writes with paths built at run time may land here.
+People write .github/, docs/, fixtures/, the repository root and site/; 23 writes with paths built at run time may land here.
 
 ## Where to start
 
@@ -129,12 +135,12 @@ Read those in order to follow one pull request end to end.
 ## What this map cannot see
 
 - 10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.
-- 21 writes and 51 reads use paths built at run time and are not named here.
-- 84 writes and 146 reads go to a path their caller passes, not to this repository.
+- 23 writes and 53 reads use paths built at run time and are not named here.
+- 88 writes and 148 reads go to a path their caller passes, not to this repository.
 - 13 writes and 24 reads go to a temporary directory, not to this repository.
 - 15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.
-- 8 reads go to the directory the command is run in, not to this repository.
-- 80 commands are built at run time and not followed, 67 of them in tests.
+- 9 reads go to the directory the command is run in, not to this repository.
+- 81 commands are built at run time and not followed, 68 of them in tests.
 - Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window.
 
 Regenerate with `npx --yes @dogfood-lab/atlas map`.

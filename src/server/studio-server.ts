@@ -214,7 +214,7 @@ export interface StudioServerInstance {
 }
 
 function isLoopbackHost(host: string): boolean {
-  return host === '127.0.0.1' || host === 'localhost' || host === '::1';
+  return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
 }
 
 function isAllowedOrigin(origin: string | undefined): boolean {
@@ -240,27 +240,87 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(payload);
 }
 
-async function readRawBody(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
+async function readRawBody(
+  req: IncomingMessage,
+  maxBytes: number,
+  inactivityTimeoutMs: number = 30_000,
+): Promise<Buffer> {
   const declaredLen = Number(req.headers['content-length']);
   if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
     req.resume();
     throw new Error('PAYLOAD_TOO_LARGE');
   }
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
-    total += buf.byteLength;
-    if (total > maxBytes) {
-      throw new Error('PAYLOAD_TOO_LARGE');
-    }
-    chunks.push(buf);
-  }
-  return Buffer.concat(chunks);
+  return new Promise<Buffer>((resolveBody, rejectBody) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanup = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      req.off('data', onData);
+      req.off('end', onEnd);
+      req.off('error', onError);
+      req.off('aborted', onAborted);
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      rejectBody(err);
+    };
+
+    const armTimer = () => {
+      if (timer) clearTimeout(timer);
+      if (inactivityTimeoutMs > 0) {
+        timer = setTimeout(() => {
+          req.destroy();
+          fail(new Error('REQUEST_TIMEOUT'));
+        }, inactivityTimeoutMs);
+        timer.unref?.();
+      }
+    };
+
+    const onData = (chunk: Buffer | string) => {
+      armTimer();
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk;
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        req.resume();
+        fail(new Error('PAYLOAD_TOO_LARGE'));
+        return;
+      }
+      chunks.push(buf);
+    };
+
+    const onEnd = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolveBody(Buffer.concat(chunks));
+    };
+
+    const onError = (err: Error) => fail(err);
+    const onAborted = () => fail(new Error('REQUEST_ABORTED'));
+
+    armTimer();
+    req.on('data', onData);
+    req.once('end', onEnd);
+    req.once('error', onError);
+    req.once('aborted', onAborted);
+  });
 }
 
-async function readJsonBody(req: IncomingMessage, maxBytes: number = MAX_JSON_BODY_BYTES): Promise<unknown> {
-  const raw = await readRawBody(req, maxBytes);
+async function readJsonBody(
+  req: IncomingMessage,
+  maxBytes: number = MAX_JSON_BODY_BYTES,
+  inactivityTimeoutMs: number = 30_000,
+): Promise<unknown> {
+  const raw = await readRawBody(req, maxBytes, inactivityTimeoutMs);
   const text = raw.toString('utf8').trim();
   if (!text) return {};
   return JSON.parse(text);
@@ -523,6 +583,17 @@ export async function createStudioServer(
 
       // 1. Bootstrap & health
       if (method === 'GET' && pathname === '/api/bootstrap') {
+        if (
+          (Boolean(options.allowNonLoopback) || !isLoopbackHost(host)) &&
+          !verifyCsrfToken(req.headers['x-charter-token'], csrfToken)
+        ) {
+          sendJson(res, 401, {
+            error: 'AUTH_REQUIRED',
+            message:
+              'Non-loopback bootstrap requires a valid X-Charter-Token header (printed on Studio startup).',
+          });
+          return;
+        }
         sendJson(res, 200, {
           appName: 'Charter Worlds',
           phase: 'Track A — Unified Binary Stage (Open-Source First + Premium Cloud)',
@@ -798,6 +869,13 @@ export async function createStudioServer(
       // 5b. Non-disruptive Local Open-Source Worker Probe: GET /api/worker/probe
       if (method === 'GET' && pathname === '/api/worker/probe') {
         const customUrl = urlObj.searchParams.get('workerUrl') ?? undefined;
+        if (customUrl !== undefined && !verifyCsrfToken(req.headers['x-charter-token'], csrfToken)) {
+          sendJson(res, 403, {
+            error: 'INVALID_CSRF_TOKEN',
+            message: 'Custom workerUrl probe requires a valid X-Charter-Token header.',
+          });
+          return;
+        }
         if (!relayRef) {
           sendJson(res, 503, { error: 'RELAY_NOT_READY', message: 'Stage relay not attached' });
           return;
@@ -1609,15 +1687,7 @@ export async function createStudioServer(
         if (method === 'POST') {
           const contentType = String(req.headers['content-type'] ?? '').toLowerCase();
           const isJsonSplatUpload = contentType.includes('application/json');
-          if (isJsonSplatUpload && !splatIngestMutex.tryAcquire()) {
-            req.resume();
-            res.setHeader('Connection', 'close');
-            sendJson(res, 429, {
-              error: 'INGEST_BUSY',
-              message: 'Another splat ingest is currently in progress; wait a moment and retry.',
-            });
-            return;
-          }
+          let jsonMutexAcquired = false;
 
           try {
             let splatBuffer: Buffer;
@@ -1631,8 +1701,13 @@ export async function createStudioServer(
               | undefined;
 
             if (isJsonSplatUpload) {
-              // Base64 expands by ~33%; keep JSON upload strictly capped at <= splatMaxBytes (96 MiB)
-              const body = (await readJsonBody(req, Math.ceil(splatMaxBytes * 1.38))) as {
+              // Read and decode the JSON body BEFORE acquiring splatIngestMutex so slow HTTP
+              // clients cannot starve concurrent splat uploads.
+              const body = (await readJsonBody(
+                req,
+                Math.ceil(splatMaxBytes * 1.38),
+                splatIngestTimeoutMs,
+              )) as {
                 base64Data?: string;
                 format?: SplatFormat;
                 generatorId?: string;
@@ -1658,6 +1733,15 @@ export async function createStudioServer(
               generatorId = body.generatorId;
               sourceAnchorSha256 = body.sourceAnchorSha256;
               spawnPose = body.spawnPose;
+              if (!splatIngestMutex.tryAcquire()) {
+                res.setHeader('Connection', 'close');
+                sendJson(res, 429, {
+                  error: 'INGEST_BUSY',
+                  message: 'Another splat ingest is currently in progress; wait a moment and retry.',
+                });
+                return;
+              }
+              jsonMutexAcquired = true;
             } else {
               const compactMode = parseCompactMode(urlObj.searchParams.get('compact'));
               const qFmt = urlObj.searchParams.get('format');
@@ -1804,7 +1888,7 @@ export async function createStudioServer(
             }
             return;
           } finally {
-            if (isJsonSplatUpload) {
+            if (jsonMutexAcquired) {
               splatIngestMutex.release();
             }
           }
@@ -2009,6 +2093,13 @@ export async function createStudioServer(
         sendJson(res, 413, {
           error: 'PAYLOAD_TOO_LARGE',
           message: 'Request body exceeds upload size limit',
+        });
+        return;
+      }
+      if (err instanceof Error && err.message === 'REQUEST_TIMEOUT') {
+        sendJson(res, 408, {
+          error: 'REQUEST_TIMEOUT',
+          message: 'Request body timed out due to inactivity.',
         });
         return;
       }

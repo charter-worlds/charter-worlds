@@ -250,7 +250,10 @@ export async function probeLocalWorker(
   opts?: ApiRequestOptions,
 ): Promise<WorkerProbeResult> {
   const query = workerUrl ? `?workerUrl=${encodeURIComponent(workerUrl)}` : '';
-  return requestJson<WorkerProbeResult>(`/api/worker/probe${query}`, undefined, opts);
+  const init: RequestInit | undefined = cachedCsrfToken
+    ? { headers: { 'X-Charter-Token': cachedCsrfToken } }
+    : undefined;
+  return requestJson<WorkerProbeResult>(`/api/worker/probe${query}`, init, opts);
 }
 
 export async function listProjects(opts?: ApiRequestOptions): Promise<ProjectSummary[]> {

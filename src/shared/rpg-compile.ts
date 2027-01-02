@@ -701,21 +701,20 @@ export function normalizeQuestForEngine(q: RpgQuestDefinition): {
 export function normalizeEffectForEngine(ef: RpgEffectDefinition): CompiledEffectDefinition {
   const t = ef.type.trim().toLowerCase();
   const p = { ...ef.params };
-
+  const fk = () => String(p.key ?? p.flag ?? p.flagId ?? p.id ?? '').trim();
+  let type = ef.type.trim();
+  let params: Record<string, RpgScalarValue> = p;
   if (t === 'set-flag' || t === 'set-global' || t === 'zone-flag' || t === 'set-zone-state' || t === 'grant-flag') {
-    const key = String(p.key ?? p.flag ?? p.flagId ?? p.id ?? '').trim();
-    const value = p.value !== undefined ? p.value : true;
-    return {
-      type: 'set-global',
-      ...(ef.target ? { target: ef.target } : {}),
-      params: { key, value },
-    };
+    type = 'set-global';
+    params = { key: fk(), value: p.value ?? true };
+  } else if (t === 'clear-flag' || t === 'unset-flag' || t === 'remove-flag') {
+    type = 'clear-flag';
+    p.key = fk();
+  } else if (t === 'remove-item' || t === 'consume-item' || t === 'take-item') {
+    type = 'remove-item';
+    p.itemId = String(p.itemId ?? p.id ?? p.item ?? '').trim();
   }
-  return {
-    type: ef.type.trim(),
-    ...(ef.target ? { target: ef.target } : {}),
-    params: p,
-  };
+  return ef.target ? { type, target: ef.target, params } : { type, params };
 }
 
 /**

@@ -605,7 +605,9 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
 
     // 1. Worker probe rejects non-loopback URL cleanly via HTTP /api/worker/probe
     const badProbe = (await (
-      await fetch(`${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent('ws://evil.example:8090')}`)
+      await fetch(`${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent('ws://evil.example:8090')}`, {
+        headers: { 'X-Charter-Token': srv.csrfToken },
+      })
     ).json()) as { online: boolean; error?: string };
     expect(badProbe.online).toBe(false);
     expect(badProbe.error).toMatch(/loopback/i);
@@ -647,7 +649,9 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
 
     // Online idle probe succeeds cleanly
     const onlineProbe = (await (
-      await fetch(`${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent(workerUrl)}`)
+      await fetch(`${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent(workerUrl)}`, {
+        headers: { 'X-Charter-Token': srv.csrfToken },
+      })
     ).json()) as { online: boolean; busy: boolean; worker?: { modelId: string } };
     expect(onlineProbe.online).toBe(true);
     expect(onlineProbe.busy).toBe(false);
@@ -739,7 +743,9 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
 
     // While active, /api/worker/probe returns busy=true from RAM without opening a second socket
     const busyProbe = (await (
-      await fetch(`${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent(workerUrl)}`)
+      await fetch(`${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent(workerUrl)}`, {
+        headers: { 'X-Charter-Token': srv.csrfToken },
+      })
     ).json()) as { online: boolean; busy: boolean };
     expect(busyProbe.online).toBe(true);
     expect(busyProbe.busy).toBe(true);
@@ -867,20 +873,22 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
     process.env.CHARTER_OS_WORKER_TOKEN = 'test-worker-shared-secret';
 
     try {
-      const paths = createTempPaths();
-      const srv = await createStudioServer({
-        host: '127.0.0.1',
-        port: 0,
-        ...paths,
-      });
-      runningServers.push(srv);
-
       const seenHeaders: Array<{ authorization: string | undefined; origin: string | undefined }> = [];
       const workerWss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
       mockWorkers.push(workerWss);
       await new Promise<void>((res) => workerWss.once('listening', () => res()));
       const workerAddr = workerWss.address();
       const workerPort = typeof workerAddr === 'object' && workerAddr ? workerAddr.port : 0;
+      const workerUrl = `ws://127.0.0.1:${workerPort}`;
+
+      const paths = createTempPaths();
+      const srv = await createStudioServer({
+        host: '127.0.0.1',
+        port: 0,
+        defaultOpenSourceWorkerUrl: workerUrl,
+        ...paths,
+      });
+      runningServers.push(srv);
 
       workerWss.on('connection', (w, req) => {
         seenHeaders.push({
@@ -904,11 +912,10 @@ describe('Track A Unified Binary WS Stage Relay (Stub + Open-Source Worker + Art
         );
       });
 
-      const workerUrl = `ws://127.0.0.1:${workerPort}`;
-
       // 1) Probe connection (probeOpenSourceWorker)
       const probeRes = await fetch(
         `${srv.url}/api/worker/probe?workerUrl=${encodeURIComponent(workerUrl)}`,
+        { headers: { 'X-Charter-Token': srv.csrfToken } },
       );
       expect(probeRes.status).toBe(200);
       const probeJson = (await probeRes.json()) as { online: boolean; busy: boolean };

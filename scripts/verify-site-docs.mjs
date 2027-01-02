@@ -912,6 +912,14 @@ export async function verifySiteDocs(options = {}) {
           sentinel.aggroRadiusMeters = 4.5;
           sentinel.lootItemIds = ['monastery-tonic'];
         }
+        const sentinelAnchor = naveRoom.neural?.bakedSplat?.occupantAnchors?.['oathbound-sentinel'];
+        if (sentinelAnchor?.standeeVisual) {
+          sentinelAnchor.standeeVisual.turnaroundCalibration = {
+            footBaselineRatio: 0.08,
+            directionOrder: 'cw',
+            azimuthOffsetDeg: 0,
+          };
+        }
         const ledgerIa = naveRoom.interactables?.find((ia) => ia.id === 'altar-ledger');
         if (ledgerIa) {
           ledgerIa.setsFlag = ledgerIa.setsFlag ?? 'verify_ledger_read';
@@ -920,6 +928,13 @@ export async function verifySiteDocs(options = {}) {
         const ledgerPin = naveRoom.neural?.bakedSplat?.hotspotAnchors?.['altar-ledger'];
         if (ledgerPin && !ledgerPin.rpgTrigger) {
           ledgerPin.rpgTrigger = { verb: 'inspect' };
+        }
+        if (ledgerPin?.standeeVisual) {
+          ledgerPin.standeeVisual.turnaroundCalibration = {
+            footBaselineRatio: 0.08,
+            directionOrder: 'cw',
+            azimuthOffsetDeg: 0,
+          };
         }
         const firstExit = (project.exits ?? []).find((e) => e.fromRoomId === 'chapel-nave' || e.toRoomId === 'chapel-nave');
         if (firstExit) {

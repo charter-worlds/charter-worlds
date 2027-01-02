@@ -263,27 +263,31 @@ jobs:
           DIST_TAG: ${{ inputs.dist_tag || 'next' }}
         run: |
           set -euo pipefail
+          PKG_NAME="@charter-worlds/charter-worlds"
           RESOLVED_TAG="${DIST_TAG}"
           RESOLVED_VERSION=""
-          if VIEW_OUT=$(npm view "charter-worlds@${DIST_TAG}" version 2>/dev/null) && [ -n "${VIEW_OUT}" ]; then
+          if VIEW_OUT=$(npm view "${PKG_NAME}@${DIST_TAG}" version 2>/dev/null) && [ -n "${VIEW_OUT}" ]; then
             RESOLVED_VERSION="${VIEW_OUT}"
           elif [ "${DIST_TAG}" = "next" ]; then
-            echo "::notice::charter-worlds@next is not yet published on npm; falling back to @latest prior to RC tag push."
+            echo "::notice::${PKG_NAME}@next is not yet published on npm; falling back to @latest prior to RC tag push."
             RESOLVED_TAG="latest"
-            RESOLVED_VERSION=$(npm view "charter-worlds@latest" version)
+            RESOLVED_VERSION=$(npm view "${PKG_NAME}@latest" version)
           else
-            echo "::error::Requested npm dist-tag charter-worlds@${DIST_TAG} does not exist."
+            echo "::error::Requested npm dist-tag ${PKG_NAME}@${DIST_TAG} does not exist."
             exit 1
           fi
-          echo "Clean-room npm smoke: charter-worlds@${RESOLVED_VERSION} (@${RESOLVED_TAG})"
+          echo "Clean-room npm smoke: ${PKG_NAME}@${RESOLVED_VERSION} (@${RESOLVED_TAG})"
           rm -rf /tmp/cw-soak-npm
           mkdir -p /tmp/cw-soak-npm
           cd /tmp/cw-soak-npm
-          npx --yes "charter-worlds@${RESOLVED_VERSION}" --version
-          npx --yes "charter-worlds@${RESOLVED_VERSION}" init ./world --demo --living --json
-          npx --yes "charter-worlds@${RESOLVED_VERSION}" export player ./world --out ./player-out --commercial-only
+          npm init -y > /dev/null
+          npm install --ignore-scripts --no-audit --no-fund "${PKG_NAME}@${RESOLVED_VERSION}"
+          CW_BIN="./node_modules/.bin/charter-worlds"
+          "${CW_BIN}" --version
+          "${CW_BIN}" init ./world --demo --living --json
+          "${CW_BIN}" export player ./world --out ./player-out --commercial-only
           test -f ./player-out/index.html
-          npx --yes "charter-worlds@${RESOLVED_VERSION}" export engine ./world --target gltf --out ./gltf-out --commercial-only
+          "${CW_BIN}" export engine ./world --target gltf --out ./gltf-out --commercial-only
           test -f ./gltf-out/world.cw.json
           rm -rf /tmp/cw-soak-npm
           echo "SOAK_NPM_RESOLVED=${RESOLVED_VERSION} (@${RESOLVED_TAG})" >> "$GITHUB_ENV"

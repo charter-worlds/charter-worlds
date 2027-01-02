@@ -139,11 +139,27 @@ async function bootPlayer(): Promise<void> {
     }
     project = validatePlayerProject(await res.json());
   } catch (err) {
+    statusEl.setAttribute('role', 'alert');
+    statusEl.setAttribute('aria-live', 'assertive');
     setStatus(`Load error: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    bootOverlayEl.setAttribute('role', 'alert');
+    bootOverlayEl.setAttribute('aria-live', 'assertive');
+    bootOverlayEl.removeAttribute('aria-modal');
+    const topbarEl = document.querySelector<HTMLElement>('.player-topbar');
+    const footerEl = document.querySelector<HTMLElement>('.player-footer');
+    if (topbarEl) topbarEl.inert = false;
+    if (footerEl) footerEl.inert = false;
     bootTitleEl.textContent = 'Unable to Load World';
+    bootTitleEl.tabIndex = -1;
     bootSubtitleEl.textContent =
       'Serve this exported player folder over HTTP (e.g. GitHub Pages, itch.io, or charter-worlds play).';
-    bootEnterBtn.hidden = true;
+    bootEnterBtn.hidden = false;
+    bootEnterBtn.disabled = false;
+    bootEnterBtn.textContent = 'Retry Load';
+    bootEnterBtn.onclick = () => {
+      window.location.reload();
+    };
+    bootEnterBtn.focus();
     return;
   }
 
@@ -951,9 +967,11 @@ async function bootPlayer(): Promise<void> {
     if (!bootOverlayEl.hidden) {
       if (ev.altKey) return;
       if (ev.key === 'Tab') {
-        ev.preventDefault();
-        if (!bootEnterBtn.hidden) bootEnterBtn.focus();
-      } else if (ev.key === 'Enter' && !bootEnterBtn.hidden) {
+        if (!bootEnterBtn.hidden && !bootEnterBtn.disabled) {
+          ev.preventDefault();
+          bootEnterBtn.focus();
+        }
+      } else if (ev.key === 'Enter' && !bootEnterBtn.hidden && !bootEnterBtn.disabled) {
         ev.preventDefault();
         bootEnterBtn.click();
       }
