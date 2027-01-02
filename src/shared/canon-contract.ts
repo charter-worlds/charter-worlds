@@ -11,6 +11,7 @@ import {
   SafeRelativeAssetPathSchema,
   SpdxAssetLicenseSchema,
   type ProjectRpgConfig,
+  type RpgDialogueDefinition,
   type RpgItemDefinition,
   type RpgQuestDefinition,
 } from './living-schema.js';
@@ -649,35 +650,200 @@ export function importCanonManifestToProject(
     simplified.push('Synthesized 1 primary hub room (world manifest defines 0 location entities)');
   }
 
-  // Distribute characters & creatures across rooms deterministically
+  const roomById = new Map(rooms.map((r) => [r.id, r]));
+  const locationAliasToRoomId = new Map<string, string>();
+  for (const loc of locations) {
+    locationAliasToRoomId.set(loc.id.toLowerCase(), loc.id);
+    locationAliasToRoomId.set(safeProjectSlug(loc.name), loc.id);
+    for (const alias of loc.aliases ?? []) {
+      const a = alias.trim().toLowerCase();
+      if (a) {
+        locationAliasToRoomId.set(a, loc.id);
+        locationAliasToRoomId.set(safeProjectSlug(a), loc.id);
+      }
+    }
+  }
+
+  const resolveLocationToken = (raw: unknown): string | undefined => {
+    if (typeof raw !== 'string') return undefined;
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    if (roomById.has(trimmed)) return trimmed;
+    const lower = trimmed.toLowerCase();
+    return locationAliasToRoomId.get(lower) ?? locationAliasToRoomId.get(safeProjectSlug(trimmed));
+  };
+
+  const extractLinkedLocationIds = (entity: CanonEntity): string[] => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const addToken = (tok: unknown) => {
+      const resolved = resolveLocationToken(tok);
+      if (resolved && !seen.has(resolved)) {
+        seen.add(resolved);
+        out.push(resolved);
+      }
+    };
+    const payload = entity.payload;
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+      const p = payload as Record<string, unknown>;
+      for (const field of [
+        'location',
+        'locationId',
+        'location_id',
+        'room',
+        'roomId',
+        'room_id',
+        'homeLocation',
+        'home_location',
+        'locations',
+        'locationIds',
+        'connections',
+        'exits',
+        'neighbors',
+        'adjacent',
+        'connectedLocations',
+      ]) {
+        const val = p[field];
+        if (typeof val === 'string') {
+          addToken(val);
+        } else if (Array.isArray(val)) {
+          for (const item of val) {
+            if (typeof item === 'string') {
+              addToken(item);
+            } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+              const rec = item as Record<string, unknown>;
+              addToken(rec.target ?? rec.to ?? rec.roomId ?? rec.locationId ?? rec.entityId ?? rec.id);
+            }
+          }
+        }
+      }
+      if (Array.isArray(p.relationships)) {
+        for (const rel of p.relationships) {
+          if (rel && typeof rel === 'object' && !Array.isArray(rel)) {
+            const rec = rel as Record<string, unknown>;
+            addToken(rec.target ?? rec.to ?? rec.entityId ?? rec.id ?? rec.location);
+          }
+        }
+      }
+    }
+    for (const dep of entity.dependsOn) {
+      addToken(dep);
+    }
+    return out;
+  };
+
+  // Map factions to rooms when they link to locations so entities depending on a faction inherit placement
+  const entityRoomMap = new Map<string, string>();
+  for (const loc of locations) {
+    entityRoomMap.set(loc.id, loc.id);
+  }
+  for (const fac of factions) {
+    const linked = extractLinkedLocationIds(fac)[0];
+    if (linked) entityRoomMap.set(fac.id, linked);
+  }
+
+  const resolveEntityRoom = (entity: CanonEntity, fallbackIdx: number): RoomNode => {
+    const directLoc = extractLinkedLocationIds(entity)[0];
+    if (directLoc && roomById.has(directLoc)) {
+      return roomById.get(directLoc)!;
+    }
+    for (const dep of entity.dependsOn) {
+      const mapped = entityRoomMap.get(dep);
+      if (mapped && roomById.has(mapped)) {
+        return roomById.get(mapped)!;
+      }
+    }
+    return rooms[fallbackIdx % rooms.length]!;
+  };
+
+  // Assign characters & creatures to rooms via location links (falling back to round-robin only when unlinked)
+  const rpgDialogues: RpgDialogueDefinition[] = [];
+  const characterFlagById = new Map<string, string>();
   for (let i = 0; i < characters.length; i++) {
     const ch = characters[i]!;
-    const targetRoom = rooms[i % rooms.length]!;
+    const targetRoom = resolveEntityRoom(ch, i);
+    entityRoomMap.set(ch.id, targetRoom.id);
     const role: RoomOccupant['role'] = ch.kind === 'creature' ? 'hostile' : 'npc';
+    const dialogueId = `dlg-${ch.id}`;
+    const talkFlag = `talked_${ch.id}`.replace(/[^a-z0-9_-]/gi, '_').slice(0, 64);
+    characterFlagById.set(ch.id, talkFlag);
+    const greeting = clampString(ch.situates ?? ch.summary, 240);
+    const loreBody = clampString(ch.summary, 400);
+    rpgDialogues.push({
+      id: dialogueId,
+      speakers: [ch.id],
+      entryNodeId: 'greet',
+      nodes: {
+        greet: {
+          id: 'greet',
+          speaker: ch.name,
+          text: greeting,
+          choices: [
+            {
+              id: 'ask-lore',
+              text: clampString(`Ask ${ch.name} about ${targetRoom.name}`, 96),
+              nextNodeId: 'lore',
+              effects: [{ type: 'set-flag', params: { flag: talkFlag } }],
+            },
+            {
+              id: 'step-back',
+              text: 'Step back',
+              nextNodeId: 'done',
+            },
+          ],
+        },
+        lore: {
+          id: 'lore',
+          speaker: ch.name,
+          text: loreBody,
+          choices: [
+            {
+              id: 'finish',
+              text: 'Continue exploring',
+              nextNodeId: 'done',
+            },
+          ],
+        },
+        done: {
+          id: 'done',
+          speaker: ch.name,
+          text: `${ch.name} watches quietly.`,
+        },
+      },
+    });
     targetRoom.occupants.push({
       id: ch.id,
       name: ch.name,
       role,
       appearancePrompt: buildEntityVisualPrompt(ch, ch.summary),
-      waitForTrigger: false,
-      greetingDialogue: clampString(ch.situates ?? ch.summary, 240),
+      waitForTrigger: true,
+      greetingDialogue: greeting,
+      dialogueId,
+      engineEntityId: ch.id,
     });
   }
   if (characters.length > 0) {
-    kept.push(`${characters.length} character/creature entity(s) -> room occupants`);
+    kept.push(`${characters.length} character/creature entity(s) -> room occupants & dialogues`);
   }
 
-  // Map artifacts -> room interactables + RPG items
+  // Map artifacts -> room interactables (with inspectText + setsFlag) & RPG items
   const rpgItems: RpgItemDefinition[] = [];
+  const artifactFlagById = new Map<string, string>();
   for (let i = 0; i < artifacts.length; i++) {
     const art = artifacts[i]!;
-    const targetRoom = rooms[i % rooms.length]!;
+    const targetRoom = resolveEntityRoom(art, i);
+    entityRoomMap.set(art.id, targetRoom.id);
+    const foundFlag = `found_${art.id}`.replace(/[^a-z0-9_-]/gi, '_').slice(0, 64);
+    artifactFlagById.set(art.id, foundFlag);
     const interactable: RoomInteractable = {
       id: art.id,
       name: art.name,
       visualPrompt: buildEntityVisualPrompt(art, art.summary),
       distanceHint: 'midground',
+      actionKey: 'KeyE',
+      actionLabel: clampString(`Inspect ${art.name}`, 60),
       inspectText: clampString(art.situates ?? art.summary, 1000),
+      setsFlag: foundFlag,
       iconKind: 'lore',
     };
     targetRoom.interactables.push(interactable);
@@ -687,6 +853,7 @@ export function importCanonManifestToProject(
       description: clampString(art.summary, 400),
       stackable: false,
       unique: true,
+      initialSupply: 1,
     });
   }
   if (artifacts.length > 0) {
@@ -696,7 +863,8 @@ export function importCanonManifestToProject(
   // Map hazards -> room causalRules
   for (let i = 0; i < hazards.length; i++) {
     const haz = hazards[i]!;
-    const targetRoom = rooms[i % rooms.length]!;
+    const targetRoom = resolveEntityRoom(haz, i);
+    entityRoomMap.set(haz.id, targetRoom.id);
     const rule: CausalRuleSpec = {
       id: haz.id,
       triggerSubject: haz.name,
@@ -713,7 +881,8 @@ export function importCanonManifestToProject(
   // Map lineage/lore/rule/lane -> room landmarks
   for (let i = 0; i < loreEntities.length; i++) {
     const lore = loreEntities[i]!;
-    const targetRoom = rooms[i % rooms.length]!;
+    const targetRoom = resolveEntityRoom(lore, i);
+    entityRoomMap.set(lore.id, targetRoom.id);
     const landmark: RoomLandmark = {
       id: lore.id,
       name: lore.name,
@@ -726,39 +895,129 @@ export function importCanonManifestToProject(
     simplified.push(`${loreEntities.length} lineage/lore/rule/lane entity(s) -> room landmarks`);
   }
 
-  // Map events & open_questions -> RPG quests
-  const rpgQuests: RpgQuestDefinition[] = questsSource.map((q) => ({
-    id: q.id,
-    name: q.name,
-    description: clampString(q.situates ?? q.summary, 500),
-    activeFromStart: true,
-    stages: [
-      {
-        id: `${q.id}-investigate`,
-        name: `Investigate ${q.name}`,
-        description: clampString(q.summary, 300),
-      },
-    ],
-  }));
+  // Map events & open_questions -> playable RPG quests with reachable stage triggers
+  const fallbackTriggerFlag =
+    (artifacts[0] ? artifactFlagById.get(artifacts[0].id) : undefined) ??
+    (characters[0] ? characterFlagById.get(characters[0].id) : undefined);
+  const rpgQuests: RpgQuestDefinition[] = questsSource.map((q) => {
+    let triggerFlag: string | undefined;
+    for (const dep of q.dependsOn) {
+      const f = artifactFlagById.get(dep) ?? characterFlagById.get(dep);
+      if (f) {
+        triggerFlag = f;
+        break;
+      }
+    }
+    triggerFlag ??= fallbackTriggerFlag;
+    if (triggerFlag) {
+      return {
+        id: q.id,
+        name: q.name,
+        description: clampString(q.situates ?? q.summary, 500),
+        activeFromStart: true,
+        stages: [
+          {
+            id: `${q.id}-investigate`,
+            name: `Investigate ${q.name}`,
+            description: clampString(q.summary, 300),
+            triggers: [
+              {
+                event: 'flag-set',
+                params: { flag: triggerFlag },
+                condition: { type: 'has-flag', params: { flag: triggerFlag } },
+                effect: { type: 'advance', params: {} },
+              },
+            ],
+            nextStage: `${q.id}-complete`,
+          },
+          {
+            id: `${q.id}-complete`,
+            name: `Resolved: ${q.name}`,
+            description: clampString(q.situates ?? q.summary, 300),
+          },
+        ],
+      };
+    }
+    return {
+      id: q.id,
+      name: q.name,
+      description: clampString(q.situates ?? q.summary, 500),
+      activeFromStart: true,
+      stages: [
+        {
+          id: `${q.id}-investigate`,
+          name: `Investigate ${q.name}`,
+          description: clampString(q.summary, 300),
+        },
+      ],
+    };
+  });
   if (rpgQuests.length > 0) {
     kept.push(`${rpgQuests.length} event/open_question entity(s) -> rpg.quests`);
   }
 
-  // Connect rooms in a deterministic chain so every room is reachable from startingRoomId
+  // Build exits from explicit location relationships / dependsOn first, then ensure full graph connectivity
   const exits: ExitEdge[] = [];
-  for (let i = 0; i + 1 < rooms.length; i++) {
-    const from = rooms[i]!;
-    const to = rooms[i + 1]!;
+  const edgePairs = new Set<string>();
+  const adjacency = new Map<string, Set<string>>(rooms.map((r) => [r.id, new Set()]));
+  const addBidirectionalExit = (fromId: string, toId: string): void => {
+    if (fromId === toId) return;
+    const fromRoom = roomById.get(fromId);
+    const toRoom = roomById.get(toId);
+    if (!fromRoom || !toRoom) return;
+    const [a, b] = utf16Compare(fromId, toId) <= 0 ? [fromId, toId] : [toId, fromId];
+    const key = `${a}::${b}`;
+    if (edgePairs.has(key)) return;
+    edgePairs.add(key);
+    adjacency.get(a)!.add(b);
+    adjacency.get(b)!.add(a);
+    const aRoom = roomById.get(a)!;
+    const bRoom = roomById.get(b)!;
     exits.push({
-      id: `exit-${from.id}-to-${to.id}`,
-      fromRoomId: from.id,
-      toRoomId: to.id,
+      id: `exit-${a}-to-${b}`,
+      fromRoomId: a,
+      toRoomId: b,
       bidirectional: true,
       kind: 'street',
-      visualPortalPrompt: `Pathway from ${from.name} toward ${to.name}`,
-      transitionLabel: `Go to ${to.name}`,
+      visualPortalPrompt: `Pathway from ${aRoom.name} toward ${bRoom.name}`,
+      transitionLabel: `Go to ${bRoom.name}`,
     });
+  };
+
+  for (const loc of locations) {
+    for (const neighborId of extractLinkedLocationIds(loc)) {
+      if (neighborId !== loc.id) {
+        addBidirectionalExit(loc.id, neighborId);
+      }
+    }
   }
+
+  // Bridge any disconnected room components deterministically so every room stays reachable from startingRoomId
+  const computeReachable = (): Set<string> => {
+    const visited = new Set<string>();
+    if (rooms.length === 0) return visited;
+    const queue = [rooms[0]!.id];
+    visited.add(rooms[0]!.id);
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const next of adjacency.get(cur) ?? []) {
+        if (!visited.has(next)) {
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+    }
+    return visited;
+  };
+  let connected = computeReachable();
+  for (let i = 1; i < rooms.length; i++) {
+    const candidate = rooms[i]!;
+    if (!connected.has(candidate.id)) {
+      addBidirectionalExit(rooms[i - 1]!.id, candidate.id);
+      connected = computeReachable();
+    }
+  }
+  exits.sort((a, b) => utf16Compare(a.id, b.id));
 
   // Summarize asset catalog in fidelity report
   const bundledAssetCount = sortedAssets.filter((a) => a.bundled).length;
@@ -780,7 +1039,7 @@ export function importCanonManifestToProject(
     startingInventory: [],
     startingFlags: [],
     savePersistence: 'opt-in-browser',
-    dialogues: [],
+    dialogues: rpgDialogues,
     items: rpgItems,
     quests: rpgQuests,
     voiceStems: [],

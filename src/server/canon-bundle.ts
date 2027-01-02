@@ -6,6 +6,8 @@
 // Strictly server-side (uses node:crypto / node:zlib — never imported by browser client).
 
 import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import {
   CANON_MANIFEST_FILENAME,
@@ -19,7 +21,21 @@ import {
   type CanonImportOptions,
   type CanonWorldManifest,
 } from '../shared/canon-contract.js';
-import type { WalkWorldProject } from '../shared/schema.js';
+import {
+  selectStarterTownTemplateForGenre,
+  slugifyId,
+  type BakedSplatRef,
+  type HotspotAnchor3D,
+  type OccupantAnchor3D,
+  type PortalAnchor3D,
+  type WalkWorldProject,
+} from '../shared/schema.js';
+import { extractWalkGrid } from '../shared/walk-grid.js';
+import {
+  generateStarterTownRoomSpz,
+  type StarterTownRoomRole,
+} from './demo-splats.js';
+import { resolveContainedPath } from './path-guard.js';
 import type { ProjectStore } from './project-store.js';
 import {
   BUNDLE_MAX_COMPRESSED_BYTES,
@@ -359,9 +375,176 @@ export interface ImportCanonBundleResult {
   readonly contentPackHash: string | null;
 }
 
+function deriveRoomSeed(projectId: string, roomId: string): number {
+  const hex = sha256Hex(Buffer.from(`${projectId}:${roomId}`, 'utf8')).slice(0, 8);
+  const parsed = Number.parseInt(hex, 16);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 1337;
+}
+
+/**
+ * Hydrates unbaked rooms of a canon-imported project with deterministic MIT procedural 3DGS
+ * `.spz` splats, WalkGrids, portal anchors, hotspot anchors (including acquirable item triggers),
+ * and occupant anchors so canon imports launch playable in Web Player & engine exports and
+ * accept `import-sprite` immediately.
+ */
+function bakeCanonStarterRooms(store: ProjectStore, project: WalkWorldProject): void {
+  const templateId = selectStarterTownTemplateForGenre(project.genre);
+  const rpgItemIds = new Set((project.rpg?.items ?? []).map((it) => it.id));
+  const bakedAt = project.importedFrom?.importedAt ?? '2026-12-10T00:00:00.000Z';
+  const worldsDirReal = store.getWorldsDirReal();
+
+  const exteriorOccSlots: ReadonlyArray<readonly [number, number, number]> = [
+    [-1.55, 0, -1.35],
+    [-2.4, 0, 1.1],
+    [2.4, 0, 1.1],
+    [-2.8, 0, -0.3],
+    [2.8, 0, -0.3],
+    [-1.6, 0, 1.8],
+    [1.6, 0, 1.8],
+  ];
+  const interiorOccSlots: ReadonlyArray<readonly [number, number, number]> = [
+    [-1.4, 0, -1.6],
+    [1.6, 0, -1.6],
+    [-2.1, 0, 0.2],
+    [2.1, 0, 0.2],
+    [-1.5, 0, 1.2],
+    [1.5, 0, 1.2],
+  ];
+
+  project.rooms.forEach((room, idx) => {
+    if (room.neural.bakedSplat) return;
+
+    const isExterior = idx === 0;
+    const role: StarterTownRoomRole = isExterior
+      ? 'exterior'
+      : idx % 2 === 1
+        ? 'interior-primary'
+        : 'interior-secondary';
+    const { spz, cloud, atmosphere } = generateStarterTownRoomSpz(
+      templateId,
+      role,
+      deriveRoomSeed(project.id, room.id),
+    );
+
+    const safeRoom = slugifyId(room.id, `room-${idx}`);
+    const splatRelPath = `splats/${safeRoom}.spz`;
+    const splatDiskPath = resolveContainedPath(worldsDirReal, `${project.id}/${splatRelPath}`);
+    mkdirSync(dirname(splatDiskPath), { recursive: true });
+    writeFileSync(splatDiskPath, spz);
+
+    const spawnPose: NonNullable<BakedSplatRef['spawnPose']> = isExterior
+      ? { position: [0, 1.6, 3.2], yawDeg: 0, moveRadiusMeters: 4.4 }
+      : { position: [0, 1.6, 2.8], yawDeg: 0, moveRadiusMeters: 3.9 };
+
+    const entryPoses: Record<string, NonNullable<BakedSplatRef['spawnPose']>> = {};
+    const portalAnchors: Record<string, PortalAnchor3D> = {};
+    const connectedExits = project.exits.filter(
+      (e) => e.fromRoomId === room.id || (e.bidirectional && e.toRoomId === room.id),
+    );
+    const exteriorPortalX = [-2.2, 2.2, -3.2, 3.2, 0];
+    const interiorPortalX = [0, -1.8, 1.8, -2.6, 2.6];
+
+    connectedExits.forEach((exit, exitIdx) => {
+      const otherRoomId = exit.fromRoomId === room.id ? exit.toRoomId : exit.fromRoomId;
+      const otherRoom = project.rooms.find((cand) => cand.id === otherRoomId);
+      if (isExterior) {
+        const slotX = exteriorPortalX[exitIdx % exteriorPortalX.length]!;
+        entryPoses[otherRoomId] = {
+          position: [slotX, 1.6, -2.9],
+          yawDeg: 180,
+          moveRadiusMeters: 4.4,
+        };
+        portalAnchors[exit.id] = {
+          position: [slotX, 1.55, -4.25],
+          label: otherRoom ? `Go to ${otherRoom.name}` : exit.transitionLabel,
+          triggerRadiusMeters: 0.9,
+          walkThroughEnabled: true,
+        };
+      } else {
+        const slotX = interiorPortalX[exitIdx % interiorPortalX.length]!;
+        entryPoses[otherRoomId] = {
+          position: [slotX, 1.6, 2.8],
+          yawDeg: 0,
+          moveRadiusMeters: 3.9,
+        };
+        portalAnchors[exit.id] = {
+          position: [slotX, 1.5, 3.85],
+          label: otherRoom ? `Go to ${otherRoom.name}` : exit.transitionLabel,
+          triggerRadiusMeters: 0.9,
+          walkThroughEnabled: true,
+        };
+      }
+    });
+
+    const hotspotAnchors: Record<string, HotspotAnchor3D> = {};
+    room.interactables.forEach((ia, iaIdx) => {
+      const col = iaIdx % 3;
+      const row = Math.floor(iaIdx / 3);
+      const pos: [number, number, number] = isExterior
+        ? [1.55 + col * 0.55, 1.35, -1.35 + row * 0.7]
+        : [0.3 + col * 0.65, 1.3, -3.1 + row * 0.7];
+      hotspotAnchors[ia.id] = {
+        position: pos,
+        ...(rpgItemIds.has(ia.id)
+          ? {
+              rpgTrigger: {
+                verb: 'take' as const,
+                grantsItems: [ia.id],
+              },
+            }
+          : {}),
+      };
+    });
+
+    const occupantAnchors: Record<string, OccupantAnchor3D> = {};
+    const occSlots = isExterior ? exteriorOccSlots : interiorOccSlots;
+    room.occupants.forEach((occ, occIdx) => {
+      const slot = occSlots[occIdx % occSlots.length]!;
+      const offset = Math.floor(occIdx / occSlots.length) * 0.45;
+      occupantAnchors[occ.id] = {
+        position: [slot[0], slot[1], slot[2] + offset],
+        facingYawDeg: 0,
+        collisionRadiusMeters: 0.3,
+        interactRadiusMeters: 2.2,
+        solid: false,
+        label: occ.name,
+        ...(occ.dialogueId ? { dialogueId: occ.dialogueId } : {}),
+      };
+    });
+
+    const walkGrid = extractWalkGrid(cloud, {
+      spawnPose,
+      entryPoses,
+      portalAnchors,
+    }).walkGrid;
+
+    room.neural.bakedSplat = {
+      relativePath: splatRelPath,
+      format: 'spz',
+      byteLength: spz.byteLength,
+      sha256: sha256Hex(spz),
+      gaussianCount: cloud.originalCount,
+      spawnPose,
+      entryPoses,
+      portalAnchors,
+      ...(Object.keys(hotspotAnchors).length > 0 ? { hotspotAnchors } : {}),
+      ...(Object.keys(occupantAnchors).length > 0 ? { occupantAnchors } : {}),
+      walkGrid,
+      atmosphere,
+      provenance: {
+        generatorId: 'charter-canon-placeholder-splat',
+        bakedAt,
+        license: 'MIT',
+        commercialUseAllowed: true,
+        attribution: `Procedural MIT 3DGS ${room.name} (${templateId}) generated during canon import`,
+      },
+    };
+  });
+}
+
 /**
  * Verifies a `.cwcanon.tgz` bundle (or raw `world-manifest.json` buffer), compiles it into a
- * `WalkWorldProject`, and persists it into `ProjectStore`.
+ * `WalkWorldProject`, hydrates unbaked rooms with MIT walkable splats & anchors, and persists into `ProjectStore`.
  */
 export function importCanonBundle(
   store: ProjectStore,
@@ -399,6 +582,7 @@ export function importCanonBundle(
     );
   }
 
+  bakeCanonStarterRooms(store, imported.project);
   store.saveProject(imported.project);
   return imported;
 }
