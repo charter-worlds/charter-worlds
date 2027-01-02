@@ -12,8 +12,11 @@ import {
   SPLAT_QUALITY_PRESETS,
   computeSplatCanvasBackingSize,
   getConnectedExits,
+  getFallbackRoomOccupants,
+  matchesCharShortcut,
   parseSafeRoomHash,
   resolveQualityPreset,
+  shouldDismissLoreCardOnKey,
   toRelativeAssetUrl,
   validatePlayerProject,
 } from '../shared/player-state.js';
@@ -118,6 +121,7 @@ async function bootPlayer(): Promise<void> {
   const fullscreenBtn = byId<HTMLButtonElement>('fullscreen-btn');
   const helpToggleBtn = byId<HTMLButtonElement>('help-toggle-btn');
   const touchPadEl = byId('touch-pad');
+  const lookPadEl = byId('look-pad');
   const viewportFrameEl = byId('viewport-frame');
   const headerEl = titleEl.closest('header');
   const footerEl = exitBarEl.parentElement;
@@ -269,7 +273,11 @@ async function bootPlayer(): Promise<void> {
   let helpCtrl: PlayerHelpController | null = null;
   let gamepadCtrl: GamepadInputController | null = null;
   let gamepadLoading = false;
-  const comfort: PlayerComfortState = { lookSensitivity: 1, invertY: false };
+  const comfort: PlayerComfortState = {
+    lookSensitivity: 1,
+    invertY: false,
+    shortcutMode: 'single',
+  };
   let overlaySeq = 0;
   let pendingBootEntry: {
     roomId: string;
@@ -280,6 +288,7 @@ async function bootPlayer(): Promise<void> {
 
   const keysHeld = new Set<string>();
   const touchHeld = new Set<string>();
+  const lookHeld = new Set<string>();
   let dragId = -1;
   let dragX = 0;
   let dragY = 0;
@@ -299,11 +308,13 @@ async function bootPlayer(): Promise<void> {
     if (portalHostEl) portalHostEl.inert = locked;
     if (loreCardEl) loreCardEl.inert = locked;
     if (touchPadEl) touchPadEl.inert = locked;
+    if (lookPadEl) lookPadEl.inert = locked;
   };
 
   const clearHeldInput = (): void => {
     keysHeld.clear();
     touchHeld.clear();
+    lookHeld.clear();
     dragId = -1;
     lookYaw = lookPitch = 0;
   };
@@ -363,6 +374,7 @@ async function bootPlayer(): Promise<void> {
         topbarEl: mapToggleBtn.parentElement,
         fallbackFocusEl: canvasEl,
         audioBus: audioBusHost,
+        getShortcutMode: () => comfort.shortcutMode ?? 'single',
         callbacks: {
           onStateChanged: (narration) => {
             if (narration) narrationBarEl.textContent = narration;
@@ -673,8 +685,9 @@ async function bootPlayer(): Promise<void> {
       // In 2D rooms show every discoverable clue; in 3D rooms show unpinned discoverable clues
       return !activeRoomIs3D || !pinnedIds.has(ia.id);
     });
+    const fallbackOccupants = getFallbackRoomOccupants(room, flags, activeRoomIs3D);
 
-    if (chipItems.length === 0) {
+    if (chipItems.length === 0 && fallbackOccupants.length === 0) {
       inspectBarEl.hidden = true;
       return;
     }
@@ -686,6 +699,15 @@ async function bootPlayer(): Promise<void> {
       btn.className = done ? 'player-btn sm inspected' : 'player-btn sm';
       btn.textContent = `${done ? '✓ ' : ''}Inspect ${ia.actionLabel?.trim() || ia.name}`;
       btn.addEventListener('click', () => inspectInteractable(room, ia));
+      inspectBarEl.appendChild(btn);
+    }
+    for (const item of fallbackOccupants) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'player-btn sm';
+      btn.dataset.occupantId = item.occupant.id;
+      btn.textContent = `${item.actionVerb === 'confront' ? 'Confront' : 'Talk to'} ${item.label}`;
+      btn.addEventListener('click', () => talkToOccupant(room, item.occupant.id));
       inspectBarEl.appendChild(btn);
     }
   }
@@ -890,6 +912,41 @@ async function bootPlayer(): Promise<void> {
     }
   }
 
+  for (const btn of lookPadEl.querySelectorAll<HTMLButtonElement>('[data-look]')) {
+    const dir = btn.dataset.look ?? '';
+    let heldByPointer = false;
+    btn.addEventListener('pointerdown', (ev) => {
+      if (isModalOpen()) return;
+      ev.preventDefault();
+      heldByPointer = true;
+      lookHeld.add(dir);
+      try {
+        btn.setPointerCapture(ev.pointerId);
+      } catch {
+        // ignore if pointer capture is unavailable
+      }
+    });
+    const release = () => {
+      lookHeld.delete(dir);
+    };
+    for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave'] as const) {
+      btn.addEventListener(t, release);
+    }
+    btn.addEventListener('click', () => {
+      if (heldByPointer) {
+        heldByPointer = false;
+        return;
+      }
+      if (isModalOpen() || !activeRoomIs3D) return;
+      const stepYaw = 0.26;
+      const stepPitch = 0.18;
+      if (dir === 'left') lookYaw += stepYaw;
+      else if (dir === 'right') lookYaw -= stepYaw;
+      else if (dir === 'up') lookPitch += stepPitch;
+      else if (dir === 'down') lookPitch -= stepPitch;
+    });
+  }
+
   const ensureGamepad = (): void => {
     if (gamepadLoading) return;
     gamepadLoading = true;
@@ -915,8 +972,9 @@ async function bootPlayer(): Promise<void> {
   }
 
   window.addEventListener('keydown', (ev) => {
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    if (ev.ctrlKey || ev.metaKey) return;
     if (!bootOverlayEl.hidden) {
+      if (ev.altKey) return;
       if (ev.key === 'Tab') {
         ev.preventDefault();
         if (!bootEnterBtn.hidden) bootEnterBtn.focus();
@@ -936,8 +994,9 @@ async function bootPlayer(): Promise<void> {
 
     const target = ev.target instanceof Element ? ev.target : null;
     const typing = Boolean(target?.closest('input, textarea, select'));
+    const scMode = comfort.shortcutMode ?? 'single';
 
-    if (ev.key === 'Escape') {
+    if (ev.key === 'Escape' && !ev.altKey) {
       // When pointer-locked, let the browser release pointer lock natively without colliding
       if (!isPointerLocked) {
         if (!mapDrawerEl.hidden) {
@@ -952,24 +1011,31 @@ async function bootPlayer(): Promise<void> {
     }
 
     if (!mapDrawerEl.hidden) {
-      if (ev.key === 'Tab') {
+      if (ev.key === 'Tab' && !ev.altKey) {
         townMapMod?.trapMapTab(mapDrawerEl, ev);
-      } else if (!typing && ev.code === 'KeyM' && !ev.repeat) {
+      } else if (!typing && ev.code === 'KeyM' && !ev.repeat && matchesCharShortcut(ev, scMode)) {
         ev.preventDefault();
         closeMapDrawer();
       }
       return;
     }
 
-    // Non-blocking Lore Card dismissal via E / Space / Enter with repeat guard (Chromium Esc cooldown lock)
-    if (!loreCardEl.hidden && (ev.code === 'KeyE' || ev.code === 'Space' || ev.code === 'Enter')) {
-      if (ev.repeat) return;
+    // Non-blocking Lore Card dismissal (WCAG 2.1.1: never hijack Enter/Space on focused buttons)
+    if (!loreCardEl.hidden && shouldDismissLoreCardOnKey(ev, target, scMode)) {
       ev.preventDefault();
       closeLoreCard();
       return;
     }
 
     if (typing) return;
+
+    if (!ev.altKey && /^Arrow(Up|Down|Left|Right)$/.test(ev.code)) {
+      ev.preventDefault();
+      keysHeld.add(ev.code);
+      return;
+    }
+
+    if (!matchesCharShortcut(ev, scMode)) return;
 
     if (!ev.repeat) {
       if (ev.key === '?' || ev.code === 'KeyH') {
@@ -990,10 +1056,23 @@ async function bootPlayer(): Promise<void> {
       if (ev.code === 'KeyE') {
         ev.preventDefault();
         if (!portalController.activateReticleTarget()) {
-          const firstCue = activeRoomObj.interactables.find(
-            (ia) => !isInteractableLocked(ia, getActiveFlags()) && isDiscoverableInteractable(ia),
+          const flags = getActiveFlags();
+          const discoverableCues = activeRoomObj.interactables.filter(
+            (ia) => !isInteractableLocked(ia, flags) && isDiscoverableInteractable(ia),
           );
-          if (firstCue) inspectInteractable(activeRoomObj, firstCue);
+          const uninspectedCue = discoverableCues.find(
+            (ia) => !inspectedInteractableIds.has(`${activeRoomObj.id}:${ia.id}`),
+          );
+          if (uninspectedCue) {
+            inspectInteractable(activeRoomObj, uninspectedCue);
+          } else {
+            const fallbackOccupant = getFallbackRoomOccupants(activeRoomObj, flags, activeRoomIs3D)[0];
+            if (fallbackOccupant) {
+              talkToOccupant(activeRoomObj, fallbackOccupant.occupant.id);
+            } else if (discoverableCues[0]) {
+              inspectInteractable(activeRoomObj, discoverableCues[0]);
+            }
+          }
         }
         return;
       }
@@ -1014,7 +1093,7 @@ async function bootPlayer(): Promise<void> {
       }
     }
 
-    if (/^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(ev.code)) {
+    if (/^Key[WASD]$/.test(ev.code)) {
       ev.preventDefault();
       keysHeld.add(ev.code);
     }
@@ -1027,6 +1106,7 @@ async function bootPlayer(): Promise<void> {
   function showAnchorFallback(room: RoomNode, fromRoomId?: string): void {
     activeRoomIs3D = false;
     canvasEl.hidden = true;
+    lookPadEl.hidden = true;
     anchorFallbackEl.hidden = false;
     portalController.setPortals([]);
     portalController.setHotspots([]);
@@ -1119,6 +1199,7 @@ async function bootPlayer(): Promise<void> {
     }
 
     activeRoomIs3D = true;
+    lookPadEl.hidden = false;
     renderInspectBar(room);
     canvasEl.hidden = false;
     anchorFallbackEl.hidden = true;
@@ -1271,12 +1352,18 @@ async function bootPlayer(): Promise<void> {
             (keysHeld.has('KeyA') || touchHeld.has('left') ? 1 : 0) +
             (gp?.strafe ?? 0);
           yawDeltaRad =
-            (((keysHeld.has('ArrowLeft') ? 1 : 0) - (keysHeld.has('ArrowRight') ? 1 : 0)) * 1.8 * dt +
+            (((keysHeld.has('ArrowLeft') || lookHeld.has('left') ? 1 : 0) -
+              (keysHeld.has('ArrowRight') || lookHeld.has('right') ? 1 : 0)) *
+              1.8 *
+              dt +
               lookYaw +
               (gp?.yawDeltaRad ?? 0)) *
             sens;
           pitchDeltaRad =
-            (((keysHeld.has('ArrowUp') ? 1 : 0) - (keysHeld.has('ArrowDown') ? 1 : 0)) * 1.4 * dt +
+            (((keysHeld.has('ArrowUp') || lookHeld.has('up') ? 1 : 0) -
+              (keysHeld.has('ArrowDown') || lookHeld.has('down') ? 1 : 0)) *
+              1.4 *
+              dt +
               lookPitch +
               (gp?.pitchDeltaRad ?? 0)) *
             sens *

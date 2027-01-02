@@ -5,7 +5,12 @@
 // allowlisted #room=<id> deep-link parsing, asset URLs, project validation, exit graph lookup,
 // per-room acoustic profile inference, and reticle cone / distance×gaze opacity math.
 
-import type { ExitEdge, RoomNode, WalkWorldProject } from './schema.js';
+import type {
+  ExitEdge,
+  RoomNode,
+  RoomOccupant,
+  WalkWorldProject,
+} from './schema.js';
 
 export type SplatQualityPresetId = 'low' | 'standard' | 'high';
 
@@ -357,4 +362,90 @@ export function inferRoomAcousticProfile(
     return 'open-air';
   }
   return cues.length ? 'stone-hall' : 'silent';
+}
+
+export type SingleKeyShortcutMode = 'single' | 'alt' | 'off';
+
+/**
+ * WCAG 2.2 SC 2.1.4 character-key shortcut matcher shared by Web Player and Studio.
+ * - 'single': unmodified character keys active (default)
+ * - 'alt': requires Alt modifier so single-letter speech/typing never misfires
+ * - 'off': disables character-key shortcuts entirely (Escape/Tab/Arrow/Enter remain active)
+ */
+export function matchesCharShortcut(
+  ev: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean },
+  mode: SingleKeyShortcutMode = 'single',
+): boolean {
+  if (ev.ctrlKey || ev.metaKey || mode === 'off') return false;
+  return mode === 'alt' ? Boolean(ev.altKey) : !ev.altKey;
+}
+
+const INTERACTIVE_TARGET_SELECTOR =
+  'button, a[href], input, textarea, select, [role="button"], [role="link"], [role="tab"], [tabindex]:not([tabindex="-1"])';
+
+/**
+ * WCAG 2.2 SC 2.1.1 guard for non-modal `#lore-card` dismissal:
+ * never hijack Enter or Space when focus is on an interactive control, and respect
+ * the user's single-key shortcut preference for `KeyE`.
+ */
+export function shouldDismissLoreCardOnKey(
+  ev: {
+    code?: string;
+    key?: string;
+    repeat?: boolean;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+  },
+  target: Element | null,
+  shortcutMode: SingleKeyShortcutMode = 'single',
+): boolean {
+  if (ev.repeat) return false;
+  if (ev.code === 'Space' || ev.code === 'Enter' || ev.key === 'Enter' || ev.key === ' ') {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+    return !target?.closest(INTERACTIVE_TARGET_SELECTOR);
+  }
+  if (ev.code === 'KeyE') {
+    if (target?.closest('input, textarea, select, [contenteditable]')) return false;
+    return matchesCharShortcut(ev, shortcutMode);
+  }
+  return false;
+}
+
+export interface FallbackRoomOccupantItem {
+  readonly occupant: RoomOccupant;
+  readonly actionVerb: 'talk' | 'confront';
+  readonly label: string;
+}
+
+/**
+ * Returns living room occupants that need fallback controls in `#inspect-bar` / `E` interaction:
+ * all living occupants in 2D fallback rooms, or unpinned living occupants in 3D splat rooms.
+ */
+export function getFallbackRoomOccupants(
+  room: Pick<RoomNode, 'occupants' | 'neural'>,
+  activeFlags: ReadonlySet<string>,
+  activeRoomIs3D: boolean,
+): FallbackRoomOccupantItem[] {
+  const pinnedIds = new Set(Object.keys(room.neural.bakedSplat?.occupantAnchors ?? {}));
+  const out: FallbackRoomOccupantItem[] = [];
+  for (const occ of room.occupants) {
+    if (activeRoomIs3D && pinnedIds.has(occ.id)) continue;
+    const entityId = occ.engineEntityId ?? occ.id;
+    const isDefeated =
+      activeFlags.has(`defeated:${entityId}`) || activeFlags.has(`defeated:${occ.id}`);
+    const isPacified =
+      activeFlags.has(`pacified:${entityId}`) || activeFlags.has(`pacified:${occ.id}`);
+    if (isDefeated && !isPacified) continue;
+    const anchor = room.neural.bakedSplat?.occupantAnchors?.[occ.id];
+    const dialogueId = anchor?.dialogueId ?? occ.dialogueId;
+    const directConfront = occ.role === 'hostile' && !isDefeated && !isPacified && !dialogueId;
+    const label = anchor?.label?.trim() || occ.name;
+    out.push({
+      occupant: occ,
+      actionVerb: directConfront ? 'confront' : 'talk',
+      label,
+    });
+  }
+  return out;
 }

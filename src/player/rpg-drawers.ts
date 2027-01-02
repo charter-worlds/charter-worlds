@@ -5,6 +5,7 @@
 // WCAG 2.1 AA modal drawers for Inventory (`Bag`), Quest Journal (`Quests`), Prop Action Choice,
 // and 4-Tier Sandboxed Saves (`IndexedDB` / `localStorage` / `.cwsave.json` / `CW1.`).
 
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../shared/player-state.js';
 import type {
   EquipmentLoadoutView,
   HotspotActionView,
@@ -320,15 +321,15 @@ export class InventoryDrawerController {
     this.shell.hide(restoreFocus);
   }
 
-  handleKeyDown(ev: KeyboardEvent): boolean {
+  handleKeyDown(ev: KeyboardEvent, shortcutMode: SingleKeyShortcutMode = 'single'): boolean {
     if (!this.shell.isOpen()) return false;
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-    if (ev.code === 'KeyI' && !ev.repeat) {
+    if (ev.ctrlKey || ev.metaKey) return false;
+    if (ev.code === 'KeyI' && !ev.repeat && matchesCharShortcut(ev, shortcutMode)) {
       ev.preventDefault();
       this.callbacks.onClose();
       return true;
     }
-    return this.shell.handleKeyDown(ev);
+    return this.shell.handleKeyDown(ev, { shortcutMode });
   }
 
   dispose(): void {
@@ -494,15 +495,15 @@ export class QuestJournalDrawerController {
     this.shell.hide(restoreFocus);
   }
 
-  handleKeyDown(ev: KeyboardEvent): boolean {
+  handleKeyDown(ev: KeyboardEvent, shortcutMode: SingleKeyShortcutMode = 'single'): boolean {
     if (!this.shell.isOpen()) return false;
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
-    if (ev.code === 'KeyJ' && !ev.repeat) {
+    if (ev.ctrlKey || ev.metaKey) return false;
+    if (ev.code === 'KeyJ' && !ev.repeat && matchesCharShortcut(ev, shortcutMode)) {
       ev.preventDefault();
       this.callbacks.onClose();
       return true;
     }
-    return this.shell.handleKeyDown(ev);
+    return this.shell.handleKeyDown(ev, { shortcutMode });
   }
 
   dispose(): void {
@@ -658,10 +659,11 @@ export class PropChoiceDrawerController {
     this.shell.hide(restoreFocus);
   }
 
-  handleKeyDown(ev: KeyboardEvent): boolean {
+  handleKeyDown(ev: KeyboardEvent, shortcutMode: SingleKeyShortcutMode = 'single'): boolean {
     if (!this.shell.isOpen() || !this.currentView) return false;
     const view = this.currentView;
     return this.shell.handleKeyDown(ev, {
+      shortcutMode,
       onDigit: (idx) => {
         const tr = view.transitions[idx];
         if (!tr || !tr.available) return false;
