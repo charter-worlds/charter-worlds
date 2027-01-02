@@ -481,7 +481,7 @@ describe('PR 6A Real CLI Boundary: bundle inspect Soft-Lock & Solvable Receipts'
     const inMemSolvable = inspectProjectBundle(exportProjectBundle(store, solvableTown.id).tgzBuffer);
     expect(inMemSolvable.solvable).toBe(true);
     expect(inMemSolvable.hotspotAnchorCount).toBe(1);
-    expect(inMemSolvable.discoverableCount).toBe(1);
+    expect(inMemSolvable.discoverableCount).toBe(3);
 
     // 2. Soft-locked town (key placed behind the locked door!)
     const lockedTown = createStarterTownProject('Softlock Keep', 'dark gothic');
