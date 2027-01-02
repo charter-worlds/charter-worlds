@@ -286,27 +286,49 @@ const DIRECTION_TOKEN_ORDER: Readonly<Record<string, number>> = Object.freeze({
   front: 0,
   ne: 1,
   northeast: 1,
+  north_east: 1,
+  fl: 1,
+  frontleft: 1,
+  front_left: 1,
   e: 2,
   east: 2,
-  right: 2,
+  left: 2,
   se: 3,
   southeast: 3,
+  south_east: 3,
+  bl: 3,
+  backleft: 3,
+  back_left: 3,
   s: 4,
   south: 4,
   back: 4,
   sw: 5,
   southwest: 5,
+  south_west: 5,
+  br: 5,
+  backright: 5,
+  back_right: 5,
   w: 6,
   west: 6,
-  left: 6,
+  right: 6,
   nw: 7,
   northwest: 7,
+  north_west: 7,
+  fr: 7,
+  frontright: 7,
+  front_right: 7,
 });
 
 function extractDirectionRank(filePath: string): number | null {
   const stem = basename(filePath, extname(filePath)).toLowerCase();
   const tokens = stem.split(/[^a-z0-9]+/).filter(Boolean);
   for (let i = tokens.length - 1; i >= 0; i--) {
+    if (i > 0) {
+      const compound = `${tokens[i - 1]!}_${tokens[i]!}`;
+      if (Object.prototype.hasOwnProperty.call(DIRECTION_TOKEN_ORDER, compound)) {
+        return DIRECTION_TOKEN_ORDER[compound]!;
+      }
+    }
     const tok = tokens[i]!;
     if (Object.prototype.hasOwnProperty.call(DIRECTION_TOKEN_ORDER, tok)) {
       return DIRECTION_TOKEN_ORDER[tok]!;

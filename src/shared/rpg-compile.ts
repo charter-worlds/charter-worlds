@@ -271,50 +271,48 @@ export interface CompiledCharterRpgPack {
   questCatalog: Record<string, CompiledCharterQuestMeta>;
 }
 
-function lightForTimeOfDay(tod: AmbientSpec['timeOfDay']): number {
-  switch (tod) {
-    case 'day':
-      return 9;
-    case 'dawn':
-      return 6;
-    case 'dusk':
-      return 5;
-    case 'night':
-      return 3;
-    case 'underground':
-      return 2;
-  }
-}
+const LIGHT_BY_TOD: Record<AmbientSpec['timeOfDay'], number> = {
+  day: 9,
+  dawn: 6,
+  dusk: 5,
+  night: 3,
+  underground: 2,
+};
 
-function noiseForScaleKind(scaleKind: RoomNode['scaleKind']): number {
-  switch (scaleKind) {
-    case 'street':
-      return 6;
-    case 'courtyard':
-      return 5;
-    case 'clearing':
-      return 4;
-    case 'interior-room':
-      return 3;
-    case 'corridor':
-      return 2;
-  }
-}
+const NOISE_BY_SCALE: Record<RoomNode['scaleKind'], number> = {
+  street: 6,
+  courtyard: 5,
+  clearing: 4,
+  'interior-room': 3,
+  corridor: 2,
+};
+
+const eqTrue = (key: string): CompiledConditionSpec => ({
+  type: 'global-equals',
+  params: { key, value: true },
+});
 
 /**
  * Normalizes Charter authoring condition shorthands into `@ai-rpg-engine/modules` `condition-eval.ts`
  * exact canonical operand shapes (`has-flag` -> `params.id`, `has-item` -> `params.id`).
  */
+function flagKeyFrom(p: Record<string, RpgScalarValue>): string {
+  return String(p.key ?? p.id ?? p.flag ?? p.flagId ?? '').trim();
+}
+
+function itemIdFrom(p: Record<string, RpgScalarValue>): string {
+  return String(p.itemId ?? p.id ?? p.item ?? '').trim();
+}
+
 export function normalizeConditionForEngine(cond: RpgConditionSpec): CompiledConditionSpec {
   const t = cond.type.trim().toLowerCase();
   const p = { ...cond.params };
 
   if (t === 'has-flag' || t === 'flag-set' || t === 'has-global' || t === 'zone-flag' || t === 'zone-state') {
-    const id = String(p.id ?? p.flag ?? p.key ?? p.flagId ?? '').trim();
-    return { type: 'has-flag', params: { id } };
+    return { type: 'has-flag', params: { id: flagKeyFrom(p) } };
   }
   if (t === 'has-item' || t === 'inventory-has' || t === 'requires-item') {
-    const id = String(p.id ?? p.itemId ?? p.item ?? '').trim();
+    const id = itemIdFrom(p);
     const rawMin = p.minCount ?? p.count ?? p.quantity;
     const minCount =
       typeof rawMin === 'number' && Number.isFinite(rawMin) && rawMin > 1
@@ -352,24 +350,20 @@ export function normalizeQuestConditionForEngine(cond: RpgConditionSpec): Compil
     t === 'zone-state' ||
     t === 'global-equals'
   ) {
-    const key = String(p.key ?? p.id ?? p.flag ?? p.flagId ?? '').trim();
-    const value = p.value !== undefined ? p.value : true;
-    return { type: 'global-equals', params: { key, value } };
+    return { type: 'global-equals', params: { key: flagKeyFrom(p), value: p.value ?? true } };
   }
 
   if (t === 'global-set') {
-    const key = String(p.key ?? p.id ?? p.flag ?? p.flagId ?? '').trim();
-    return { type: 'global-set', params: { key } };
+    return { type: 'global-set', params: { key: flagKeyFrom(p) } };
   }
 
   if (t === 'has-item' || t === 'inventory-has' || t === 'requires-item' || t === 'item-acquired') {
-    const itemId = String(p.itemId ?? p.id ?? p.item ?? '').trim();
-    return { type: 'global-equals', params: { key: `has_item:${itemId}`, value: true } };
+    return eqTrue(`has_item:${itemIdFrom(p)}`);
   }
 
   if (t === 'zone-entered' || t === 'in-zone' || t === 'visited-room') {
     const roomId = String(p.roomId ?? p.zoneId ?? p.id ?? '').trim();
-    return { type: 'global-equals', params: { key: `visited:${roomId}`, value: true } };
+    return eqTrue(`visited:${roomId}`);
   }
 
   if (t === 'prop-state' || t === 'prop-state-equals' || t === 'prop-state-changed') {
@@ -383,13 +377,11 @@ export function normalizeQuestConditionForEngine(cond: RpgConditionSpec): Compil
 
   if (t === 'entity-defeated' || t === 'hostile-defeated') {
     const entityId = String(p.entityId ?? p.id ?? p.targetId ?? '').trim();
-    return { type: 'global-equals', params: { key: `defeated:${entityId}`, value: true } };
+    return eqTrue(`defeated:${entityId}`);
   }
 
   if (t === 'payload-equals') {
-    const key = String(p.key ?? '').trim();
-    const value = p.value !== undefined ? p.value : '';
-    return { type: 'payload-equals', params: { key, value } };
+    return { type: 'payload-equals', params: { key: String(p.key ?? '').trim(), value: p.value ?? '' } };
   }
 
   if (t === 'payload-entity-has-tag') {
@@ -401,7 +393,7 @@ export function normalizeQuestConditionForEngine(cond: RpgConditionSpec): Compil
   // Fail closed inside quest-core's closed vocabulary so half-edited drafts never throw at boot
   // while `town-audit.ts` flags `QUEST_INVALID_REF`.
   if (!QUEST_CORE_COND_SET.has(t)) {
-    return { type: 'global-equals', params: { key: `__unsupported_cond:${t}`, value: true } };
+    return eqTrue(`__unsupported_cond:${t}`);
   }
   return { type: t, params: p };
 }
@@ -441,21 +433,18 @@ function compileQuestTrigger(
   const out: CompiledQuestTrigger[] = [];
 
   if (lowerEvent === 'flag-set' || lowerEvent === 'charter.flag.set') {
-    const flag = String(
-      shParams.flag ??
-        shParams.key ??
-        shParams.id ??
-        (normalizedCond?.type === 'global-equals' || normalizedCond?.type === 'global-set'
-          ? normalizedCond.params.key
-          : ''),
-    ).trim();
+    const flag =
+      flagKeyFrom(shParams) ||
+      (normalizedCond?.type === 'global-equals' || normalizedCond?.type === 'global-set'
+        ? String(normalizedCond.params.key ?? '').trim()
+        : '');
     const rawVal =
       shParams.value !== undefined
         ? shParams.value
         : normalizedCond?.type === 'global-equals'
           ? normalizedCond.params.value
           : undefined;
-    const value = rawVal !== undefined ? rawVal : true;
+    const value = rawVal ?? true;
     const cond: CompiledConditionSpec | undefined = flag
       ? { type: 'global-equals', params: { key: flag, value } }
       : normalizedCond;
@@ -467,12 +456,9 @@ function compileQuestTrigger(
   }
 
   if (lowerEvent === 'item-acquired' || lowerEvent === 'item.acquired') {
-    const itemId = String(
-      shParams.itemId ??
-        shParams.id ??
-        shParams.item ??
-        (tr.condition?.params?.itemId ?? tr.condition?.params?.id ?? tr.condition?.params?.value ?? ''),
-    ).trim();
+    const itemId =
+      itemIdFrom(shParams) ||
+      String(tr.condition?.params?.itemId ?? tr.condition?.params?.id ?? tr.condition?.params?.value ?? '').trim();
     const liveCond: CompiledConditionSpec | undefined = itemId
       ? { type: 'payload-equals', params: { key: 'itemId', value: itemId } }
       : normalizedCond;
@@ -481,7 +467,7 @@ function compileQuestTrigger(
     if (role === 'stage' && effect.type === 'advance' && itemId) {
       out.push({
         event: 'charter.quest.reconcile',
-        condition: { type: 'global-equals', params: { key: `has_item:${itemId}`, value: true } },
+        condition: eqTrue(`has_item:${itemId}`),
         effect,
       });
     }
@@ -506,7 +492,7 @@ function compileQuestTrigger(
     if (role === 'stage' && effect.type === 'advance' && roomId) {
       out.push({
         event: 'charter.quest.reconcile',
-        condition: { type: 'global-equals', params: { key: `visited:${roomId}`, value: true } },
+        condition: eqTrue(`visited:${roomId}`),
         effect,
       });
     }
@@ -554,7 +540,7 @@ function compileQuestTrigger(
         (tr.condition?.params?.entityId ?? tr.condition?.params?.id ?? ''),
     ).trim();
     const cond: CompiledConditionSpec | undefined = entityId
-      ? { type: 'global-equals', params: { key: `defeated:${entityId}`, value: true } }
+      ? eqTrue(`defeated:${entityId}`)
       : normalizedCond;
     out.push({ event: 'charter.flag.set', ...(cond ? { condition: cond } : {}), effect });
     if (role === 'stage' && effect.type === 'advance' && cond && cond.type === 'global-equals') {
@@ -618,11 +604,7 @@ export function normalizeQuestForEngine(q: RpgQuestDefinition): {
     rawOfferTriggers.push(...compileQuestTrigger(tr, 'offer', false));
   }
   if (rawOfferTriggers.length === 0) {
-    // Sentinel never-firing trigger keeps unfinished drafts bootable while town-audit flags QUEST_UNOFFERABLE.
-    rawOfferTriggers.push({
-      event: 'charter.quest.unofferable',
-      effect: { type: 'offer', params: {} },
-    });
+    rawOfferTriggers.push({ event: 'charter.quest.unofferable', effect: { type: 'offer', params: {} } });
   }
 
   const stages = q.stages.map((st) => {
@@ -659,12 +641,12 @@ export function normalizeQuestForEngine(q: RpgQuestDefinition): {
         compiledRewards.push({ type: 'currency', params: { currencyId, amount } });
       }
     } else if (t === 'item' || t === 'give-item' || t === 'grant-item') {
-      const itemId = String(p.itemId ?? p.id ?? p.item ?? '').trim();
+      const itemId = itemIdFrom(p);
       if (itemId) {
         compiledRewards.push({ type: 'item', params: { itemId } });
       }
     } else if (t === 'set-flag' || t === 'set-global' || t === 'grant-flag') {
-      const flag = String(p.flag ?? p.key ?? p.id ?? '').trim();
+      const flag = flagKeyFrom(p);
       if (flag && !completionFlags.includes(flag)) {
         completionFlags.push(flag);
       }
@@ -700,22 +682,20 @@ export function normalizeQuestForEngine(q: RpgQuestDefinition): {
  */
 export function normalizeEffectForEngine(ef: RpgEffectDefinition): CompiledEffectDefinition {
   const t = ef.type.trim().toLowerCase();
-  const p = { ...ef.params };
-
+  const p: Record<string, RpgScalarValue> = { ...ef.params };
+  let type = ef.type.trim();
+  let params = p;
   if (t === 'set-flag' || t === 'set-global' || t === 'zone-flag' || t === 'set-zone-state' || t === 'grant-flag') {
-    const key = String(p.key ?? p.flag ?? p.flagId ?? p.id ?? '').trim();
-    const value = p.value !== undefined ? p.value : true;
-    return {
-      type: 'set-global',
-      ...(ef.target ? { target: ef.target } : {}),
-      params: { key, value },
-    };
+    type = 'set-global';
+    params = { key: flagKeyFrom(p), value: p.value ?? true };
+  } else if (t === 'clear-flag' || t === 'unset-flag' || t === 'remove-flag') {
+    type = 'clear-flag';
+    p.key = flagKeyFrom(p);
+  } else if (t === 'remove-item' || t === 'consume-item' || t === 'take-item') {
+    type = 'remove-item';
+    p.itemId = itemIdFrom(p);
   }
-  return {
-    type: ef.type.trim(),
-    ...(ef.target ? { target: ef.target } : {}),
-    params: p,
-  };
+  return ef.target ? { type, target: ef.target, params } : { type, params };
 }
 
 /**
@@ -852,8 +832,8 @@ export function compileContentPack(project: WalkWorldProject): CompiledCharterRp
       name: room.name,
       tags,
       neighbors,
-      light: lightForTimeOfDay(room.ambient.timeOfDay),
-      noise: noiseForScaleKind(room.scaleKind),
+      light: LIGHT_BY_TOD[room.ambient.timeOfDay],
+      noise: NOISE_BY_SCALE[room.scaleKind],
       interactables: room.interactables.map((ia) => ia.id),
       ...(entryGate ? { entryGate } : {}),
       scene: {

@@ -598,7 +598,10 @@ function isLoopbackUrl(raw: string): boolean {
     const parsed = new URL(raw);
     return (
       (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') &&
-      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1')
+      (parsed.hostname === '127.0.0.1' ||
+        parsed.hostname === 'localhost' ||
+        parsed.hostname === '::1' ||
+        parsed.hostname === '[::1]')
     );
   } catch {
     return false;
@@ -609,7 +612,12 @@ function isLoopbackOrigin(origin: string | undefined): boolean {
   if (!origin) return true;
   try {
     const u = new URL(origin);
-    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1';
+    return (
+      u.hostname === '127.0.0.1' ||
+      u.hostname === 'localhost' ||
+      u.hostname === '::1' ||
+      u.hostname === '[::1]'
+    );
   } catch {
     return false;
   }
@@ -695,7 +703,25 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
     options.defaultOpenSourceWorkerUrl ??
     process.env.CHARTER_OS_WORKER_URL ??
     'ws://127.0.0.1:8090';
-  const getWorkerWsOptions = (): { headers: Record<string, string> } | undefined => {
+  const isSameWorkerTarget = (candidateUrl: string): boolean => {
+    try {
+      const a = new URL(candidateUrl);
+      const b = new URL(defaultWorkerUrl);
+      const normHost = (h: string) =>
+        h === 'localhost' || h === '::1' || h === '[::1]' ? '127.0.0.1' : h;
+      return (
+        a.protocol === b.protocol &&
+        normHost(a.hostname) === normHost(b.hostname) &&
+        (a.port || (a.protocol === 'wss:' ? '443' : '80')) ===
+          (b.port || (b.protocol === 'wss:' ? '443' : '80')) &&
+        a.pathname === b.pathname
+      );
+    } catch {
+      return false;
+    }
+  };
+  const getWorkerWsOptions = (targetUrl: string): { headers: Record<string, string> } | undefined => {
+    if (!isSameWorkerTarget(targetUrl)) return undefined;
     const token = (options.openSourceWorkerToken ?? process.env.CHARTER_OS_WORKER_TOKEN)?.trim();
     return token ? { headers: { Authorization: `Bearer ${token}` } } : undefined;
   };
@@ -858,7 +884,8 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
 
     return new Promise<WorkerProbeResult>((resolveProbe) => {
       let settled = false;
-      const wsOpts = getWorkerWsOptions();
+      // Never forward the configured worker bearer token to an arbitrary overridden loopback port/endpoint.
+      const wsOpts = getWorkerWsOptions(targetUrl);
       const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
       const finish = (result: WorkerProbeResult) => {
         if (settled) return;
@@ -1011,7 +1038,14 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
   // HTTP upgrade gate for /api/stage
   const allowedHosts = options.allowedHosts ?? LOOPBACK_HOSTS;
   const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
+    let urlObj: URL;
+    try {
+      urlObj = new URL(req.url ?? '/', 'http://127.0.0.1');
+    } catch {
+      socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');
+      socket.destroy();
+      return;
+    }
     if (urlObj.pathname !== '/api/stage') return;
 
     const token = urlObj.searchParams.get('token');
@@ -1457,7 +1491,7 @@ export function attachStageRelay(options: StageRelayOptions): StageRelayHandle {
               let connectSettled = false;
               try {
                 workerWs = await new Promise<WebSocket>((resolveWs, rejectWs) => {
-                  const wsOpts = getWorkerWsOptions();
+                  const wsOpts = getWorkerWsOptions(targetUrl);
                   const ws = wsOpts ? new WebSocket(targetUrl, wsOpts) : new WebSocket(targetUrl);
                   // Buffer messages arriving immediately upon connect (e.g., worker.hello) BEFORE open resolves!
                   ws.on('message', (data, isBin) => {

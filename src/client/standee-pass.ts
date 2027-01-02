@@ -504,6 +504,10 @@ export class StandeeRenderPass {
             camX,
             camZ,
             rec.lastLayer,
+            {
+              directionOrder: rec.entry.directionOrder,
+              azimuthOffsetDeg: rec.entry.azimuthOffsetDeg,
+            },
           ),
         );
         rec.lastLayer = layer;
@@ -551,9 +555,11 @@ export class StandeeRenderPass {
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
+    const footRatio = Math.max(0, Math.min(0.35, st.rec.entry.footBaselineRatio ?? 0));
+    const footOffsetMeters = footRatio * st.rec.entry.worldHeightMeters;
     gl.useProgram(this.standeeProgram);
     gl.uniformMatrix4fv(this.uStView, false, viewMat);
-    gl.uniform3f(this.uStFoot, fx, fy, fz);
+    gl.uniform3f(this.uStFoot, fx, fy - footOffsetMeters, fz);
     gl.uniform3f(this.uStRight, Math.cos(st.billboardYawRad), 0, -Math.sin(st.billboardYawRad));
     gl.uniform2f(this.uStSize, st.rec.clampedWidth, st.rec.entry.worldHeightMeters);
     gl.uniform2f(this.uStViewport, W, H);
@@ -597,6 +603,7 @@ export class StandeeRenderPass {
 
     if (st.rec.canvas2dImg) {
       const fw = Math.max(1, Math.floor(st.rec.canvas2dImg.naturalWidth / Math.max(1, st.rec.entry.frameCount)));
+      const footRatio = Math.max(0, Math.min(0.35, st.rec.entry.footBaselineRatio ?? 0));
       ctx.save();
       ctx.globalAlpha = st.fadeAlpha;
       ctx.drawImage(
@@ -606,7 +613,7 @@ export class StandeeRenderPass {
         fw,
         st.rec.canvas2dImg.naturalHeight,
         footSx - wPx * 0.5,
-        footSy - hPx,
+        footSy - hPx + footRatio * hPx,
         wPx,
         hPx,
       );

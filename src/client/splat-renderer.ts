@@ -75,6 +75,9 @@ export interface StandeeRenderEntry {
   readonly facingYawDeg: number;
   readonly worldHeightMeters: number;
   readonly worldWidthMeters: number;
+  readonly footBaselineRatio?: number;
+  readonly directionOrder?: 'cw' | 'ccw';
+  readonly azimuthOffsetDeg?: number;
   readonly collisionRadiusMeters: number;
   readonly solid: boolean;
   readonly frameCount: number;
@@ -138,6 +141,7 @@ export function buildRoomStandeeEntries(
         facingYawDeg: anchor.facingYawDeg ?? 0,
         worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
         worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
+        ...vis?.turnaroundCalibration,
         collisionRadiusMeters: unblocked ? 0 : (anchor.collisionRadiusMeters ?? 0.3),
         solid: unblocked ? false : anchor.solid !== false,
         frameCount: vis?.frameCount ?? 1,
@@ -177,6 +181,7 @@ export function buildRoomStandeeEntries(
         facingYawDeg: 0,
         worldHeightMeters: vis?.worldHeightMeters ?? 1.0,
         worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
+        ...vis?.turnaroundCalibration,
         collisionRadiusMeters,
         solid,
         frameCount: vis?.frameCount ?? 1,

@@ -127,6 +127,9 @@ export interface EngineWorldRoomManifest {
       readonly spriteFile?: string;
       readonly standeeKind?: string;
       readonly frameCount?: number;
+      readonly footBaselineRatio?: number;
+      readonly directionOrder?: 'cw' | 'ccw';
+      readonly azimuthOffsetDeg?: number;
     }>;
     readonly propMachine?: {
       readonly initialState: string;
@@ -139,6 +142,9 @@ export interface EngineWorldRoomManifest {
         readonly spriteFile?: string;
         readonly standeeKind?: string;
         readonly frameCount?: number;
+        readonly footBaselineRatio?: number;
+        readonly directionOrder?: 'cw' | 'ccw';
+        readonly azimuthOffsetDeg?: number;
       }>;
       readonly transitions: PropStateTransition[];
       readonly standeeKind?: string;
@@ -147,6 +153,9 @@ export interface EngineWorldRoomManifest {
     readonly spriteFile?: string;
     readonly standeeKind?: string;
     readonly frameCount?: number;
+    readonly footBaselineRatio?: number;
+    readonly directionOrder?: 'cw' | 'ccw';
+    readonly azimuthOffsetDeg?: number;
   }>;
   readonly occupants: Array<{
     readonly occupantId: string;
@@ -160,7 +169,11 @@ export interface EngineWorldRoomManifest {
     readonly solid: boolean;
     readonly dialogueId?: string;
     readonly spriteFile?: string;
+    readonly standeeKind?: string;
     readonly frameCount: number;
+    readonly footBaselineRatio?: number;
+    readonly directionOrder?: 'cw' | 'ccw';
+    readonly azimuthOffsetDeg?: number;
     readonly worldWidthMeters: number;
     readonly worldHeightMeters: number;
     readonly faction?: string;
@@ -489,6 +502,23 @@ function prepareEnginePackEntries(
                         spriteFile: st.standeeVisual.relativePath,
                         standeeKind: st.standeeVisual.kind,
                         frameCount: st.standeeVisual.frameCount,
+                        ...(st.standeeVisual.turnaroundCalibration?.footBaselineRatio !== undefined
+                          ? {
+                              footBaselineRatio:
+                                st.standeeVisual.turnaroundCalibration.footBaselineRatio,
+                            }
+                          : {}),
+                        ...(st.standeeVisual.turnaroundCalibration?.directionOrder !== undefined
+                          ? {
+                              directionOrder: st.standeeVisual.turnaroundCalibration.directionOrder,
+                            }
+                          : {}),
+                        ...(st.standeeVisual.turnaroundCalibration?.azimuthOffsetDeg !== undefined
+                          ? {
+                              azimuthOffsetDeg:
+                                st.standeeVisual.turnaroundCalibration.azimuthOffsetDeg,
+                            }
+                          : {}),
                       }
                     : {}),
                 }))
@@ -571,6 +601,21 @@ function prepareEnginePackEntries(
                     spriteFile: pin.standeeVisual.relativePath,
                     standeeKind: pin.standeeVisual.kind,
                     frameCount: pin.standeeVisual.frameCount,
+                    ...(pin.standeeVisual.turnaroundCalibration?.footBaselineRatio !== undefined
+                      ? {
+                          footBaselineRatio:
+                            pin.standeeVisual.turnaroundCalibration.footBaselineRatio,
+                        }
+                      : {}),
+                    ...(pin.standeeVisual.turnaroundCalibration?.directionOrder !== undefined
+                      ? { directionOrder: pin.standeeVisual.turnaroundCalibration.directionOrder }
+                      : {}),
+                    ...(pin.standeeVisual.turnaroundCalibration?.azimuthOffsetDeg !== undefined
+                      ? {
+                          azimuthOffsetDeg:
+                            pin.standeeVisual.turnaroundCalibration.azimuthOffsetDeg,
+                        }
+                      : {}),
                   }
                 : {}),
             };
@@ -610,7 +655,17 @@ function prepareEnginePackEntries(
               solid: anchor.solid !== false,
               ...(dialogueId ? { dialogueId } : {}),
               ...(vis?.relativePath ? { spriteFile: vis.relativePath } : {}),
+              ...(vis?.kind ? { standeeKind: vis.kind } : {}),
               frameCount: vis?.frameCount ?? 1,
+              ...(vis?.turnaroundCalibration?.footBaselineRatio !== undefined
+                ? { footBaselineRatio: vis.turnaroundCalibration.footBaselineRatio }
+                : {}),
+              ...(vis?.turnaroundCalibration?.directionOrder !== undefined
+                ? { directionOrder: vis.turnaroundCalibration.directionOrder }
+                : {}),
+              ...(vis?.turnaroundCalibration?.azimuthOffsetDeg !== undefined
+                ? { azimuthOffsetDeg: vis.turnaroundCalibration.azimuthOffsetDeg }
+                : {}),
               worldWidthMeters: vis?.worldWidthMeters ?? 0.72,
               worldHeightMeters: vis?.worldHeightMeters ?? 1.72,
               ...(occ?.faction ? { faction: occ.faction } : {}),

@@ -115,8 +115,8 @@ Every `room.collision.glb` uses standard glTF 2.0 right-handed `+Y`-up meters an
 | `shDegreeIn`, `shDegreeOut`, `higherOrderShStripped`, `gaussianCount`, `prunedCount` | SH0-honest baking provenance (`shDegreeOut: 0`) |
 | `atmosphere`, `acoustics`, `spawns`, `exits` | Grading/fog, room Foley profile, default + directional entry poses, exit graph |
 | `portals[]` | `{ exitId, targetRoomId?, label, position, triggerRadiusMeters, walkThroughEnabled, requiresFlag?, lockedMessage? }` |
-| `hotspots[]` | `{ interactableId, name, iconKind, position, inspectText?, setsFlag?, requiresFlag?, propInitialState?, propStates?, propMachine? ({ initialState, states[], transitions[], standeeKind?, frameCount? }), spriteFile?, standeeKind?, frameCount? }` |
-| `occupants[]` | `{ occupantId, entityId, name, role, position, facingYawDeg, collisionRadiusMeters, interactRadiusMeters, solid, dialogueId?, spriteFile?, frameCount, worldWidthMeters, worldHeightMeters, faction?, aiProfile?, combatStats?, engageOnEntry?, aggroRadiusMeters?, defeatSetsFlag?, lootItemIds? }` |
+| `hotspots[]` | `{ interactableId, name, iconKind, position, inspectText?, setsFlag?, requiresFlag?, propInitialState?, propStates?, propMachine? ({ initialState, states[], transitions[], standeeKind?, frameCount? }), spriteFile?, standeeKind?, frameCount?, footBaselineRatio?, directionOrder?, azimuthOffsetDeg? }` |
+| `occupants[]` | `{ occupantId, entityId, name, role, position, facingYawDeg, collisionRadiusMeters, interactRadiusMeters, solid, dialogueId?, spriteFile?, standeeKind?, frameCount, footBaselineRatio?, directionOrder?, azimuthOffsetDeg?, worldWidthMeters, worldHeightMeters, faction?, aiProfile?, combatStats?, engageOnEntry?, aggroRadiusMeters?, defeatSetsFlag?, lootItemIds? }` |
 
 ---
 

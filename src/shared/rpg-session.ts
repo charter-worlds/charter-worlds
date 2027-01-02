@@ -1877,8 +1877,8 @@ export class CharterRpgSession {
           const itemLabel = giveMeta.name ?? swap.giveItemId;
           return { ok: false, reason: `You already carry unique item ${itemLabel}.` };
         }
-      } else if (t === 'remove-item' || t === 'consume-item' || t === 'take-item') {
-        const itemId = String(ef.params.itemId ?? ef.params.id ?? ef.params.item ?? '').trim();
+      } else if (t === 'remove-item') {
+        const itemId = String(ef.params.itemId ?? '');
         const count = positiveInt(ef.params.count ?? ef.params.quantity ?? ef.params.amount, 1);
         if (itemId) {
           bestEffortRemove.set(itemId, (bestEffortRemove.get(itemId) ?? 0) + count);
@@ -1944,11 +1944,9 @@ export class CharterRpgSession {
         }
         continue;
       }
-      if (t === 'clear-flag' || t === 'unset-flag') {
-        const key = String(ef.params.key ?? ef.params.id ?? ef.params.flag ?? '').trim();
-        if (key) {
-          this.engine.store.state.globals[key] = false;
-        }
+      if (t === 'clear-flag') {
+        const key = String(ef.params.key ?? '');
+        if (key) this.engine.store.state.globals[key] = false;
         continue;
       }
       if (t === 'barter-swap') {
@@ -1990,8 +1988,8 @@ export class CharterRpgSession {
         }
         continue;
       }
-      if (t === 'remove-item' || t === 'consume-item') {
-        const itemId = String(ef.params.itemId ?? ef.params.id ?? ef.params.item ?? '').trim();
+      if (t === 'remove-item') {
+        const itemId = String(ef.params.itemId ?? '');
         const count = positiveInt(ef.params.count ?? ef.params.quantity ?? ef.params.amount, 1);
         if (itemId) {
           for (let i = 0; i < count; i++) {

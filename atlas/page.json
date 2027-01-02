@@ -126,36 +126,123 @@
   ],
   "changes": {
     "fileCounts": {
-      "added": 1,
+      "added": 2,
       "assigned": 0,
-      "changed": 25,
+      "changed": 59,
       "moved": 0,
-      "parts": 5,
+      "parts": 9,
       "removed": 0,
       "unassigned": 0
     },
     "items": [
       {
         "kind": "door",
-        "sentence": "CI now also runs scripts/stage-scoped.mjs.",
+        "sentence": "CI now also runs test/wave-g9-security-audit.test.ts.",
         "subjects": [
           ".github/workflows/ci.yml",
-          "scripts/stage-scoped.mjs"
+          "test/wave-g9-security-audit.test.ts"
         ]
       },
       {
+        "kind": "door",
+        "sentence": "Release now also runs test/wave-g9-security-audit.test.ts.",
+        "subjects": [
+          ".github/workflows/release.yml",
+          "test/wave-g9-security-audit.test.ts"
+        ]
+      },
+      {
+        "kind": "landing",
+        "sentence": "ART.md is now read by test/wave-g9-security-audit.test.ts.",
+        "subjects": [
+          "ART.md",
+          "test/wave-g9-security-audit.test.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "In src/server/cli.ts, `runCli` gained a step, `getProject`, before `bridgeStarterPack`.",
+        "subjects": [
+          "src/server/cli.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "In src/server/cli.ts, `runCli` lost a step, `isInitGenreKey`.",
+        "subjects": [
+          "src/server/cli.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "In src/server/starter-pack-bridge.ts, `bridgeStarterPack` gained a step, `parseWalkWorldProject`, before `includes`.",
+        "subjects": [
+          "src/server/starter-pack-bridge.ts"
+        ]
+      },
+      {
+        "kind": "sequence",
+        "sentence": "And 2 more changes to the order of work.",
+        "subjects": []
+      },
+      {
         "kind": "counts",
-        "sentence": "1 file added and 25 changed content, across 5 parts.",
+        "sentence": "2 files added and 59 changed content, across 9 parts.",
         "subjects": []
       }
     ],
     "since": {
-      "commit": "61d13967b8bb1a88b14a7a4de2c1ce4b6ac847a4",
-      "generatedAt": "2027-01-01T11:26:40.723Z"
+      "commit": "1a450fcf7d139bd03a7b6ce8845d1160faf48ddb",
+      "generatedAt": "2027-01-01T13:10:24.616Z"
     },
     "unchanged": false
   },
   "changesTogether": [
+    {
+      "a": "src/player/drawer-a11y.ts",
+      "b": "src/player/rpg-drawers.ts",
+      "either": 6,
+      "partLabels": [
+        "player",
+        "player"
+      ],
+      "parts": [
+        "player",
+        "player"
+      ],
+      "relation": "inside",
+      "shared": 5
+    },
+    {
+      "a": "src/client/components/stage/StudioDialogueDrawer.tsx",
+      "b": "src/player/dialogue-drawer.ts",
+      "either": 8,
+      "partLabels": [
+        "client",
+        "player"
+      ],
+      "parts": [
+        "client",
+        "player"
+      ],
+      "relation": "both",
+      "shared": 6
+    },
+    {
+      "a": "src/player/dialogue-drawer.ts",
+      "b": "src/player/drawer-a11y.ts",
+      "either": 8,
+      "partLabels": [
+        "player",
+        "player"
+      ],
+      "parts": [
+        "player",
+        "player"
+      ],
+      "relation": "inside",
+      "shared": 6
+    },
     {
       "a": "bench/colab/gpu_iris.py",
       "b": "bench/colab/gpu_zing.py",
@@ -172,39 +259,9 @@
       "shared": 5
     },
     {
-      "a": "src/client/components/stage/StudioDialogueDrawer.tsx",
-      "b": "src/player/dialogue-drawer.ts",
-      "either": 7,
-      "partLabels": [
-        "client",
-        "player"
-      ],
-      "parts": [
-        "client",
-        "player"
-      ],
-      "relation": "both",
-      "shared": 5
-    },
-    {
-      "a": "src/player/dialogue-drawer.ts",
-      "b": "src/player/drawer-a11y.ts",
-      "either": 7,
-      "partLabels": [
-        "player",
-        "player"
-      ],
-      "parts": [
-        "player",
-        "player"
-      ],
-      "relation": "inside",
-      "shared": 5
-    },
-    {
       "a": "src/client/components/stage/StudioRpgDrawers.tsx",
       "b": "src/player/drawer-a11y.ts",
-      "either": 6,
+      "either": 7,
       "partLabels": [
         "client",
         "player"
@@ -214,22 +271,7 @@
         "player"
       ],
       "relation": "both",
-      "shared": 4
-    },
-    {
-      "a": "src/server/engine-templates/guides.ts",
-      "b": "src/shared/glb-writer.ts",
-      "either": 6,
-      "partLabels": [
-        "server",
-        "shared"
-      ],
-      "parts": [
-        "server",
-        "shared"
-      ],
-      "relation": "a-imports-b",
-      "shared": 4
+      "shared": 5
     }
   ],
   "changesTogetherNote": [
@@ -237,9 +279,9 @@
     "Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do."
   ],
   "changesTogetherWithTests": 0,
-  "commit": "1a450fcf7d139bd03a7b6ce8845d1160faf48ddb",
+  "commit": "573d791ca6a08a10131c8f2133382d96c2f1478f",
   "defaultBranch": "main",
-  "derived": "14 parts, mostly TypeScript (218 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.",
+  "derived": "14 parts, mostly TypeScript (219 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.",
   "doors": [
     {
       "checks": [
@@ -250,7 +292,7 @@
         "vitest.config.ts"
       ],
       "checksCount": 5,
-      "checksMore": 99,
+      "checksMore": 100,
       "file": ".github/workflows/ci.yml",
       "id": ".github/workflows/ci.yml",
       "landings": [],
@@ -308,7 +350,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 98
+          "files": 99
         }
       ],
       "runs": [
@@ -405,6 +447,7 @@
         "test/v1-public-types-and-contracts.test.ts",
         "test/walk-grid-and-rpg-compile-branches.test.ts",
         "test/walk-grid.test.ts",
+        "test/wave-g9-security-audit.test.ts",
         "test/wave11-features.test.ts",
         "test/webkit-linux-ci-soak.test.ts",
         "test/wf-importer.test.ts",
@@ -412,8 +455,8 @@
         "vite.config.ts",
         "vite.player.config.ts"
       ],
-      "runsCount": 99,
-      "runsMore": 209,
+      "runsCount": 100,
+      "runsMore": 210,
       "sends": [
         "uploads coverage to Codecov"
       ],
@@ -438,7 +481,7 @@
             "test/",
             "vitest.config.ts"
           ],
-          "checksMore": 99,
+          "checksMore": 100,
           "lead": "on a tag push",
           "runs": [
             "scripts/generate-prod-sbom.mjs",
@@ -533,6 +576,7 @@
             "test/v1-public-types-and-contracts.test.ts",
             "test/walk-grid-and-rpg-compile-branches.test.ts",
             "test/walk-grid.test.ts",
+            "test/wave-g9-security-audit.test.ts",
             "test/wave11-features.test.ts",
             "test/webkit-linux-ci-soak.test.ts",
             "test/wf-importer.test.ts",
@@ -540,7 +584,7 @@
             "vite.config.ts",
             "vite.player.config.ts"
           ],
-          "runsMore": 208,
+          "runsMore": 209,
           "when": "on a tag push"
         }
       ],
@@ -595,7 +639,7 @@
         {
           "boundary": "test",
           "depth": 0,
-          "files": 98
+          "files": 99
         }
       ],
       "runs": [],
@@ -1064,15 +1108,15 @@
       "writers": []
     }
   ],
-  "generatedAt": "2027-01-01T13:10:24.616Z",
+  "generatedAt": "2027-01-02T07:25:28.023Z",
   "limits": [
     "10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.",
-    "21 writes and 51 reads use paths built at run time and are not named here.",
-    "84 writes and 146 reads go to a path their caller passes, not to this repository.",
+    "23 writes and 53 reads use paths built at run time and are not named here.",
+    "88 writes and 148 reads go to a path their caller passes, not to this repository.",
     "13 writes and 24 reads go to a temporary directory, not to this repository.",
     "15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.",
-    "8 reads go to the directory the command is run in, not to this repository.",
-    "80 commands are built at run time and not followed, 67 of them in tests.",
+    "9 reads go to the directory the command is run in, not to this repository.",
+    "81 commands are built at run time and not followed, 68 of them in tests.",
     "Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window."
   ],
   "mainDoor": ".github/workflows/ci.yml",
@@ -1413,6 +1457,13 @@
           "phrase": "`auditProjectWorkspace`"
         },
         {
+          "name": "getProject",
+          "part": "server",
+          "partLabel": "server",
+          "phrase": "`getProject`",
+          "receiver": "ProjectStore"
+        },
+        {
           "name": "bridgeStarterPack",
           "part": "server",
           "partLabel": "server",
@@ -1459,12 +1510,6 @@
           "part": "server",
           "partLabel": "server",
           "phrase": "`isInitGenreKey`"
-        },
-        {
-          "name": "isInitGenreKey",
-          "part": "server",
-          "partLabel": "server",
-          "phrase": "`isInitGenreKey`"
         }
       ]
     }
@@ -1479,18 +1524,18 @@
   ],
   "summary": "Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 player, and multi-engine exporter",
   "summaryFrom": "person",
-  "testFiles": 105,
+  "testFiles": 106,
   "testedBy": {
-    "adapters": 32,
+    "adapters": 33,
     "bench": 1,
-    "client": 14,
+    "client": 15,
     "player": 7,
     "scripts": 2,
-    "server": 71,
-    "shared": 84
+    "server": 72,
+    "shared": 85
   },
   "testedCodeParts": 7,
-  "unnamedWrites": 21,
+  "unnamedWrites": 23,
   "unread": [],
   "unreadFiles": 0,
   "unreadNote": [],

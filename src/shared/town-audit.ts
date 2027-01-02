@@ -1344,7 +1344,7 @@ function runReachabilityFixpoint(
               const takeSup = itemSupply.get(swap.takeItemId);
               if (takeSup === 'inf') {
                 const totalGive: ItemSupplyValue =
-                  maxStock === Number.POSITIVE_INFINITY ? 'inf' : maxStock * swap.giveCount;
+                  maxStock === Number.POSITIVE_INFINITY ? 'inf' : (maxStock - 1) * swap.giveCount;
                 if (grantItemOnce(`${choiceSiteKey}:barter:${bi}`, swap.giveItemId, totalGive)) {
                   changed = true;
                 }
@@ -1432,7 +1432,10 @@ function runReachabilityFixpoint(
             if (activateDialogueNode(dialogueId, choice.nextNodeId)) {
               changed = true;
             }
-          } else if (choice.skillCheck) {
+          }
+          // Explore skill-check failure branches in Pass 1 union AND in pessimistic mode
+          // (including retryable checks whose failure outcome can still fire at runtime).
+          if (choice.skillCheck && (!options.pessimisticSkillChecks || failsInPessimistic || choice.skillCheck.retryable)) {
             for (const fl of choice.skillCheck.failSetsFlags ?? []) {
               if (addFlag(fl)) changed = true;
             }
@@ -1814,21 +1817,66 @@ function auditPropMachineTarjanSccs(
     }
 
     // Check if there exists a reachable alternative transition NOT entering this sink that produces
-    // a distinct flag/item — and whether any forfeited reward is progression-critical.
+    // a distinct flag/item — AND verify the player can actually reach this sink from initialState
+    // without first passing through a transition that grants that reward (avoiding false positives
+    // on linear A -> B (reward) -> C progression chains).
+    const canReachSinkAvoidingReward = (rewardKey: string): boolean => {
+      if (!stateSet.has(machine.initialState)) return false;
+      if (compSet.has(machine.initialState)) return true;
+      const visited = new Set<string>([machine.initialState]);
+      const queue = [machine.initialState];
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const tr of satisfiableTransitions) {
+          if (tr.fromState !== cur) continue;
+          const producesOnSuccess =
+            (tr.setsFlags ?? []).some((f) => `flag:${f.trim()}` === rewardKey) ||
+            (tr.grantsItems ?? []).some((it) => `item:${it.trim()}` === rewardKey);
+          if (!producesOnSuccess && stateSet.has(tr.toState) && !visited.has(tr.toState)) {
+            if (compSet.has(tr.toState)) return true;
+            visited.add(tr.toState);
+            queue.push(tr.toState);
+          }
+          const failTarget = getFailTarget(tr);
+          const producesOnFail = (tr.skillCheck?.failSetsFlags ?? []).some(
+            (f) => `flag:${f.trim()}` === rewardKey,
+          );
+          if (failTarget && !producesOnFail && stateSet.has(failTarget) && !visited.has(failTarget)) {
+            if (compSet.has(failTarget)) return true;
+            visited.add(failTarget);
+            queue.push(failTarget);
+          }
+        }
+      }
+      return false;
+    };
+
+    const checkedRewards = new Map<string, boolean>();
+    const isBypassable = (rewardKey: string): boolean => {
+      let cached = checkedRewards.get(rewardKey);
+      if (cached === undefined) {
+        cached = canReachSinkAvoidingReward(rewardKey);
+        checkedRewards.set(rewardKey, cached);
+      }
+      return cached;
+    };
+
     let forfeitsAlternativeReward = false;
     let forfeitsCriticalReward = false;
     for (const tr of satisfiableTransitions) {
       if (!reachable.has(tr.fromState) || compSet.has(tr.toState)) continue;
       for (const f of tr.setsFlags ?? []) {
         const clean = f.trim();
-        if (clean && !sinkRewards.has(`flag:${clean}`)) {
+        const key = `flag:${clean}`;
+        if (clean && !sinkRewards.has(key) && isBypassable(key)) {
           forfeitsAlternativeReward = true;
           if (criticalFlags.has(clean)) forfeitsCriticalReward = true;
         }
       }
       for (const it of tr.grantsItems ?? []) {
         const clean = it.trim();
-        if (clean && !sinkRewards.has(`item:${clean}`)) {
+        const key = `item:${clean}`;
+        if (clean && !sinkRewards.has(key) && isBypassable(key)) {
           forfeitsAlternativeReward = true;
           if (criticalItems.has(clean)) forfeitsCriticalReward = true;
         }
@@ -2996,7 +3044,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           if (maxStock === Number.POSITIVE_INFINITY) {
             addGlobalSupply(swap.giveItemId, 'inf');
           } else if (maxStock > 1) {
-            addGlobalSupply(swap.giveItemId, maxStock * swap.giveCount);
+            addGlobalSupply(swap.giveItemId, (maxStock - 1) * swap.giveCount);
           }
         }
         for (const f of choice.skillCheck?.failSetsFlags ?? []) {
@@ -4139,6 +4187,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
             impossibleHostileIds,
             exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
             hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+            occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
           });
           branchOutcomes.push({ choiceId: chosen.id, result: res });
         }
@@ -4213,6 +4262,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           impossibleHostileIds,
           exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
           hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+          occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
         });
         const lostRooms = [...pass1.reachableRooms]
           .sort(cmpUtf16)
@@ -4230,6 +4280,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
               impossibleHostileIds,
               exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
               hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+              occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
             });
           }
           const mutexRooms = new Set<string>();
@@ -4342,6 +4393,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       }
     }
 
+    nonDialogueProducers.sort((a, b) => cmpUtf16(a.key, b.key));
     for (const prod of nonDialogueProducers) {
       if (xorRuns >= MAX_XOR_ABLATION_BRANCHES) break;
       xorRuns += 1;
@@ -4582,6 +4634,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       impossibleHostileIds,
       exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
       hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+      occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
     });
     const anyCombatMandatory =
       [...pass1.reachableRooms].some((rId) => !noCombatPass.reachableRooms.has(rId)) ||
@@ -4604,6 +4657,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
           impossibleHostileIds: roomBlockedIds,
           exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
           hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+          occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
         });
         const isRoomMandatory =
           [...pass1.reachableRooms].some((rId) => !ablated.reachableRooms.has(rId)) ||
@@ -4671,6 +4725,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       impossibleHostileIds,
       exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
       hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+      occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
       disabledConsumptionSites: new Set(sites.keys()),
     });
     const isMandatoryConsumer =
@@ -4782,14 +4837,30 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
-  const enrichedFindings: TownAuditFinding[] = findings.map((f) => {
-    const meta = getTownAuditFindingMeta(f.code);
-    return {
-      ...f,
-      title: f.title ?? meta.title,
-      remediation: f.remediation ?? meta.remediation,
-    };
-  });
+  const enrichedFindings: TownAuditFinding[] = findings
+    .map((f) => {
+      const meta = getTownAuditFindingMeta(f.code);
+      return {
+        ...f,
+        title: f.title ?? meta.title,
+        remediation: f.remediation ?? meta.remediation,
+      };
+    })
+    .sort((a, b) =>
+      cmpUtf16(a.code, b.code) ||
+      cmpUtf16(a.severity, b.severity) ||
+      cmpUtf16(a.roomId ?? '', b.roomId ?? '') ||
+      cmpUtf16(a.interactableId ?? '', b.interactableId ?? '') ||
+      cmpUtf16(a.occupantId ?? '', b.occupantId ?? '') ||
+      cmpUtf16(a.dialogueId ?? '', b.dialogueId ?? '') ||
+      cmpUtf16(a.nodeId ?? '', b.nodeId ?? '') ||
+      cmpUtf16(a.stateId ?? '', b.stateId ?? '') ||
+      cmpUtf16(a.flag ?? '', b.flag ?? '') ||
+      cmpUtf16(a.itemId ?? '', b.itemId ?? '') ||
+      cmpUtf16(a.questId ?? '', b.questId ?? '') ||
+      cmpUtf16(a.exitId ?? '', b.exitId ?? '') ||
+      cmpUtf16(a.message, b.message),
+    );
 
   const solvable = !enrichedFindings.some((f) => f.severity === 'error');
 

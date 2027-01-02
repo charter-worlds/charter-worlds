@@ -179,9 +179,9 @@ describe('Wave 11 — sprite-codec directional sorting & frame stitching', () =>
     const fourAliases = ['hero-left.png', 'hero-back.png', 'hero-front.png', 'hero-right.png'];
     expect(sortDirectionalFramePaths(fourAliases)).toEqual([
       'hero-front.png',
-      'hero-right.png',
-      'hero-back.png',
       'hero-left.png',
+      'hero-back.png',
+      'hero-right.png',
     ]);
 
     // Duplicate compass ranks fall back to deterministic basename/path sort

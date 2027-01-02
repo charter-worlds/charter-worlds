@@ -8,6 +8,9 @@ import sharp from 'sharp';
 import type { SeedImagePayload } from '../adapters/world-model-adapter.js';
 import { ANCHOR_HEIGHT, ANCHOR_MAX_BYTES, ANCHOR_WIDTH } from '../shared/schema.js';
 
+/** Hard pixel-decompression ceiling (25 MP) preventing PNG/WebP/JPEG decompression bombs on anchor upload. */
+export const ANCHOR_MAX_INPUT_PIXELS = 25_000_000;
+
 export interface EncodedAnchorResult {
   payload: SeedImagePayload;
   buffer: Buffer;
@@ -28,8 +31,8 @@ export async function encodeAnchorJpeg(
     throw new Error(`maxBytes must be in (0, ${ANCHOR_MAX_BYTES}], received ${maxBytes}`);
   }
 
-  // Normalize to 1280x720 cover crop once
-  const normalized = await sharp(inputBuffer)
+  // Normalize to 1280x720 cover crop once with bounded pixel decompression
+  const normalized = await sharp(inputBuffer, { limitInputPixels: ANCHOR_MAX_INPUT_PIXELS })
     .resize(ANCHOR_WIDTH, ANCHOR_HEIGHT, { fit: 'cover', position: 'centre' })
     .removeAlpha()
     .raw()
@@ -146,8 +149,8 @@ export async function generateSyntheticRoomImage(
  */
 export async function computeImageCosineSimilarity(bufA: Buffer, bufB: Buffer): Promise<number> {
   const [rawA, rawB] = await Promise.all([
-    sharp(bufA).resize(64, 36, { fit: 'fill' }).removeAlpha().raw().toBuffer(),
-    sharp(bufB).resize(64, 36, { fit: 'fill' }).removeAlpha().raw().toBuffer(),
+    sharp(bufA, { limitInputPixels: ANCHOR_MAX_INPUT_PIXELS }).resize(64, 36, { fit: 'fill' }).removeAlpha().raw().toBuffer(),
+    sharp(bufB, { limitInputPixels: ANCHOR_MAX_INPUT_PIXELS }).resize(64, 36, { fit: 'fill' }).removeAlpha().raw().toBuffer(),
   ]);
 
   let dot = 0;
