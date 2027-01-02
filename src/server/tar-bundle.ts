@@ -591,6 +591,8 @@ export function collectExportProjectAssets(
   const nonCommercialViolations: BundleOmittedAsset[] = [];
   const missingAssets: BundleOmittedAsset[] = [];
   const missingPathSet = new Set<string>();
+  const corruptAssets: BundleOmittedAsset[] = [];
+  const corruptPathSet = new Set<string>();
   const assetEntries = new Map<string, CollectedProjectAsset>();
 
   const recordMissingAsset = (
@@ -601,6 +603,17 @@ export function collectExportProjectAssets(
     if (!missingPathSet.has(path)) {
       missingPathSet.add(path);
       missingAssets.push({ path, reason, license });
+    }
+  };
+
+  const recordCorruptAsset = (
+    path: string,
+    license: SpdxAssetLicense,
+    reason: string,
+  ): void => {
+    if (!corruptPathSet.has(path)) {
+      corruptPathSet.add(path);
+      corruptAssets.push({ path, reason, license });
     }
   };
 
@@ -632,6 +645,7 @@ export function collectExportProjectAssets(
     readBuffer: () => Buffer | null,
     prov: { license: SpdxAssetLicense; commercialUseAllowed: boolean },
     missingReason: string,
+    expected?: { sha256?: string; byteLength?: number },
   ): void => {
     const normalized = {
       license: prov.license,
@@ -639,15 +653,35 @@ export function collectExportProjectAssets(
         ? prov.commercialUseAllowed
         : false,
     };
+    const checkExpected = (buf: Buffer): void => {
+      if (!expected) return;
+      const reasons: string[] = [];
+      if (expected.byteLength !== undefined && buf.byteLength !== expected.byteLength) {
+        reasons.push(
+          `byteLength mismatch (expected=${expected.byteLength}, actual=${buf.byteLength})`,
+        );
+      }
+      if (expected.sha256 !== undefined) {
+        const actualSha = sha256Hex(buf);
+        if (actualSha !== expected.sha256) {
+          reasons.push(`sha256 mismatch (expected=${expected.sha256}, actual=${actualSha})`);
+        }
+      }
+      if (reasons.length > 0) {
+        recordCorruptAsset(relPath, normalized.license, reasons.join('; '));
+      }
+    };
     const existing = assetEntries.get(relPath);
     if (existing) {
       const merged = mergeProvenanceConservatively(existing, normalized);
       existing.license = merged.license;
       existing.commercialUseAllowed = merged.commercialUseAllowed;
+      checkExpected(existing.data);
       return;
     }
     const buf = readBuffer();
     if (buf) {
+      checkExpected(buf);
       assetEntries.set(relPath, {
         data: buf,
         license: normalized.license,
@@ -670,6 +704,7 @@ export function collectExportProjectAssets(
       () => store.readAnchorBuffer(source.id, relPath.replace(/^anchors\//, '')),
       ref.provenance,
       'Referenced anchor image file is missing on disk',
+      { sha256: ref.sha256, byteLength: ref.byteLength },
     );
     return ref;
   };
@@ -734,12 +769,15 @@ export function collectExportProjectAssets(
         () => store.readRoomSplatBuffer(source.id, room.id)?.buffer ?? null,
         splat.provenance,
         'Referenced baked splat file is missing on disk',
+        { sha256: splat.sha256, byteLength: splat.byteLength },
       );
 
       const includeStandeeSprite = (
         vis:
           | {
               relativePath: string;
+              sha256?: string;
+              byteLength?: number;
               provenance?: { license: SpdxAssetLicense; commercialUseAllowed: boolean };
             }
           | undefined,
@@ -760,6 +798,7 @@ export function collectExportProjectAssets(
             () => store.readSpriteBuffer(source.id, filename),
             prov,
             'Referenced standee sprite file is missing on disk',
+            { sha256: vis.sha256, byteLength: vis.byteLength },
           );
         }
         return true;
@@ -813,6 +852,7 @@ export function collectExportProjectAssets(
           () => store.readVoiceBuffer(source.id, filename),
           prov,
           'Referenced voice stem file is missing on disk',
+          { sha256: stem.sha256, byteLength: stem.byteLength },
         );
       }
       keptVoiceStems.push(stem);
@@ -846,6 +886,16 @@ export function collectExportProjectAssets(
       'MISSING_ASSET',
       `Refusing export: ${missingAssets.length} referenced asset file(s) missing on disk (${summary}).`,
       missingAssets,
+    );
+  }
+
+  if (corruptAssets.length > 0) {
+    corruptAssets.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+    const summary = corruptAssets.map((c) => `${c.path} (${c.reason})`).join(', ');
+    throw new TarBundleError(
+      'SHA256_MISMATCH',
+      `Refusing export: ${corruptAssets.length} referenced asset file(s) failed integrity verification (${summary}).`,
+      corruptAssets,
     );
   }
 
@@ -1097,6 +1147,42 @@ function verifyDecodedTarBundle(
       'MISSING_ASSET',
       `Bundle project.charter.json references ${missingDeclared.length} missing asset(s) absent from archive: ${preview}`,
       missingDeclared,
+    );
+  }
+
+  const corruptDeclared: BundleOmittedAsset[] = [];
+  for (const asset of declaredAssets) {
+    const data = extracted.get(asset.path);
+    if (!data) continue;
+    const reasons: string[] = [];
+    if (asset.expectedByteLength !== undefined && data.byteLength !== asset.expectedByteLength) {
+      reasons.push(
+        `byteLength mismatch (expected=${asset.expectedByteLength}, actual=${data.byteLength})`,
+      );
+    }
+    if (asset.expectedSha256 !== undefined) {
+      const actualSha = sha256Hex(data);
+      if (actualSha !== asset.expectedSha256) {
+        reasons.push(`sha256 mismatch (expected=${asset.expectedSha256}, actual=${actualSha})`);
+      }
+    }
+    if (reasons.length > 0) {
+      corruptDeclared.push({
+        path: asset.path,
+        reason: `Declared ${asset.kind} asset failed integrity verification: ${reasons.join('; ')}`,
+        license: asset.license,
+      });
+    }
+  }
+  if (corruptDeclared.length > 0) {
+    const preview = corruptDeclared
+      .slice(0, 5)
+      .map((c) => c.path)
+      .join(', ');
+    throw new TarBundleError(
+      'SHA256_MISMATCH',
+      `Bundle project.charter.json integrity verification failed for ${corruptDeclared.length} asset(s): ${preview}`,
+      corruptDeclared,
     );
   }
 

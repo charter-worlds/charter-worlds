@@ -1288,4 +1288,273 @@ describe('Wave G9 — Security, Turnaround, RPG, Renderer & Town-Audit Regressio
     };
     expect(pkg.files).toContain('ART.md');
   });
+
+  it('[7b64e90a] terminates on reversible and lossy barter cycles without inflating supply and blocks owned unique offers', () => {
+    const merchantRoom = makeRoom('r0', 'Exchange', {
+      occupants: [
+        {
+          id: 'broker',
+          name: 'Broker',
+          role: 'merchant',
+          appearancePrompt: 'coin broker',
+          waitForTrigger: true,
+          dialogueId: 'broker-dlg',
+        },
+      ],
+    });
+
+    // 1. Reversible 1 coin <-> 1 token cycle terminates cleanly with finite supply 1/1 (never hangs or inflates)
+    const revCycle = auditTownReachability(
+      makeAuditProject([merchantRoom], [], {
+        startingInventory: ['coin'],
+        items: [
+          { id: 'coin', name: 'Coin' },
+          { id: 'token', name: 'Token' },
+        ],
+        dialogues: [
+          {
+            id: 'broker-dlg',
+            speakers: ['broker'],
+            entryNodeId: 'root',
+            nodes: {
+              root: {
+                id: 'root',
+                text: 'Swap freely.',
+                choices: [
+                  {
+                    id: 'buy',
+                    text: 'Coin -> Token',
+                    nextNodeId: 'root',
+                    effects: [
+                      {
+                        type: 'barter-swap',
+                        params: { takeItemId: 'coin', takeCount: 1, giveItemId: 'token', giveCount: 1 },
+                      },
+                    ],
+                  },
+                  {
+                    id: 'sell',
+                    text: 'Token -> Coin',
+                    nextNodeId: 'root',
+                    effects: [
+                      {
+                        type: 'barter-swap',
+                        params: { takeItemId: 'token', takeCount: 1, giveItemId: 'coin', giveCount: 1 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      }),
+    );
+    expect(revCycle.obtainableItems.coin).toBe(1);
+    expect(revCycle.obtainableItems.token).toBe(1);
+
+    // 2. Lossy buy/sell pair (2 coin -> 1 ruby, 1 ruby -> 1 coin) never inflates coin supply
+    //    and triggers SHARED_CONSUMABLE_CONTENTION when a gate also consumes coin.
+    const gatedRoom = makeRoom('r0', 'Exchange', {
+      occupants: merchantRoom.occupants,
+      interactables: [
+        {
+          id: 'toll-gate',
+          name: 'Toll Gate',
+          visualPrompt: 'toll gate',
+          distanceHint: 'midground',
+          setsFlag: 'gate_paid',
+        },
+      ],
+      neural: {
+        causalRules: [],
+        bakedSplat: makeDummySplat({
+          hotspotAnchors: {
+            'toll-gate': {
+              position: [0, 1, -2],
+              rpgTrigger: { verb: 'use', consumesItems: ['coin'] },
+            },
+          },
+        }),
+      },
+    });
+    const lossyCycle = auditTownReachability(
+      makeAuditProject([gatedRoom], [], {
+        startingInventory: ['coin', 'coin'],
+        items: [
+          { id: 'coin', name: 'Coin' },
+          { id: 'ruby', name: 'Ruby' },
+        ],
+        dialogues: [
+          {
+            id: 'broker-dlg',
+            speakers: ['broker'],
+            entryNodeId: 'root',
+            nodes: {
+              root: {
+                id: 'root',
+                text: 'Two coins for a ruby, one coin back.',
+                choices: [
+                  {
+                    id: 'buy',
+                    text: '2 Coin -> 1 Ruby',
+                    nextNodeId: 'root',
+                    effects: [
+                      {
+                        type: 'barter-swap',
+                        params: { takeItemId: 'coin', takeCount: 2, giveItemId: 'ruby', giveCount: 1 },
+                      },
+                    ],
+                  },
+                  {
+                    id: 'sell',
+                    text: '1 Ruby -> 1 Coin',
+                    nextNodeId: 'root',
+                    effects: [
+                      {
+                        type: 'barter-swap',
+                        params: { takeItemId: 'ruby', takeCount: 1, giveItemId: 'coin', giveCount: 1 },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      }),
+    );
+    expect(lossyCycle.obtainableItems.coin).toBe(2);
+    expect(lossyCycle.obtainableItems.ruby).toBe(1);
+    expect(
+      lossyCycle.findings.some(
+        (f) => f.code === 'SHARED_CONSUMABLE_CONTENTION' && f.itemId === 'coin',
+      ),
+    ).toBe(true);
+
+    // 3. Already-owned unique barter offer rejects just like CharterRpgSession (flag never set)
+    const ownedUnique = auditTownReachability(
+      makeAuditProject([merchantRoom], [], {
+        startingInventory: ['coin', 'master-key'],
+        items: [
+          { id: 'coin', name: 'Coin' },
+          { id: 'master-key', name: 'Master Key', unique: true },
+        ],
+        dialogues: [
+          {
+            id: 'broker-dlg',
+            speakers: ['broker'],
+            entryNodeId: 'root',
+            nodes: {
+              root: {
+                id: 'root',
+                text: 'Buy my Master Key.',
+                choices: [
+                  {
+                    id: 'buy-key',
+                    text: 'Buy Master Key',
+                    nextNodeId: 'root',
+                    effects: [
+                      {
+                        type: 'barter-swap',
+                        params: { takeItemId: 'coin', takeCount: 1, giveItemId: 'master-key', giveCount: 1 },
+                      },
+                      { type: 'set-flag', params: { key: 'bought_master_key', value: true } },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      }),
+    );
+    expect(ownedUnique.obtainableFlags).not.toContain('bought_master_key');
+  });
+
+  it('[3955f998] produces identical findings and solvability across room/occupant orderings in slain-hostile ablation', () => {
+    const mkHostileRoom = (id: string, name: string, occId: string) =>
+      makeRoom(id, name, {
+        occupants: [
+          {
+            id: occId,
+            name: occId,
+            role: 'hostile',
+            appearancePrompt: 'guard',
+            waitForTrigger: true,
+            dialogueId: `dlg-${occId}`,
+          },
+        ],
+      });
+    const rA = mkHostileRoom('room-a', 'North', 'hostile-a');
+    const rB = mkHostileRoom('room-b', 'South', 'hostile-b');
+    const rC = makeRoom('room-c', 'Vault');
+    const exits = [
+      {
+        id: 'e1',
+        fromRoomId: 'room-a',
+        toRoomId: 'room-b',
+        bidirectional: true,
+        kind: 'door' as const,
+        visualPortalPrompt: 'door',
+        transitionLabel: 'South',
+      },
+      {
+        id: 'e2',
+        fromRoomId: 'room-b',
+        toRoomId: 'room-c',
+        bidirectional: true,
+        kind: 'door' as const,
+        visualPortalPrompt: 'door',
+        transitionLabel: 'Vault',
+        requiresFlag: 'vault_key',
+      },
+    ];
+    const rpg = {
+      items: [],
+      dialogues: [
+        {
+          id: 'dlg-hostile-a',
+          speakers: ['hostile-a'],
+          entryNodeId: 'root',
+          nodes: {
+            root: {
+              id: 'root',
+              text: 'Halt.',
+              choices: [
+                {
+                  id: 'ask',
+                  text: 'Ask',
+                  nextNodeId: 'root',
+                  condition: { type: 'has-flag', params: { key: 'defeated:hostile-a' } },
+                  effects: [{ type: 'set-flag', params: { key: 'vault_key', value: true } }],
+                },
+              ],
+            },
+          },
+        },
+        {
+          id: 'dlg-hostile-b',
+          speakers: ['hostile-b'],
+          entryNodeId: 'root',
+          nodes: {
+            root: {
+              id: 'root',
+              text: 'Pass.',
+            },
+          },
+        },
+      ],
+    };
+    const fwd = auditTownReachability({
+      ...makeAuditProject([rA, rB, rC], exits, rpg),
+      startingRoomId: 'room-a',
+    });
+    const rev = auditTownReachability({
+      ...makeAuditProject([rC, rB, rA], exits, rpg),
+      startingRoomId: 'room-a',
+    });
+    expect(rev.solvable).toBe(fwd.solvable);
+    expect(rev.findings).toEqual(fwd.findings);
+  });
 });

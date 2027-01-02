@@ -30,6 +30,7 @@ import {
 } from '../src/server/tar-bundle.js';
 import { encodeDeterministicZip, encodeDeterministicZipAsync } from '../src/server/zip-writer.js';
 import { exportEnginePack, exportEnginePackAsync } from '../src/server/engine-exporter.js';
+import { exportStaticPlayer } from '../src/server/player-exporter.js';
 import { generateSyntheticRoomImage } from '../src/server/anchor-codec.js';
 import { buildSilencePcm16MonoWav } from '../src/server/voice-audio.js';
 import {
@@ -1154,5 +1155,99 @@ describe('PR 4B Deterministic .cwbundle.tgz Export/Import, Security Bounds, HTTP
     });
     expect(engAsync.zipSha256).toBe(engSync.zipSha256);
     expect(engAsync.zipBuffer!.equals(engSync.zipBuffer!)).toBe(true);
+  });
+
+  it('[a643c66f] fails closed with SHA256_MISMATCH on corrupt assets across exporters, inspect, and import', async () => {
+    const base = createTempDir('charter-corrupt-asset-');
+    const store = new ProjectStore({ worldsDir: join(base, 'worlds') });
+    const town = createStarterTownProject('Integrity Harbor');
+    store.saveProject(town);
+
+    const plyBuf = Buffer.from(generateSyntheticChapelSplatPly(42));
+    const saved = await store.saveRoomSplat({
+      projectId: town.id,
+      roomId: 'market-square',
+      buffer: plyBuf,
+      formatHint: 'ply',
+      generatorId: 'lingbot-world-1',
+    });
+    const splatRelPath = saved.splatRef.relativePath;
+
+    // Export a valid baseline bundle before tampering
+    const validExport = exportProjectBundle(store, town.id, {
+      exportedAt: '2026-12-10T00:00:00.000Z',
+    });
+
+    // Tamper the on-disk splat bytes without updating project.charter.json
+    const tamperedBuf = Buffer.from(plyBuf);
+    const lastIdx = tamperedBuf.byteLength - 1;
+    tamperedBuf[lastIdx] = (tamperedBuf[lastIdx] ?? 0) ^ 0xff;
+    writeFileSync(join(base, 'worlds', town.id, splatRelPath), tamperedBuf);
+
+    const expectSha256Mismatch = (fn: () => unknown) => {
+      let caught: unknown;
+      try {
+        fn();
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(TarBundleError);
+      expect((caught as TarBundleError).code).toBe('SHA256_MISMATCH');
+    };
+
+    // All three exporters (+ async variant) must refuse to pack corrupted bytes with SHA256_MISMATCH
+    expectSha256Mismatch(() => exportProjectBundle(store, town.id));
+    await expect(exportProjectBundleAsync(store, town.id)).rejects.toMatchObject({
+      name: 'TarBundleError',
+      code: 'SHA256_MISMATCH',
+    });
+    expectSha256Mismatch(() => exportStaticPlayer(store, town.id, { returnZipBuffer: true }));
+    expectSha256Mismatch(() =>
+      exportEnginePack(store, town.id, { target: 'unity', returnZipBuffer: true }),
+    );
+
+    // Re-pack a bundle where bundle-manifest.json matches the tampered bytes,
+    // while project.charter.json still declares the original digest/byteLength
+    const { createHash } = await import('node:crypto');
+    const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
+    const origProjBuf = Buffer.from(JSON.stringify(store.getProject(town.id)!), 'utf8');
+    const reManifestFiles = validExport.manifest.files.map((f) => {
+      if (f.path === 'project.charter.json') {
+        return { ...f, sha256: sha256(origProjBuf), byteLength: origProjBuf.byteLength };
+      }
+      if (f.path === splatRelPath) {
+        return { ...f, sha256: sha256(tamperedBuf), byteLength: tamperedBuf.byteLength };
+      }
+      return f;
+    });
+    const reManifestBuf = Buffer.from(
+      JSON.stringify({ ...validExport.manifest, files: reManifestFiles }),
+      'utf8',
+    );
+    const tamperedTarEntries: Array<{ path: string; data: Buffer }> = [
+      { path: 'project.charter.json', data: origProjBuf },
+      { path: splatRelPath, data: tamperedBuf },
+      { path: 'bundle-manifest.json', data: reManifestBuf },
+    ];
+    for (const f of validExport.manifest.files) {
+      if (f.path === 'project.charter.json' || f.path === splatRelPath) continue;
+      if (f.path.startsWith('anchors/')) {
+        const buf = store.readAnchorBuffer(town.id, f.path.slice('anchors/'.length));
+        if (buf) tamperedTarEntries.push({ path: f.path, data: buf });
+      }
+    }
+    const tamperedTgz = gzipDeterministic(encodeDeterministicUstar(tamperedTarEntries));
+    const destStore = new ProjectStore({ worldsDir: join(base, 'dest-worlds') });
+
+    expectSha256Mismatch(() => inspectProjectBundle(tamperedTgz));
+    expectSha256Mismatch(() => importProjectBundle(destStore, tamperedTgz));
+    await expect(verifyAndDecodeProjectBundleAsync(tamperedTgz)).rejects.toMatchObject({
+      name: 'TarBundleError',
+      code: 'SHA256_MISMATCH',
+    });
+    await expect(importProjectBundleAsync(destStore, tamperedTgz)).rejects.toMatchObject({
+      name: 'TarBundleError',
+      code: 'SHA256_MISMATCH',
+    });
   });
 });
