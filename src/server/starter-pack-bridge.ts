@@ -16,7 +16,13 @@ import {
 } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import sharp from 'sharp';
-import { SPDX_ASSET_LICENSES, type SpdxAssetLicense } from '../shared/schema.js';
+import {
+  SPDX_ASSET_LICENSES,
+  inferAssetLicenseProvenance,
+  parseWalkWorldProject,
+  type SpdxAssetLicense,
+  type WalkWorldProject,
+} from '../shared/schema.js';
 import type { StandeeSpriteKind } from './sprite-codec.js';
 
 export const STARTER_PACK_ANCHOR_SCHEMA_VERSION = '1.0.0';
@@ -68,6 +74,8 @@ export interface SdlabApprovedRecord {
   readonly projectDir: string;
   readonly recordPath: string;
   readonly prompt?: string;
+  readonly license?: SpdxAssetLicense;
+  readonly generatorId?: string;
 }
 
 export type BridgedSpriteSourceKind = 'approved-plate' | 'placeholder';
@@ -114,6 +122,10 @@ export interface BridgeStarterPackOptions {
   readonly anchorsPath?: string;
   readonly outManifestPath: string;
   readonly placeholdersDir?: string;
+  /** Optional imported WalkWorldProject to validate every anchor room/occupant/hotspot/state target against. */
+  readonly project?: WalkWorldProject;
+  /** Optional path to a `project.charter.json` file to load and validate anchor targets against. */
+  readonly projectJsonPath?: string;
 }
 
 export interface BridgeStarterPackResult {
@@ -127,7 +139,8 @@ export class StarterPackBridgeError extends Error {
     | 'STARTER_PACK_NOT_FOUND'
     | 'ANCHORS_INVALID'
     | 'SDLAB_RECORD_NOT_FOUND'
-    | 'ASSET_PATH_UNSAFE';
+    | 'ASSET_PATH_UNSAFE'
+    | 'ANCHOR_TARGET_MISMATCH';
   readonly hint: string;
 
   constructor(
@@ -135,7 +148,8 @@ export class StarterPackBridgeError extends Error {
       | 'STARTER_PACK_NOT_FOUND'
       | 'ANCHORS_INVALID'
       | 'SDLAB_RECORD_NOT_FOUND'
-      | 'ASSET_PATH_UNSAFE',
+      | 'ASSET_PATH_UNSAFE'
+      | 'ANCHOR_TARGET_MISMATCH',
     message: string,
     hint: string,
   ) {
@@ -261,6 +275,7 @@ export function parseStarterPackAnchors(rawJson: unknown, sourceLabel: string): 
     : undefined;
 
   const anchors: StarterPackAnchorEntry[] = [];
+  const seenTargets = new Set<string>();
   for (let idx = 0; idx < obj.anchors.length; idx++) {
     const raw = obj.anchors[idx];
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -319,6 +334,19 @@ export function parseStarterPackAnchors(rawJson: unknown, sourceLabel: string): 
       ? entry.palette.filter((c): c is string => typeof c === 'string' && HEX_COLOR_RE.test(c))
       : undefined;
 
+    const stateVal = typeof entry.state === 'string' && entry.state.trim() ? entry.state.trim() : undefined;
+    const targetKey = occupant
+      ? `${room}::occ::${occupant}`
+      : `${room}::hot::${hotspot!}::${stateVal ?? ''}`;
+    if (seenTargets.has(targetKey)) {
+      throw new StarterPackBridgeError(
+        'ANCHORS_INVALID',
+        `Duplicate anchor target "${targetKey}" at anchors[${idx}] ("${recordId}") in "${sourceLabel}".`,
+        'Ensure each (room, occupant) or (room, hotspot, state) target appears at most once.',
+      );
+    }
+    seenTargets.add(targetKey);
+
     anchors.push({
       recordId,
       canonId: typeof entry.canonId === 'string' && entry.canonId.trim() ? entry.canonId.trim() : undefined,
@@ -326,7 +354,7 @@ export function parseStarterPackAnchors(rawJson: unknown, sourceLabel: string): 
       room,
       occupant,
       hotspot,
-      state: typeof entry.state === 'string' && entry.state.trim() ? entry.state.trim() : undefined,
+      state: stateVal,
       kind,
       frameCount,
       license,
@@ -405,12 +433,41 @@ export function discoverApprovedSdlabRecords(
       if (!id || !assetPath) continue;
       if (!approved.has(id)) {
         const provenance = rec.provenance as Record<string, unknown> | undefined;
+        const rawLicCandidates = [
+          rec.license,
+          rec.spdx_license,
+          provenance?.license,
+          provenance?.spdx_license,
+        ];
+        let recLicense: SpdxAssetLicense | undefined;
+        for (const cand of rawLicCandidates) {
+          if (typeof cand === 'string' && (SPDX_ASSET_LICENSES as readonly string[]).includes(cand.trim())) {
+            recLicense = cand.trim() as SpdxAssetLicense;
+            break;
+          }
+        }
+        const rawGenCandidates = [
+          provenance?.generatorId,
+          provenance?.generator_id,
+          provenance?.generator,
+          provenance?.model,
+          rec.generator,
+        ];
+        let recGen: string | undefined;
+        for (const cand of rawGenCandidates) {
+          if (typeof cand === 'string' && cand.trim()) {
+            recGen = cand.trim();
+            break;
+          }
+        }
         approved.set(id, {
           id,
           assetPath,
           projectDir: projDir,
           recordPath,
           prompt: typeof provenance?.prompt === 'string' ? provenance.prompt : undefined,
+          ...(recLicense ? { license: recLicense } : {}),
+          ...(recGen ? { generatorId: recGen } : {}),
         });
       }
     }
@@ -545,6 +602,68 @@ export async function bridgeStarterPack(
   }
 
   const anchorManifest = parseStarterPackAnchors(anchorsRaw, anchorsPath);
+
+  // [0ce58b73] Validate every starter-pack anchor target against the imported WalkWorldProject when supplied
+  let targetProject: WalkWorldProject | undefined = options.project;
+  if (!targetProject && options.projectJsonPath) {
+    const pPath = resolve(options.projectJsonPath);
+    if (!existsSync(pPath) || lstatSync(pPath).isSymbolicLink() || !lstatSync(pPath).isFile()) {
+      throw new StarterPackBridgeError(
+        'ANCHOR_TARGET_MISMATCH',
+        `Target project file not found: "${pPath}".`,
+        'Pass a valid --project <project-id | init-dir | project.charter.json> path.',
+      );
+    }
+    try {
+      targetProject = parseWalkWorldProject(JSON.parse(readFileSync(pPath, 'utf8')));
+    } catch (err) {
+      throw new StarterPackBridgeError(
+        'ANCHOR_TARGET_MISMATCH',
+        `Invalid target project JSON at "${pPath}": ${err instanceof Error ? err.message : String(err)}`,
+        'Import or initialize a valid Charter Worlds project before validating starter-pack anchors.',
+      );
+    }
+  }
+  if (targetProject) {
+    const roomById = new Map(targetProject.rooms.map((r) => [r.id, r]));
+    const mismatches: string[] = [];
+    for (const anchor of anchorManifest.anchors) {
+      const room = roomById.get(anchor.room);
+      if (!room) {
+        mismatches.push(
+          `record "${anchor.recordId}": room "${anchor.room}" not found (available: ${targetProject.rooms.map((r) => r.id).join(', ')})`,
+        );
+        continue;
+      }
+      if (anchor.occupant && !room.occupants.some((o) => o.id === anchor.occupant)) {
+        mismatches.push(
+          `record "${anchor.recordId}": occupant "${anchor.occupant}" not found in room "${anchor.room}" (available: ${room.occupants.map((o) => o.id).join(', ') || '(none)'})`,
+        );
+      }
+      if (anchor.hotspot) {
+        if (!room.interactables.some((ia) => ia.id === anchor.hotspot)) {
+          mismatches.push(
+            `record "${anchor.recordId}": hotspot "${anchor.hotspot}" not found in room "${anchor.room}" (available: ${room.interactables.map((ia) => ia.id).join(', ') || '(none)'})`,
+          );
+        } else if (anchor.state) {
+          const pm = room.neural.bakedSplat?.hotspotAnchors?.[anchor.hotspot]?.propMachine;
+          if (!pm || !pm.states.some((st) => st.id === anchor.state)) {
+            mismatches.push(
+              `record "${anchor.recordId}": prop state "${anchor.state}" not found on hotspot "${anchor.hotspot}" in room "${anchor.room}"`,
+            );
+          }
+        }
+      }
+    }
+    if (mismatches.length > 0) {
+      throw new StarterPackBridgeError(
+        'ANCHOR_TARGET_MISMATCH',
+        `Starter-pack anchor manifest has ${mismatches.length} target mismatch(es) against project "${targetProject.id}": ${mismatches.join('; ')}`,
+        'Update room/occupant/hotspot IDs in starter-pack.anchors.json or re-import canon with location links so anchors match the target project.',
+      );
+    }
+  }
+
   const approvedRecords = discoverApprovedSdlabRecords(worldRoot, anchorManifest.sdlabProjects);
 
   const manifestPath = resolve(options.outManifestPath);
@@ -577,7 +696,6 @@ export async function bridgeStarterPack(
 
     const kind: StandeeSpriteKind = anchor.kind ?? (anchor.hotspot ? 'prop-strip' : 'cutout-1dir');
     const frameCount = defaultFrameCountForKind(kind, anchor.frameCount);
-    const license: SpdxAssetLicense = anchor.license ?? anchorManifest.defaultLicense ?? 'CC0-1.0';
     const attribution =
       anchor.attribution ??
       anchorManifest.defaultAttribution ??
@@ -597,7 +715,7 @@ export async function bridgeStarterPack(
       sheetPath = toPosixPath(relative(manifestDir, resolvedAssetPath));
       isPlaceholder = false;
       sourceKind = 'approved-plate';
-      generator = anchor.generator ?? APPROVED_PLATE_GENERATOR_ID;
+      generator = anchor.generator ?? rec.generatorId ?? APPROVED_PLATE_GENERATOR_ID;
       approvedPlateCount++;
     } else {
       mkdirSync(placeholdersDir, { recursive: true });
@@ -620,6 +738,17 @@ export async function bridgeStarterPack(
       generator = anchor.generator ?? PLACEHOLDER_GENERATOR_ID;
       placeholderCount++;
     }
+
+    // [b7ab49e5] Never default omitted SPDX licenses to permissive CC0-1.0:
+    // inherit from anchor -> manifest -> sdlab record -> conservative generator provenance (MIT for our own placeholders).
+    const license: SpdxAssetLicense =
+      anchor.license ??
+      anchorManifest.defaultLicense ??
+      (isPlaceholder
+        ? anchor.generator
+          ? inferAssetLicenseProvenance(anchor.generator).license
+          : 'MIT'
+        : (rec.license ?? inferAssetLicenseProvenance(generator).license));
 
     sprites.push({
       room: anchor.room,

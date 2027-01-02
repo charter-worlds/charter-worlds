@@ -173,7 +173,8 @@ Usage:
     | --manifest <batch.json>) [--kind <kind>] [--frame-count <1..8>] [--license <SPDX>]
     [--attribution <text>] [--generator <id>] [--dry-run] [--json]
   charter-worlds bridge-starter-pack <world-dir> [--anchors <file>] [--out <manifest.json>]
-    [--placeholders-dir <dir>] [--json]
+    [--placeholders-dir <dir>] [--project <project-id | init-dir | project.charter.json>]
+    [--data-dir <dir>] [--json]
   charter-worlds play <bundle.cwbundle.tgz | project-id> [--port <n>] [--host <addr>]
     [--allow-non-loopback] [--data-dir <dir>] [--log-level <level>] [--debug]
   charter-worlds inspect colmap <dir> [--json]
@@ -1364,6 +1365,8 @@ export interface BridgeStarterPackCliCommand {
   readonly anchorsPath?: string;
   readonly outManifestPath: string;
   readonly placeholdersDir?: string;
+  readonly projectTarget?: string;
+  readonly dataDir: string;
   readonly json: boolean;
 }
 
@@ -1375,6 +1378,8 @@ export function parseBridgeStarterPackArgs(
   let anchorsPath: string | undefined;
   let outManifestPath: string | undefined;
   let placeholdersDir: string | undefined;
+  let projectTarget: string | undefined;
+  let dataDir = resolve(process.env.CHARTER_DATA_DIR?.trim() || resolve(process.cwd(), 'data'));
   let json = false;
   const positionals: string[] = [];
   let endOfOpts = false;
@@ -1416,6 +1421,16 @@ export function parseBridgeStarterPackArgs(
       i++;
     } else if (!endOfOpts && arg.startsWith('--placeholders-dir=')) {
       placeholdersDir = resolve(arg.slice('--placeholders-dir='.length));
+    } else if (!endOfOpts && arg === '--project') {
+      projectTarget = takeVal(i, arg);
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--project=')) {
+      projectTarget = arg.slice('--project='.length);
+    } else if (!endOfOpts && arg === '--data-dir') {
+      dataDir = resolve(takeVal(i, arg));
+      i++;
+    } else if (!endOfOpts && arg.startsWith('--data-dir=')) {
+      dataDir = resolve(arg.slice('--data-dir='.length));
     } else if (!endOfOpts && arg.startsWith('-')) {
       throw new CliExitError({
         code: 'INPUT_UNKNOWN_FLAG',
@@ -1447,6 +1462,8 @@ export function parseBridgeStarterPackArgs(
     ...(anchorsPath ? { anchorsPath } : {}),
     outManifestPath: outManifestPath ?? resolve(process.cwd(), 'starter-pack-manifest.json'),
     ...(placeholdersDir ? { placeholdersDir } : {}),
+    ...(projectTarget ? { projectTarget } : {}),
+    dataDir,
     json,
   };
 }
@@ -2470,11 +2487,34 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
   const bridgeCmd = parseBridgeStarterPackArgs(argv);
   if (bridgeCmd) {
     try {
+      let targetProject: ReturnType<ProjectStore['getProject']> | undefined;
+      let targetProjectJsonPath: string | undefined;
+      if (bridgeCmd.projectTarget) {
+        const candidatePath = resolve(bridgeCmd.projectTarget);
+        if (existsSync(candidatePath) && statSync(candidatePath).isFile()) {
+          targetProjectJsonPath = candidatePath;
+        } else {
+          const resolvedProj = resolveExportPlayerTarget(bridgeCmd.projectTarget, bridgeCmd.dataDir);
+          const store = new ProjectStore({ worldsDir: resolvedProj.worldsDir });
+          targetProject = store.getProject(resolvedProj.projectId);
+          if (!targetProject) {
+            throw new CliExitError({
+              code: 'PROJECT_NOT_FOUND',
+              message: `Project "${resolvedProj.projectId}" not found in "${resolvedProj.worldsDir}".`,
+              hint: 'Pass a valid --project <project-id | init-dir | project.charter.json>.',
+              retryable: false,
+              exitCode: 1,
+            });
+          }
+        }
+      }
       const result = await bridgeStarterPack({
         worldDir: bridgeCmd.worldDir,
         anchorsPath: bridgeCmd.anchorsPath,
         outManifestPath: bridgeCmd.outManifestPath,
         placeholdersDir: bridgeCmd.placeholdersDir,
+        ...(targetProject ? { project: targetProject } : {}),
+        ...(targetProjectJsonPath ? { projectJsonPath: targetProjectJsonPath } : {}),
       });
       const payload = {
         action: 'bridge-starter-pack',

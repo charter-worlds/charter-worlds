@@ -400,4 +400,148 @@ describe('bridgeStarterPack', () => {
     expect(parsed.imported.every((item) => item.placeholder === true)).toBe(true);
     expect(parsed.imported.every((item) => item.sourceKind === 'placeholder')).toBe(true);
   });
+
+  it('[b7ab49e5] never defaults omitted SPDX licenses to CC0-1.0 — infers conservative provenance from sdlab record / generator', async () => {
+    const worldDir = makeTempDir('cw-world-lic-');
+    const outDir = makeTempDir('cw-out-lic-');
+    const projDir = join(worldDir, 'sdlab-projects', 'lic-world');
+    const recordsDir = join(projDir, 'records');
+    const approvedDir = join(projDir, 'outputs', 'approved');
+    mkdirSync(recordsDir, { recursive: true });
+    mkdirSync(approvedDir, { recursive: true });
+
+    const realPng = await sharp({
+      create: { width: 64, height: 64, channels: 4, background: { r: 90, g: 90, b: 90, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+    writeFileSync(join(approvedDir, 'unlicensed.png'), realPng);
+    writeFileSync(join(approvedDir, 'flux_dev.png'), realPng);
+    writeFileSync(join(approvedDir, 'apache_plate.png'), realPng);
+
+    writeFileSync(
+      join(recordsDir, 'rec_unlicensed.json'),
+      JSON.stringify({
+        id: 'rec_unlicensed',
+        asset_path: 'outputs/approved/unlicensed.png',
+        judgment: { status: 'approved' },
+        provenance: { prompt: 'Unlicensed plate' },
+      }),
+    );
+    writeFileSync(
+      join(recordsDir, 'rec_flux_dev.json'),
+      JSON.stringify({
+        id: 'rec_flux_dev',
+        asset_path: 'outputs/approved/flux_dev.png',
+        judgment: { status: 'approved' },
+        provenance: { generator: 'flux.2-dev' },
+      }),
+    );
+    writeFileSync(
+      join(recordsDir, 'rec_apache.json'),
+      JSON.stringify({
+        id: 'rec_apache',
+        asset_path: 'outputs/approved/apache_plate.png',
+        judgment: { status: 'approved' },
+        provenance: { license: 'Apache-2.0', generator: 'flux.2-klein-4b' },
+      }),
+    );
+    writeFileSync(
+      join(recordsDir, 'rec_placeholder.json'),
+      JSON.stringify({
+        id: 'rec_placeholder',
+        asset_path: 'outputs/approved/missing_plate.png',
+        judgment: { status: 'approved' },
+      }),
+    );
+
+    // Manifest intentionally omits defaultLicense and per-anchor license
+    writeFileSync(
+      join(worldDir, 'starter-pack.anchors.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        worldId: 'lic-world',
+        title: 'License Provenance World',
+        sdlabProjects: ['sdlab-projects/lic-world'],
+        anchors: [
+          { recordId: 'rec_unlicensed', room: 'r1', occupant: 'o1' },
+          { recordId: 'rec_flux_dev', room: 'r1', occupant: 'o2' },
+          { recordId: 'rec_apache', room: 'r1', hotspot: 'h1' },
+          { recordId: 'rec_placeholder', room: 'r1', hotspot: 'h2' },
+        ],
+      }),
+    );
+
+    const res = await bridgeStarterPack({
+      worldDir,
+      outManifestPath: join(outDir, 'manifest.json'),
+    });
+    const byId = new Map(res.manifest.sprites.map((s) => [s.sdlabRecordId, s]));
+    expect(byId.get('rec_unlicensed')?.license).toBe('UNSPECIFIED');
+    expect(byId.get('rec_flux_dev')?.license).toBe('NOASSERTION');
+    expect(byId.get('rec_apache')?.license).toBe('Apache-2.0');
+    expect(byId.get('rec_placeholder')?.license).toBe('MIT');
+  });
+
+  it('[0ce58b73] validates anchor targets against a target project and rejects mismatched or duplicate anchors', async () => {
+    const worldDir = makeTempDir('cw-world-val-');
+    const outDir = makeTempDir('cw-out-val-');
+    const dataDir = makeTempDir('cw-data-val-');
+    seedSampleWorldRepo(worldDir);
+    const projectId = await seedCharterProjectWithSplat(join(dataDir, 'worlds'));
+    const store = new ProjectStore({ worldsDir: join(dataDir, 'worlds') });
+    const project = store.getProject(projectId)!;
+
+    // Matching project passes cleanly
+    const okRes = await bridgeStarterPack({
+      worldDir,
+      outManifestPath: join(outDir, 'ok.json'),
+      project,
+    });
+    expect(okRes.manifest.summary.totalSprites).toBe(2);
+
+    // Mismatched occupant target fails with ANCHOR_TARGET_MISMATCH
+    writeFileSync(
+      join(worldDir, 'mismatch.anchors.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        worldId: 'sample-world',
+        title: 'Mismatched',
+        sdlabProjects: ['sdlab-projects/sample-world'],
+        anchors: [
+          { recordId: 'concept_mire-maw_v0', room: 'sunken-peat-shelf', occupant: 'wrong-npc-id' },
+        ],
+      }),
+    );
+    await expect(
+      bridgeStarterPack({
+        worldDir,
+        anchorsPath: join(worldDir, 'mismatch.anchors.json'),
+        outManifestPath: join(outDir, 'bad.json'),
+        project,
+      }),
+    ).rejects.toMatchObject({ code: 'ANCHOR_TARGET_MISMATCH' });
+
+    // Duplicate target in starter-pack.anchors.json fails with ANCHORS_INVALID
+    writeFileSync(
+      join(worldDir, 'dup.anchors.json'),
+      JSON.stringify({
+        schemaVersion: '1.0.0',
+        worldId: 'sample-world',
+        title: 'Duplicate',
+        sdlabProjects: ['sdlab-projects/sample-world'],
+        anchors: [
+          { recordId: 'concept_mire-maw_v0', room: 'sunken-peat-shelf', occupant: 'mire-maw' },
+          { recordId: 'prop_lantern-post_v0', room: 'sunken-peat-shelf', occupant: 'mire-maw' },
+        ],
+      }),
+    );
+    await expect(
+      bridgeStarterPack({
+        worldDir,
+        anchorsPath: join(worldDir, 'dup.anchors.json'),
+        outManifestPath: join(outDir, 'dup.json'),
+      }),
+    ).rejects.toMatchObject({ code: 'ANCHORS_INVALID' });
+  });
 });
