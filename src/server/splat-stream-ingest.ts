@@ -21,7 +21,7 @@ import {
   type SplatFormat,
 } from '../shared/splat-codec.js';
 import type { SplatTransform } from '../shared/splat-math.js';
-import { encodeBakedSpzV3 } from './splat-baker.js';
+import { encodeBakedSpzV3Async } from './splat-baker.js';
 
 export const RAW_PLY_INGEST_MAX_BYTES = 256 * 1024 * 1024; // 256 MiB streaming binary-LE .ply ingest cap
 export const ASCII_PLY_INGEST_MAX_BYTES = 32 * 1024 * 1024; // 32 MiB ASCII .ply fallback cap
@@ -1282,7 +1282,7 @@ export async function ingestSplatStream(
           options.maxSplats && rubCloud.count > options.maxSplats
             ? decimateCloudToMaxSplats(rubCloud, options.maxSplats)
             : rubCloud;
-        const spzBuf = encodeBakedSpzV3(clampedCloud);
+        const spzBuf = await encodeBakedSpzV3Async(clampedCloud);
         if (spzBuf.byteLength > splatMaxBytes) {
           throw new SplatIngestError('PAYLOAD_TOO_LARGE', 'Compacted .spz v3 exceeds stored splat size limit');
         }
@@ -1331,7 +1331,7 @@ export async function ingestSplatStream(
         options.maxSplats && rubCloud.count > options.maxSplats
           ? decimateCloudToMaxSplats(rubCloud, options.maxSplats)
           : rubCloud;
-      const spzBuf = encodeBakedSpzV3(clampedCloud);
+      const spzBuf = await encodeBakedSpzV3Async(clampedCloud);
       if (spzBuf.byteLength > splatMaxBytes) {
         throw new SplatIngestError('PAYLOAD_TOO_LARGE', 'Compacted .spz v3 exceeds stored splat size limit');
       }

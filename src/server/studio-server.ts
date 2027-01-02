@@ -63,10 +63,10 @@ import {
   verifyCsrfToken,
   type LogLevel,
 } from './path-guard.js';
-import { exportEnginePack, isEngineExportTarget } from './engine-exporter.js';
+import { exportEnginePackAsync, isEngineExportTarget } from './engine-exporter.js';
 import { InProcessRpgManager } from './in-process-rpg.js';
 import { buildSignedPhase2Bundle } from './phase2-manifest.js';
-import { exportStaticPlayer } from './player-exporter.js';
+import { exportStaticPlayerAsync } from './player-exporter.js';
 import { ProjectStore, type AnchorSlot } from './project-store.js';
 import {
   SidecarManager,
@@ -83,8 +83,8 @@ import {
 import {
   BUNDLE_MAX_COMPRESSED_BYTES,
   TarBundleError,
-  exportProjectBundle,
-  importProjectBundle,
+  exportProjectBundleAsync,
+  importProjectBundleAsync,
   type TarBundleErrorCode,
 } from './tar-bundle.js';
 
@@ -622,7 +622,7 @@ export async function createStudioServer(
           bundleBuf = await readRawBody(req, bundleMaxBytes);
         }
 
-        const imported = importProjectBundle(store, bundleBuf, {
+        const imported = await importProjectBundleAsync(store, bundleBuf, {
           projectId: requestedProjectId,
           overwrite,
           maxCompressedBytes: bundleMaxBytes,
@@ -649,7 +649,7 @@ export async function createStudioServer(
         const allowUnsolvable =
           urlObj.searchParams.get('allowUnsolvable') === '1' ||
           urlObj.searchParams.get('allowUnsolvable') === 'true';
-        const exported = exportProjectBundle(store, projectId, {
+        const exported = await exportProjectBundleAsync(store, projectId, {
           commercialOnly,
           stripNc,
           allowUnsolvable,
@@ -729,7 +729,7 @@ export async function createStudioServer(
         const allowUnsolvable =
           urlObj.searchParams.get('allowUnsolvable') === '1' ||
           urlObj.searchParams.get('allowUnsolvable') === 'true';
-        const exported = exportStaticPlayer(store, projectId, {
+        const exported = await exportStaticPlayerAsync(store, projectId, {
           returnZipBuffer: true,
           commercialOnly,
           stripNc,
@@ -772,7 +772,7 @@ export async function createStudioServer(
         const allowUnsolvable =
           urlObj.searchParams.get('allowUnsolvable') === '1' ||
           urlObj.searchParams.get('allowUnsolvable') === 'true';
-        const exported = exportEnginePack(store, projectId, {
+        const exported = await exportEnginePackAsync(store, projectId, {
           target: rawTarget,
           returnZipBuffer: true,
           commercialOnly,
