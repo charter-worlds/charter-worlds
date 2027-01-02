@@ -5,6 +5,7 @@
 // Prop Action Choice, and Portable `.cwsave.json` / `CW1.` Saves with `SNAPSHOT_PACK_MISMATCH` migration.
 
 import React, { useEffect, useRef, useState } from 'react';
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../../../shared/player-state.js';
 import type {
   EquipmentLoadoutView,
   HotspotActionView,
@@ -26,6 +27,7 @@ export interface StudioRpgDrawersProps {
   projectId: string;
   activeDrawer: StudioRpgDrawerKind;
   busy: boolean;
+  shortcutMode?: SingleKeyShortcutMode;
   inventory: readonly InventoryItemView[];
   loadout?: EquipmentLoadoutView | null;
   quests: readonly QuestJournalEntryView[];
@@ -83,6 +85,7 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
   projectId,
   activeDrawer,
   busy,
+  shortcutMode = 'single',
   inventory,
   loadout,
   quests,
@@ -164,7 +167,7 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
         return;
       }
 
-      if (visibleKind === 'prop' && activeHotspotPrompt && !busy) {
+      if (visibleKind === 'prop' && activeHotspotPrompt && !busy && matchesCharShortcut(ev, shortcutMode)) {
         let digitIdx = -1;
         if (ev.code.startsWith('Digit') && ev.code.length === 6) {
           digitIdx = Number(ev.code.charAt(5)) - 1;
@@ -182,7 +185,7 @@ export const StudioRpgDrawers: React.FC<StudioRpgDrawersProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeHotspotPrompt, busy, onCloseDrawer, onClosePropPrompt, onPropTransition, visibleKind]);
+  }, [activeHotspotPrompt, busy, onCloseDrawer, onClosePropPrompt, onPropTransition, shortcutMode, visibleKind]);
 
   if (visibleKind === 'none') return null;
 

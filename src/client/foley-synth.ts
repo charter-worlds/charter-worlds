@@ -4,12 +4,37 @@
 // Lightweight $0 local WebAudio broadband physical Foley fallback (room acoustic filter + footsteps + door/inspect cues)
 // with shared outputMuteGain + ambient duckGain bus for optional lazy VoiceStemPlayer speech playback.
 
-import {
-  ACOUSTIC_PROFILE_SPECS,
-  inferRoomAcousticProfile,
-  type RoomAcousticProfile,
-} from '../shared/player-state.js';
+import type { AcousticFilterSpec, RoomAcousticProfile } from '../shared/player-state.js';
 import type { RoomNode } from '../shared/schema.js';
+
+// Kept local to lazy foley-synth chunk so Rollup never hoists acoustic regexes/specs into main player index-*.js
+const ACOUSTIC_PROFILE_SPECS: Readonly<Record<RoomAcousticProfile, AcousticFilterSpec>> =
+  /*#__PURE__*/ Object.freeze({
+    'stone-hall': { freqHz: 340, q: 1.1, gain: 0.11 },
+    'open-air': { freqHz: 620, q: 0.7, gain: 0.12 },
+    hearth: { freqHz: 240, q: 1.8, gain: 0.13 },
+    crypt: { freqHz: 155, q: 2.2, gain: 0.1 },
+    silent: { freqHz: 220, q: 0.7, gain: 0 },
+  });
+
+function inferRoomAcousticProfile(
+  room: Pick<RoomNode, 'scaleKind' | 'name' | 'ambient'>,
+): RoomAcousticProfile {
+  const cues = room.ambient?.foleyAudioCues ?? [];
+  const cuesText = `${room.name} ${cues.join(' ')}`.toLowerCase();
+  if (/\b(silent|silence|vacuum|airlock|void)\b/.test(cuesText)) return 'silent';
+  if (/\b(crypt|vault|tomb|catacomb|cellar|sewer|cavern|drip)\b/.test(cuesText)) return 'crypt';
+  if (/\b(hearth|fireplace|crackle|tavern|inn|forge|embers)\b/.test(cuesText)) return 'hearth';
+  if (
+    room.scaleKind === 'courtyard' ||
+    room.scaleKind === 'street' ||
+    room.scaleKind === 'clearing' ||
+    /\b(harbor|sea|rain|gust|breeze|outdoor|courtyard)\b/.test(cuesText)
+  ) {
+    return 'open-air';
+  }
+  return cues.length ? 'stone-hall' : 'silent';
+}
 
 export interface FoleyAudioBus {
   readonly ctx: AudioContext;

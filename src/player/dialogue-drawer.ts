@@ -4,6 +4,7 @@
 // XSS-safe (`textContent`-only, zero `innerHTML`, zero inline `style="..."`) WCAG 2.1 AA
 // keyboard-accessible Dialogue Drawer for the lazy `rpg-engine` Web Player chunk.
 
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../shared/player-state.js';
 import type { ActiveDialogueView, NpcAttitudeView } from '../shared/rpg-types.js';
 import { capturePlayerDrawerOpener, installPlayerFocusTracker, mkBtn, mkEl } from './drawer-a11y.js';
 
@@ -355,11 +356,11 @@ export class DialogueDrawerController {
    * Handles modal keyboard navigation while open. Returns `true` when the key was consumed
    * so underlying WASD / exit 1-9 / E shortcuts never fire behind the dialogue drawer.
    */
-  handleKeyDown(ev: KeyboardEvent): boolean {
+  handleKeyDown(ev: KeyboardEvent, shortcutMode: SingleKeyShortcutMode = 'single'): boolean {
     if (!this.open || !this.currentView) return false;
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+    if (ev.ctrlKey || ev.metaKey) return false;
 
-    if (ev.key === 'Escape') {
+    if (ev.key === 'Escape' && !ev.altKey) {
       ev.preventDefault();
       this.callbacks.onClose();
       return true;
@@ -367,7 +368,7 @@ export class DialogueDrawerController {
 
     const focusables = this.getFocusableButtons();
 
-    if (ev.key === 'Tab' && focusables.length > 0) {
+    if (ev.key === 'Tab' && !ev.altKey && focusables.length > 0) {
       const idx = focusables.indexOf(document.activeElement as HTMLButtonElement);
       const nextIdx = ev.shiftKey
         ? idx <= 0
@@ -381,7 +382,7 @@ export class DialogueDrawerController {
       return true;
     }
 
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+    if (!ev.altKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
       if (focusables.length > 0) {
         const idx = focusables.indexOf(document.activeElement as HTMLButtonElement);
         const delta = ev.key === 'ArrowDown' ? 1 : -1;
@@ -393,29 +394,31 @@ export class DialogueDrawerController {
       return true;
     }
 
-    // Numbered choice hotkeys Digit1..Digit9
-    let digitIdx = -1;
-    if (ev.code.startsWith('Digit') && ev.code.length === 6) {
-      digitIdx = Number(ev.code.charAt(5)) - 1;
-    } else if (ev.key >= '1' && ev.key <= '9') {
-      digitIdx = Number(ev.key) - 1;
-    }
-    if (digitIdx >= 0 && digitIdx < 9 && this.currentView.choices.length > 0) {
-      const choice = this.currentView.choices[digitIdx];
-      if (
-        choice &&
-        !choice.soldOut &&
-        !choice.blockedEquippedOnly &&
-        !(choice.skillCheck?.alreadyFailed && !choice.skillCheck.retryable)
-      ) {
-        ev.preventDefault();
-        this.callbacks.onChoose(choice.id);
+    // Numbered choice hotkeys Digit1..Digit9 (respects WCAG 2.1.4 shortcut mode)
+    if (matchesCharShortcut(ev, shortcutMode)) {
+      let digitIdx = -1;
+      if (ev.code.startsWith('Digit') && ev.code.length === 6) {
+        digitIdx = Number(ev.code.charAt(5)) - 1;
+      } else if (ev.key >= '1' && ev.key <= '9') {
+        digitIdx = Number(ev.key) - 1;
       }
-      return true;
+      if (digitIdx >= 0 && digitIdx < 9 && this.currentView.choices.length > 0) {
+        const choice = this.currentView.choices[digitIdx];
+        if (
+          choice &&
+          !choice.soldOut &&
+          !choice.blockedEquippedOnly &&
+          !(choice.skillCheck?.alreadyFailed && !choice.skillCheck.retryable)
+        ) {
+          ev.preventDefault();
+          this.callbacks.onChoose(choice.id);
+        }
+        return true;
+      }
     }
 
     // Allow Enter/Space on focused button natively; otherwise trigger Continue / Close on non-choice nodes
-    if ((ev.key === 'Enter' || ev.code === 'Space') && !ev.repeat) {
+    if (!ev.altKey && (ev.key === 'Enter' || ev.code === 'Space') && !ev.repeat) {
       const activeEl = document.activeElement;
       if (activeEl instanceof HTMLButtonElement && this.cardEl.contains(activeEl)) {
         return true; // Let native button click handle Enter/Space without firing player hotkeys
