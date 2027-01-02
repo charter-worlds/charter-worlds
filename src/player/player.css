@@ -74,6 +74,38 @@ button:focus-visible {
   display: none !important;
 }
 
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: 12px;
+  z-index: 20;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 2px solid var(--focus-ring);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
+
+.skip-link:focus,
+.skip-link:focus-visible {
+  top: 10px;
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+#player-main-stage:focus {
+  outline: none;
+}
+
+#player-main-stage:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
 .player-shell {
   display: grid;
   grid-template-rows: auto 1fr auto;

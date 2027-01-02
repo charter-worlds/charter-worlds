@@ -1,6 +1,6 @@
 # charter-worlds: how it works
 
-Mapped at 2027-01-02 from commit 573d791 by Atlas 1.30.0.
+Mapped at 2027-01-02 from commit 2d56887 by Atlas 1.28.0.
 
 ## What this is
 
@@ -8,16 +8,9 @@ Local-first 3DGS & Living Worlds authoring studio, CLI baker, standalone WebGL2 
 
 14 parts, mostly TypeScript (219 files), JavaScript (10), Python (10), CSS (4), Astro (2), HTML (2) and C# (1). Work enters through 10 doors; the busiest is CI, which reaches 10 parts. It publishes a package to npm, chosen at run time. It deploys a site to GitHub Pages. People run charter-worlds.
 
-## What changed since 2027-01-01 (1a450fc)
+## What changed since 2027-01-02 (573d791)
 
-- CI now also runs test/wave-g9-security-audit.test.ts.
-- Release now also runs test/wave-g9-security-audit.test.ts.
-- ART.md is now read by test/wave-g9-security-audit.test.ts.
-- In src/server/cli.ts, `runCli` gained a step, `getProject`, before `bridgeStarterPack`.
-- In src/server/cli.ts, `runCli` lost a step, `isInitGenreKey`.
-- In src/server/starter-pack-bridge.ts, `bridgeStarterPack` gained a step, `parseWalkWorldProject`, before `includes`.
-- And 2 more changes to the order of work.
-- 2 files added and 59 changed content, across 9 parts.
+Nothing structural changed since 2027-01-02; 20 files changed content.
 
 ## What comes in
 
@@ -95,15 +88,9 @@ CI writes nothing this map can see.
 
 ## What tends to change together
 
-- **src/player/drawer-a11y.ts** and **src/player/rpg-drawers.ts** changed together in 5 of 6 commits, inside the player part.
-- **src/client/components/stage/StudioDialogueDrawer.tsx** and **src/player/dialogue-drawer.ts** changed together in 6 of 8 commits, and the client part and the player part import each other.
-- **src/player/dialogue-drawer.ts** and **src/player/drawer-a11y.ts** changed together in 6 of 8 commits, inside the player part.
-- **bench/colab/gpu_iris.py** and **bench/colab/gpu_zing.py** changed together in 5 of 7 commits, inside the bench part.
-- **src/client/components/stage/StudioRpgDrawers.tsx** and **src/player/drawer-a11y.ts** changed together in 5 of 7 commits, and the client part and the player part import each other.
+No two source files changed together often enough to name.
 
-Confidence is low: fewer than 25 source files reach 10 revisions in the window.
-
-Window: 180 days; a pair counts from 3 shared commits, since 21 source files reach 10 revisions and the floor had fallen; it rises back to 10 when 25 do.
+Window: 180 days; a pair counts from 3 shared commits, since the window holds fewer than 30 qualifying commits.
 
 ## What no test touches
 
@@ -120,11 +107,10 @@ No two parts export a helper that looks alike.
 ## Generated, never hand-edited
 
 - **bench/colab/eval-matrix.json** is written by bench/colab/export-matrix.ts.
-- **schemas/** is written by google-labs-stitch[bot], which added every file in it.
 
 ## Hand-authored
 
-People write .github/, docs/, fixtures/, the repository root and site/; 23 writes with paths built at run time may land here.
+People write .github/, docs/, fixtures/, the repository root, schemas/ and site/; 23 writes with paths built at run time may land here.
 
 ## Where to start
 
@@ -136,11 +122,11 @@ Read those in order to follow one pull request end to end.
 
 - 10 imports could not be resolved: `bench/colab/test_bench_cpu.py` imports a path built at run time; `scripts/run-soak-checks.mjs` imports a path built at run time; `scripts/verify-site-docs.mjs` imports a path built at run time, twice; and 6 more.
 - 23 writes and 53 reads use paths built at run time and are not named here.
-- 88 writes and 148 reads go to a path their caller passes, not to this repository.
+- 88 writes and 151 reads go to a path their caller passes, not to this repository.
 - 13 writes and 24 reads go to a temporary directory, not to this repository.
 - 15 writes go to the directory the command is run in (artifacts/, bundle_out/, eval_summary.json and 4 more places) or a path their caller passes, not to this repository.
 - 9 reads go to the directory the command is run in, not to this repository.
 - 81 commands are built at run time and not followed, 68 of them in tests.
-- Statistics confidence is low: fewer than 25 source files reach 10 revisions in the window.
+- Statistics confidence is low: fewer than 30 qualifying commits in the window, and fewer than 25 source files reach 10 revisions.
 
 Regenerate with `npx --yes @dogfood-lab/atlas map`.

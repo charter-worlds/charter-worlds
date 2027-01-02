@@ -23,6 +23,9 @@
   </head>
   <body>
     <div class="player-shell">
+      <a id="skip-to-stage" class="skip-link" href="#player-main-stage" inert>
+        Skip to 3D Stage
+      </a>
       <header class="player-topbar" inert>
         <div class="player-topbar-group">
           <h1 id="world-title" class="player-brand">Charter Worlds</h1>
@@ -106,7 +109,7 @@
         </div>
       </header>
 
-      <main class="player-main" aria-label="Walkable 3D World Stage">
+      <main id="player-main-stage" tabindex="-1" class="player-main" aria-label="Walkable 3D World Stage">
         <div id="viewport-frame" class="player-viewport">
           <canvas
             id="splat-canvas"

@@ -2090,6 +2090,23 @@ function auditPropMachineTarjanSccs(
       }
     }
 
+    let sinkAlwaysSolid = comp.length > 0;
+    let minSinkRadius = Infinity;
+    for (const sid of comp) {
+      const st = machine.states.find((s) => s.id === sid);
+      const r = st && st.visible !== false ? (st.collisionRadiusMeters ?? 0) : 0;
+      if (!(r > 0)) {
+        sinkAlwaysSolid = false;
+        break;
+      }
+      if (r < minSinkRadius) minSinkRadius = r;
+    }
+
+    const sealedTargets =
+      sinkAlwaysSolid && Number.isFinite(minSinkRadius) && minSinkRadius > 0
+        ? findWalkGridTargetsSealedByPropSink(room, ia.id, minSinkRadius, pass1.reachablePropStates)
+        : [];
+
     if (forfeitsCriticalReward) {
       const repState = [...comp].sort()[0]!;
       findings.push({
@@ -2099,6 +2116,20 @@ function auditPropMachineTarjanSccs(
         interactableId: ia.id,
         stateId: repState,
         message: `Prop "${ia.name}" in "${room.name}" has irreversible terminal sink state "${repState}" that permanently locks out a progression-critical flag or item.`,
+      });
+    } else if (sealedTargets.length > 0) {
+      const repState = [...comp].sort()[0]!;
+      const sealedSummary =
+        sealedTargets.length === 1
+          ? sealedTargets[0]!
+          : `${sealedTargets[0]!} (+${sealedTargets.length - 1} more)`;
+      findings.push({
+        code: 'PROP_IRREVERSIBLE_CRITICAL_SINK',
+        severity: 'error',
+        roomId: room.id,
+        interactableId: ia.id,
+        stateId: repState,
+        message: `Prop "${ia.name}" in "${room.name}" has irreversible terminal sink state "${repState}" whose solid collision barrier (${minSinkRadius.toFixed(2)} m) permanently seals WalkGrid access to ${sealedSummary}.`,
       });
     } else if (forfeitsAlternativeReward) {
       const repState = [...comp].sort()[0]!;
@@ -2112,6 +2143,126 @@ function auditPropMachineTarjanSccs(
       });
     }
   }
+}
+
+function findWalkGridTargetsSealedByPropSink(
+  room: RoomNode,
+  iaId: string,
+  minSinkRadius: number,
+  reachablePropStates: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
+  const splat = room.neural.bakedSplat;
+  const anchor = splat?.hotspotAnchors?.[iaId];
+  if (!splat?.walkGrid || !anchor || !(minSinkRadius > 0)) return [];
+
+  let decoded: DecodedWalkGrid;
+  try {
+    decoded = decodeWalkGrid(splat.walkGrid);
+  } catch {
+    return [];
+  }
+
+  const occById = new Map(room.occupants.map((o) => [o.id, o]));
+  const permDiscs: WalkGridDisc[] = [];
+  for (const [id, occAnchor] of Object.entries(splat.occupantAnchors ?? {}).sort(([a], [b]) =>
+    cmpUtf16(a, b),
+  )) {
+    if (occById.get(id)?.role === 'hostile') continue;
+    if (occAnchor.solid !== false && (occAnchor.collisionRadiusMeters ?? 0.3) > 0) {
+      permDiscs.push({
+        id,
+        kind: 'occupant',
+        x: occAnchor.position[0],
+        z: occAnchor.position[2],
+        radiusMeters: occAnchor.collisionRadiusMeters ?? 0.3,
+      });
+    }
+  }
+  permDiscs.push(...collectAlwaysSolidPropDiscs(room, reachablePropStates));
+
+  const permCells =
+    permDiscs.length > 0 ? stampWalkGridDiscs(decoded, decoded.cells, permDiscs) : decoded.cells;
+  const sinkDisc: WalkGridDisc = {
+    id: iaId,
+    kind: 'prop',
+    x: anchor.position[0],
+    z: anchor.position[2],
+    radiusMeters: minSinkRadius,
+  };
+  const sealedCells = stampWalkGridDiscs(decoded, permCells, [sinkDisc]);
+
+  const startPoses = collectRoomWalkGridStartPoses(splat, decoded);
+  const sortedPortals = Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
+  const sortedEntries = Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
+  const sortedHotspots = Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
+  const sortedOccupants = Object.entries(splat.occupantAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
+
+  const sealedTargets: string[] = [];
+  const seen = new Set<string>();
+  const addTarget = (label: string): void => {
+    if (!seen.has(label)) {
+      seen.add(label);
+      sealedTargets.push(label);
+    }
+  };
+
+  for (const sp of startPoses) {
+    const baseStart = findNearestUnblockedCell(decoded, decoded.cells, sp.x, sp.z, 1.5);
+    if (!baseStart) continue;
+    const startIdx = baseStart[1] * decoded.width + baseStart[0];
+    if (permCells[startIdx] === WALK_CELL_BLOCKED) continue;
+
+    if (doesDiscBlockCell(decoded, sinkDisc, baseStart[0], baseStart[1])) {
+      addTarget(sp.kind === 'spawn' ? 'spawnPose' : sp.label);
+      continue;
+    }
+
+    const permVisited = runWalkGridBfsFromCell(decoded, permCells, baseStart[0], baseStart[1]);
+    const sealedVisited = runWalkGridBfsFromCell(decoded, sealedCells, baseStart[0], baseStart[1]);
+
+    for (const [exitId, portal] of sortedPortals) {
+      const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
+      if (
+        hasReachableCellNear(decoded, permVisited, portal.position[0], portal.position[2], reachR) &&
+        !hasReachableCellNear(decoded, sealedVisited, portal.position[0], portal.position[2], reachR)
+      ) {
+        addTarget(`portal "${exitId}"`);
+      }
+    }
+
+    if (sp.kind === 'spawn') {
+      for (const [fromId, pose] of sortedEntries) {
+        if (
+          hasReachableCellNear(decoded, permVisited, pose.position[0], pose.position[2], 0.45) &&
+          !hasReachableCellNear(decoded, sealedVisited, pose.position[0], pose.position[2], 0.45)
+        ) {
+          addTarget(`entryPose "${fromId}"`);
+        }
+      }
+    }
+
+    for (const [otherIaId, hotspot] of sortedHotspots) {
+      if (otherIaId === iaId) continue;
+      if (
+        hasReachableCellNear(decoded, permVisited, hotspot.position[0], hotspot.position[2], 1.25) &&
+        !hasReachableCellNear(decoded, sealedVisited, hotspot.position[0], hotspot.position[2], 1.25)
+      ) {
+        addTarget(`hotspot "${otherIaId}"`);
+      }
+    }
+
+    for (const [occId, occAnchor] of sortedOccupants) {
+      const reachR = Math.max(0.6, occAnchor.interactRadiusMeters ?? 1.8);
+      if (
+        hasReachableCellNear(decoded, permVisited, occAnchor.position[0], occAnchor.position[2], reachR) &&
+        !hasReachableCellNear(decoded, sealedVisited, occAnchor.position[0], occAnchor.position[2], reachR)
+      ) {
+        addTarget(`occupant "${occId}"`);
+      }
+    }
+  }
+
+  return sealedTargets;
 }
 
 /** Pass 5: Scratch 10 cm WalkGrid 4-neighbor BFS with solid occupant collision discs. */

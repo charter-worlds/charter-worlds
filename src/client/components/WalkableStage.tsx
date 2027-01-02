@@ -100,6 +100,7 @@ interface WalkableStageProps {
   onProjectFromServer(project: WalkWorldProject, toastMsg: string): void;
   onSpendSummaryUpdate(summary: SpendSummary): void;
   onToast(msg: string): void;
+  onModalOpenChange?(open: boolean): void;
 }
 
 const KEY_TO_CONTROL: Record<string, LocomotionControl> = {
@@ -160,6 +161,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   onProjectFromServer,
   onSpendSummaryUpdate,
   onToast,
+  onModalOpenChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const splatCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -836,9 +838,29 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   const estGenieBurstCost = (wsSession.burstDurationSec * 0.1008 + 0.0336).toFixed(2);
   const genieBackendMeta = wsSession.backends.find((b) => b.id === 'genie-4-cloud');
   const genieReady = genieBackendMeta ? genieBackendMeta.available : genie4Configured;
+  const paidSpendModalOpen = Boolean(wsSession.confirmGenieModal);
+  const anyStageViewportModalOpen = Boolean(
+    (rpgActive && rpgState?.activeDialogue) ||
+      visibleEncounter ||
+      (rpgActive &&
+        !rpgState?.activeDialogue &&
+        !visibleEncounter &&
+        (studioRpgDrawer !== 'none' || Boolean(rpgState?.activeHotspotPrompt))),
+  );
+  const anyStageModalOpen = anyStageViewportModalOpen || paidSpendModalOpen;
+
+  useEffect(() => {
+    onModalOpenChange?.(anyStageModalOpen);
+  }, [anyStageModalOpen, onModalOpenChange]);
+
+  useEffect(() => {
+    return () => {
+      onModalOpenChange?.(false);
+    };
+  }, [onModalOpenChange]);
 
   return (
-    <main className="stage-pane" aria-label="Walkable Stage">
+    <main id="studio-main-stage" tabIndex={-1} className="stage-pane" aria-label="Walkable Stage">
       <StageToolbar
         room={room}
         district={district}
@@ -855,6 +877,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         grainMode={grainMode}
         foleyMuted={foleyMuted}
         autoFreezeEnabled={wsSession.autoFreezeEnabled}
+        inert={anyStageModalOpen}
         onStartRpg={onStartRpg}
         onStopRpg={onStopRpg}
         onSelectBackend={setSelectedBackend}
@@ -872,6 +895,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
         rpgState={rpgState}
         rpgBusy={rpgBusy}
         effectiveVisualKey={effectiveVisualKey}
+        inert={anyStageModalOpen}
         onSaveRpg={onSaveRpg}
         onOpenBag={() => setStudioRpgDrawer((cur) => (cur === 'bag' ? 'none' : 'bag'))}
         onOpenQuests={() => setStudioRpgDrawer((cur) => (cur === 'quests' ? 'none' : 'quests'))}
@@ -879,7 +903,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
       />
 
       {/* Center 16:9 Viewport + HUD Plaques */}
-      <div className="stage-center">
+      <div className="stage-center" inert={paidSpendModalOpen}>
         <div className="viewport-frame" ref={viewportFrameRef}>
           <canvas
             ref={canvasRef}
@@ -906,10 +930,14 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
           )}
 
           {/* Shared Zero-React In-World 3D Doorway Portal Overlay & Transition Curtain */}
-          <div ref={splatViewport.portalHostRef} className="portal-overlay-host" />
+          <div
+            ref={splatViewport.portalHostRef}
+            className="portal-overlay-host"
+            inert={anyStageModalOpen}
+          />
 
           {/* Top Viewport HUD */}
-          <div className="stage-hud-top">
+          <div className="stage-hud-top" inert={anyStageModalOpen}>
             <div
               className="stage-hud-status"
               role="status"
@@ -1278,11 +1306,12 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             roomName={room.name}
             rpgState={rpgState}
             rpgBusy={rpgBusy}
+            inert={anyStageModalOpen}
             onChipClick={handleRpgChipClick}
             onAdvanceClick={handleRpgAdvanceClick}
           />
         ) : (
-          <div className="controls-strip">
+          <div className="controls-strip" inert={anyStageModalOpen}>
             <div className="plaque-row">
               <nav className="plaque-group" aria-label="Room Exits">
                 <span className="plaque-label">Exits (Active Frozen or Live)</span>

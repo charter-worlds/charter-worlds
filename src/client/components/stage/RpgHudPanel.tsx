@@ -14,6 +14,7 @@ export interface RpgErrorAndHudStripProps {
   rpgState: RpgSessionState | null;
   rpgBusy: boolean;
   effectiveVisualKey: string;
+  inert?: boolean;
   onSaveRpg(): Promise<void>;
   onOpenBag?(): void;
   onOpenQuests?(): void;
@@ -26,6 +27,7 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
   rpgState,
   rpgBusy,
   effectiveVisualKey,
+  inert,
   onSaveRpg,
   onOpenBag,
   onOpenQuests,
@@ -39,7 +41,7 @@ export const RpgErrorAndHudStrip: React.FC<RpgErrorAndHudStripProps> = ({
     )}
 
     {rpgActive && rpgState && (
-      <div className="rpg-hud-bar">
+      <div className="rpg-hud-bar" inert={inert}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
           <span className="pill emerald">
             <span className="dot" />{' '}
@@ -179,6 +181,7 @@ export interface RpgControlsPanelProps {
   roomName: string;
   rpgState: RpgSessionState;
   rpgBusy: boolean;
+  inert?: boolean;
   onChipClick(chip: RpgAvailableActionChip): Promise<void>;
   onAdvanceClick(): Promise<void>;
 }
@@ -187,6 +190,7 @@ export const RpgControlsPanel: React.FC<RpgControlsPanelProps> = ({
   roomName,
   rpgState,
   rpgBusy,
+  inert,
   onChipClick,
   onAdvanceClick,
 }) => {
@@ -203,7 +207,7 @@ export const RpgControlsPanel: React.FC<RpgControlsPanelProps> = ({
   }, [rpgState.availableActions]);
 
   return (
-    <div className="controls-strip">
+    <div className="controls-strip" inert={inert}>
       <div className="plaque-row">
         <div className="plaque-group">
           <span className="plaque-label">Move</span>

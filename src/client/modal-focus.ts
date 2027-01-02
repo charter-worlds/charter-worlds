@@ -30,11 +30,13 @@ export function installStudioFocusTracker(): void {
   };
   document.addEventListener('pointerdown', record, true);
   document.addEventListener('click', record, true);
+  document.addEventListener('focusin', record, true);
 }
 
 export function isMeaningfulFocusTarget(
   el: unknown,
   excludeContainer?: HTMLElement | null,
+  allowInert = false,
 ): el is HTMLElement {
   if (typeof HTMLElement === 'undefined' || !(el instanceof HTMLElement)) return false;
   if (typeof document !== 'undefined' && (el === document.body || el === document.documentElement)) {
@@ -43,7 +45,9 @@ export function isMeaningfulFocusTarget(
   if (el.isConnected === false || el.hidden) return false;
   if ((el as HTMLButtonElement).disabled) return false;
   if (typeof el.closest === 'function') {
-    if (el.closest('[hidden]') || el.closest('[inert]') || el.closest('[role="dialog"]')) return false;
+    if (el.closest('[hidden]') || (!allowInert && el.closest('[inert]')) || el.closest('[role="dialog"]')) {
+      return false;
+    }
   }
   if (excludeContainer && typeof excludeContainer.contains === 'function' && excludeContainer.contains(el)) {
     return false;
@@ -56,10 +60,10 @@ export function captureStudioModalOpener(
 ): HTMLElement | null {
   installStudioFocusTracker();
   if (typeof document === 'undefined' || !document) return null;
-  if (isMeaningfulFocusTarget(document.activeElement, excludeContainer)) {
+  if (isMeaningfulFocusTarget(document.activeElement, excludeContainer, true)) {
     return document.activeElement;
   }
-  if (isMeaningfulFocusTarget(lastStudioTriggerEl, excludeContainer)) {
+  if (isMeaningfulFocusTarget(lastStudioTriggerEl, excludeContainer, true)) {
     return lastStudioTriggerEl;
   }
   return null;

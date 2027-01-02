@@ -1983,4 +1983,167 @@ describe('PR 10A 5-Pass Polynomial Auditor (Living Worlds)', () => {
     expect(slainAudit.solvable).toBe(false);
     expect(slainAudit.reachableRoomIds).toEqual(['r0']);
   });
+
+  it('[2b47ad7d] Pass 4 flags irreversible prop sealing soft-locks on WalkGrid without false positives on reversible or non-blocking props', () => {
+    const buildSealingHallway = (
+      widthCells: number,
+      propX: number,
+      propMachine: NonNullable<
+        NonNullable<RoomNode['neural']['bakedSplat']>['hotspotAnchors']
+      >[string]['propMachine'],
+    ) => {
+      const heightCells = 40;
+      const cells = new Uint16Array(widthCells * heightCells);
+      cells.fill(0);
+      const rleBase64 = encodeWalkGridRle(cells);
+      return makeRoom('hall', 'Portcullis Hall', {
+        interactables: [
+          {
+            id: 'portcullis',
+            name: 'Iron Portcullis',
+            visualPrompt: 'heavy iron gate',
+            distanceHint: 'midground',
+          },
+        ],
+        neural: {
+          causalRules: [],
+          bakedSplat: makeDummySplat({
+            spawnPose: { position: [0.5, 1.65, 0.5], yawDeg: 0, moveRadiusMeters: 6 },
+            portalAnchors: {
+              'hall--vault': {
+                position: [0.5, 1.4, 3.5],
+                triggerRadiusMeters: 0.6,
+                walkThroughEnabled: true,
+              },
+            },
+            hotspotAnchors: {
+              portcullis: {
+                position: [propX, 0, 2.0],
+                propMachine,
+              },
+            },
+            walkGrid: {
+              version: 1,
+              cellSizeMeters: 0.1,
+              width: widthCells,
+              height: heightCells,
+              originX: 0,
+              originY: 0,
+              originZ: 0,
+              heightStepMeters: 0.002,
+              rleBase64,
+              sourceTransformHash: '0'.repeat(16),
+              reachableCellCount: widthCells * heightCells,
+            },
+          }),
+        },
+      });
+    };
+
+    const vaultExit = {
+      id: 'hall--vault',
+      fromRoomId: 'hall',
+      toRoomId: 'vault',
+      bidirectional: true,
+      kind: 'gate' as const,
+      visualPortalPrompt: 'vault arch',
+      transitionLabel: 'Enter Vault',
+    };
+
+    // 1. Starts open (non-blocking), one-way transition to solid sealed state blocks 1.0 m hallway -> soft-lock error
+    const sealedHall = buildSealingHallway(10, 0.5, {
+      initialState: 'open',
+      states: [
+        { id: 'open', visible: true, collisionRadiusMeters: 0 },
+        { id: 'sealed', visible: true, collisionRadiusMeters: 0.45 },
+      ],
+      transitions: [
+        { id: 'drop-gate', fromState: 'open', toState: 'sealed', actionLabel: 'Drop Portcullis' },
+      ],
+    });
+    const sealedAudit = auditTownReachability(
+      makeLivingProject([sealedHall, makeRoom('vault', 'Vault')], [vaultExit]),
+    );
+    expect(sealedAudit.solvable).toBe(false);
+    expect(
+      sealedAudit.findings.some(
+        (f) =>
+          f.code === 'PROP_IRREVERSIBLE_CRITICAL_SINK' &&
+          f.severity === 'error' &&
+          f.roomId === 'hall' &&
+          f.interactableId === 'portcullis' &&
+          f.stateId === 'sealed',
+      ),
+    ).toBe(true);
+
+    // 2. Non-retryable skill-check failure sealing into a solid sink -> also caught
+    const failSealHall = buildSealingHallway(10, 0.5, {
+      initialState: 'open',
+      states: [
+        { id: 'open', visible: true, collisionRadiusMeters: 0 },
+        { id: 'jammed', visible: true, collisionRadiusMeters: 0.45 },
+      ],
+      transitions: [
+        {
+          id: 'jam-check',
+          fromState: 'open',
+          toState: 'open',
+          actionLabel: 'Brace Gate',
+          skillCheck: {
+            expression: '1d20',
+            dc: 14,
+            retryable: false,
+            toStateOnFail: 'jammed',
+          },
+        },
+      ],
+    });
+    const failSealAudit = auditTownReachability(
+      makeLivingProject([failSealHall, makeRoom('vault', 'Vault')], [vaultExit]),
+    );
+    expect(failSealAudit.solvable).toBe(false);
+    expect(
+      failSealAudit.findings.some(
+        (f) =>
+          f.code === 'PROP_IRREVERSIBLE_CRITICAL_SINK' &&
+          f.interactableId === 'portcullis' &&
+          f.stateId === 'jammed',
+      ),
+    ).toBe(true);
+
+    // 3. Counter-case: reversible portcullis (open <-> sealed) -> solvable, no PROP_IRREVERSIBLE_CRITICAL_SINK
+    const reversibleHall = buildSealingHallway(10, 0.5, {
+      initialState: 'open',
+      states: [
+        { id: 'open', visible: true, collisionRadiusMeters: 0 },
+        { id: 'sealed', visible: true, collisionRadiusMeters: 0.45 },
+      ],
+      transitions: [
+        { id: 'drop-gate', fromState: 'open', toState: 'sealed', actionLabel: 'Drop Portcullis' },
+        { id: 'raise-gate', fromState: 'sealed', toState: 'open', actionLabel: 'Raise Portcullis' },
+      ],
+    });
+    const reversibleAudit = auditTownReachability(
+      makeLivingProject([reversibleHall, makeRoom('vault', 'Vault')], [vaultExit]),
+    );
+    expect(reversibleAudit.solvable).toBe(true);
+    expect(reversibleAudit.findings.some((f) => f.code === 'PROP_IRREVERSIBLE_CRITICAL_SINK')).toBe(false);
+
+    // 4. Counter-case: irreversible solid prop in a wide 2.4 m room that leaves WalkGrid pathing clear -> solvable, no error
+    const sidePropHall = buildSealingHallway(24, 0.2, {
+      initialState: 'open',
+      states: [
+        { id: 'open', visible: true, collisionRadiusMeters: 0 },
+        { id: 'fallen', visible: true, collisionRadiusMeters: 0.35 },
+      ],
+      transitions: [
+        { id: 'tip-crate', fromState: 'open', toState: 'fallen', actionLabel: 'Tip Crate' },
+      ],
+    });
+    const sidePropAudit = auditTownReachability(
+      makeLivingProject([sidePropHall, makeRoom('vault', 'Vault')], [vaultExit]),
+    );
+    expect(sidePropAudit.solvable).toBe(true);
+    expect(sidePropAudit.findings.some((f) => f.code === 'PROP_IRREVERSIBLE_CRITICAL_SINK')).toBe(false);
+  });
 });

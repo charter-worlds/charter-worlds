@@ -1389,165 +1389,165 @@
             {
               "in": "App",
               "kind": "catch",
-              "line": 341
+              "line": 342
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 366
+              "line": 367
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 407
+              "line": 408
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 435
+              "line": 436
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 484
+              "line": 485
             },
             {
               "in": "handleCreateSubmit",
               "kind": "catch",
-              "line": 736
+              "line": 737
             },
             {
               "in": "handleImportWfFile",
               "kind": "catch",
-              "line": 754
+              "line": 755
             },
             {
               "in": "handleImportWfFile",
               "kind": "throw",
-              "line": 778
+              "line": 779
             },
             {
               "in": "handleImportWfFile",
               "kind": "catch",
-              "line": 806
+              "line": 807
             },
             {
               "in": "handleUploadAnchor",
               "kind": "catch",
-              "line": 844
+              "line": 845
             },
             {
               "in": "handleDeleteAnchor",
               "kind": "catch",
-              "line": 860
+              "line": 861
             },
             {
               "in": "handleUploadSplat",
               "kind": "catch",
-              "line": 904
+              "line": 905
             },
             {
               "in": "handleDeleteSplat",
               "kind": "catch",
-              "line": 920
+              "line": 921
             },
             {
               "in": "handleUploadOccupantSprite",
               "kind": "catch",
-              "line": 954
+              "line": 955
             },
             {
               "in": "handleUploadHotspotSprite",
               "kind": "catch",
-              "line": 996
+              "line": 997
             },
             {
               "in": "handleUploadHotspotSprite",
               "kind": "catch",
-              "line": 1039
+              "line": 1040
             },
             {
               "in": "handleUploadDialogueNodeVoice",
               "kind": "catch",
-              "line": 1078
+              "line": 1079
             },
             {
               "in": "handleImportPoses",
               "kind": "catch",
-              "line": 1105
+              "line": 1106
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1159
+              "line": 1160
             },
             {
               "in": "handleExportBundle",
               "kind": "catch",
-              "line": 1204
+              "line": 1205
             },
             {
               "in": "handleExportPlayerZip",
               "kind": "catch",
-              "line": 1234
+              "line": 1235
             },
             {
               "in": "handleExportEngineZip",
               "kind": "catch",
-              "line": 1271
+              "line": 1272
             },
             {
               "in": "handleImportBundleFile",
               "kind": "catch",
-              "line": 1297
+              "line": 1298
             },
             {
               "in": "handleExportSplit",
               "kind": "catch",
-              "line": 1319
+              "line": 1320
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1360
+              "line": 1361
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1379
+              "line": 1380
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1407
+              "line": 1408
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1429
+              "line": 1430
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1444
+              "line": 1445
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1478
+              "line": 1479
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1497
+              "line": 1498
             },
             {
               "in": "App",
               "kind": "catch",
-              "line": 1502
+              "line": 1503
             }
           ],
-          "hash": "babd87c3126ef9a863c568f6042696b07aaa8f8f7da9d6ab47db98f4f2082142",
+          "hash": "bad1067cce291c73d99cb51efd9e27a266a47d53e2bfd93475aeaa4f2184000d",
           "importNames": [
             {
               "form": "import",
@@ -2112,7 +2112,7 @@
           "exports": [
             "RoomInspector"
           ],
-          "hash": "e5cd7901caaa5e93acd0eebe7cd3c194ff63f8ffaebb0b56cdc4cabf24ba8baa",
+          "hash": "13e7be7f40e11ce8443ccacd27509e2227ca1638e3581b51d67ee74eef0ddcba",
           "importNames": [
             {
               "form": "import",
@@ -2276,7 +2276,7 @@
           "exports": [
             "TownGraphPane"
           ],
-          "hash": "078003e2e7718cedb1b6de5ae7e15770ab887269643070e4204553a9bb9bda28",
+          "hash": "c14ffcaadae0ac8e519a3b6c82ed3dbf0d7781948a14a2a13d20c9797ad10ecf",
           "importNames": [
             {
               "form": "import",
@@ -2375,7 +2375,7 @@
           "exports": [
             "WalkableStage"
           ],
-          "hash": "f2230f38881d56957c066ab5dfa319e75e12e8b03e087602b54ee84e8f6193dc",
+          "hash": "c223a78fd54117b467aee7d04ff8d6752b79b9123caa6f23818613a1048c6e3e",
           "importNames": [
             {
               "form": "import",
@@ -2720,7 +2720,7 @@
             "RpgErrorAndHudStrip",
             "StageSubtitleCard"
           ],
-          "hash": "6a20679501c67611b77a5b02bdb7546a09fcbdd4298a1fc43fb1f06d0da7bb5d",
+          "hash": "04de0a4e9f48b70f6defeef332a5f35cb0586962240a5d1498fca01d25efe573",
           "importNames": [
             {
               "form": "import",
@@ -2761,7 +2761,7 @@
           "exports": [
             "StageToolbar"
           ],
-          "hash": "e0ca1cbbb0f827704d6988b4ecde9f24cf24e66b70168559c4eaa66190df9677",
+          "hash": "c3d68ff1e0358817d05eab694eab304e014a40afd2a44df5169d5bb29cc47a03",
           "importNames": [
             {
               "form": "import",
@@ -3223,20 +3223,20 @@
             {
               "in": "restoreStudioModalFocus",
               "kind": "catch",
-              "line": 94
+              "line": 98
             },
             {
               "in": "useStudioModalFocus",
               "kind": "catch",
-              "line": 138
+              "line": 142
             },
             {
               "in": "useStudioModalFocus",
               "kind": "catch",
-              "line": 148
+              "line": 152
             }
           ],
-          "hash": "a7340452b2fef60e2714d2089376fdb1539db8e9048eac5ae63829cc9d524605",
+          "hash": "6bec8bbf961a8b58a93460a86810b03bbda24cd19a9447937a7395be85957b95",
           "importNames": [
             {
               "form": "import",
@@ -3304,45 +3304,45 @@
             {
               "in": "compileShader",
               "kind": "throw",
-              "line": 400
+              "line": 384
             },
             {
               "in": "compileShader",
               "kind": "throw",
-              "line": 406
+              "line": 390
             },
             {
               "in": "createFloatTexture",
               "kind": "throw",
-              "line": 418
+              "line": 402
             },
             {
               "in": "this.handleContextRestored",
               "kind": "catch",
-              "line": 543
+              "line": 527
             },
             {
               "in": "constructor",
               "kind": "catch",
-              "line": 560
+              "line": 544
             },
             {
               "in": "initWebGL2",
               "kind": "throw",
-              "line": 595
+              "line": 579
             },
             {
               "in": "initWebGL2",
               "kind": "throw",
-              "line": 604
+              "line": 588
             },
             {
               "in": "initWebGL2",
               "kind": "throw",
-              "line": 616
+              "line": 600
             }
           ],
-          "hash": "11fce2d9e987e831e9572e30d40f2f448014af1ebc49814e609e229bb43c9e52",
+          "hash": "7d2042b983f8beca30195ee3a86271eae3318c4d8fbc9de0d80294ccf7956dba",
           "importOrder": [
             "src/shared/schema.ts",
             "src/shared/splat-codec.ts",
@@ -3493,7 +3493,7 @@
           "path": "src/client/standee-pass.ts"
         },
         {
-          "hash": "bda34d5e69db05301060e0bcd50a742c61e0403c1aed7c1e346a0c67da4dd9a6",
+          "hash": "285a9e7dbbc917dbfe357707656d4d522c74f0506d8293aa16ed80b962895a9f",
           "path": "src/client/styles.css"
         }
       ],
@@ -3697,7 +3697,7 @@
           "path": "src/player/gamepad-input.ts"
         },
         {
-          "hash": "2eb171cb521ad4c6aa3bc10219fc7b72c201df4409a683cd863cb336c4769d66",
+          "hash": "e35b4df522e35881c0537519783237f4a6983b7fc9f4b79453f9d041c67f0db8",
           "path": "src/player/index.html"
         },
         {
@@ -3715,70 +3715,70 @@
             {
               "in": "bootPlayer",
               "kind": "throw",
-              "line": 138
-            },
-            {
-              "in": "bootPlayer",
-              "kind": "catch",
               "line": 141
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 173
+              "line": 143
+            },
+            {
+              "in": "bootPlayer",
+              "kind": "catch",
+              "line": 168
             },
             {
               "in": "unlockPointer",
               "kind": "catch",
-              "line": 346
+              "line": 341
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 409
+              "line": 404
             },
             {
               "in": "openHelp",
               "kind": "catch",
-              "line": 476
+              "line": 471
             },
             {
               "in": "openMapDrawer",
               "kind": "catch",
-              "line": 490
+              "line": 485
             },
             {
               "in": "togglePointerLock",
               "kind": "catch",
-              "line": 524
+              "line": 519
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 849
+              "line": 841
             },
             {
               "in": "bindPad",
               "kind": "catch",
-              "line": 911
+              "line": 904
             },
             {
               "in": "bootPlayer",
               "kind": "catch",
-              "line": 961
+              "line": 954
             },
             {
               "in": "enterRoom",
               "kind": "catch",
-              "line": 1207
+              "line": 1204
             },
             {
               "in": "enterRoom",
               "kind": "catch",
-              "line": 1362
+              "line": 1359
             }
           ],
-          "hash": "c13184bdefdf250ca81d469505219c271deb0f68998bd26bc25bbb92217bdcbe",
+          "hash": "1f996a304234a3abf15cdf24d4f7852c02334890c50f8a5fa9bfee505c3ae682",
           "importOrder": [
             "src/shared/schema.ts",
             "src/shared/anchor-resolver.ts",
@@ -3838,7 +3838,7 @@
           "path": "src/player/player-help.ts"
         },
         {
-          "hash": "fe1a43e7b1b4c57f642075f22cad7082b767f647f58f72b2facab91afd2bc446",
+          "hash": "2c4978737cc4139e5f6fe249acd74fc13d6819ee5faea076bf2672938b22f287",
           "path": "src/player/player.css"
         },
         {
@@ -12302,57 +12302,32 @@
             {
               "in": "collectExportProjectAssets",
               "kind": "throw",
-              "line": 835
+              "line": 875
             },
             {
               "in": "collectExportProjectAssets",
               "kind": "throw",
-              "line": 845
+              "line": 885
+            },
+            {
+              "in": "collectExportProjectAssets",
+              "kind": "throw",
+              "line": 895
             },
             {
               "in": "runExportPreflightGate",
               "kind": "throw",
-              "line": 934
+              "line": 984
             },
             {
               "in": "verifyDecodedTarBundle",
               "kind": "throw",
-              "line": 1009
+              "line": 1059
             },
             {
               "in": "verifyDecodedTarBundle",
               "kind": "catch",
-              "line": 1015
-            },
-            {
-              "in": "verifyDecodedTarBundle",
-              "kind": "throw",
-              "line": 1016
-            },
-            {
-              "in": "verifyDecodedTarBundle",
-              "kind": "throw",
-              "line": 1026
-            },
-            {
-              "in": "verifyDecodedTarBundle",
-              "kind": "throw",
-              "line": 1034
-            },
-            {
-              "in": "verifyDecodedTarBundle",
-              "kind": "throw",
-              "line": 1040
-            },
-            {
-              "in": "verifyDecodedTarBundle",
-              "kind": "throw",
-              "line": 1047
-            },
-            {
-              "in": "verifyDecodedTarBundle",
-              "kind": "throw",
-              "line": 1057
+              "line": 1065
             },
             {
               "in": "verifyDecodedTarBundle",
@@ -12361,101 +12336,136 @@
             },
             {
               "in": "verifyDecodedTarBundle",
-              "kind": "catch",
-              "line": 1072
+              "kind": "throw",
+              "line": 1076
             },
             {
               "in": "verifyDecodedTarBundle",
               "kind": "throw",
-              "line": 1073
+              "line": 1084
             },
             {
               "in": "verifyDecodedTarBundle",
               "kind": "throw",
-              "line": 1096
+              "line": 1090
+            },
+            {
+              "in": "verifyDecodedTarBundle",
+              "kind": "throw",
+              "line": 1097
+            },
+            {
+              "in": "verifyDecodedTarBundle",
+              "kind": "throw",
+              "line": 1107
+            },
+            {
+              "in": "verifyDecodedTarBundle",
+              "kind": "throw",
+              "line": 1116
+            },
+            {
+              "in": "verifyDecodedTarBundle",
+              "kind": "catch",
+              "line": 1122
+            },
+            {
+              "in": "verifyDecodedTarBundle",
+              "kind": "throw",
+              "line": 1123
+            },
+            {
+              "in": "verifyDecodedTarBundle",
+              "kind": "throw",
+              "line": 1146
+            },
+            {
+              "in": "verifyDecodedTarBundle",
+              "kind": "throw",
+              "line": 1182
             },
             {
               "in": "verifyAndDecodeProjectBundle",
               "kind": "throw",
-              "line": 1127
+              "line": 1213
             },
             {
               "in": "verifyAndDecodeProjectBundle",
               "kind": "throw",
-              "line": 1130
+              "line": 1216
             },
             {
               "in": "verifyAndDecodeProjectBundle",
               "kind": "catch",
-              "line": 1139
+              "line": 1225
             },
             {
               "in": "verifyAndDecodeProjectBundle",
               "kind": "throw",
-              "line": 1142
+              "line": 1228
             },
             {
               "in": "verifyAndDecodeProjectBundle",
               "kind": "throw",
-              "line": 1147
+              "line": 1233
             },
             {
               "in": "verifyAndDecodeProjectBundleAsync",
               "kind": "throw",
-              "line": 1166
+              "line": 1252
             },
             {
               "in": "verifyAndDecodeProjectBundleAsync",
-              "kind": "throw",
-              "line": 1169
-            },
-            {
-              "in": "verifyAndDecodeProjectBundleAsync",
-              "kind": "catch",
-              "line": 1178
-            },
-            {
-              "in": "verifyAndDecodeProjectBundleAsync",
-              "kind": "throw",
-              "line": 1181
-            },
-            {
-              "in": "verifyAndDecodeProjectBundleAsync",
-              "kind": "throw",
-              "line": 1186
-            },
-            {
-              "in": "persistDecodedProjectBundle",
               "kind": "throw",
               "line": 1255
             },
             {
+              "in": "verifyAndDecodeProjectBundleAsync",
+              "kind": "catch",
+              "line": 1264
+            },
+            {
+              "in": "verifyAndDecodeProjectBundleAsync",
+              "kind": "throw",
+              "line": 1267
+            },
+            {
+              "in": "verifyAndDecodeProjectBundleAsync",
+              "kind": "throw",
+              "line": 1272
+            },
+            {
               "in": "persistDecodedProjectBundle",
               "kind": "throw",
-              "line": 1260
+              "line": 1341
+            },
+            {
+              "in": "persistDecodedProjectBundle",
+              "kind": "throw",
+              "line": 1346
             },
             {
               "in": "persistDecodedProjectBundle",
               "kind": "catch",
-              "line": 1301
+              "line": 1387
             },
             {
               "in": "persistDecodedProjectBundle",
               "kind": "catch",
-              "line": 1306
+              "line": 1392
             },
             {
               "in": "persistDecodedProjectBundle",
               "kind": "throw",
-              "line": 1311
+              "line": 1397
             },
             {
               "in": "persistDecodedProjectBundle",
               "kind": "throw",
-              "line": 1320
+              "line": 1406
             }
           ],
-          "hash": "5d69fb165eaad01dae690119174be7ed6dad494f9bbc4295ab89c4d0b679d802",
+          "hash": "40ca69d18969e18d7a94916f4be2ac2d18a21b9a051819fb3682f4952d58f815",
           "importsFiles": [
             "src/server/path-guard.ts",
             "src/server/project-store.ts",
@@ -12571,7 +12581,7 @@
                   "target": null
                 },
                 {
-                  "line": 664,
+                  "line": 698,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12579,7 +12589,7 @@
                   "via": "includeAnchor"
                 },
                 {
-                  "line": 638,
+                  "line": 652,
                   "name": "isLicenseCommerciallyPermissive",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12588,7 +12598,7 @@
                 },
                 {
                   "branch": "existing",
-                  "line": 644,
+                  "line": 676,
                   "name": "mergeProvenanceConservatively",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12596,37 +12606,37 @@
                   "via": "upsertAssetEntry"
                 },
                 {
-                  "line": 670,
+                  "line": 704,
                   "name": "readAnchorBuffer",
                   "target": null,
                   "via": "includeAnchor"
                 },
                 {
-                  "line": 706,
+                  "line": 741,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
                   }
                 },
                 {
-                  "line": 716,
+                  "line": 751,
                   "name": "readProjectAssetBuffer",
                   "target": null
                 },
                 {
-                  "line": 725,
+                  "line": 760,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
                   }
                 },
                 {
-                  "line": 734,
+                  "line": 769,
                   "name": "readRoomSplatBuffer",
                   "target": null
                 },
                 {
-                  "line": 752,
+                  "line": 790,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12634,25 +12644,25 @@
                   "via": "includeStandeeSprite"
                 },
                 {
-                  "line": 760,
+                  "line": 798,
                   "name": "readSpriteBuffer",
                   "target": null,
                   "via": "includeStandeeSprite"
                 },
                 {
-                  "line": 802,
+                  "line": 841,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
                   }
                 },
                 {
-                  "line": 813,
+                  "line": 852,
                   "name": "readVoiceBuffer",
                   "target": null
                 },
                 {
-                  "line": 852,
+                  "line": 902,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12667,7 +12677,7 @@
             {
               "calls": [
                 {
-                  "line": 914,
+                  "line": 964,
                   "name": "auditTownReachability",
                   "target": {
                     "file": "src/shared/town-audit.ts"
@@ -12688,7 +12698,7 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 664,
+                  "line": 698,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12696,7 +12706,7 @@
                   "via": "includeAnchor"
                 },
                 {
-                  "line": 638,
+                  "line": 652,
                   "name": "isLicenseCommerciallyPermissive",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12705,7 +12715,7 @@
                 },
                 {
                   "branch": "existing",
-                  "line": 644,
+                  "line": 676,
                   "name": "mergeProvenanceConservatively",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12713,13 +12723,13 @@
                   "via": "upsertAssetEntry"
                 },
                 {
-                  "line": 670,
+                  "line": 704,
                   "name": "readAnchorBuffer",
                   "target": null,
                   "via": "includeAnchor"
                 },
                 {
-                  "line": 706,
+                  "line": 741,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12727,13 +12737,13 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 716,
+                  "line": 751,
                   "name": "readProjectAssetBuffer",
                   "target": null,
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 725,
+                  "line": 760,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12741,13 +12751,13 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 734,
+                  "line": 769,
                   "name": "readRoomSplatBuffer",
                   "target": null,
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 752,
+                  "line": 790,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12755,13 +12765,13 @@
                   "via": "includeStandeeSprite"
                 },
                 {
-                  "line": 760,
+                  "line": 798,
                   "name": "readSpriteBuffer",
                   "target": null,
                   "via": "includeStandeeSprite"
                 },
                 {
-                  "line": 802,
+                  "line": 841,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12769,13 +12779,13 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 813,
+                  "line": 852,
                   "name": "readVoiceBuffer",
                   "target": null,
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 852,
+                  "line": 902,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12783,7 +12793,7 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 914,
+                  "line": 964,
                   "name": "auditTownReachability",
                   "target": {
                     "file": "src/shared/town-audit.ts"
@@ -12791,7 +12801,7 @@
                   "via": "runExportPreflightGate"
                 },
                 {
-                  "line": 958,
+                  "line": 1008,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12812,7 +12822,7 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 664,
+                  "line": 698,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12820,7 +12830,7 @@
                   "via": "includeAnchor"
                 },
                 {
-                  "line": 638,
+                  "line": 652,
                   "name": "isLicenseCommerciallyPermissive",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12829,7 +12839,7 @@
                 },
                 {
                   "branch": "existing",
-                  "line": 644,
+                  "line": 676,
                   "name": "mergeProvenanceConservatively",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12837,13 +12847,13 @@
                   "via": "upsertAssetEntry"
                 },
                 {
-                  "line": 670,
+                  "line": 704,
                   "name": "readAnchorBuffer",
                   "target": null,
                   "via": "includeAnchor"
                 },
                 {
-                  "line": 706,
+                  "line": 741,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12851,13 +12861,13 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 716,
+                  "line": 751,
                   "name": "readProjectAssetBuffer",
                   "target": null,
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 725,
+                  "line": 760,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12865,13 +12875,13 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 734,
+                  "line": 769,
                   "name": "readRoomSplatBuffer",
                   "target": null,
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 752,
+                  "line": 790,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12879,13 +12889,13 @@
                   "via": "includeStandeeSprite"
                 },
                 {
-                  "line": 760,
+                  "line": 798,
                   "name": "readSpriteBuffer",
                   "target": null,
                   "via": "includeStandeeSprite"
                 },
                 {
-                  "line": 802,
+                  "line": 841,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12893,13 +12903,13 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 813,
+                  "line": 852,
                   "name": "readVoiceBuffer",
                   "target": null,
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 852,
+                  "line": 902,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12907,7 +12917,7 @@
                   "via": "collectExportProjectAssets"
                 },
                 {
-                  "line": 914,
+                  "line": 964,
                   "name": "auditTownReachability",
                   "target": {
                     "file": "src/shared/town-audit.ts"
@@ -12915,7 +12925,7 @@
                   "via": "runExportPreflightGate"
                 },
                 {
-                  "line": 985,
+                  "line": 1035,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12936,21 +12946,21 @@
                   "via": "decodeSafeUstar"
                 },
                 {
-                  "line": 1014,
+                  "line": 1064,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
                   }
                 },
                 {
-                  "line": 1071,
+                  "line": 1121,
                   "name": "parseWalkWorldProject",
                   "target": {
                     "file": "src/shared/schema.ts"
                   }
                 },
                 {
-                  "line": 1080,
+                  "line": 1130,
                   "name": "enumerateDeclaredProjectAssets",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12971,7 +12981,7 @@
                   "via": "decodeSafeUstar"
                 },
                 {
-                  "line": 1014,
+                  "line": 1064,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12979,7 +12989,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1071,
+                  "line": 1121,
                   "name": "parseWalkWorldProject",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -12987,7 +12997,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1080,
+                  "line": 1130,
                   "name": "enumerateDeclaredProjectAssets",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13009,7 +13019,7 @@
                   "via": "decodeSafeUstar"
                 },
                 {
-                  "line": 1014,
+                  "line": 1064,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13017,7 +13027,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1071,
+                  "line": 1121,
                   "name": "parseWalkWorldProject",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13025,7 +13035,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1080,
+                  "line": 1130,
                   "name": "enumerateDeclaredProjectAssets",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13047,7 +13057,7 @@
                   "via": "decodeSafeUstar"
                 },
                 {
-                  "line": 1014,
+                  "line": 1064,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13055,7 +13065,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1071,
+                  "line": 1121,
                   "name": "parseWalkWorldProject",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13063,7 +13073,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1080,
+                  "line": 1130,
                   "name": "enumerateDeclaredProjectAssets",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13071,14 +13081,14 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1213,
+                  "line": 1299,
                   "name": "auditTownReachability",
                   "target": {
                     "file": "src/shared/town-audit.ts"
                   }
                 },
                 {
-                  "line": 1216,
+                  "line": 1302,
                   "name": "isNonCommercialAsset",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13093,38 +13103,38 @@
             {
               "calls": [
                 {
-                  "line": 1250,
+                  "line": 1336,
                   "name": "getWorldsDirReal",
                   "target": null
                 },
                 {
-                  "line": 1258,
+                  "line": 1344,
                   "name": "resolveContainedPath",
                   "target": {
                     "file": "src/server/path-guard.ts"
                   }
                 },
                 {
-                  "line": 1266,
+                  "line": 1352,
                   "name": "resolveUniqueProjectId",
                   "target": null
                 },
                 {
-                  "line": 1269,
+                  "line": 1355,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
                   }
                 },
                 {
-                  "line": 1275,
+                  "line": 1361,
                   "name": "resolveContainedPath",
                   "target": {
                     "file": "src/server/path-guard.ts"
                   }
                 },
                 {
-                  "line": 1318,
+                  "line": 1404,
                   "name": "getProject",
                   "target": null
                 }
@@ -13143,7 +13153,7 @@
                   "via": "decodeSafeUstar"
                 },
                 {
-                  "line": 1014,
+                  "line": 1064,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13151,7 +13161,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1071,
+                  "line": 1121,
                   "name": "parseWalkWorldProject",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13159,7 +13169,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1080,
+                  "line": 1130,
                   "name": "enumerateDeclaredProjectAssets",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13167,13 +13177,13 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1250,
+                  "line": 1336,
                   "name": "getWorldsDirReal",
                   "target": null,
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1258,
+                  "line": 1344,
                   "name": "resolveContainedPath",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -13181,13 +13191,13 @@
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1266,
+                  "line": 1352,
                   "name": "resolveUniqueProjectId",
                   "target": null,
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1269,
+                  "line": 1355,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13195,7 +13205,7 @@
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1275,
+                  "line": 1361,
                   "name": "resolveContainedPath",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -13203,7 +13213,7 @@
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1318,
+                  "line": 1404,
                   "name": "getProject",
                   "target": null,
                   "via": "persistDecodedProjectBundle"
@@ -13223,7 +13233,7 @@
                   "via": "decodeSafeUstar"
                 },
                 {
-                  "line": 1014,
+                  "line": 1064,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13231,7 +13241,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1071,
+                  "line": 1121,
                   "name": "parseWalkWorldProject",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13239,7 +13249,7 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1080,
+                  "line": 1130,
                   "name": "enumerateDeclaredProjectAssets",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13247,13 +13257,13 @@
                   "via": "verifyDecodedTarBundle"
                 },
                 {
-                  "line": 1250,
+                  "line": 1336,
                   "name": "getWorldsDirReal",
                   "target": null,
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1258,
+                  "line": 1344,
                   "name": "resolveContainedPath",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -13261,13 +13271,13 @@
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1266,
+                  "line": 1352,
                   "name": "resolveUniqueProjectId",
                   "target": null,
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1269,
+                  "line": 1355,
                   "name": "parse",
                   "target": {
                     "file": "src/shared/schema.ts"
@@ -13275,7 +13285,7 @@
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1275,
+                  "line": 1361,
                   "name": "resolveContainedPath",
                   "target": {
                     "file": "src/server/path-guard.ts"
@@ -13283,7 +13293,7 @@
                   "via": "persistDecodedProjectBundle"
                 },
                 {
-                  "line": 1318,
+                  "line": 1404,
                   "name": "getProject",
                   "target": null,
                   "via": "persistDecodedProjectBundle"
@@ -14591,10 +14601,10 @@
             {
               "in": "failContentPack",
               "kind": "throw",
-              "line": 1317
+              "line": 1298
             }
           ],
-          "hash": "76eb44f449c8610cb84295840dc81d68bf7a5892b5750a078fe48dedd055d3c2",
+          "hash": "9b295c346a8f5ab9404c667e97c0964210b9af1fdc237a5dabfaafeea809b771",
           "importNames": [
             {
               "form": "import",
@@ -14648,14 +14658,14 @@
             {
               "calls": [
                 {
-                  "line": 732,
+                  "line": 713,
                   "name": "canonicalizeSimValue",
                   "target": {
                     "file": "src/shared/sha256.ts"
                   }
                 },
                 {
-                  "line": 732,
+                  "line": 713,
                   "name": "sha256Utf8",
                   "target": {
                     "file": "src/shared/sha256.ts"
@@ -14670,7 +14680,7 @@
             {
               "calls": [
                 {
-                  "line": 913,
+                  "line": 894,
                   "name": "EQUIPMENT_SLOT_ORDER",
                   "passed": true,
                   "target": {
@@ -14678,7 +14688,7 @@
                   }
                 },
                 {
-                  "line": 732,
+                  "line": 713,
                   "name": "canonicalizeSimValue",
                   "target": {
                     "file": "src/shared/sha256.ts"
@@ -14686,7 +14696,7 @@
                   "via": "computeBrowserContentPackHash"
                 },
                 {
-                  "line": 732,
+                  "line": 713,
                   "name": "sha256Utf8",
                   "target": {
                     "file": "src/shared/sha256.ts"
@@ -14694,28 +14704,28 @@
                   "via": "computeBrowserContentPackHash"
                 },
                 {
-                  "line": 1265,
+                  "line": 1246,
                   "name": "canonicalizeSimValue",
                   "target": {
                     "file": "src/shared/sha256.ts"
                   }
                 },
                 {
-                  "line": 1265,
+                  "line": 1246,
                   "name": "sha256Utf8",
                   "target": {
                     "file": "src/shared/sha256.ts"
                   }
                 },
                 {
-                  "line": 1268,
+                  "line": 1249,
                   "name": "canonicalizeSimValue",
                   "target": {
                     "file": "src/shared/sha256.ts"
                   }
                 },
                 {
-                  "line": 1267,
+                  "line": 1248,
                   "name": "sha256Utf8",
                   "target": {
                     "file": "src/shared/sha256.ts"
@@ -16023,17 +16033,22 @@
           ],
           "failurePaths": [
             {
+              "in": "findWalkGridTargetsSealedByPropSink",
+              "kind": "catch",
+              "line": 2161
+            },
+            {
               "in": "analyzeHostileWalkGridChokepoints",
               "kind": "catch",
-              "line": 2278
+              "line": 2636
             },
             {
               "in": "auditRoomWalkGridOccupants",
               "kind": "catch",
-              "line": 2516
+              "line": 2874
             }
           ],
-          "hash": "26e032876fd1ee67db8d4961dcbb7866a03bd3949653943b5b8bb16179c36fd8",
+          "hash": "62acda26a2eff3fcc2218d62d3e7b855600559ac69d8783492cbb6270c84b219",
           "importsFiles": [
             "src/shared/living-schema.ts",
             "src/shared/rpg-types.ts",
@@ -16203,7 +16218,7 @@
       "origin": "authored",
       "outsidePlaces": [
         {
-          "reads": 12,
+          "reads": 15,
           "where": [
             "caller"
           ],
@@ -16217,7 +16232,7 @@
           "writes": 0
         }
       ],
-      "outsideReads": 13,
+      "outsideReads": 16,
       "role": "code",
       "testRunners": [
         "vitest"
@@ -18909,7 +18924,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "bdf5ab3a447cc160a18838181baf0f52a1355a561e74023eadb65783f6eed440",
+          "hash": "0b0e4de577613ebee989bd944f0151339ee03efcb2c6dfdfd0cb9b2611a47a71",
           "importNames": [
             {
               "form": "import",
@@ -18945,9 +18960,12 @@
             "src/shared/schema.ts"
           ],
           "names": [
+            "src/client/App.tsx",
             "src/client/components/TownGraphPane.tsx",
+            "src/client/components/WalkableStage.tsx",
             "src/client/components/inspector/SpaceTab.tsx",
-            "src/client/components/stage/StudioRpgDrawers.tsx"
+            "src/client/components/stage/StudioRpgDrawers.tsx",
+            "src/player/main.ts"
           ],
           "packages": [
             {
@@ -21025,7 +21043,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "056f5da6f496ee39f2d17f6c354e315a9b9f6336a67ffda161a807b0de4572e0",
+          "hash": "0109bbb77209849ab2ef1fb44cdafa2d560602c42d7af048a7059133790e5931",
           "importNames": [
             {
               "form": "import",
@@ -21072,6 +21090,7 @@
             "src/server/tar-bundle.ts",
             "src/server/zip-writer.ts",
             "src/server/engine-exporter.ts",
+            "src/server/player-exporter.ts",
             "src/server/anchor-codec.ts",
             "src/server/voice-audio.ts",
             "src/shared/schema.ts",
@@ -21085,6 +21104,7 @@
             "src/server/cli.ts",
             "src/server/engine-exporter.ts",
             "src/server/path-guard.ts",
+            "src/server/player-exporter.ts",
             "src/server/project-store.ts",
             "src/server/studio-server.ts",
             "src/server/tar-bundle.ts",
@@ -21110,7 +21130,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "66c0076f6ac12521a482781158fed65c5ef608b450f98cc4dd9c1274979f21f3",
+          "hash": "ea00a2cfdb781322bbbb8b1fceaa10eab05c747f5f97665114107f0a1ebaea42",
           "importNames": [
             {
               "form": "import",
@@ -21199,7 +21219,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "d3e01adf4d16438b4403eb90dbc3b3fd3c1fb7c4a06e3076d6db79b431e497b7",
+          "hash": "64f56c217261a5b9480ba36ad6621bd46be532587feaca2f6e4a9bfe9225f5d9",
           "importNames": [
             {
               "form": "import",
@@ -21383,7 +21403,7 @@
           "testFramework": "vitest"
         },
         {
-          "hash": "04636d09c9a2a5f7ff3a5ef78c9fb2cd454116224baa8a631541832d1e209800",
+          "hash": "04cd0b48448704b0a047d87daa77047a24c95dfab6ec496f5a7de3ac3f50ca67",
           "importNames": [
             {
               "form": "import",
@@ -26613,9 +26633,9 @@
       "to": "shared"
     }
   ],
-  "engine": "1.30.0",
+  "engine": "1.28.0",
   "generatedFrom": {
-    "commit": "573d791ca6a08a10131c8f2133382d96c2f1478f",
+    "commit": "2d5688743733afe55307cc477391751d5528d79d",
     "tracked": 328
   },
   "landings": [
