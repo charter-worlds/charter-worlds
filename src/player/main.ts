@@ -75,8 +75,8 @@ function syncRoomHashSafe(roomId: string | null): void {
   try {
     const nextUrl = roomId
       ? `#room=${encodeURIComponent(roomId)}`
-      : `${window.location.pathname}${window.location.search}`;
-    window.history.replaceState(null, '', nextUrl);
+      : `${location.pathname}${location.search}`;
+    history.replaceState(null, '', nextUrl);
   } catch {
     // Sandboxed iframes (e.g., about:srcdoc) may disallow replaceState; degrade silently
   }
@@ -131,34 +131,27 @@ async function bootPlayer(): Promise<void> {
     statusEl.dataset.state = state;
   };
 
+  const onClick = (el: HTMLElement, fn: (ev: MouseEvent) => void): void =>
+    el.addEventListener('click', fn);
+
   let project: WalkWorldProject;
   try {
     const res = await fetch('./project.charter.json');
-    if (!res.ok) {
-      throw new Error(`Could not load ./project.charter.json (HTTP ${res.status})`);
-    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     project = validatePlayerProject(await res.json());
   } catch (err) {
-    statusEl.setAttribute('role', 'alert');
-    statusEl.setAttribute('aria-live', 'assertive');
     setStatus(`Load error: ${err instanceof Error ? err.message : String(err)}`, 'error');
     bootOverlayEl.setAttribute('role', 'alert');
-    bootOverlayEl.setAttribute('aria-live', 'assertive');
+    statusEl.role = 'alert';
+    bootOverlayEl.ariaLive = statusEl.ariaLive = 'assertive';
     bootOverlayEl.removeAttribute('aria-modal');
-    const topbarEl = document.querySelector<HTMLElement>('.player-topbar');
-    const footerEl = document.querySelector<HTMLElement>('.player-footer');
-    if (topbarEl) topbarEl.inert = false;
+    if (headerEl) headerEl.inert = false;
     if (footerEl) footerEl.inert = false;
     bootTitleEl.textContent = 'Unable to Load World';
-    bootTitleEl.tabIndex = -1;
-    bootSubtitleEl.textContent =
-      'Serve this exported player folder over HTTP (e.g. GitHub Pages, itch.io, or charter-worlds play).';
-    bootEnterBtn.hidden = false;
-    bootEnterBtn.disabled = false;
+    bootSubtitleEl.textContent = 'Serve over HTTP.';
+    bootEnterBtn.hidden = bootEnterBtn.disabled = false;
     bootEnterBtn.textContent = 'Retry Load';
-    bootEnterBtn.onclick = () => {
-      window.location.reload();
-    };
+    bootEnterBtn.onclick = () => location.reload();
     bootEnterBtn.focus();
     return;
   }
@@ -177,7 +170,7 @@ async function bootPlayer(): Promise<void> {
 
   if (document.fullscreenEnabled) {
     fullscreenBtn.hidden = false;
-    fullscreenBtn.addEventListener('click', () => {
+    onClick(fullscreenBtn, () => {
       void (document.fullscreenElement
         ? document.exitFullscreen()
         : viewportFrameEl.requestFullscreen()
@@ -187,7 +180,7 @@ async function bootPlayer(): Promise<void> {
 
   // Reveal touch walk pad on coarse-pointer or touch-capable mobile/tablet devices
   const isCoarseOrTouch =
-    (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+    (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches) ||
     navigator.maxTouchPoints > 0 ||
     'ontouchstart' in window;
   if (isCoarseOrTouch) {
@@ -200,7 +193,7 @@ async function bootPlayer(): Promise<void> {
   const syncCanvasBackingSize = (cssW?: number, cssH?: number): void => {
     const w = cssW ?? viewportFrameEl.clientWidth;
     const h = cssH ?? viewportFrameEl.clientHeight;
-    const sized = computeSplatCanvasBackingSize(w, h, window.devicePixelRatio || 1, maxCanvasPixels);
+    const sized = computeSplatCanvasBackingSize(w, h, devicePixelRatio || 1, maxCanvasPixels);
     if (!sized) return;
     viewportCss = { width: sized.cssWidth, height: sized.cssHeight };
     if (canvasEl.width !== sized.width || canvasEl.height !== sized.height) {
@@ -216,7 +209,7 @@ async function bootPlayer(): Promise<void> {
     });
     ro.observe(viewportFrameEl);
   }
-  window.addEventListener('resize', () => syncCanvasBackingSize());
+  addEventListener('resize', () => syncCanvasBackingSize());
 
   // Opt-in Pointer-Lock FPS look (hidden gracefully if unsupported)
   const pointerLockSupported = typeof canvasEl.requestPointerLock === 'function';
@@ -261,7 +254,7 @@ async function bootPlayer(): Promise<void> {
     if (foley) foley.setMuted(muted);
     else if (!muted) void ensureFoley();
   };
-  audioToggleBtn.addEventListener('click', () => setAudioMuted(!audioMuted));
+  onClick(audioToggleBtn, () => setAudioMuted(!audioMuted));
 
   // Strictly in-memory exploration state (zero localStorage/sessionStorage for sandboxed itch.io safety)
   // When project.rpg is enabled, unified flag state delegates directly to engine.store.state.globals via lazy rpg-engine.js.
@@ -277,7 +270,7 @@ async function bootPlayer(): Promise<void> {
   let cancelPrefetch: (() => void) | null = null;
   let loadSeq = 0;
   const validRoomIds = project.rooms.map((r) => r.id);
-  const deepLinkedRoom = parseSafeRoomHash(window.location.hash, validRoomIds);
+  const deepLinkedRoom = parseSafeRoomHash(location.hash, validRoomIds);
   let currentRoomId = deepLinkedRoom ?? project.startingRoomId;
   let activeConnectedExits = getConnectedExits(project, currentRoomId);
   let activeRoomObj: RoomNode =
@@ -537,8 +530,6 @@ async function bootPlayer(): Promise<void> {
     }
   });
 
-  const onClick = (el: HTMLElement, fn: (ev: MouseEvent) => void): void =>
-    el.addEventListener('click', fn);
   onClick(fpsLookBtn, togglePointerLock);
   onClick(mapToggleBtn, () => (mapDrawerEl.hidden ? void openMapDrawer() : closeMapDrawer()));
   onClick(mapCloseBtn, () => closeMapDrawer());
@@ -669,6 +660,13 @@ async function bootPlayer(): Promise<void> {
     void enterRoom(targetId, currentRoomId, exit.transitionNarration);
   }
 
+  const mk = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => {
+    const el = document.createElement(tag);
+    el.className = cls;
+    if (text) el.textContent = text;
+    return el;
+  };
+
   function renderInspectBar(room: RoomNode): void {
     inspectBarEl.textContent = '';
     const flags = getActiveFlags();
@@ -682,13 +680,11 @@ async function bootPlayer(): Promise<void> {
       return;
     }
     inspectBarEl.hidden = false;
-    const addChip = (text: string, onClick: () => void, cls = 'player-btn sm', occId?: string) => {
-      const btn = document.createElement('button');
+    const addChip = (text: string, onClickFn: () => void, cls = 'player-btn sm', occId?: string) => {
+      const btn = mk('button', cls, text);
       btn.type = 'button';
-      btn.className = cls;
       if (occId) btn.dataset.occupantId = occId;
-      btn.textContent = text;
-      btn.addEventListener('click', onClick);
+      onClick(btn, onClickFn);
       inspectBarEl.appendChild(btn);
     };
     for (const ia of chipItems) {
@@ -714,25 +710,17 @@ async function bootPlayer(): Promise<void> {
     exitBarEl.textContent = '';
 
     if (activeConnectedExits.length === 0) {
-      const span = document.createElement('span');
-      span.className = 'player-pill';
-      span.textContent = 'Single-room world (no exits)';
-      exitBarEl.appendChild(span);
+      exitBarEl.appendChild(mk('span', 'player-pill', 'Single-room world (no exits)'));
       return;
     }
 
     activeConnectedExits.forEach(({ exit, targetId, targetName }, idx) => {
       const locked = isExitLocked(exit, getActiveFlags());
-      const btn = document.createElement('button');
+      const btn = mk('button', locked ? 'player-btn locked' : 'player-btn');
       btn.type = 'button';
-      btn.className = locked ? 'player-btn locked' : 'player-btn';
-      const kbd = document.createElement('span');
-      kbd.className = 'player-exit-kbd';
-      kbd.textContent = String(idx + 1);
-      btn.appendChild(kbd);
-      const suffix = locked ? ' (Locked)' : ` → ${targetName}`;
-      btn.appendChild(document.createTextNode(`${exit.transitionLabel}${suffix}`));
-      btn.addEventListener('click', () => {
+      btn.appendChild(mk('span', 'player-exit-kbd', String(idx + 1)));
+      btn.append(`${exit.transitionLabel}${locked ? ' (Locked)' : ` → ${targetName}`}`);
+      onClick(btn, () => {
         if (!isModalOpen()) activateExit(targetId, exit);
       });
       exitBarEl.appendChild(btn);
@@ -747,9 +735,11 @@ async function bootPlayer(): Promise<void> {
       renderer?.setStandees(
         buildRoomStandeeEntries(activeRoomObj, toRelativeAssetUrl, rpg?.getPropStates(), getActiveFlags()),
       );
-      portalController.setPortals(buildPortalItems(activeRoomObj));
-      portalController.setHotspots(buildHotspotItems(activeRoomObj));
-      portalController.setOccupants(buildOccupantItems(activeRoomObj));
+      setOverlays(
+        buildPortalItems(activeRoomObj),
+        buildHotspotItems(activeRoomObj),
+        buildOccupantItems(activeRoomObj),
+      );
     }
     if (!mapDrawerEl.hidden) syncTownMap();
   }
@@ -781,7 +771,7 @@ async function bootPlayer(): Promise<void> {
   // Boot plaque focuses cross-origin itch.io iframe for WASD and unlocks WebAudio cleanly.
   // Enable and label `#boot-enter-btn` only AFTER the click listener (and optional lazy RPG
   // controller) are registered so early user/Playwright clicks can never race listener setup.
-  bootEnterBtn.addEventListener('click', () => {
+  onClick(bootEnterBtn, () => {
     bootOverlayEl.hidden = true;
     syncModalInert();
     setAudioMuted(false);
@@ -803,11 +793,11 @@ async function bootPlayer(): Promise<void> {
     bootEnterBtn.focus();
   }
 
-  resetPoseBtn.addEventListener('click', () => {
+  onClick(resetPoseBtn, () => {
     if (!isModalOpen()) renderer?.resetCameraToSpawn();
   });
 
-  resetWorldBtn.addEventListener('click', () => {
+  onClick(resetWorldBtn, () => {
     if (isModalOpen()) return;
     localFlags.clear();
     inspectedInteractableIds.clear();
@@ -866,10 +856,11 @@ async function bootPlayer(): Promise<void> {
     dragY = ev.clientY;
   });
 
+  const ptrEndEvents = ['pointerup', 'pointercancel', 'lostpointercapture'] as const;
   const endDrag = (ev: PointerEvent) => {
     if (dragId === ev.pointerId) dragId = -1;
   };
-  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+  for (const t of ptrEndEvents) {
     canvasEl.addEventListener(t, endDrag);
   }
   canvasEl.addEventListener('webglcontextlost', (ev) => {
@@ -885,7 +876,7 @@ async function bootPlayer(): Promise<void> {
     }
   });
 
-  window.addEventListener('blur', clearHeldInput);
+  addEventListener('blur', clearHeldInput);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) clearHeldInput();
   });
@@ -913,7 +904,7 @@ async function bootPlayer(): Promise<void> {
         }
       });
       const release = () => keysHeld.delete(code);
-      for (const t of ['pointerup', 'pointercancel', 'lostpointercapture', 'pointerleave']) {
+      for (const t of [...ptrEndEvents, 'pointerleave'] as const) {
         btn.addEventListener(t, release);
       }
       const step = tapMap?.[dir];
@@ -950,7 +941,7 @@ async function bootPlayer(): Promise<void> {
       },
     );
   };
-  window.addEventListener('gamepadconnected', ensureGamepad, { once: true });
+  addEventListener('gamepadconnected', ensureGamepad, { once: true });
   try {
     for (const p of navigator.getGamepads?.() ?? []) {
       if (p?.connected) {
@@ -962,18 +953,14 @@ async function bootPlayer(): Promise<void> {
     // Permissions-Policy may block navigator.getGamepads()
   }
 
-  window.addEventListener('keydown', (ev) => {
+  addEventListener('keydown', (ev) => {
     if (ev.ctrlKey || ev.metaKey) return;
     if (!bootOverlayEl.hidden) {
-      if (ev.altKey) return;
-      if (ev.key === 'Tab') {
-        if (!bootEnterBtn.hidden && !bootEnterBtn.disabled) {
-          ev.preventDefault();
-          bootEnterBtn.focus();
-        }
-      } else if (ev.key === 'Enter' && !bootEnterBtn.hidden && !bootEnterBtn.disabled) {
+      const canEnter = !bootEnterBtn.hidden && !bootEnterBtn.disabled;
+      if (!ev.altKey && canEnter && (ev.key === 'Tab' || ev.key === 'Enter')) {
         ev.preventDefault();
-        bootEnterBtn.click();
+        if (ev.key === 'Tab') bootEnterBtn.focus();
+        else bootEnterBtn.click();
       }
       return;
     }
@@ -1074,18 +1061,26 @@ async function bootPlayer(): Promise<void> {
     }
   });
 
-  window.addEventListener('keyup', (ev) => {
+  addEventListener('keyup', (ev) => {
     keysHeld.delete(ev.code);
   });
+
+  function setOverlays(
+    p: PortalOverlayItem[],
+    h: HotspotOverlayItem[],
+    o: OccupantOverlayItem[],
+  ): void {
+    portalController.setPortals(p);
+    portalController.setHotspots(h);
+    portalController.setOccupants(o);
+  }
 
   function showAnchorFallback(room: RoomNode, fromRoomId?: string): void {
     activeRoomIs3D = false;
     canvasEl.hidden = true;
     lookPadEl.hidden = true;
     anchorFallbackEl.hidden = false;
-    portalController.setPortals([]);
-    portalController.setHotspots([]);
-    portalController.setOccupants([]);
+    setOverlays([], [], []);
     unlockPointer();
 
     const resolved = resolveRoomAnchor(room, { fromRoomId });
@@ -1108,7 +1103,7 @@ async function bootPlayer(): Promise<void> {
     cancelPrefetch?.();
     cancelPrefetch = null;
     if (rafId !== 0) {
-      window.cancelAnimationFrame(rafId);
+      cancelAnimationFrame(rafId);
       rafId = 0;
     }
     if (renderer) {
@@ -1306,7 +1301,7 @@ async function bootPlayer(): Promise<void> {
 
       const loop = (ts: number) => {
         if (mySeq !== loadSeq || renderer !== activeRenderer) return;
-        rafId = window.requestAnimationFrame(loop);
+        rafId = requestAnimationFrame(loop);
         const dt = Math.min(0.08, Math.max(0.001, (ts - lastTs) / 1000));
         lastTs = ts;
 
@@ -1358,7 +1353,7 @@ async function bootPlayer(): Promise<void> {
       if (!opts?.keepSession) {
         notifyRoomEntered(room.id, fromRoomId, entryPose, opts?.skipRpgEnterZone);
       }
-      rafId = window.requestAnimationFrame(loop);
+      rafId = requestAnimationFrame(loop);
     } catch {
       if (mySeq !== loadSeq) return;
       fallback2D();
