@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
+  captureStudioModalOpener,
   getStudioFocusableElements,
   restoreStudioModalFocus,
 } from '../src/client/modal-focus.js';
@@ -923,5 +924,96 @@ describe('Modal focus helpers, hidden file inputs, inert regions, and in-modal a
       false,
     );
     expect(afterPacify.find((x) => x.occupant.id === 'bandit-voss')?.actionVerb).toBe('talk');
+  });
+
+  it('[9a0d4cb5] Studio modals mark background regions inert and captureStudioModalOpener preserves opener across inert commit', () => {
+    const appTsx = readFileSync(resolve(process.cwd(), 'src/client/App.tsx'), 'utf8');
+    expect(appTsx).toContain('const anyAppOrPaletteModalOpen = anyAppModalOpen || quickJumpOpen;');
+    expect(appTsx).toContain('const anyStudioModalOpen = anyAppOrPaletteModalOpen || stageModalOpen;');
+    expect(appTsx).toContain('<header className="topbar" inert={anyStudioModalOpen}>');
+    expect(appTsx).toContain('<div className="workspace-grid" inert={anyAppOrPaletteModalOpen}>');
+    expect(appTsx).toContain('<div className="empty-studio-card" inert={newModalKind !== null}>');
+    expect(appTsx).toContain('onModalOpenChange={setStageModalOpen}');
+
+    const stageTsx = readFileSync(
+      resolve(process.cwd(), 'src/client/components/WalkableStage.tsx'),
+      'utf8',
+    );
+    expect(stageTsx).toContain('<div className="stage-center" inert={paidSpendModalOpen}>');
+    expect(stageTsx).toContain('<div className="stage-hud-top" inert={anyStageModalOpen}>');
+    expect(stageTsx).toContain('<div className="controls-strip" inert={anyStageModalOpen}>');
+
+    const { doc, restore } = installFakeDom();
+    try {
+      const header = doc.createElement('header');
+      const opener = doc.createElement('button');
+      header.appendChild(opener);
+      doc.body.appendChild(header);
+      opener.focus();
+      // Simulate React committing inert={true} on <header> before modal effect captures opener
+      header.inert = true;
+      expect(captureStudioModalOpener()).toBe(opener);
+      // Restoration still refuses to focus while inert, then succeeds once inert clears
+      const focusSpy = vi.spyOn(opener, 'focus');
+      restoreStudioModalFocus(opener as unknown as HTMLElement);
+      expect(focusSpy).not.toHaveBeenCalled();
+      header.inert = false;
+      restoreStudioModalFocus(opener as unknown as HTMLElement);
+      expect(focusSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      restore();
+    }
+  });
+
+  it('[0cd7ffcf] Studio Town Graph and Town Audit filter counts and empty states expose polite status live regions', () => {
+    const townGraph = readFileSync(
+      resolve(process.cwd(), 'src/client/components/TownGraphPane.tsx'),
+      'utf8',
+    );
+    expect(townGraph).toMatch(
+      /<span role="status" aria-live="polite" aria-atomic="true">\s*Rooms \(/,
+    );
+    expect(townGraph).toContain(
+      '<div role="status" aria-live="polite">No rooms match the current filter.</div>',
+    );
+
+    const appTsx = readFileSync(resolve(process.cwd(), 'src/client/App.tsx'), 'utf8');
+    expect(appTsx).toMatch(
+      /role="status"\s+aria-live="polite"\s+aria-atomic="true"[\s\S]*?Reachability, Encounter &amp; Equipment Audit/,
+    );
+    expect(appTsx).toContain(
+      '<div className="lint-item info" role="status" aria-live="polite">',
+    );
+  });
+
+  it('[d44e2590] Studio and Web Player provide skip navigation links targeting focusable <main> landmarks', () => {
+    const appTsx = readFileSync(resolve(process.cwd(), 'src/client/App.tsx'), 'utf8');
+    expect(appTsx).toContain(
+      '<a className="skip-link" href="#studio-main-stage" inert={anyStudioModalOpen}>',
+    );
+    const stageTsx = readFileSync(
+      resolve(process.cwd(), 'src/client/components/WalkableStage.tsx'),
+      'utf8',
+    );
+    expect(stageTsx).toContain(
+      '<main id="studio-main-stage" tabIndex={-1} className="stage-pane" aria-label="Walkable Stage">',
+    );
+    const studioCss = readFileSync(resolve(process.cwd(), 'src/client/styles.css'), 'utf8');
+    expect(studioCss).toContain('.skip-link');
+    expect(studioCss).toContain('.skip-link:focus');
+
+    const playerHtml = readFileSync(resolve(process.cwd(), 'src/player/index.html'), 'utf8');
+    expect(playerHtml).toContain(
+      '<a id="skip-to-stage" class="skip-link" href="#player-main-stage" inert>',
+    );
+    expect(playerHtml).toContain(
+      '<main id="player-main-stage" tabindex="-1" class="player-main" aria-label="Walkable 3D World Stage">',
+    );
+    const playerMain = readFileSync(resolve(process.cwd(), 'src/player/main.ts'), 'utf8');
+    expect(playerMain).toContain("const skipLinkEl = document.getElementById('skip-to-stage');");
+    expect(playerMain).toContain('[skipLinkEl, headerEl, footerEl,');
+    const playerCss = readFileSync(resolve(process.cwd(), 'src/player/player.css'), 'utf8');
+    expect(playerCss).toContain('.skip-link');
+    expect(playerCss).toContain('.skip-link:focus');
   });
 });

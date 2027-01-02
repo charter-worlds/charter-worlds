@@ -125,6 +125,7 @@ async function bootPlayer(): Promise<void> {
   const viewportFrameEl = byId('viewport-frame');
   const headerEl = titleEl.closest('header');
   const footerEl = exitBarEl.parentElement;
+  const skipLinkEl = document.getElementById('skip-to-stage');
 
   const setStatus = (text: string, state = ''): void => {
     statusEl.textContent = text;
@@ -145,6 +146,7 @@ async function bootPlayer(): Promise<void> {
     statusEl.role = 'alert';
     bootOverlayEl.ariaLive = statusEl.ariaLive = 'assertive';
     bootOverlayEl.removeAttribute('aria-modal');
+    if (skipLinkEl) skipLinkEl.inert = false;
     if (headerEl) headerEl.inert = false;
     if (footerEl) footerEl.inert = false;
     bootTitleEl.textContent = 'Unable to Load World';
@@ -306,7 +308,7 @@ async function bootPlayer(): Promise<void> {
 
   const syncModalInert = (rpgOpen?: boolean): void => {
     const locked = isModalOpen(rpgOpen);
-    for (const el of [headerEl, footerEl, portalHostEl, loreCardEl, touchPadEl, lookPadEl]) {
+    for (const el of [skipLinkEl, headerEl, footerEl, portalHostEl, loreCardEl, touchPadEl, lookPadEl]) {
       if (el) el.inert = locked;
     }
   };

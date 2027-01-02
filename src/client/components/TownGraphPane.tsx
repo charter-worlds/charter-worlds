@@ -16,6 +16,7 @@ import {
 interface TownGraphPaneProps {
   project: WalkWorldProject;
   selectedRoomId: string;
+  inert?: boolean;
   onSelectRoom(roomId: string): void;
   onChangeProject(next: WalkWorldProject): void;
 }
@@ -41,6 +42,7 @@ const SCALE_KINDS: RoomNode['scaleKind'][] = [
 export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
   project,
   selectedRoomId,
+  inert,
   onSelectRoom,
   onChangeProject,
 }) => {
@@ -338,7 +340,7 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
   };
 
   return (
-    <aside className="pane" aria-label="Town and Room Graph">
+    <aside className="pane" aria-label="Town and Room Graph" inert={inert}>
       <div className="pane-header">
         <h2 className="pane-title">Town &amp; Room Graph</h2>
         <div style={{ display: 'flex', gap: 4 }}>
@@ -850,7 +852,7 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
         </div>
 
         <div className="field-label" style={{ marginBottom: 6 }}>
-          <span>
+          <span role="status" aria-live="polite" aria-atomic="true">
             Rooms ({hasActiveRoomFilter ? `${filteredRooms.length}/${project.rooms.length}` : project.rooms.length})
           </span>
           <span>
@@ -861,7 +863,7 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
         <nav aria-label="Town Rooms">
           {filteredRooms.length === 0 ? (
             <div className="subcard" style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-              <div>No rooms match the current filter.</div>
+              <div role="status" aria-live="polite">No rooms match the current filter.</div>
               <button
                 type="button"
                 className="sm"

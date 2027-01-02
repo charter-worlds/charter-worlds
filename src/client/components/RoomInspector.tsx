@@ -79,6 +79,7 @@ interface RoomInspectorProps {
   }): Promise<void>;
   onImportPoses?(roomId: string, file: File): Promise<void>;
   getCurrentSplatPose?(): SplatSpawnPose | null;
+  inert?: boolean;
 }
 
 export const RoomInspector: React.FC<RoomInspectorProps> = ({
@@ -100,6 +101,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   onUploadNodeVoice,
   onImportPoses,
   getCurrentSplatPose,
+  inert,
 }) => {
   const [tab, setTab] = useState<InspectorTab>('space');
   const [previewArchOnly, setPreviewArchOnly] = useState(false);
@@ -182,7 +184,7 @@ export const RoomInspector: React.FC<RoomInspectorProps> = ({
   const warnCount = livePreview.lint.issues.filter((i) => i.severity === 'warning').length;
 
   return (
-    <aside className="pane" aria-label="Room Inspector">
+    <aside className="pane" aria-label="Room Inspector" inert={inert}>
       <h2 className="sr-only">Room Inspector</h2>
       <div className="tabs" role="tablist" aria-label="Inspector Sections">
         <button

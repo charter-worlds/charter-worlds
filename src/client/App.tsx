@@ -282,6 +282,7 @@ export const App: React.FC = () => {
   const [auditModalOpen, setAuditModalOpen] = useState(false);
   const [auditSeverityFilter, setAuditSeverityFilter] = useState<'all' | 'error' | 'warning' | 'info'>('all');
   const [quickJumpOpen, setQuickJumpOpen] = useState(false);
+  const [stageModalOpen, setStageModalOpen] = useState(false);
   const [shortcutMode, setShortcutMode] = useState<SingleKeyShortcutMode>('single');
   const [auditFocusTarget, setAuditFocusTarget] = useState<StudioAuditFocusTarget | null>(null);
   const auditFocusNonceRef = useRef(0);
@@ -1726,7 +1727,7 @@ export const App: React.FC = () => {
 
     return (
       <main className="empty-studio-shell">
-        <div className="empty-studio-card">
+        <div className="empty-studio-card" inert={newModalKind !== null}>
           <div className="empty-studio-brand">
             <span className="brand-mark" aria-hidden="true">
               C
@@ -1805,11 +1806,17 @@ export const App: React.FC = () => {
   const activeRoom =
     project.rooms.find((r) => r.id === selectedRoomId) ?? project.rooms[0]!;
   const rpgMatchesActiveRoom = Boolean(rpgState?.active && rpgState.locationId === activeRoom.id);
+  const anyAppOrPaletteModalOpen = anyAppModalOpen || quickJumpOpen;
+  const anyStudioModalOpen = anyAppOrPaletteModalOpen || stageModalOpen;
 
   return (
     <div className="studio-shell">
+      <a className="skip-link" href="#studio-main-stage" inert={anyStudioModalOpen}>
+        Skip to Walkable Stage
+      </a>
+
       {/* Top Studio Header */}
-      <header className="topbar">
+      <header className="topbar" inert={anyStudioModalOpen}>
         <div className="topbar-left">
           <h1 className="brand">
             <span className="brand-mark" aria-hidden="true">
@@ -2058,10 +2065,11 @@ export const App: React.FC = () => {
       </header>
 
       {/* Main 3-Pane Studio */}
-      <div className="workspace-grid">
+      <div className="workspace-grid" inert={anyAppOrPaletteModalOpen}>
         <TownGraphPane
           project={project}
           selectedRoomId={activeRoom.id}
+          inert={stageModalOpen}
           onSelectRoom={handleSelectRoomFromGraph}
           onChangeProject={handleChangeProject}
         />
@@ -2099,6 +2107,7 @@ export const App: React.FC = () => {
           onProjectFromServer={handleProjectFromServer}
           onSpendSummaryUpdate={handleSpendSummaryUpdate}
           onToast={showToast}
+          onModalOpenChange={setStageModalOpen}
         />
 
         <RoomInspector
@@ -2122,6 +2131,7 @@ export const App: React.FC = () => {
           onUploadNodeVoice={handleUploadDialogueNodeVoice}
           onImportPoses={handleImportPoses}
           getCurrentSplatPose={readCurrentSplatPose}
+          inert={stageModalOpen}
         />
       </div>
 
@@ -2488,7 +2498,13 @@ export const App: React.FC = () => {
                 {reachability.findings.length > 0 && (
                   <div style={{ marginTop: 10 }}>
                     <div className="audit-findings-header">
-                      <div className="field-label" style={{ marginBottom: 0 }}>
+                      <div
+                        className="field-label"
+                        style={{ marginBottom: 0 }}
+                        role="status"
+                        aria-live="polite"
+                        aria-atomic="true"
+                      >
                         Reachability, Encounter &amp; Equipment Audit ({visibleFindings.length}/
                         {reachability.findings.length})
                       </div>
@@ -2518,7 +2534,7 @@ export const App: React.FC = () => {
                       </div>
                     </div>
                     {visibleFindings.length === 0 ? (
-                      <div className="lint-item info">
+                      <div className="lint-item info" role="status" aria-live="polite">
                         No {auditSeverityFilter} findings in this project.
                       </div>
                     ) : (

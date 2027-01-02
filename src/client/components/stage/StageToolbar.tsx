@@ -27,6 +27,7 @@ export interface StageToolbarProps {
   grainMode: GrainOverlayKind;
   foleyMuted: boolean;
   autoFreezeEnabled: boolean;
+  inert?: boolean;
   onStartRpg(): Promise<void>;
   onStopRpg(): Promise<void>;
   onSelectBackend(backend: StageBackendId): void;
@@ -54,6 +55,7 @@ export const StageToolbar: React.FC<StageToolbarProps> = ({
   grainMode,
   foleyMuted,
   autoFreezeEnabled,
+  inert,
   onStartRpg,
   onStopRpg,
   onSelectBackend,
@@ -64,7 +66,7 @@ export const StageToolbar: React.FC<StageToolbarProps> = ({
   onToggleFoley,
   onToggleAutoFreeze,
 }) => (
-  <div className="stage-toolbar">
+  <div className="stage-toolbar" inert={inert}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
       <h2 className="stage-room-title">{room.name}</h2>
       <span className="pill">{room.scaleKind}</span>
