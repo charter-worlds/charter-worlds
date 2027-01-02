@@ -150,6 +150,24 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
   );
   const hasActiveRoomFilter = Boolean(roomSearchQuery.trim()) || roomFilter !== 'all';
 
+  const nudgeRoomGrid = (roomId: string, dx: number, dy: number) => {
+    onChangeProject({
+      ...project,
+      rooms: project.rooms.map((r) =>
+        r.id === roomId
+          ? {
+              ...r,
+              graphRect: {
+                ...r.graphRect,
+                gridX: r.graphRect.gridX + dx,
+                gridY: r.graphRect.gridY + dy,
+              },
+            }
+          : r,
+      ),
+    });
+  };
+
   const handlePointerMove = (ev: React.PointerEvent<SVGSVGElement>) => {
     if (!draggingId || !svgRef.current) return;
     const rect = svgRef.current.getBoundingClientRect();
@@ -439,7 +457,7 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
                 role="button"
                 tabIndex={0}
                 aria-pressed={isSelected}
-                aria-label={`Select room ${room.name}${isStart ? ' (starting room)' : ''}${hasAnchor ? ', anchor pinned' : ''}`}
+                aria-label={`Select room ${room.name} at grid (${room.graphRect.gridX}, ${room.graphRect.gridY})${isStart ? ' (starting room)' : ''}${hasAnchor ? ', anchor pinned' : ''}. Use arrow keys to reposition.`}
                 transform={`translate(${pos.x}, ${pos.y})`}
                 opacity={isNodeDimmed ? 0.28 : 1}
                 style={{ cursor: draggingId === room.id ? 'grabbing' : 'grab' }}
@@ -453,6 +471,25 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
                     ev.preventDefault();
                     ev.stopPropagation();
                     onSelectRoom(room.id);
+                    return;
+                  }
+                  const step = ev.shiftKey ? 6 : 2;
+                  if (ev.key === 'ArrowLeft') {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    nudgeRoomGrid(room.id, -step, 0);
+                  } else if (ev.key === 'ArrowRight') {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    nudgeRoomGrid(room.id, step, 0);
+                  } else if (ev.key === 'ArrowUp') {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    nudgeRoomGrid(room.id, 0, -step);
+                  } else if (ev.key === 'ArrowDown') {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    nudgeRoomGrid(room.id, 0, step);
                   }
                 }}
               >
@@ -491,7 +528,45 @@ export const TownGraphPane: React.FC<TownGraphPaneProps> = ({
             );
           })}
         </svg>
-        <div className="graph-hint">Drag or Tab+Enter nodes · ● green = ≤44 KB anchor · ★ start</div>
+        <div className="graph-hint">Drag or Arrows to move · ● green = ≤44 KB anchor · ★ start</div>
+        <div
+          role="group"
+          aria-label="Move selected room on town graph"
+          style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4, marginTop: 4 }}
+        >
+          <button
+            type="button"
+            className="sm"
+            aria-label="Move selected room left"
+            onClick={() => nudgeRoomGrid(selectedRoomId, -2, 0)}
+          >
+            ←
+          </button>
+          <button
+            type="button"
+            className="sm"
+            aria-label="Move selected room up"
+            onClick={() => nudgeRoomGrid(selectedRoomId, 0, -2)}
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            className="sm"
+            aria-label="Move selected room down"
+            onClick={() => nudgeRoomGrid(selectedRoomId, 0, 2)}
+          >
+            ↓
+          </button>
+          <button
+            type="button"
+            className="sm"
+            aria-label="Move selected room right"
+            onClick={() => nudgeRoomGrid(selectedRoomId, 2, 0)}
+          >
+            →
+          </button>
+        </div>
       </div>
 
       <div className="pane-scroll">

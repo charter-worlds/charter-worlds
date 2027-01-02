@@ -47,6 +47,7 @@ import {
   type CanonWorldManifest,
 } from '../src/shared/canon-contract.js';
 import { parseWalkWorldProject } from '../src/shared/schema.js';
+import { auditTownReachability } from '../src/shared/town-audit.js';
 
 const REPO_ROOT = process.cwd();
 const DIR_LINK_TYPE: 'junction' | 'dir' = process.platform === 'win32' ? 'junction' : 'dir';
@@ -431,5 +432,158 @@ describe('@charter-worlds/canon-contract v1.0.0', () => {
         stdio: 'pipe',
       }),
     ).not.toThrow();
+  });
+
+  it('[9f43df13][0ce58b73] places entities by location links, builds relationship exits, dialogues, quest triggers, and bakes playable splats for import-sprite', async () => {
+    const richManifest = makeSampleManifest({
+      world: {
+        id: 'harbor-canon',
+        name: 'Harbor Canon World',
+        description: 'A multi-location coastal canon world.',
+        genre: 'frontier',
+        tones: ['atmospheric'],
+        artDirectionPrompt: 'Dusk harbor timber and stone.',
+        canonVersion: '1.0.0',
+        license: 'CC-BY-SA-4.0',
+      },
+      entities: [
+        {
+          id: 'amber-tower',
+          kind: 'location',
+          name: 'Amber Tower',
+          stability: 'bedrock',
+          canonVersion: '1.0.0',
+          summary: 'High beacon overlooking the harbor.',
+          dependsOn: ['clock-pier'],
+          canonRefs: ['canon/locations/amber-tower.md'],
+        },
+        {
+          id: 'clock-pier',
+          kind: 'location',
+          name: 'Clock Pier',
+          stability: 'bedrock',
+          canonVersion: '1.0.0',
+          summary: 'Timber pier with a tidal clock.',
+          dependsOn: [],
+          canonRefs: ['canon/locations/clock-pier.md'],
+          payload: { connections: ['south-dock'] },
+        },
+        {
+          id: 'south-dock',
+          kind: 'location',
+          name: 'South Dock',
+          stability: 'standing',
+          canonVersion: '1.0.0',
+          summary: 'Quiet moorings beneath the sea wall.',
+          dependsOn: [],
+          canonRefs: ['canon/locations/south-dock.md'],
+        },
+        {
+          id: 'harbor-pilot',
+          kind: 'character',
+          name: 'Harbor Pilot',
+          stability: 'standing',
+          canonVersion: '1.0.0',
+          summary: 'Knows every reef and lantern code along the South Dock.',
+          dependsOn: ['south-dock'],
+          canonRefs: ['canon/characters/harbor-pilot.md'],
+        },
+        {
+          id: 'brass-astrolabe',
+          kind: 'artifact',
+          name: 'Brass Astrolabe',
+          stability: 'standing',
+          canonVersion: '1.0.0',
+          summary: 'Salt-pitted astrolabe calibrating the harbor light.',
+          dependsOn: [],
+          canonRefs: ['canon/artifacts/brass-astrolabe.md'],
+          payload: { location: 'south-dock' },
+        },
+        {
+          id: 'restore-beacon',
+          kind: 'open_question',
+          name: 'Restore the Harbor Beacon',
+          stability: 'seed',
+          canonVersion: '1.0.0',
+          summary: 'Recover the Brass Astrolabe to align the harbor signal.',
+          dependsOn: ['brass-astrolabe'],
+          canonRefs: ['canon/events/restore-beacon.md'],
+        },
+      ],
+    });
+
+    // 1. Pure import respects location links (not alphabetical round-robin), exits, dialogues, and quest triggers
+    const pure = importCanonManifestToProject(richManifest);
+    const southDock = pure.project.rooms.find((r) => r.id === 'south-dock')!;
+    const amberTower = pure.project.rooms.find((r) => r.id === 'amber-tower')!;
+    expect(southDock.occupants.some((o) => o.id === 'harbor-pilot')).toBe(true);
+    expect(amberTower.occupants.some((o) => o.id === 'harbor-pilot')).toBe(false);
+    expect(southDock.interactables.some((ia) => ia.id === 'brass-astrolabe' && ia.setsFlag === 'found_brass-astrolabe')).toBe(true);
+    expect(pure.project.rpg?.dialogues.some((d) => d.id === 'dlg-harbor-pilot')).toBe(true);
+    expect(pure.project.exits.some((e) => e.id === 'exit-amber-tower-to-clock-pier')).toBe(true);
+    expect(pure.project.exits.some((e) => e.id === 'exit-clock-pier-to-south-dock')).toBe(true);
+    const quest = pure.project.rpg?.quests.find((q) => q.id === 'restore-beacon');
+    expect(quest).toBeDefined();
+    expect(quest?.stages).toHaveLength(2);
+    expect(quest?.stages[0]?.triggers?.[0]?.condition?.params?.flag).toBe('found_brass-astrolabe');
+
+    // 2. Server importCanonBundle hydrates MIT splats + anchors so audit passes & import-sprite succeeds
+    const dir = makeTempDir('cw-canon-playable-');
+    const store = new ProjectStore({ worldsDir: join(dir, 'worlds') });
+    const packed = packCanonBundle(richManifest);
+    const imported = importCanonBundle(store, packed.tgzBuffer);
+
+    for (const room of imported.project.rooms) {
+      expect(room.neural.bakedSplat).toBeDefined();
+      expect(room.neural.bakedSplat?.format).toBe('spz');
+      expect(room.neural.bakedSplat?.provenance.license).toBe('MIT');
+      expect(room.neural.bakedSplat?.walkGrid).toBeDefined();
+    }
+    const bakedSouth = imported.project.rooms.find((r) => r.id === 'south-dock')!;
+    expect(bakedSouth.neural.bakedSplat?.occupantAnchors?.['harbor-pilot']?.dialogueId).toBe('dlg-harbor-pilot');
+    expect(bakedSouth.neural.bakedSplat?.hotspotAnchors?.['brass-astrolabe']?.rpgTrigger?.grantsItems).toEqual([
+      'brass-astrolabe',
+    ]);
+
+    const audit = auditTownReachability(imported.project);
+    expect(audit.solvable).toBe(true);
+    expect(audit.reachableRoomIds).toEqual(['amber-tower', 'clock-pier', 'south-dock']);
+    expect(audit.discoverableCount).toBe(1);
+    expect(audit.completableQuests).toContain('restore-beacon');
+    expect(audit.findings.filter((f) => f.severity === 'error')).toEqual([]);
+
+    // 3. Real CLI import-sprite works immediately on canon-imported room (zero SPLAT_REQUIRED error)
+    const cliPath = resolve(REPO_ROOT, 'dist', 'server', 'cli.js');
+    const sharpMod = (await import('sharp')).default;
+    const pngPath = join(dir, 'pilot.png');
+    const pngBuf = await sharpMod({
+      create: { width: 64, height: 96, channels: 4, background: { r: 80, g: 120, b: 160, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+    writeFileSync(pngPath, pngBuf);
+    const spriteRes = spawnSync(
+      process.execPath,
+      [
+        cliPath,
+        'import-sprite',
+        imported.project.id,
+        '--data-dir',
+        dir,
+        '--room',
+        'south-dock',
+        '--occupant',
+        'harbor-pilot',
+        '--sheet',
+        pngPath,
+        '--license',
+        'MIT',
+        '--json',
+      ],
+      { encoding: 'utf8' },
+    );
+    expect(spriteRes.status).toBe(0);
+    const spriteOut = JSON.parse(spriteRes.stdout) as { count: number };
+    expect(spriteOut.count).toBe(1);
   });
 });

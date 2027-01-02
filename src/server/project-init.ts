@@ -36,6 +36,7 @@ import {
   type AmbientSpec,
   type BakedSplatRef,
   type HotspotAnchor3D,
+  type OccupantAnchor3D,
   type PortalAnchor3D,
   type WalkWorldProject,
 } from '../shared/schema.js';
@@ -900,6 +901,35 @@ export async function initCharterWorkspace(
         };
       });
 
+      const occupantAnchors: Record<string, OccupantAnchor3D> = {};
+      const exteriorOccSlots: ReadonlyArray<readonly [number, number, number]> = [
+        [-1.55, 0, -1.35],
+        [-2.2, 0, 1.2],
+        [2.2, 0, 1.2],
+      ];
+      const interiorOccSlots: ReadonlyArray<readonly [number, number, number]> = [
+        [-1.4, 0, -1.6],
+        [1.6, 0, -1.6],
+        [-1.8, 0, 0.4],
+      ];
+      r.occupants.forEach((occ, occIdx) => {
+        const slots = isExterior ? exteriorOccSlots : interiorOccSlots;
+        const pos = slots[occIdx] ?? [
+          (occIdx % 2 === 0 ? -1 : 1) * (1.4 + Math.floor(occIdx / 2) * 0.6),
+          0,
+          -1.4 + Math.floor(occIdx / 2) * 0.8,
+        ];
+        occupantAnchors[occ.id] = {
+          position: [pos[0], pos[1], pos[2]],
+          facingYawDeg: 0,
+          collisionRadiusMeters: 0.3,
+          interactRadiusMeters: 2.2,
+          solid: true,
+          label: occ.name,
+          ...(occ.dialogueId ? { dialogueId: occ.dialogueId } : {}),
+        };
+      });
+
       const walkGrid = extractWalkGrid(cloud, {
         spawnPose,
         entryPoses,
@@ -934,6 +964,7 @@ export async function initCharterWorkspace(
             entryPoses,
             portalAnchors,
             hotspotAnchors,
+            ...(Object.keys(occupantAnchors).length > 0 ? { occupantAnchors } : {}),
             walkGrid,
             atmosphere,
             provenance: {
@@ -1048,6 +1079,9 @@ export async function initCharterWorkspace(
             distanceHint: 'far',
             actionKey: 'KeyE',
             actionLabel: template.actionLabel,
+            inspectText: template.impulsePrompt,
+            setsFlag: `inspected_${genre}_starter`,
+            iconKind: 'lore',
             impulsePrompt: template.impulsePrompt,
           },
         ],

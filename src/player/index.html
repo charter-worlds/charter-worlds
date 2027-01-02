@@ -165,6 +165,15 @@
             </div>
           </div>
 
+          <div id="look-pad" class="player-look-pad" role="group" aria-label="Camera look controls" hidden inert>
+            <button type="button" class="player-touch-btn" data-look="up" aria-label="Look up">▲</button>
+            <div class="player-touch-row">
+              <button type="button" class="player-touch-btn" data-look="left" aria-label="Turn left">◀</button>
+              <button type="button" class="player-touch-btn" data-look="down" aria-label="Look down">▼</button>
+              <button type="button" class="player-touch-btn" data-look="right" aria-label="Turn right">▶</button>
+            </div>
+          </div>
+
           <div
             id="map-drawer"
             class="player-map-overlay"
@@ -209,7 +218,7 @@
       </main>
 
       <footer class="player-footer" inert>
-        <div id="inspect-bar" class="player-inspect-bar" role="group" aria-label="Room Clues and Props" hidden></div>
+        <div id="inspect-bar" class="player-inspect-bar" role="group" aria-label="Room Clues, Props, and Characters" hidden></div>
         <nav id="exit-bar" class="player-exit-bar" aria-label="Room Exits"></nav>
         <div id="narration-bar" class="player-narration" role="status" aria-live="polite"></div>
       </footer>
