@@ -12,6 +12,7 @@ import {
   resolveRoomAnchor,
 } from '../../shared/anchor-resolver.js';
 import { getArtStylePreset, type GrainOverlayKind } from '../../shared/art-presets.js';
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../../shared/player-state.js';
 import type {
   RpgAvailableActionChip,
   RpgSessionState,
@@ -77,6 +78,7 @@ interface WalkableStageProps {
   rpgState: RpgSessionState | null;
   rpgBusy: boolean;
   rpgError: string | null;
+  shortcutMode?: SingleKeyShortcutMode;
   onStartRpg(): Promise<void>;
   onStopRpg(): Promise<void>;
   onSubmitRpgAction(
@@ -143,6 +145,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
   rpgState,
   rpgBusy,
   rpgError,
+  shortcutMode = 'single',
   onStartRpg,
   onStopRpg,
   onSubmitRpgAction,
@@ -513,15 +516,33 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
 
       if (wsSession.confirmGenieModal || document.querySelector('[role="dialog"]')) return;
       if (isTyping(e.target)) return;
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.ctrlKey || e.metaKey) return;
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && !e.altKey) {
         if (isBakedSplatActive || isInteractiveElement(e.target)) return;
         e.preventDefault();
         if (wsSession.mode === 'LIVE_BURST') wsSession.freezeStage('user_freeze');
         else if (wsSession.mode === 'STILL_FREEZE') wsSession.requestStartLiveBurst(false);
         return;
       }
+
+      if (!e.altKey && /^Arrow(Up|Down|Left|Right)$/.test(e.code)) {
+        const control = KEY_TO_CONTROL[e.code];
+        if (control && (wsSession.mode === 'LIVE_BURST' || isBakedSplatActive)) {
+          e.preventDefault();
+          if (!keysHeldRef.current.has(control)) {
+            keysHeldRef.current.add(control);
+            if (wsSession.mode === 'LIVE_BURST') {
+              wsSession.sendControl(control, 'down');
+            }
+          }
+          wsSession.lastActivityRef.current = Date.now();
+          wsSession.setIdleCountdownSec(null);
+        }
+        return;
+      }
+
+      if (!matchesCharShortcut(e, shortcutMode)) return;
 
       if (e.code === 'KeyR' && isBakedSplatActive && !e.shiftKey) {
         e.preventDefault();
@@ -587,6 +608,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
     isBakedSplatActive,
     room.interactables,
     rpgActive,
+    shortcutMode,
     splatViewport.resetCameraToSpawn,
     wsSession,
   ]);
@@ -1104,6 +1126,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
                 project.rpg?.voiceStems?.some((s) => s.id === activeDialogueView.voiceCueId),
             )}
             voiceSpeaking={voiceSpeaking}
+            shortcutMode={shortcutMode}
             onReplayVoice={() => void voicePlayerRef.current?.replayCurrent()}
             onConfrontHostile={() => {
               const speakerId = activeDialogueView?.speakerId;
@@ -1147,6 +1170,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
             loadout={rpgState?.equipmentLoadout ?? null}
             consumables={studioEncounterConsumables}
             busy={rpgBusy}
+            shortcutMode={shortcutMode}
             onAction={(verb, opts) =>
               void handleRpgChipClick({
                 verb: verb === 'use' ? 'encounter-use' : verb,
@@ -1187,6 +1211,7 @@ export const WalkableStage: React.FC<WalkableStageProps> = ({
               projectId={project.id}
               activeDrawer={studioRpgDrawer}
               busy={rpgBusy}
+              shortcutMode={shortcutMode}
               inventory={rpgState?.inventoryView ?? []}
               loadout={rpgState?.equipmentLoadout ?? null}
               quests={rpgState?.questJournal ?? []}

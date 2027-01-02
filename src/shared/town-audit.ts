@@ -503,10 +503,19 @@ interface ExtractedAttitudeDelta {
   deltas: Partial<Record<AttitudeAxisKey, number>>;
 }
 
+interface ExtractedBarterSwap {
+  takeItemId: string;
+  takeCount: number;
+  giveItemId: string;
+  giveCount: number;
+}
+
 interface ExtractedEffectDelta {
   setsFlags: string[];
+  clearsFlags: string[];
   grantsItems: Array<{ itemId: string; amount: ItemSupplyValue }>;
   consumesItems: Map<string, number>;
+  barterSwaps: ExtractedBarterSwap[];
   attitudeDeltas: ExtractedAttitudeDelta[];
   pacifiesHostiles: string[];
 }
@@ -516,11 +525,23 @@ function extractEffectsDelta(
   defaultEntityId?: string,
 ): ExtractedEffectDelta {
   const setsFlags: string[] = [];
+  const clearsFlags: string[] = [];
   const grantsItems: Array<{ itemId: string; amount: ItemSupplyValue }> = [];
   const consumesItems = new Map<string, number>();
+  const barterSwaps: ExtractedBarterSwap[] = [];
   const attitudeDeltas: ExtractedAttitudeDelta[] = [];
   const pacifiesHostiles: string[] = [];
-  if (!effects) return { setsFlags, grantsItems, consumesItems, attitudeDeltas, pacifiesHostiles };
+  if (!effects) {
+    return {
+      setsFlags,
+      clearsFlags,
+      grantsItems,
+      consumesItems,
+      barterSwaps,
+      attitudeDeltas,
+      pacifiesHostiles,
+    };
+  }
 
   for (const ef of effects) {
     const t = ef.type.trim().toLowerCase();
@@ -532,10 +553,17 @@ function extractEffectsDelta(
       t === 'set-zone-state' ||
       t === 'grant-flag'
     ) {
-      if (p?.value !== false) {
-        const flag = extractStringParam(p, ['key', 'flag', 'flagId', 'id']);
-        if (flag) setsFlags.push(flag);
+      const flag = extractStringParam(p, ['key', 'flag', 'flagId', 'id']);
+      if (flag) {
+        if (p?.value === false) {
+          clearsFlags.push(flag);
+        } else {
+          setsFlags.push(flag);
+        }
       }
+    } else if (t === 'clear-flag' || t === 'unset-flag' || t === 'remove-flag') {
+      const flag = extractStringParam(p, ['key', 'flag', 'flagId', 'id']);
+      if (flag) clearsFlags.push(flag);
     } else if (t === 'barter-swap') {
       const takeItemId = extractStringParam(p, ['takeItemId', 'costItemId', 'fromItemId', 'take']);
       const giveItemId = extractStringParam(p, ['giveItemId', 'rewardItemId', 'toItemId', 'give']);
@@ -554,6 +582,9 @@ function extractEffectsDelta(
       }
       if (giveItemId) {
         grantsItems.push({ itemId: giveItemId, amount: giveCount });
+      }
+      if (takeItemId && giveItemId) {
+        barterSwaps.push({ takeItemId, takeCount, giveItemId, giveCount });
       }
     } else if (t === 'give-item' || t === 'grant-item' || t === 'add-item' || t === 'item') {
       const itemId = extractStringParam(p, ['itemId', 'item', 'id']);
@@ -590,7 +621,15 @@ function extractEffectsDelta(
       }
     }
   }
-  return { setsFlags, grantsItems, consumesItems, attitudeDeltas, pacifiesHostiles };
+  return {
+    setsFlags,
+    clearsFlags,
+    grantsItems,
+    consumesItems,
+    barterSwaps,
+    attitudeDeltas,
+    pacifiesHostiles,
+  };
 }
 
 interface AttitudeReachBounds {
@@ -603,11 +642,20 @@ interface FixpointOptions {
   disabledChoiceKeys?: ReadonlySet<string>;
   combatWinsDisabled?: boolean;
   impossibleHostileIds?: ReadonlySet<string>;
-  /** Extra Horn flag clauses (CNF: every clause satisfied when any flag in the clause is obtainable) injected by conditional hostile WalkGrid chokepoints. */
+  /** Extra Horn flag clauses (CNF: every clause satisfied when any flag in the clause is obtainable) injected by conditional hostile / dynamic prop WalkGrid chokepoints. */
   exitExtraRequiredFlagClauses?: ReadonlyMap<string, readonly (readonly string[])[]>;
   hotspotExtraRequiredFlagClauses?: ReadonlyMap<string, readonly (readonly string[])[]>;
+  occupantExtraRequiredFlagClauses?: ReadonlyMap<string, readonly (readonly string[])[]>;
   /** Optional disabled consumption site keys for mandatory-gate ablation. */
   disabledConsumptionSites?: ReadonlySet<string>;
+  /** Optional disabled non-dialogue flag producer keys for Pass 3 ablation. */
+  disabledNonDialogueProducers?: ReadonlySet<string>;
+  /** Optional hostile entity IDs treated as already slain (cannot initiate dialogue unless pacified). */
+  slainHostileIds?: ReadonlySet<string>;
+  /** Optional room IDs excluded from entering `reachableRooms` (used for one-way return-trip ablation). */
+  blockedRoomIds?: ReadonlySet<string>;
+  /** Optional flags assumed cleared/unavailable during flag-clearing soft-lock ablation. */
+  blockedFlags?: ReadonlySet<string>;
   /** Optional flags assumed already set during Pass 3 flag-mediated mutex ablation (disables `not-flag` gates). */
   forbiddenNegatedFlags?: ReadonlySet<string>;
   /** Choice key (`dialogueId:nodeId:choiceId`) exempt from `forbiddenNegatedFlags` so self-guarding one-time choices still execute. */
@@ -617,11 +665,12 @@ interface FixpointOptions {
 function areFlagClausesSatisfied(
   clauses: readonly (readonly string[])[] | undefined,
   obtainableFlags: ReadonlySet<string>,
+  internalFlags?: ReadonlySet<string>,
 ): boolean {
   if (!clauses || clauses.length === 0) return true;
   for (const clause of clauses) {
     if (clause.length === 0) return false;
-    if (!clause.some((fl) => obtainableFlags.has(fl))) return false;
+    if (!clause.some((fl) => obtainableFlags.has(fl) || Boolean(internalFlags?.has(fl)))) return false;
   }
   return true;
 }
@@ -629,6 +678,8 @@ function areFlagClausesSatisfied(
 interface FixpointState {
   reachableRooms: Set<string>;
   obtainableFlags: Set<string>;
+  clearedFlags: Set<string>;
+  internalPropClearFlags: Set<string>;
   itemSupply: Map<string, ItemSupplyValue>;
   reachablePropStates: Map<string, Set<string>>;
   reachableDialogueNodes: Map<string, Set<string>>;
@@ -647,8 +698,10 @@ function runReachabilityFixpoint(
 ): FixpointState {
   const reachableRooms = new Set<string>();
   const obtainableFlags = new Set<string>();
+  const clearedFlags = new Set<string>();
+  const internalPropClearFlags = new Set<string>();
   const itemSupply = new Map<string, ItemSupplyValue>();
-  const firedItemSources = new Set<string>();
+  const firedItemSources = new Map<string, ItemSupplyValue>();
   const reachablePropStates = new Map<string, Set<string>>();
   const reachableDialogueNodes = new Map<string, Set<string>>();
   const reachableQuestStages = new Map<string, Set<string>>();
@@ -657,6 +710,56 @@ function runReachabilityFixpoint(
   const reachableRequirementSites = new Map<string, Map<string, number>>();
   const attitudeBounds = new Map<string, AttitudeReachBounds>();
   const firedAttitudeSources = new Set<string>();
+
+  const itemDefById = new Map<string, RpgItemDefinition>(
+    (project.rpg?.items ?? []).map((it) => [it.id, it]),
+  );
+  const startingFlagSet = new Set<string>();
+  for (const fl of project.rpg?.startingFlags ?? []) {
+    const trimmed = fl.trim();
+    if (trimmed) startingFlagSet.add(trimmed);
+  }
+
+  // Track dialogues exclusively owned by hostile occupant(s) so slain hostiles cannot converse
+  const dialogueHostileOwners = new Map<string, Set<string>>();
+  const dialogueHasNonHostileOwner = new Set<string>();
+  for (const room of project.rooms) {
+    const occAnchors = room.neural.bakedSplat?.occupantAnchors;
+    for (const occ of room.occupants) {
+      const dId = occ.dialogueId?.trim() || occAnchors?.[occ.id]?.dialogueId?.trim();
+      if (!dId) continue;
+      if (occ.role === 'hostile') {
+        let set = dialogueHostileOwners.get(dId);
+        if (!set) {
+          set = new Set<string>();
+          dialogueHostileOwners.set(dId, set);
+        }
+        set.add(occ.engineEntityId ?? occ.id);
+        set.add(occ.id);
+      } else {
+        dialogueHasNonHostileOwner.add(dId);
+      }
+    }
+    const hsAnchors = room.neural.bakedSplat?.hotspotAnchors;
+    for (const ia of room.interactables) {
+      const dId = hsAnchors?.[ia.id]?.rpgTrigger?.dialogueId?.trim();
+      if (dId) dialogueHasNonHostileOwner.add(dId);
+    }
+  }
+
+  const addFlag = (fl: string): boolean => {
+    const clean = fl.trim();
+    if (!clean || options.blockedFlags?.has(clean) || obtainableFlags.has(clean)) return false;
+    obtainableFlags.add(clean);
+    return true;
+  };
+
+  const markFlagCleared = (fl: string): boolean => {
+    const clean = fl.trim();
+    if (!clean || clearedFlags.has(clean)) return false;
+    clearedFlags.add(clean);
+    return true;
+  };
 
   const getAttitudeBounds = (npcId: string): AttitudeReachBounds => {
     let b = attitudeBounds.get(npcId);
@@ -732,12 +835,26 @@ function runReachabilityFixpoint(
 
   const grantItemOnce = (sourceKey: string, itemId: string, amount: ItemSupplyValue): boolean => {
     const k = `${sourceKey}::${itemId}`;
-    if (firedItemSources.has(k)) return false;
-    firedItemSources.add(k);
-    const prev = itemSupply.get(itemId);
-    const next = addSupplyValue(prev, amount);
-    if (next === prev) return false;
-    itemSupply.set(itemId, next);
+    const isUnique = itemDefById.get(itemId)?.unique === true;
+    const effectiveAmount: ItemSupplyValue = isUnique ? 1 : amount;
+    const prevGranted = firedItemSources.get(k);
+    if (prevGranted !== undefined) {
+      if (prevGranted === 'inf') return false;
+      if (effectiveAmount !== 'inf' && effectiveAmount <= prevGranted) return false;
+    }
+    firedItemSources.set(k, effectiveAmount);
+    const prevTotal = itemSupply.get(itemId);
+    let nextTotal: ItemSupplyValue;
+    if (isUnique) {
+      nextTotal = 1;
+    } else if (effectiveAmount === 'inf' || prevTotal === 'inf') {
+      nextTotal = 'inf';
+    } else {
+      const prevSrc = typeof prevGranted === 'number' ? prevGranted : 0;
+      nextTotal = (prevTotal ?? 0) + (effectiveAmount - prevSrc);
+    }
+    if (nextTotal === prevTotal) return false;
+    itemSupply.set(itemId, nextTotal);
     return true;
   };
 
@@ -797,12 +914,11 @@ function runReachabilityFixpoint(
   };
 
   // Seed starting room, starting flags, starting inventory, and explicit item initialSupply
-  if (roomById.has(project.startingRoomId)) {
+  if (roomById.has(project.startingRoomId) && !options.blockedRoomIds?.has(project.startingRoomId)) {
     reachableRooms.add(project.startingRoomId);
   }
-  for (const fl of project.rpg?.startingFlags ?? []) {
-    const trimmed = fl.trim();
-    if (trimmed) obtainableFlags.add(trimmed);
+  for (const fl of startingFlagSet) {
+    addFlag(fl);
   }
   const startingInv = project.rpg?.startingInventory ?? [];
   for (let i = 0; i < startingInv.length; i++) {
@@ -821,21 +937,43 @@ function runReachabilityFixpoint(
     cond: RpgConditionSpec | undefined,
     defaultEntityId?: string,
     choiceKey?: string,
+    exclusiveHostileOwners?: ReadonlySet<string>,
   ): boolean => {
     const req = extractConditionRequirements(cond, defaultEntityId);
     for (const fl of req.flags) {
       if (!obtainableFlags.has(fl)) return false;
+      // A hostile's own dialogue cannot require that hostile to already be slain (unless pacified)
+      if (exclusiveHostileOwners && exclusiveHostileOwners.size > 0) {
+        if (fl.startsWith('slain:')) {
+          const id = fl.slice('slain:'.length);
+          if (exclusiveHostileOwners.has(id) && !obtainableFlags.has(`pacified:${id}`)) {
+            return false;
+          }
+        } else if (fl.startsWith('defeated:')) {
+          const id = fl.slice('defeated:'.length);
+          if (exclusiveHostileOwners.has(id) && !obtainableFlags.has(`pacified:${id}`)) {
+            return false;
+          }
+        }
+      }
     }
-    if (
-      options.forbiddenNegatedFlags &&
-      options.forbiddenNegatedFlags.size > 0 &&
-      choiceKey !== options.exemptNegatedChoiceKey
-    ) {
-      for (const nfl of req.negatedFlags) {
-        if (options.forbiddenNegatedFlags.has(nfl)) return false;
+    for (const nfl of req.negatedFlags) {
+      // Starting flags are immediately true at runtime and block `not-flag` until cleared
+      if (startingFlagSet.has(nfl) && !clearedFlags.has(nfl)) {
+        return false;
+      }
+      if (
+        options.forbiddenNegatedFlags &&
+        options.forbiddenNegatedFlags.size > 0 &&
+        choiceKey !== options.exemptNegatedChoiceKey &&
+        options.forbiddenNegatedFlags.has(nfl) &&
+        !clearedFlags.has(nfl)
+      ) {
+        return false;
       }
     }
     for (const [itemId, count] of req.items) {
+      if (itemDefById.get(itemId)?.unique === true && count > 1) return false;
       if (!hasSufficientSupply(itemSupply, itemId, count)) return false;
     }
     for (const gate of req.attitudeGates) {
@@ -852,6 +990,7 @@ function runReachabilityFixpoint(
 
   const checkItemMapSatisfied = (req: ReadonlyMap<string, number>): boolean => {
     for (const [itemId, count] of req) {
+      if (itemDefById.get(itemId)?.unique === true && count > 1) return false;
       if (!hasSufficientSupply(itemSupply, itemId, count)) return false;
     }
     return true;
@@ -880,8 +1019,17 @@ function runReachabilityFixpoint(
       const occupantAnchors = room.neural.bakedSplat?.occupantAnchors;
       for (const occ of room.occupants) {
         const entityId = occ.engineEntityId ?? occ.id;
+        const occClauses = options.occupantExtraRequiredFlagClauses?.get(`${room.id}:${occ.id}`);
+        if (!areFlagClausesSatisfied(occClauses, obtainableFlags, internalPropClearFlags)) {
+          continue;
+        }
         const dlgId = occ.dialogueId?.trim() || occupantAnchors?.[occ.id]?.dialogueId?.trim();
-        if (dlgId) {
+        const hostileSlainAndNotPacified =
+          occ.role === 'hostile' &&
+          Boolean(options.slainHostileIds?.has(entityId) || options.slainHostileIds?.has(occ.id)) &&
+          !obtainableFlags.has(`pacified:${entityId}`) &&
+          !obtainableFlags.has(`pacified:${occ.id}`);
+        if (dlgId && !hostileSlainAndNotPacified) {
           const dlg = dialogueById.get(dlgId);
           if (dlg && activateDialogueNode(dlgId, dlg.entryNodeId)) {
             changed = true;
@@ -891,30 +1039,16 @@ function runReachabilityFixpoint(
         if (
           occ.role === 'hostile' &&
           !options.combatWinsDisabled &&
+          !options.disabledNonDialogueProducers?.has(`hostile:${room.id}:${entityId}`) &&
           !options.impossibleHostileIds?.has(entityId)
         ) {
-          const defFlag = `defeated:${entityId}`;
-          if (!obtainableFlags.has(defFlag)) {
-            obtainableFlags.add(defFlag);
-            changed = true;
-          }
-          const slainFlag = `slain:${entityId}`;
-          if (!obtainableFlags.has(slainFlag)) {
-            obtainableFlags.add(slainFlag);
-            changed = true;
-          }
+          if (addFlag(`defeated:${entityId}`)) changed = true;
+          if (addFlag(`slain:${entityId}`)) changed = true;
           if (occ.id !== entityId) {
-            if (!obtainableFlags.has(`defeated:${occ.id}`)) {
-              obtainableFlags.add(`defeated:${occ.id}`);
-              changed = true;
-            }
-            if (!obtainableFlags.has(`slain:${occ.id}`)) {
-              obtainableFlags.add(`slain:${occ.id}`);
-              changed = true;
-            }
+            if (addFlag(`defeated:${occ.id}`)) changed = true;
+            if (addFlag(`slain:${occ.id}`)) changed = true;
           }
-          if (occ.defeatSetsFlag?.trim() && !obtainableFlags.has(occ.defeatSetsFlag.trim())) {
-            obtainableFlags.add(occ.defeatSetsFlag.trim());
+          if (occ.defeatSetsFlag?.trim() && addFlag(occ.defeatSetsFlag.trim())) {
             changed = true;
           }
           for (let li = 0; li < (occ.lootItemIds?.length ?? 0); li++) {
@@ -947,9 +1081,24 @@ function runReachabilityFixpoint(
         if (propMachine && addPropState(propKey, propMachine.initialState)) {
           changed = true;
         }
+        if (propMachine) {
+          const reached = reachablePropStates.get(propKey);
+          const clearFlag = `__cw_prop_clear:${propKey}`;
+          if (reached && !internalPropClearFlags.has(clearFlag)) {
+            const anyNonBlocking = propMachine.states.some(
+              (st) =>
+                reached.has(st.id) &&
+                (st.visible === false || !(st.collisionRadiusMeters && st.collisionRadiusMeters > 0)),
+            );
+            if (anyNonBlocking) {
+              internalPropClearFlags.add(clearFlag);
+              changed = true;
+            }
+          }
+        }
 
         const extraHotspotClauses = options.hotspotExtraRequiredFlagClauses?.get(propKey);
-        if (!areFlagClausesSatisfied(extraHotspotClauses, obtainableFlags)) {
+        if (!areFlagClausesSatisfied(extraHotspotClauses, obtainableFlags, internalPropClearFlags)) {
           continue;
         }
 
@@ -957,7 +1106,9 @@ function runReachabilityFixpoint(
 
         const trigger = anchor?.rpgTrigger;
         const triggerSiteKey = `trigger:${room.id}:${ia.id}`;
-        const triggerDisabled = options.disabledConsumptionSites?.has(triggerSiteKey) ?? false;
+        const triggerDisabled =
+          (options.disabledConsumptionSites?.has(triggerSiteKey) ?? false) ||
+          (options.disabledNonDialogueProducers?.has(`interactable:${propKey}`) ?? false);
         const reqItems = countItemList(trigger?.requiresItems);
         const consItems = countItemList(trigger?.consumesItems);
         const combinedItems = combineItemReqs(reqItems, consItems);
@@ -971,8 +1122,7 @@ function runReachabilityFixpoint(
             recordRequirementSite(triggerSiteKey, itemId, count);
           }
           const setFlag = ia.setsFlag?.trim();
-          if (setFlag && !obtainableFlags.has(setFlag)) {
-            obtainableFlags.add(setFlag);
+          if (setFlag && addFlag(setFlag)) {
             changed = true;
           }
           if (trigger?.grantsItems) {
@@ -999,7 +1149,12 @@ function runReachabilityFixpoint(
             const flagsOk = (tr.requiresFlags ?? []).every((f) => obtainableFlags.has(f.trim()));
             if (!flagsOk) continue;
             const propSiteKey = `prop:${room.id}:${ia.id}:${tr.id}`;
-            if (options.disabledConsumptionSites?.has(propSiteKey)) continue;
+            if (
+              options.disabledConsumptionSites?.has(propSiteKey) ||
+              options.disabledNonDialogueProducers?.has(propSiteKey)
+            ) {
+              continue;
+            }
             const trReq = countItemList(tr.requiresItems);
             const trCons = countItemList(tr.consumesItems);
             const trCombined = combineItemReqs(trReq, trCons);
@@ -1017,11 +1172,7 @@ function runReachabilityFixpoint(
             if (!failsInPessimistic) {
               if (addPropState(propKey, tr.toState)) changed = true;
               for (const fl of tr.setsFlags ?? []) {
-                const f = fl.trim();
-                if (f && !obtainableFlags.has(f)) {
-                  obtainableFlags.add(f);
-                  changed = true;
-                }
+                if (addFlag(fl)) changed = true;
               }
               for (let gi = 0; gi < (tr.grantsItems?.length ?? 0); gi++) {
                 const gItem = tr.grantsItems![gi]!.trim();
@@ -1035,14 +1186,41 @@ function runReachabilityFixpoint(
                 changed = true;
               }
               for (const fl of tr.skillCheck.failSetsFlags ?? []) {
-                const f = fl.trim();
-                if (f && !obtainableFlags.has(f)) {
-                  obtainableFlags.add(f);
-                  changed = true;
-                }
+                if (addFlag(fl)) changed = true;
               }
             }
           }
+        }
+      }
+    }
+
+    // A2. Usable items: obtainable items with usable.setsFlag / usable.addGlobal produce flags at runtime
+    for (const itemDef of project.rpg?.items ?? []) {
+      const usable = itemDef.usable;
+      if (!usable) continue;
+      const useSiteKey = `use-item:${itemDef.id}`;
+      if (
+        options.disabledConsumptionSites?.has(useSiteKey) ||
+        options.disabledNonDialogueProducers?.has(useSiteKey)
+      ) {
+        continue;
+      }
+      if (!hasSufficientSupply(itemSupply, itemDef.id, 1)) continue;
+      const producesAnyFlag = Boolean(usable.setsFlag?.trim() || usable.addGlobal?.key?.trim());
+      if (!producesAnyFlag) continue;
+      if (usable.consumeOnUse !== false) {
+        recordConsumptionSite(useSiteKey, itemDef.id, 1);
+      } else {
+        recordRequirementSite(useSiteKey, itemDef.id, 1);
+      }
+      if (usable.setsFlag?.trim() && addFlag(usable.setsFlag.trim())) {
+        changed = true;
+      }
+      if (usable.addGlobal?.key?.trim()) {
+        if (usable.addGlobal.delta < 0) {
+          if (markFlagCleared(usable.addGlobal.key.trim())) changed = true;
+        } else if (usable.addGlobal.delta > 0 && addFlag(usable.addGlobal.key.trim())) {
+          changed = true;
         }
       }
     }
@@ -1052,6 +1230,9 @@ function runReachabilityFixpoint(
       const dlg = dialogueById.get(dialogueId);
       if (!dlg) continue;
       const defaultSpeaker = dlg.speakers[0]?.trim() || undefined;
+      const exclusiveHostileOwners = !dialogueHasNonHostileOwner.has(dialogueId)
+        ? dialogueHostileOwners.get(dialogueId)
+        : undefined;
       for (const nodeId of [...reachedNodes]) {
         const node = dlg.nodes[nodeId];
         if (!node) continue;
@@ -1066,10 +1247,10 @@ function runReachabilityFixpoint(
             recordConsumptionSite(nodeSiteKey, itemId, count);
           }
           for (const fl of nodeDelta.setsFlags) {
-            if (!obtainableFlags.has(fl)) {
-              obtainableFlags.add(fl);
-              changed = true;
-            }
+            if (addFlag(fl)) changed = true;
+          }
+          for (const fl of nodeDelta.clearsFlags) {
+            if (markFlagCleared(fl)) changed = true;
           }
           for (let gi = 0; gi < nodeDelta.grantsItems.length; gi++) {
             const g = nodeDelta.grantsItems[gi]!;
@@ -1093,10 +1274,7 @@ function runReachabilityFixpoint(
               pacFlags.push(occInfo.occ.defeatSetsFlag.trim());
             }
             for (const fl of pacFlags) {
-              if (!obtainableFlags.has(fl)) {
-                obtainableFlags.add(fl);
-                changed = true;
-              }
+              if (addFlag(fl)) changed = true;
             }
             if (occInfo) {
               for (const wId of collectWitnessIds(occInfo.roomId, new Set([pacId]))) {
@@ -1122,7 +1300,9 @@ function runReachabilityFixpoint(
           const choiceSiteKey = `dlg-choice:${choiceKey}`;
           if (options.disabledChoiceKeys?.has(choiceKey)) continue;
           if (options.disabledConsumptionSites?.has(choiceSiteKey)) continue;
-          if (!checkConditionSatisfied(choice.condition, defaultSpeaker, choiceKey)) continue;
+          if (!checkConditionSatisfied(choice.condition, defaultSpeaker, choiceKey, exclusiveHostileOwners)) {
+            continue;
+          }
 
           const choiceCondReq = extractConditionRequirements(choice.condition, defaultSpeaker);
           const choiceDelta = extractEffectsDelta(choice.effects, defaultSpeaker);
@@ -1139,15 +1319,49 @@ function runReachabilityFixpoint(
             options.pessimisticSkillChecks && Boolean(choice.skillCheck && !choice.skillCheck.retryable);
           if (!failsInPessimistic) {
             for (const fl of choiceDelta.setsFlags) {
-              if (!obtainableFlags.has(fl)) {
-                obtainableFlags.add(fl);
-                changed = true;
-              }
+              if (addFlag(fl)) changed = true;
             }
+            for (const fl of choiceDelta.clearsFlags) {
+              if (markFlagCleared(fl)) changed = true;
+            }
+            const isSelfGuarded = choiceCondReq.negatedFlags.some((fl) =>
+              choiceDelta.setsFlags.includes(fl),
+            );
             for (let gi = 0; gi < choiceDelta.grantsItems.length; gi++) {
               const g = choiceDelta.grantsItems[gi]!;
               if (grantItemOnce(`${choiceSiteKey}:${gi}`, g.itemId, g.amount)) {
                 changed = true;
+              }
+            }
+            // Repeatable barter stock alignment with CharterRpgSession (`maxPurchases` / finite or infinite currency)
+            for (let bi = 0; bi < choiceDelta.barterSwaps.length; bi++) {
+              const swap = choiceDelta.barterSwaps[bi]!;
+              const giveDef = itemDefById.get(swap.giveItemId);
+              const maxStock = giveDef?.unique
+                ? 1
+                : choice.maxPurchases ?? (isSelfGuarded ? 1 : Number.POSITIVE_INFINITY);
+              if (maxStock <= 1) continue;
+              const takeSup = itemSupply.get(swap.takeItemId);
+              if (takeSup === 'inf') {
+                const totalGive: ItemSupplyValue =
+                  maxStock === Number.POSITIVE_INFINITY ? 'inf' : maxStock * swap.giveCount;
+                if (grantItemOnce(`${choiceSiteKey}:barter:${bi}`, swap.giveItemId, totalGive)) {
+                  changed = true;
+                }
+              } else if (typeof takeSup === 'number' && takeSup >= swap.takeCount) {
+                const times = Math.min(maxStock, Math.floor(takeSup / swap.takeCount));
+                if (times > 1) {
+                  // Total grant across repeatable swaps (grantItemOnce tracks incremental delta cleanly)
+                  if (
+                    grantItemOnce(
+                      `${choiceSiteKey}:barter:${bi}`,
+                      swap.giveItemId,
+                      (times - 1) * swap.giveCount,
+                    )
+                  ) {
+                    changed = true;
+                  }
+                }
               }
             }
             for (let ai = 0; ai < choiceDelta.attitudeDeltas.length; ai++) {
@@ -1166,10 +1380,7 @@ function runReachabilityFixpoint(
                 pacFlags.push(occInfo.occ.defeatSetsFlag.trim());
               }
               for (const fl of pacFlags) {
-                if (!obtainableFlags.has(fl)) {
-                  obtainableFlags.add(fl);
-                  changed = true;
-                }
+                if (addFlag(fl)) changed = true;
               }
               if (occInfo) {
                 for (const wId of collectWitnessIds(occInfo.roomId, new Set([pacId]))) {
@@ -1223,11 +1434,7 @@ function runReachabilityFixpoint(
             }
           } else if (choice.skillCheck) {
             for (const fl of choice.skillCheck.failSetsFlags ?? []) {
-              const f = fl.trim();
-              if (f && !obtainableFlags.has(f)) {
-                obtainableFlags.add(f);
-                changed = true;
-              }
+              if (addFlag(fl)) changed = true;
             }
             if (choice.skillCheck.failNextNodeId && activateDialogueNode(dialogueId, choice.skillCheck.failNextNodeId)) {
               changed = true;
@@ -1237,27 +1444,29 @@ function runReachabilityFixpoint(
       }
     }
 
-    // C. Exits (respecting legacy requiresFlag + conditional hostile WalkGrid Horn preconditions)
+    // C. Exits (respecting legacy requiresFlag + conditional hostile/prop WalkGrid Horn preconditions)
     for (const ex of project.exits) {
       if (isExitLocked(ex, obtainableFlags)) continue;
       const forwardClauses = options.exitExtraRequiredFlagClauses?.get(`${ex.fromRoomId}:${ex.id}`);
-      const forwardOk = areFlagClausesSatisfied(forwardClauses, obtainableFlags);
+      const forwardOk = areFlagClausesSatisfied(forwardClauses, obtainableFlags, internalPropClearFlags);
       if (
         forwardOk &&
         reachableRooms.has(ex.fromRoomId) &&
         roomById.has(ex.toRoomId) &&
+        !options.blockedRoomIds?.has(ex.toRoomId) &&
         !reachableRooms.has(ex.toRoomId)
       ) {
         reachableRooms.add(ex.toRoomId);
         changed = true;
       }
       const reverseClauses = options.exitExtraRequiredFlagClauses?.get(`${ex.toRoomId}:${ex.id}`);
-      const reverseOk = areFlagClausesSatisfied(reverseClauses, obtainableFlags);
+      const reverseOk = areFlagClausesSatisfied(reverseClauses, obtainableFlags, internalPropClearFlags);
       if (
         ex.bidirectional &&
         reverseOk &&
         reachableRooms.has(ex.toRoomId) &&
         roomById.has(ex.fromRoomId) &&
+        !options.blockedRoomIds?.has(ex.fromRoomId) &&
         !reachableRooms.has(ex.fromRoomId)
       ) {
         reachableRooms.add(ex.fromRoomId);
@@ -1326,10 +1535,10 @@ function runReachabilityFixpoint(
             recordRequirementSite(`quest-tr:${quest.id}:${ti}`, itemId, count);
           }
           for (const fl of d.setsFlags) {
-            if (!obtainableFlags.has(fl)) {
-              obtainableFlags.add(fl);
-              changed = true;
-            }
+            if (addFlag(fl)) changed = true;
+          }
+          for (const fl of d.clearsFlags) {
+            if (markFlagCleared(fl)) changed = true;
           }
           for (let gi = 0; gi < d.grantsItems.length; gi++) {
             const g = d.grantsItems[gi]!;
@@ -1367,10 +1576,10 @@ function runReachabilityFixpoint(
             recordRequirementSite(`quest-stage:${quest.id}:${stageId}:${ti}`, itemId, count);
           }
           for (const fl of d.setsFlags) {
-            if (!obtainableFlags.has(fl)) {
-              obtainableFlags.add(fl);
-              changed = true;
-            }
+            if (addFlag(fl)) changed = true;
+          }
+          for (const fl of d.clearsFlags) {
+            if (markFlagCleared(fl)) changed = true;
           }
           for (let gi = 0; gi < d.grantsItems.length; gi++) {
             const g = d.grantsItems[gi]!;
@@ -1411,6 +1620,8 @@ function runReachabilityFixpoint(
   return {
     reachableRooms,
     obtainableFlags,
+    clearedFlags,
+    internalPropClearFlags,
     itemSupply,
     reachablePropStates,
     reachableDialogueNodes,
@@ -1935,15 +2146,17 @@ function mergeFlagClauses(target: Map<string, string[][]>, key: string, incoming
 interface HostileWalkGridChokepoint {
   roomId: string;
   roomName: string;
-  targetKind: 'portal' | 'hotspot' | 'entryPose';
+  targetKind: 'portal' | 'hotspot' | 'entryPose' | 'occupant';
   targetId: string;
   primaryBlockerOccupantId: string;
+  blockerKind?: 'hostile' | 'prop';
   clauses: string[][];
 }
 
 interface HostileWalkGridPreAnalysis {
   exitClauses: Map<string, string[][]>;
   hotspotClauses: Map<string, string[][]>;
+  occupantClauses: Map<string, string[][]>;
   chokepoints: HostileWalkGridChokepoint[];
   spawnOverlapFindings: TownAuditFinding[];
 }
@@ -1953,18 +2166,20 @@ function analyzeHostileWalkGridChokepoints(
 ): HostileWalkGridPreAnalysis {
   const exitClauses = new Map<string, string[][]>();
   const hotspotClauses = new Map<string, string[][]>();
+  const occupantClauses = new Map<string, string[][]>();
   const chokepoints: HostileWalkGridChokepoint[] = [];
   const spawnOverlapFindings: TownAuditFinding[] = [];
 
   for (const room of project.rooms) {
     const splat = room.neural.bakedSplat;
-    if (!splat?.walkGrid || !splat.occupantAnchors) continue;
+    if (!splat?.walkGrid) continue;
 
     const occById = new Map(room.occupants.map((o) => [o.id, o]));
     const permanentDiscs: WalkGridDisc[] = [];
     const hostileDiscs: WalkGridDisc[] = [];
+    const dynamicPropDiscs: WalkGridDisc[] = [];
 
-    for (const [id, anchor] of Object.entries(splat.occupantAnchors).sort(([a], [b]) => cmpUtf16(a, b))) {
+    for (const [id, anchor] of Object.entries(splat.occupantAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
       if (anchor.solid === false) continue;
       const radiusMeters = anchor.collisionRadiusMeters ?? 0.3;
       if (!(radiusMeters > 0)) continue;
@@ -1984,10 +2199,30 @@ function analyzeHostileWalkGridChokepoints(
       }
     }
 
-    if (hostileDiscs.length === 0) continue;
+    // Collect always-solid prop discs AND dynamic propMachine barriers whose initialState blocks
+    // (while having at least one non-blocking state reachable via transitions).
+    const alwaysSolidProps = collectAlwaysSolidPropDiscs(room);
+    const alwaysSolidPropIds = new Set(alwaysSolidProps.map((d) => d.id));
+    permanentDiscs.push(...alwaysSolidProps);
 
-    // Include always-solid propMachine discs in permanentDiscs so joint prop + hostile chokepoints are detected
-    permanentDiscs.push(...collectAlwaysSolidPropDiscs(room));
+    for (const [iaId, anchor] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
+      if (alwaysSolidPropIds.has(iaId)) continue;
+      const pm = anchor.propMachine;
+      if (!pm || pm.states.length === 0) continue;
+      const initSt = pm.states.find((s) => s.id === pm.initialState);
+      const initR = initSt && initSt.visible !== false ? (initSt.collisionRadiusMeters ?? 0) : 0;
+      if (!(initR > 0)) continue;
+      dynamicPropDiscs.push({
+        id: iaId,
+        kind: 'prop',
+        x: anchor.position[0],
+        z: anchor.position[2],
+        radiusMeters: initR,
+      });
+    }
+
+    const conditionalDiscs = [...hostileDiscs, ...dynamicPropDiscs];
+    if (conditionalDiscs.length === 0) continue;
 
     let decoded: DecodedWalkGrid;
     try {
@@ -1997,9 +2232,12 @@ function analyzeHostileWalkGridChokepoints(
     }
 
     const permCells = stampWalkGridDiscs(decoded, decoded.cells, permanentDiscs);
-    const allWithHostilesCells = stampWalkGridDiscs(decoded, permCells, hostileDiscs);
+    const allConditionalCells = stampWalkGridDiscs(decoded, permCells, conditionalDiscs);
     const startPoses = collectRoomWalkGridStartPoses(splat, decoded);
     const seenChokepointKeys = new Set<string>();
+
+    const discClearFlag = (d: WalkGridDisc): string =>
+      d.kind === 'prop' ? `__cw_prop_clear:${room.id}:${d.id}` : `defeated:${d.entityId ?? d.id}`;
 
     for (const sp of startPoses) {
       const baseStart = findNearestUnblockedCell(decoded, decoded.cells, sp.x, sp.z, 1.5);
@@ -2009,70 +2247,90 @@ function analyzeHostileWalkGridChokepoints(
       const startIdx = baseStart[1] * decoded.width + baseStart[0];
       if (permCells[startIdx] === WALK_CELL_BLOCKED) continue; // Permanent non-hostile overlap reported in Pass 5
 
-      // Check if any hostile disc directly overlaps this start pose
+      // Check if any hostile or initial dynamic prop barrier directly overlaps this start pose
       let anySpawnOverlap = false;
-      for (const hd of hostileDiscs) {
-        if (doesDiscBlockCell(decoded, hd, baseStart[0], baseStart[1])) {
+      for (const cd of conditionalDiscs) {
+        if (doesDiscBlockCell(decoded, cd, baseStart[0], baseStart[1])) {
           anySpawnOverlap = true;
-          spawnOverlapFindings.push({
-            code: 'UNRESOLVABLE_HOSTILE_CHOKEPOINT',
-            severity: 'error',
-            roomId: room.id,
-            occupantId: hd.id,
-            message: `Solid hostile "${hd.id}" in "${room.name}" overlaps ${sp.kind === 'spawn' ? 'the room spawnPose' : sp.label} on the WalkGrid, trapping the player on entry.`,
-          });
+          if (cd.kind === 'occupant') {
+            spawnOverlapFindings.push({
+              code: 'UNRESOLVABLE_HOSTILE_CHOKEPOINT',
+              severity: 'error',
+              roomId: room.id,
+              occupantId: cd.id,
+              message: `Solid hostile "${cd.id}" in "${room.name}" overlaps ${sp.kind === 'spawn' ? 'the room spawnPose' : sp.label} on the WalkGrid, trapping the player on entry.`,
+            });
+          } else {
+            spawnOverlapFindings.push({
+              code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
+              severity: 'error',
+              roomId: room.id,
+              interactableId: cd.id,
+              message: `Dynamic prop barrier "${cd.id}" in "${room.name}" overlaps ${sp.kind === 'spawn' ? 'the room spawnPose' : sp.label} on the WalkGrid in its initial state, trapping the player on entry.`,
+            });
+          }
         }
       }
       if (anySpawnOverlap) continue;
 
       const permVisited = runWalkGridBfsFromCell(decoded, permCells, baseStart[0], baseStart[1]);
-      const allWithHostilesVisited = runWalkGridBfsFromCell(
+      const allConditionalVisited = runWalkGridBfsFromCell(
         decoded,
-        allWithHostilesCells,
+        allConditionalCells,
         baseStart[0],
         baseStart[1],
       );
 
-      // Precompute single-hostile BFS maps lazily when any portal/hotspot/entryPose is conditionally blocked
-      let perHostileVisited: Map<string, Uint8Array> | null = null;
-      const getPerHostileVisited = (): Map<string, Uint8Array> => {
-        if (perHostileVisited) return perHostileVisited;
-        perHostileVisited = new Map();
-        for (const hd of hostileDiscs) {
-          const c = stampWalkGridDiscs(decoded, permCells, [hd]);
-          perHostileVisited.set(hd.id, runWalkGridBfsFromCell(decoded, c, baseStart[0], baseStart[1]));
+      // Precompute single-disc BFS maps lazily when any portal/hotspot/occupant/entryPose is conditionally blocked
+      let perDiscVisited: Map<string, Uint8Array> | null = null;
+      const getPerDiscVisited = (): Map<string, Uint8Array> => {
+        if (perDiscVisited) return perDiscVisited;
+        perDiscVisited = new Map();
+        for (const cd of conditionalDiscs) {
+          const c = stampWalkGridDiscs(decoded, permCells, [cd]);
+          perDiscVisited.set(`${cd.kind}:${cd.id}`, runWalkGridBfsFromCell(decoded, c, baseStart[0], baseStart[1]));
         }
-        return perHostileVisited;
+        return perDiscVisited;
       };
 
       const resolveBlockingClauses = (
         x: number,
         z: number,
         reachR: number,
-      ): { clauses: string[][]; primaryOccupantId: string } => {
+        excludeSelfKey?: string,
+      ): { clauses: string[][]; primaryId: string; blockerKind: 'hostile' | 'prop' } => {
         const clauses: string[][] = [];
-        let primaryOccupantId = hostileDiscs[0]!.id;
-        const singleMap = getPerHostileVisited();
-        for (const hd of hostileDiscs) {
-          const vis = singleMap.get(hd.id)!;
+        let primaryId = conditionalDiscs[0]!.id;
+        let blockerKind: 'hostile' | 'prop' = conditionalDiscs[0]!.kind === 'prop' ? 'prop' : 'hostile';
+        const singleMap = getPerDiscVisited();
+        const eligible = conditionalDiscs.filter((cd) => `${cd.kind}:${cd.id}` !== excludeSelfKey);
+        for (const cd of eligible) {
+          const vis = singleMap.get(`${cd.kind}:${cd.id}`)!;
           if (!hasReachableCellNear(decoded, vis, x, z, reachR)) {
-            if (clauses.length === 0) primaryOccupantId = hd.id;
-            clauses.push([`defeated:${hd.entityId ?? hd.id}`]);
+            if (clauses.length === 0) {
+              primaryId = cd.id;
+              blockerKind = cd.kind === 'prop' ? 'prop' : 'hostile';
+            }
+            clauses.push([discClearFlag(cd)]);
           }
         }
-        if (clauses.length === 0) {
-          // Parallel wall of 2+ hostiles side-by-side: clearing ANY member of the wall opens a gap
-          clauses.push(hostileDiscs.map((hd) => `defeated:${hd.entityId ?? hd.id}`));
+        if (clauses.length === 0 && eligible.length > 0) {
+          // Parallel wall of 2+ conditional blockers side-by-side: clearing ANY member of the wall opens a gap
+          primaryId = eligible[0]!.id;
+          blockerKind = eligible[0]!.kind === 'prop' ? 'prop' : 'hostile';
+          clauses.push(eligible.map((cd) => discClearFlag(cd)));
         }
-        return { clauses, primaryOccupantId };
+        return { clauses, primaryId, blockerKind };
       };
 
       const recordChokepoint = (
-        targetKind: 'portal' | 'hotspot' | 'entryPose',
+        targetKind: 'portal' | 'hotspot' | 'entryPose' | 'occupant',
         targetId: string,
         primaryBlockerOccupantId: string,
+        blockerKind: 'hostile' | 'prop',
         clauses: string[][],
       ): void => {
+        if (clauses.length === 0) return;
         const clausesSig = clauses.map((c) => c.join('|')).join('&&');
         const dedupeKey = `${room.id}:${targetKind}:${targetId}:${clausesSig}`;
         if (seenChokepointKeys.has(dedupeKey)) return;
@@ -2083,6 +2341,7 @@ function analyzeHostileWalkGridChokepoints(
           targetKind,
           targetId,
           primaryBlockerOccupantId,
+          blockerKind,
           clauses,
         });
       };
@@ -2091,23 +2350,69 @@ function analyzeHostileWalkGridChokepoints(
         const reachR = Math.max(0.45, portal.triggerRadiusMeters ?? 0.75);
         if (
           hasReachableCellNear(decoded, permVisited, portal.position[0], portal.position[2], reachR) &&
-          !hasReachableCellNear(decoded, allWithHostilesVisited, portal.position[0], portal.position[2], reachR)
+          !hasReachableCellNear(decoded, allConditionalVisited, portal.position[0], portal.position[2], reachR)
         ) {
-          const { clauses, primaryOccupantId } = resolveBlockingClauses(portal.position[0], portal.position[2], reachR);
+          const { clauses, primaryId, blockerKind } = resolveBlockingClauses(portal.position[0], portal.position[2], reachR);
           mergeFlagClauses(exitClauses, `${room.id}:${exitId}`, clauses);
-          recordChokepoint('portal', exitId, primaryOccupantId, clauses);
+          recordChokepoint('portal', exitId, primaryId, blockerKind, clauses);
         }
       }
 
       for (const [iaId, hotspot] of Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
         const reachR = 1.25;
+        const selfKey = `prop:${iaId}`;
+        const otherCondDiscs = conditionalDiscs.filter((cd) => `${cd.kind}:${cd.id}` !== selfKey);
+        if (otherCondDiscs.length === 0) continue;
+        const checkVisited =
+          otherCondDiscs.length === conditionalDiscs.length
+            ? allConditionalVisited
+            : runWalkGridBfsFromCell(
+                decoded,
+                stampWalkGridDiscs(decoded, permCells, otherCondDiscs),
+                baseStart[0],
+                baseStart[1],
+              );
         if (
           hasReachableCellNear(decoded, permVisited, hotspot.position[0], hotspot.position[2], reachR) &&
-          !hasReachableCellNear(decoded, allWithHostilesVisited, hotspot.position[0], hotspot.position[2], reachR)
+          !hasReachableCellNear(decoded, checkVisited, hotspot.position[0], hotspot.position[2], reachR)
         ) {
-          const { clauses, primaryOccupantId } = resolveBlockingClauses(hotspot.position[0], hotspot.position[2], reachR);
+          const { clauses, primaryId, blockerKind } = resolveBlockingClauses(
+            hotspot.position[0],
+            hotspot.position[2],
+            reachR,
+            selfKey,
+          );
           mergeFlagClauses(hotspotClauses, `${room.id}:${iaId}`, clauses);
-          recordChokepoint('hotspot', iaId, primaryOccupantId, clauses);
+          recordChokepoint('hotspot', iaId, primaryId, blockerKind, clauses);
+        }
+      }
+
+      for (const [occId, occAnchor] of Object.entries(splat.occupantAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
+        const reachR = Math.max(0.6, occAnchor.interactRadiusMeters ?? 1.8);
+        const selfKey = `occupant:${occId}`;
+        const otherCondDiscs = conditionalDiscs.filter((cd) => `${cd.kind}:${cd.id}` !== selfKey);
+        if (otherCondDiscs.length === 0) continue;
+        const checkVisited =
+          otherCondDiscs.length === conditionalDiscs.length
+            ? allConditionalVisited
+            : runWalkGridBfsFromCell(
+                decoded,
+                stampWalkGridDiscs(decoded, permCells, otherCondDiscs),
+                baseStart[0],
+                baseStart[1],
+              );
+        if (
+          hasReachableCellNear(decoded, permVisited, occAnchor.position[0], occAnchor.position[2], reachR) &&
+          !hasReachableCellNear(decoded, checkVisited, occAnchor.position[0], occAnchor.position[2], reachR)
+        ) {
+          const { clauses, primaryId, blockerKind } = resolveBlockingClauses(
+            occAnchor.position[0],
+            occAnchor.position[2],
+            reachR,
+            selfKey,
+          );
+          mergeFlagClauses(occupantClauses, `${room.id}:${occId}`, clauses);
+          recordChokepoint('occupant', occId, primaryId, blockerKind, clauses);
         }
       }
 
@@ -2115,17 +2420,17 @@ function analyzeHostileWalkGridChokepoints(
         for (const [fromId, pose] of Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b))) {
           if (
             hasReachableCellNear(decoded, permVisited, pose.position[0], pose.position[2], 0.45) &&
-            !hasReachableCellNear(decoded, allWithHostilesVisited, pose.position[0], pose.position[2], 0.45)
+            !hasReachableCellNear(decoded, allConditionalVisited, pose.position[0], pose.position[2], 0.45)
           ) {
-            const { clauses, primaryOccupantId } = resolveBlockingClauses(pose.position[0], pose.position[2], 0.45);
-            recordChokepoint('entryPose', fromId, primaryOccupantId, clauses);
+            const { clauses, primaryId, blockerKind } = resolveBlockingClauses(pose.position[0], pose.position[2], 0.45);
+            recordChokepoint('entryPose', fromId, primaryId, blockerKind, clauses);
           }
         }
       }
     }
   }
 
-  return { exitClauses, hotspotClauses, chokepoints, spawnOverlapFindings };
+  return { exitClauses, hotspotClauses, occupantClauses, chokepoints, spawnOverlapFindings };
 }
 
 function auditRoomWalkGridOccupants(
@@ -2192,6 +2497,7 @@ function auditRoomWalkGridOccupants(
   const sortedPortals = Object.entries(splat.portalAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
   const sortedEntries = Object.entries(splat.entryPoses ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
   const sortedHotspots = Object.entries(splat.hotspotAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
+  const sortedOccupants = Object.entries(splat.occupantAnchors ?? {}).sort(([a], [b]) => cmpUtf16(a, b));
 
   for (const sp of startPoses) {
     const baseStart = startCells.get(sp.key);
@@ -2307,6 +2613,49 @@ function auditRoomWalkGridOccupants(
         });
       }
     }
+
+    // Check every occupantAnchor (2b47ad7d: ensure NPCs are reachable on the WalkGrid within interactRadiusMeters)
+    for (const [occId, occAnchor] of sortedOccupants) {
+      const reachR = Math.max(0.6, occAnchor.interactRadiusMeters ?? 1.8);
+      const rawReachable = hasReachableCellNear(
+        decoded,
+        baselineVisited,
+        occAnchor.position[0],
+        occAnchor.position[2],
+        reachR,
+      );
+      if (!rawReachable) {
+        findings.push({
+          code: 'WALKGRID_PATH_UNREACHABLE',
+          severity: 'error',
+          roomId: room.id,
+          occupantId: occId,
+          message: `WalkGrid in "${room.name}" has no walkable path from ${sp.label} to occupant "${occId}".`,
+        });
+      } else if (!startBuried && solidDiscs.length > 0) {
+        const otherDiscs = solidDiscs.filter((d) => !(d.kind === 'occupant' && d.id === occId));
+        if (otherDiscs.length > 0) {
+          const checkVisited =
+            otherDiscs.length === solidDiscs.length && stampedVisited
+              ? stampedVisited
+              : runWalkGridBfsFromCell(
+                  decoded,
+                  stampWalkGridDiscs(decoded, decoded.cells, otherDiscs),
+                  baseStart[0],
+                  baseStart[1],
+                );
+          if (!hasReachableCellNear(decoded, checkVisited, occAnchor.position[0], occAnchor.position[2], reachR)) {
+            findings.push({
+              code: 'OCCUPANT_BLOCKS_WALKGRID_PATH',
+              severity: 'error',
+              roomId: room.id,
+              occupantId: occId,
+              message: `Solid occupant(s) or prop(s) in "${room.name}" block WalkGrid pathing from ${sp.label} to occupant "${occId}".`,
+            });
+          }
+        }
+      }
+    }
   }
 }
 
@@ -2360,13 +2709,26 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     const f = fl.trim();
     if (f) allProducedFlags.add(f);
   }
+  const auditItemDefById = new Map<string, RpgItemDefinition>(
+    (project.rpg?.items ?? []).map((it) => [it.id, it]),
+  );
+  const addGlobalSupply = (itemId: string, amount: ItemSupplyValue): void => {
+    const isUnique = auditItemDefById.get(itemId)?.unique === true;
+    globalItemSupply.set(itemId, isUnique ? 1 : addSupplyValue(globalItemSupply.get(itemId), amount));
+  };
   for (const item of project.rpg?.startingInventory ?? []) {
     const id = item.trim();
-    if (id) globalItemSupply.set(id, addSupplyValue(globalItemSupply.get(id), 1));
+    if (id) addGlobalSupply(id, 1);
   }
   for (const itemDef of project.rpg?.items ?? []) {
     if (itemDef.initialSupply !== undefined && (itemDef.initialSupply === 'inf' || itemDef.initialSupply > 0)) {
-      globalItemSupply.set(itemDef.id, addSupplyValue(globalItemSupply.get(itemDef.id), itemDef.initialSupply));
+      addGlobalSupply(itemDef.id, itemDef.initialSupply);
+    }
+    const usableFlag = itemDef.usable?.setsFlag?.trim();
+    if (usableFlag) allProducedFlags.add(usableFlag);
+    const usableGlobal = itemDef.usable?.addGlobal?.key?.trim();
+    if (usableGlobal && (itemDef.usable?.addGlobal?.delta ?? 0) > 0) {
+      allProducedFlags.add(usableGlobal);
     }
   }
 
@@ -2624,7 +2986,18 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
         for (const f of cd.setsFlags) allProducedFlags.add(f);
         for (const itemId of cd.consumesItems.keys()) allConsumedItems.add(itemId);
         for (const g of cd.grantsItems) {
-          globalItemSupply.set(g.itemId, addSupplyValue(globalItemSupply.get(g.itemId), g.amount));
+          addGlobalSupply(g.itemId, g.amount);
+        }
+        for (const swap of cd.barterSwaps) {
+          const isSelfGuarded = cr.negatedFlags.some((fl) => cd.setsFlags.includes(fl));
+          const maxStock = auditItemDefById.get(swap.giveItemId)?.unique
+            ? 1
+            : choice.maxPurchases ?? (isSelfGuarded ? 1 : Number.POSITIVE_INFINITY);
+          if (maxStock === Number.POSITIVE_INFINITY) {
+            addGlobalSupply(swap.giveItemId, 'inf');
+          } else if (maxStock > 1) {
+            addGlobalSupply(swap.giveItemId, maxStock * swap.giveCount);
+          }
         }
         for (const f of choice.skillCheck?.failSetsFlags ?? []) {
           if (f.trim()) allProducedFlags.add(f.trim());
@@ -3002,6 +3375,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       impossibleHostileIds: unbeatenHostileIds.size > 0 ? unbeatenHostileIds : undefined,
       exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
       hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+      occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
     });
     finalStageParty = computeOptimisticPartyStats(pass1);
     stageRound += 1;
@@ -3046,20 +3420,32 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
-  // Phase 12 Check 1 validation: Flag any conditional hostile WalkGrid chokepoint whose clauses are NOT obtainable
+  // Phase 12 Check 1 validation: Flag any conditional hostile or dynamic prop WalkGrid chokepoint whose clauses are NOT obtainable
   const chokepointBlockedRoomIds = new Set<string>();
   for (const cp of hostileChokepoints.chokepoints) {
     if (!pass1.reachableRooms.has(cp.roomId)) continue;
-    if (!areFlagClausesSatisfied(cp.clauses, pass1.obtainableFlags)) {
-      findings.push({
-        code: 'UNRESOLVABLE_HOSTILE_CHOKEPOINT',
-        severity: 'error',
-        roomId: cp.roomId,
-        occupantId: cp.primaryBlockerOccupantId,
-        ...(cp.targetKind === 'portal' ? { exitId: cp.targetId } : {}),
-        ...(cp.targetKind === 'hotspot' ? { interactableId: cp.targetId } : {}),
-        message: `Solid hostile "${cp.primaryBlockerOccupantId}" in "${cp.roomName}" blocks WalkGrid pathing to ${cp.targetKind} "${cp.targetId}" and cannot be defeated or pacified.`,
-      });
+    if (!areFlagClausesSatisfied(cp.clauses, pass1.obtainableFlags, pass1.internalPropClearFlags)) {
+      if (cp.blockerKind === 'prop') {
+        findings.push({
+          code: 'WALKGRID_PATH_UNREACHABLE',
+          severity: 'error',
+          roomId: cp.roomId,
+          ...(cp.targetKind === 'portal' ? { exitId: cp.targetId } : {}),
+          ...(cp.targetKind === 'hotspot' ? { interactableId: cp.targetId } : {}),
+          ...(cp.targetKind === 'occupant' ? { occupantId: cp.targetId } : {}),
+          message: `Dynamic prop barrier "${cp.primaryBlockerOccupantId}" in "${cp.roomName}" blocks WalkGrid pathing to ${cp.targetKind} "${cp.targetId}" and cannot be opened via reachable transitions.`,
+        });
+      } else {
+        findings.push({
+          code: 'UNRESOLVABLE_HOSTILE_CHOKEPOINT',
+          severity: 'error',
+          roomId: cp.roomId,
+          occupantId: cp.primaryBlockerOccupantId,
+          ...(cp.targetKind === 'portal' ? { exitId: cp.targetId } : {}),
+          ...(cp.targetKind === 'hotspot' ? { interactableId: cp.targetId } : {}),
+          message: `Solid hostile "${cp.primaryBlockerOccupantId}" in "${cp.roomName}" blocks WalkGrid pathing to ${cp.targetKind} "${cp.targetId}" and cannot be defeated or pacified.`,
+        });
+      }
       if (cp.targetKind === 'portal') {
         const ex = project.exits.find((e) => e.id === cp.targetId);
         if (ex) {
@@ -3138,7 +3524,10 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
               itemId,
               message: `${contextLabel} requires item "${itemId}", but nothing in the world produces it.`,
             });
-          } else if (!hasSufficientSupply(pass1.itemSupply, itemId, needed)) {
+          } else if (
+            (auditItemDefById.get(itemId)?.unique === true && needed > 1) ||
+            !hasSufficientSupply(pass1.itemSupply, itemId, needed)
+          ) {
             const avail = pass1.itemSupply.get(itemId) ?? 0;
             findings.push({
               code: 'INSUFFICIENT_ITEM_SUPPLY',
@@ -3146,7 +3535,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
               roomId: room.id,
               interactableId: ia.id,
               itemId,
-              message: `${contextLabel} requires ${needed}x "${itemId}", but only ${avail} can be obtained.`,
+              message: `${contextLabel} requires ${needed}x "${itemId}", but only ${avail} can be obtained${auditItemDefById.get(itemId)?.unique === true ? ' (unique item limit is 1)' : ''}.`,
             });
           }
         }
@@ -3200,7 +3589,10 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
               itemId,
               message: `Dialogue "${dlg.id}" choice "${choice.id}" requires item "${itemId}", but nothing produces it.`,
             });
-          } else if (!hasSufficientSupply(pass1.itemSupply, itemId, needed)) {
+          } else if (
+            (auditItemDefById.get(itemId)?.unique === true && needed > 1) ||
+            !hasSufficientSupply(pass1.itemSupply, itemId, needed)
+          ) {
             const avail = pass1.itemSupply.get(itemId) ?? 0;
             findings.push({
               code: 'INSUFFICIENT_ITEM_SUPPLY',
@@ -3208,7 +3600,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
               dialogueId: dlg.id,
               nodeId,
               itemId,
-              message: `Dialogue "${dlg.id}" choice "${choice.id}" requires ${needed}x "${itemId}", but only ${avail} can be obtained.`,
+              message: `Dialogue "${dlg.id}" choice "${choice.id}" requires ${needed}x "${itemId}", but only ${avail} can be obtained${auditItemDefById.get(itemId)?.unique === true ? ' (unique item limit is 1)' : ''}.`,
             });
           }
         }
@@ -3216,7 +3608,23 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
-  // Shared consumable contention check (multiple consumers OR consumer vs distinct non-consuming gate)
+  // Shared consumable contention check (multiple consumers OR consumer vs distinct non-consuming gate).
+  // Mandatory shortages where required progression gates collectively exceed finite supply are blocking errors (94ae3c37).
+  const isSiteMandatoryForProgression = (siteKey: string): boolean => {
+    const ablated = runReachabilityFixpoint(project, roomById, dialogueById, {
+      pessimisticSkillChecks: false,
+      impossibleHostileIds,
+      exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+      hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+      occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+      disabledConsumptionSites: new Set([siteKey]),
+    });
+    return (
+      [...pass1.reachableRooms].some((rId) => !ablated.reachableRooms.has(rId)) ||
+      [...pass1.completableQuests].some((qId) => !ablated.completableQuests.has(qId))
+    );
+  };
+
   for (const [itemId, sites] of [...pass1.reachableConsumptionSites.entries()].sort(([a], [b]) =>
     cmpUtf16(a, b),
   )) {
@@ -3226,25 +3634,44 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     let totalDemanded = 0;
     for (const c of sites.values()) totalDemanded += c;
     if (sites.size >= 2 && totalDemanded > avail) {
+      let mandatoryDemanded = 0;
+      for (const [siteKey, count] of sites) {
+        if (isSiteMandatoryForProgression(siteKey)) mandatoryDemanded += count;
+      }
+      const isMandatoryShortage = mandatoryDemanded > avail;
       findings.push({
         code: 'SHARED_CONSUMABLE_CONTENTION',
-        severity: 'warning',
+        severity: isMandatoryShortage ? 'error' : 'warning',
         itemId,
-        message: `Consumable item "${itemId}" has total finite supply ${avail}, but ${sites.size} distinct reachable consumers demand ${totalDemanded} total.`,
+        message: isMandatoryShortage
+          ? `Consumable item "${itemId}" has total finite supply ${avail}, but mandatory progression consumers require ${mandatoryDemanded} total (${totalDemanded} across ${sites.size} sites).`
+          : `Consumable item "${itemId}" has total finite supply ${avail}, but ${sites.size} distinct reachable consumers demand ${totalDemanded} total.`,
       });
       continue;
     }
     const reqSites = pass1.reachableRequirementSites.get(itemId);
     if (!reqSites || reqSites.size === 0) continue;
     let maxDistinctReq = 0;
+    let maxDistinctMandatoryReq = 0;
     for (const [reqSiteKey, reqCount] of reqSites) {
       if (sites.has(reqSiteKey)) continue;
       if (reqCount > maxDistinctReq) maxDistinctReq = reqCount;
+      if (reqCount > maxDistinctMandatoryReq && isSiteMandatoryForProgression(reqSiteKey)) {
+        maxDistinctMandatoryReq = reqCount;
+      }
     }
     if (maxDistinctReq > 0 && avail - totalDemanded < maxDistinctReq) {
+      let mandatoryConsumed = 0;
+      for (const [siteKey, count] of sites) {
+        if (isSiteMandatoryForProgression(siteKey)) mandatoryConsumed += count;
+      }
+      const isMandatoryShortage =
+        mandatoryConsumed > 0 &&
+        maxDistinctMandatoryReq > 0 &&
+        avail - mandatoryConsumed < maxDistinctMandatoryReq;
       findings.push({
         code: 'SHARED_CONSUMABLE_CONTENTION',
-        severity: 'warning',
+        severity: isMandatoryShortage ? 'error' : 'warning',
         itemId,
         message: `Consumable item "${itemId}" has total finite supply ${avail}, and ${sites.size} reachable consumer(s) spend ${totalDemanded}, leaving ${Math.max(0, avail - totalDemanded)} which is fewer than the ${maxDistinctReq} required by a distinct non-consuming gate.`,
       });
@@ -3442,6 +3869,95 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
+  // Check one-way exit return-trip traps (2b47ad7d): entering a one-way sink room with no directed
+  // return path cannot legitimately export flags/items back to rooms outside that sink.
+  {
+    const directedAdj = new Map<string, string[]>();
+    for (const rId of pass1.reachableRooms) directedAdj.set(rId, []);
+    for (const ex of project.exits) {
+      if (isExitLocked(ex, pass1.obtainableFlags)) continue;
+      const forwardClauses = hostileChokepoints.exitClauses.get(`${ex.fromRoomId}:${ex.id}`);
+      if (
+        pass1.reachableRooms.has(ex.fromRoomId) &&
+        pass1.reachableRooms.has(ex.toRoomId) &&
+        areFlagClausesSatisfied(forwardClauses, pass1.obtainableFlags, pass1.internalPropClearFlags)
+      ) {
+        directedAdj.get(ex.fromRoomId)!.push(ex.toRoomId);
+      }
+      const reverseClauses = hostileChokepoints.exitClauses.get(`${ex.toRoomId}:${ex.id}`);
+      if (
+        ex.bidirectional &&
+        pass1.reachableRooms.has(ex.toRoomId) &&
+        pass1.reachableRooms.has(ex.fromRoomId) &&
+        areFlagClausesSatisfied(reverseClauses, pass1.obtainableFlags, pass1.internalPropClearFlags)
+      ) {
+        directedAdj.get(ex.toRoomId)!.push(ex.fromRoomId);
+      }
+    }
+    const reportedTrapKeys = new Set<string>();
+    for (const ex of project.exits) {
+      if (ex.bidirectional) continue;
+      if (ex.fromRoomId === ex.toRoomId) continue;
+      if (!pass1.reachableRooms.has(ex.fromRoomId) || !pass1.reachableRooms.has(ex.toRoomId)) continue;
+      if (isExitLocked(ex, pass1.obtainableFlags)) continue;
+
+      // Directed BFS from ex.toRoomId
+      const forwardFromDest = new Set<string>([ex.toRoomId]);
+      const q: string[] = [ex.toRoomId];
+      while (q.length > 0) {
+        const cur = q.shift()!;
+        for (const nxt of directedAdj.get(cur) ?? []) {
+          if (!forwardFromDest.has(nxt)) {
+            forwardFromDest.add(nxt);
+            q.push(nxt);
+          }
+        }
+      }
+      if (forwardFromDest.has(ex.fromRoomId)) continue; // Return path exists
+
+      // Ablate rooms inside the one-way sink so flags/items produced inside cannot flow back out
+      const withoutSink = runReachabilityFixpoint(project, roomById, dialogueById, {
+        pessimisticSkillChecks: false,
+        impossibleHostileIds,
+        exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+        hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+        occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+        blockedRoomIds: forwardFromDest,
+      });
+      const blockedOutsideRoom = [...pass1.reachableRooms]
+        .sort(cmpUtf16)
+        .find((rId) => !forwardFromDest.has(rId) && !withoutSink.reachableRooms.has(rId));
+      const blockedOutsideQuest = [...pass1.completableQuests]
+        .sort(cmpUtf16)
+        .find((qId) => {
+          if (withoutSink.completableQuests.has(qId)) return false;
+          // Check whether this quest requires visiting/triggering a room outside the sink
+          const quest = project.rpg?.quests?.find((qq) => qq.id === qId);
+          if (!quest) return false;
+          return quest.stages.some((st) =>
+            (st.triggers ?? []).some((tr) => {
+              const rId = extractStringParam(tr.params, ['roomId', 'zoneId', 'id']);
+              return Boolean(rId && roomById.has(rId) && !forwardFromDest.has(rId));
+            }),
+          );
+        });
+      if (blockedOutsideRoom || blockedOutsideQuest) {
+        const trapKey = `${ex.id}:${blockedOutsideRoom ?? blockedOutsideQuest}`;
+        if (!reportedTrapKeys.has(trapKey)) {
+          reportedTrapKeys.add(trapKey);
+          findings.push({
+            code: 'CIRCULAR_FLAG_SOFTLOCK',
+            severity: 'error',
+            exitId: ex.id,
+            roomId: blockedOutsideRoom ?? ex.toRoomId,
+            ...(blockedOutsideQuest ? { questId: blockedOutsideQuest } : {}),
+            message: `One-way exit "${ex.transitionLabel}" into "${roomById.get(ex.toRoomId)?.name ?? ex.toRoomId}" creates a return-trip soft-lock: progression required for ${blockedOutsideRoom ? `room "${blockedOutsideRoom}"` : `quest "${blockedOutsideQuest}"`} lies inside the sink with no return path.`,
+          });
+        }
+      }
+    }
+  }
+
   // Pass 2: Pessimistic-RNG ("Murphy's Law") Pass — zero false positives on retryable/flavor checks
   if (hasNonRetryableSkillCheck) {
     const pass2 = runReachabilityFixpoint(project, roomById, dialogueById, {
@@ -3449,6 +3965,7 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
       impossibleHostileIds,
       exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
       hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+      occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
     });
     const rngFlagged = new Set<string>();
 
@@ -3761,6 +4278,280 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
     }
   }
 
+  // Pass 3b (a417f5cf): Non-dialogue flag conflicts (interactables, props, hostile defeats, usable items vs `not-flag`),
+  // destructive flag-clearing soft-locks, and slain-hostile post-death dialogue traps.
+  if (negatedFlagUsers.size > 0) {
+    const nonDialogueProducers: Array<{ key: string; label: string; roomId?: string; interactableId?: string; flags: string[] }> = [];
+    for (const room of project.rooms) {
+      if (!pass1.reachableRooms.has(room.id)) continue;
+      for (const ia of room.interactables) {
+        const fl = ia.setsFlag?.trim();
+        if (fl && negatedFlagUsers.has(fl) && !pass1.clearedFlags.has(fl)) {
+          nonDialogueProducers.push({
+            key: `interactable:${room.id}:${ia.id}`,
+            label: `interactable "${ia.name}" in "${room.name}"`,
+            roomId: room.id,
+            interactableId: ia.id,
+            flags: [fl],
+          });
+        }
+        const pm = room.neural.bakedSplat?.hotspotAnchors?.[ia.id]?.propMachine;
+        if (pm) {
+          for (const tr of pm.transitions) {
+            const conflictFlags = (tr.setsFlags ?? [])
+              .map((f) => f.trim())
+              .filter((f) => f && negatedFlagUsers.has(f) && !pass1.clearedFlags.has(f));
+            if (conflictFlags.length > 0) {
+              nonDialogueProducers.push({
+                key: `prop:${room.id}:${ia.id}:${tr.id}`,
+                label: `prop transition "${tr.id}" on "${ia.name}" in "${room.name}"`,
+                roomId: room.id,
+                interactableId: ia.id,
+                flags: conflictFlags,
+              });
+            }
+          }
+        }
+      }
+      for (const occ of room.occupants) {
+        if (occ.role !== 'hostile') continue;
+        const eid = occ.engineEntityId ?? occ.id;
+        const defFlags = [
+          `defeated:${eid}`,
+          `slain:${eid}`,
+          ...(occ.defeatSetsFlag?.trim() ? [occ.defeatSetsFlag.trim()] : []),
+        ].filter((f) => negatedFlagUsers.has(f) && !pass1.clearedFlags.has(f));
+        if (defFlags.length > 0) {
+          nonDialogueProducers.push({
+            key: `hostile:${room.id}:${eid}`,
+            label: `defeating hostile "${occ.name}" in "${room.name}"`,
+            roomId: room.id,
+            flags: defFlags,
+          });
+        }
+      }
+    }
+    for (const itemDef of project.rpg?.items ?? []) {
+      const uFlag = itemDef.usable?.setsFlag?.trim();
+      if (uFlag && negatedFlagUsers.has(uFlag) && !pass1.clearedFlags.has(uFlag)) {
+        nonDialogueProducers.push({
+          key: `use-item:${itemDef.id}`,
+          label: `using item "${itemDef.name}"`,
+          flags: [uFlag],
+        });
+      }
+    }
+
+    for (const prod of nonDialogueProducers) {
+      if (xorRuns >= MAX_XOR_ABLATION_BRANCHES) break;
+      xorRuns += 1;
+      const withSet = runReachabilityFixpoint(project, roomById, dialogueById, {
+        pessimisticSkillChecks: false,
+        forbiddenNegatedFlags: new Set(prod.flags),
+        impossibleHostileIds,
+        exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+        hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+        occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+      });
+      const lostRooms = [...pass1.reachableRooms]
+        .sort(cmpUtf16)
+        .filter((rId) => !withSet.reachableRooms.has(rId));
+      const lostQuests = [...pass1.completableQuests]
+        .sort(cmpUtf16)
+        .filter((qId) => !withSet.completableQuests.has(qId));
+      if (lostRooms.length === 0 && lostQuests.length === 0) continue;
+
+      xorRuns += 1;
+      const withoutProd = runReachabilityFixpoint(project, roomById, dialogueById, {
+        pessimisticSkillChecks: false,
+        disabledNonDialogueProducers: new Set([prod.key]),
+        impossibleHostileIds,
+        exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+        hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+        occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+      });
+      for (const roomId of lostRooms) {
+        if (!withoutProd.reachableRooms.has(roomId)) {
+          findings.push({
+            code: 'CONJUNCTIVE_MUTEX_SOFTLOCK',
+            severity: 'error',
+            roomId,
+            ...(prod.interactableId ? { interactableId: prod.interactableId } : {}),
+            flag: prod.flags[0],
+            message: `Room "${roomById.get(roomId)?.name ?? roomId}" conjunctively requires ${prod.label} (setting "${prod.flags[0]}") and a negated-flag gate it permanently disables.`,
+          });
+        }
+      }
+      for (const questId of lostQuests) {
+        if (!withoutProd.completableQuests.has(questId)) {
+          findings.push({
+            code: 'CONJUNCTIVE_MUTEX_SOFTLOCK',
+            severity: 'error',
+            questId,
+            ...(prod.roomId ? { roomId: prod.roomId } : {}),
+            ...(prod.interactableId ? { interactableId: prod.interactableId } : {}),
+            flag: prod.flags[0],
+            message: `Quest "${questId}" conjunctively requires ${prod.label} (setting "${prod.flags[0]}") and a negated-flag gate it permanently disables.`,
+          });
+        }
+      }
+    }
+  }
+
+  // Destructive flag-clearing soft-lock check (a417f5cf): if a reachable mandatory node/choice clears
+  // a flag required by another mandatory gate (and the clearing path itself is mandatory), flag a soft-lock.
+  if (pass1.clearedFlags.size > 0) {
+    for (const dlg of [...(project.rpg?.dialogues ?? [])].sort((a, b) => cmpUtf16(a.id, b.id))) {
+      const reachedNodes = pass1.reachableDialogueNodes.get(dlg.id);
+      if (!reachedNodes) continue;
+      for (const nodeId of [...reachedNodes].sort(cmpUtf16)) {
+        const node = dlg.nodes[nodeId];
+        if (!node) continue;
+        const nodeClears = extractEffectsDelta(node.effects).clearsFlags.filter((f) => allConsumedFlags.has(f));
+        for (const cf of nodeClears) {
+          if (xorRuns >= MAX_XOR_ABLATION_BRANCHES) break;
+          xorRuns += 1;
+          const withoutCleared = runReachabilityFixpoint(project, roomById, dialogueById, {
+            pessimisticSkillChecks: false,
+            blockedFlags: new Set([cf]),
+            impossibleHostileIds,
+            exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+            hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+            occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+          });
+          const lostRoom = [...pass1.reachableRooms]
+            .sort(cmpUtf16)
+            .find((rId) => !withoutCleared.reachableRooms.has(rId));
+          const lostQuest = [...pass1.completableQuests]
+            .sort(cmpUtf16)
+            .find((qId) => !withoutCleared.completableQuests.has(qId));
+          if (lostRoom || lostQuest) {
+            findings.push({
+              code: 'CIRCULAR_FLAG_SOFTLOCK',
+              severity: 'error',
+              dialogueId: dlg.id,
+              nodeId,
+              flag: cf,
+              ...(lostRoom ? { roomId: lostRoom } : {}),
+              ...(lostQuest ? { questId: lostQuest } : {}),
+              message: `Dialogue "${dlg.id}" node "${nodeId}" clears required flag "${cf}", blocking ${lostRoom ? `room "${lostRoom}"` : `quest "${lostQuest}"`}.`,
+            });
+          }
+        }
+        for (const choice of node.choices ?? []) {
+          const choiceClears = extractEffectsDelta(choice.effects).clearsFlags.filter((f) =>
+            allConsumedFlags.has(f),
+          );
+          if (choiceClears.length === 0) continue;
+          const choiceKey = `${dlg.id}:${nodeId}:${choice.id}`;
+          if (xorRuns >= MAX_XOR_ABLATION_BRANCHES) break;
+          xorRuns += 1;
+          const withoutChoice = runReachabilityFixpoint(project, roomById, dialogueById, {
+            pessimisticSkillChecks: false,
+            disabledChoiceKeys: new Set([choiceKey]),
+            impossibleHostileIds,
+            exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+            hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+            occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+          });
+          const choiceIsMandatory =
+            [...pass1.reachableRooms].some((rId) => !withoutChoice.reachableRooms.has(rId)) ||
+            [...pass1.completableQuests].some((qId) => !withoutChoice.completableQuests.has(qId));
+          if (!choiceIsMandatory) continue;
+          for (const cf of choiceClears) {
+            if (xorRuns >= MAX_XOR_ABLATION_BRANCHES) break;
+            xorRuns += 1;
+            const withoutFlag = runReachabilityFixpoint(project, roomById, dialogueById, {
+              pessimisticSkillChecks: false,
+              blockedFlags: new Set([cf]),
+              impossibleHostileIds,
+              exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+              hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+              occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+            });
+            const lostRoom = [...pass1.reachableRooms]
+              .sort(cmpUtf16)
+              .find((rId) => !withoutFlag.reachableRooms.has(rId));
+            const lostQuest = [...pass1.completableQuests]
+              .sort(cmpUtf16)
+              .find((qId) => !withoutFlag.completableQuests.has(qId));
+            if (lostRoom || lostQuest) {
+              findings.push({
+                code: 'CONJUNCTIVE_MUTEX_SOFTLOCK',
+                severity: 'error',
+                dialogueId: dlg.id,
+                nodeId,
+                flag: cf,
+                ...(lostRoom ? { roomId: lostRoom } : {}),
+                ...(lostQuest ? { questId: lostQuest } : {}),
+                message: `Mandatory choice "${choice.id}" at "${dlg.id}:${nodeId}" clears required flag "${cf}", blocking ${lostRoom ? `room "${lostRoom}"` : `quest "${lostQuest}"`}.`,
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Slain hostile dialogue ablation (a417f5cf): if a hostile has a dialogue and cannot be pacified,
+  // progression cannot require BOTH slaying that hostile AND subsequently speaking with them.
+  for (const room of project.rooms) {
+    if (!pass1.reachableRooms.has(room.id)) continue;
+    for (const occ of room.occupants) {
+      if (occ.role !== 'hostile') continue;
+      const eid = occ.engineEntityId ?? occ.id;
+      const dlgId = occ.dialogueId?.trim() || room.neural.bakedSplat?.occupantAnchors?.[occ.id]?.dialogueId?.trim();
+      if (!dlgId || !dialogueById.has(dlgId)) continue;
+      if (pass1.obtainableFlags.has(`pacified:${eid}`) || pass1.obtainableFlags.has(`pacified:${occ.id}`)) {
+        continue;
+      }
+      if (xorRuns >= MAX_XOR_ABLATION_BRANCHES) break;
+      xorRuns += 1;
+      const beforeSlain = runReachabilityFixpoint(project, roomById, dialogueById, {
+        pessimisticSkillChecks: false,
+        disabledNonDialogueProducers: new Set([`hostile:${room.id}:${eid}`]),
+        impossibleHostileIds,
+        exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+        hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+        occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+      });
+      xorRuns += 1;
+      const afterSlain = runReachabilityFixpoint(project, roomById, dialogueById, {
+        pessimisticSkillChecks: false,
+        slainHostileIds: new Set([eid, occ.id]),
+        impossibleHostileIds,
+        exitExtraRequiredFlagClauses: hostileChokepoints.exitClauses,
+        hotspotExtraRequiredFlagClauses: hostileChokepoints.hotspotClauses,
+        occupantExtraRequiredFlagClauses: hostileChokepoints.occupantClauses,
+      });
+      for (const roomId of [...pass1.reachableRooms].sort(cmpUtf16)) {
+        if (!beforeSlain.reachableRooms.has(roomId) && !afterSlain.reachableRooms.has(roomId)) {
+          findings.push({
+            code: 'CONJUNCTIVE_MUTEX_SOFTLOCK',
+            severity: 'error',
+            roomId,
+            occupantId: occ.id,
+            dialogueId: dlgId,
+            message: `Room "${roomById.get(roomId)?.name ?? roomId}" requires dialogue "${dlgId}" from hostile "${occ.name}" after slaying them with no pacify path.`,
+          });
+        }
+      }
+      for (const questId of [...pass1.completableQuests].sort(cmpUtf16)) {
+        if (!beforeSlain.completableQuests.has(questId) && !afterSlain.completableQuests.has(questId)) {
+          findings.push({
+            code: 'CONJUNCTIVE_MUTEX_SOFTLOCK',
+            severity: 'error',
+            questId,
+            roomId: room.id,
+            occupantId: occ.id,
+            dialogueId: dlgId,
+            message: `Quest "${questId}" requires dialogue "${dlgId}" from hostile "${occ.name}" after slaying them with no pacify path.`,
+          });
+        }
+      }
+    }
+  }
+
   // Pass 4: Tarjan SCC analysis on every PropStateMachine (distinguishing critical vs flavor sinks)
   for (const room of project.rooms) {
     const hotspotAnchors = room.neural.bakedSplat?.hotspotAnchors;
@@ -3853,12 +4644,15 @@ export function auditTownReachability(project: AuditTownProjectInput): TownReach
         }
 
         if (expectedDamageTaken > optimisticPartyEhp * 2) {
+          const isUnwinnableBoss = expectedDamageTaken > optimisticPartyEhp * 4;
           findings.push({
             code: 'OVERTUNED_MANDATORY_ENCOUNTER',
-            severity: 'warning',
+            severity: isUnwinnableBoss ? 'error' : 'warning',
             roomId: room.id,
             occupantId: roomHostiles[0]!.id,
-            message: `Mandatory encounter in "${room.name}" deals ~${expectedDamageTaken.toFixed(1)} expected damage vs optimistic party EHP ${optimisticPartyEhp.toFixed(1)} (> 2x EHP deficit) with no peaceful bypass.`,
+            message: isUnwinnableBoss
+              ? `Unwinnable mandatory encounter in "${room.name}" deals ~${expectedDamageTaken.toFixed(1)} expected damage vs optimistic party EHP ${optimisticPartyEhp.toFixed(1)} (> 4x EHP deficit) with no peaceful bypass.`
+              : `Mandatory encounter in "${room.name}" deals ~${expectedDamageTaken.toFixed(1)} expected damage vs optimistic party EHP ${optimisticPartyEhp.toFixed(1)} (> 2x EHP deficit) with no peaceful bypass.`,
           });
         }
       }

@@ -95,6 +95,49 @@ export const SpaceTab: React.FC<SpaceTabProps> = ({ project, room, onUpdateRoom 
         </div>
       </div>
 
+      <div className="field-row">
+        <div className="field-group">
+          <label className="field-label" htmlFor="room-grid-x-input">
+            Graph Grid X
+          </label>
+          <input
+            id="room-grid-x-input"
+            type="number"
+            step={1}
+            value={room.graphRect.gridX}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n)) {
+                onUpdateRoom((r) => ({
+                  ...r,
+                  graphRect: { ...r.graphRect, gridX: Math.round(n) },
+                }));
+              }
+            }}
+          />
+        </div>
+        <div className="field-group">
+          <label className="field-label" htmlFor="room-grid-y-input">
+            Graph Grid Y
+          </label>
+          <input
+            id="room-grid-y-input"
+            type="number"
+            step={1}
+            value={room.graphRect.gridY}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isFinite(n)) {
+                onUpdateRoom((r) => ({
+                  ...r,
+                  graphRect: { ...r.graphRect, gridY: Math.round(n) },
+                }));
+              }
+            }}
+          />
+        </div>
+      </div>
+
       <div className="field-group">
         <div className="field-label">
           <label htmlFor="room-pov-input">POV Opening Clause</label>

@@ -3,6 +3,8 @@
 // src/player/drawer-a11y.ts
 // Shared zero-innerHTML, zero-inline-style WCAG 2.1 AA modal drawer shell & DOM helpers for lazy RPG player drawers.
 
+import { matchesCharShortcut, type SingleKeyShortcutMode } from '../shared/player-state.js';
+
 export function mkEl<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -195,18 +197,21 @@ export class ModalDrawerShell {
     );
   }
 
-  handleKeyDown(ev: KeyboardEvent, opts?: { onDigit?: (idx: number) => boolean }): boolean {
+  handleKeyDown(
+    ev: KeyboardEvent,
+    opts?: { onDigit?: (idx: number) => boolean; shortcutMode?: SingleKeyShortcutMode },
+  ): boolean {
     if (!this.open) return false;
-    if (ev.ctrlKey || ev.metaKey || ev.altKey) return false;
+    if (ev.ctrlKey || ev.metaKey) return false;
 
-    if (ev.key === 'Escape') {
+    if (ev.key === 'Escape' && !ev.altKey) {
       ev.preventDefault();
       this.onCloseCb();
       return true;
     }
 
     const focusables = this.getFocusables();
-    if (ev.key === 'Tab' && focusables.length > 0) {
+    if (ev.key === 'Tab' && !ev.altKey && focusables.length > 0) {
       const idx = focusables.indexOf(document.activeElement as HTMLElement);
       const nextIdx = ev.shiftKey
         ? idx <= 0
@@ -227,7 +232,7 @@ export class ModalDrawerShell {
       activeTag === 'TEXTAREA' ||
       (activeTag === 'INPUT' && inputType !== 'button' && inputType !== 'file');
 
-    if (!isTextInput && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
+    if (!isTextInput && !ev.altKey && (ev.key === 'ArrowDown' || ev.key === 'ArrowUp')) {
       const buttons = focusables.filter((el) => el.tagName === 'BUTTON');
       if (buttons.length > 0) {
         const idx = buttons.indexOf(active as HTMLElement);
@@ -239,7 +244,7 @@ export class ModalDrawerShell {
       return true;
     }
 
-    if (!isTextInput && opts?.onDigit) {
+    if (!isTextInput && opts?.onDigit && matchesCharShortcut(ev, opts.shortcutMode ?? 'single')) {
       let digitIdx = -1;
       if (ev.code.startsWith('Digit') && ev.code.length === 6) {
         digitIdx = Number(ev.code.charAt(5)) - 1;
