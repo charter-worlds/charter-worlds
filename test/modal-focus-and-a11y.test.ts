@@ -13,8 +13,15 @@ import {
 } from '../src/client/modal-focus.js';
 import { DialogueDrawerController } from '../src/player/dialogue-drawer.js';
 import { EncounterHudController } from '../src/player/encounter-hud.js';
+import { createPlayerHelpController, type PlayerComfortState } from '../src/player/player-help.js';
 import { SavesDrawerController } from '../src/player/rpg-drawers.js';
 import { createLazyPlayerRpgController } from '../src/player/rpg-engine.js';
+import {
+  getFallbackRoomOccupants,
+  matchesCharShortcut,
+  shouldDismissLoreCardOnKey,
+  type SingleKeyShortcutMode,
+} from '../src/shared/player-state.js';
 import type { ActiveDialogueView, EncounterStateView } from '../src/shared/rpg-types.js';
 import { createStarterTownProject, WalkWorldProjectSchema } from '../src/shared/schema.js';
 
@@ -44,6 +51,13 @@ class FakeClassList {
   }
   contains(token: string): boolean {
     return this.set.has(token);
+  }
+  toggle(token: string, force?: boolean): boolean {
+    const next = force === undefined ? !this.set.has(token) : Boolean(force);
+    if (next) this.set.add(token);
+    else this.set.delete(token);
+    this.flush();
+    return next;
   }
 }
 
@@ -149,6 +163,10 @@ class FakeElement {
     return child;
   }
 
+  append(...nodes: FakeElement[]): void {
+    for (const node of nodes) this.appendChild(node);
+  }
+
   remove(): void {
     if (!this.parentElement) return;
     const idx = this.parentElement.children.indexOf(this);
@@ -167,10 +185,14 @@ class FakeElement {
     for (const fn of list) fn({ target: this, stopPropagation() {}, ...ev });
   }
 
+  onclick: ((ev: Record<string, unknown>) => void) | null = null;
+
   click(): void {
     if (this.disabled) return;
     this.clickCount += 1;
-    this.dispatch('click');
+    const ev = { target: this, stopPropagation() {} };
+    if (typeof this.onclick === 'function') this.onclick(ev);
+    this.dispatch('click', ev);
   }
 
   focus(): void {
@@ -183,12 +205,9 @@ class FakeElement {
   }
 
   closest(selector: string): FakeElement | null {
-    const matchesSelf = (node: FakeElement): boolean => {
-      if (selector === '[hidden]') return node.hidden;
-      if (selector === '[inert]') return node.inert;
-      if (selector === '[role="dialog"]') return node.getAttribute('role') === 'dialog';
-      return false;
-    };
+    const parts = selector.split(',').map((s) => s.trim());
+    const matchesSelf = (node: FakeElement): boolean =>
+      parts.some((p) => node.matchesPart(p));
     if (matchesSelf(this)) return this;
     let cur: FakeElement | null = this.parentElement;
     while (cur) {
@@ -199,6 +218,8 @@ class FakeElement {
   }
 
   private matchesPart(p: string): boolean {
+    if (p === '[hidden]') return this.hidden;
+    if (p === '[inert]') return this.inert;
     if (p.startsWith('#')) return this.id === p.slice(1);
     if (p.startsWith('.')) return this.classList.contains(p.slice(1));
     if (p.includes(':not([hidden])') && this.hidden) return false;
@@ -209,17 +230,22 @@ class FakeElement {
       .replace(/:not\(\[hidden\]\)/g, '')
       .replace(/:not\(\[tabindex="-1"\]\)/g, '')
       .trim();
+    const attrEq = /^\[([a-zA-Z0-9_-]+)="([^"]*)"\]$/.exec(base);
+    if (attrEq) return this.getAttribute(attrEq[1]!) === attrEq[2]!;
     if (base === 'button:not(:disabled)') return this.tagName === 'BUTTON' && !this.disabled;
     if (base === 'input:not(:disabled)') return this.tagName === 'INPUT' && !this.disabled;
     if (base === 'textarea:not(:disabled)') return this.tagName === 'TEXTAREA' && !this.disabled;
     if (base === 'select:not(:disabled)') return this.tagName === 'SELECT' && !this.disabled;
+    if (base === 'a[href]') return this.tagName === 'A' && this.attributes.has('href');
     if (base === '[href]') return this.attributes.has('href');
+    if (base === '[contenteditable]') return this.attributes.has('contenteditable');
     if (base === '[tabindex="0"]') return this.getAttribute('tabindex') === '0';
     if (base === '[tabindex]') return this.attributes.has('tabindex');
     if (base === 'summary') return this.tagName === 'SUMMARY';
     if (base === 'button') return this.tagName === 'BUTTON';
     if (base === 'input') return this.tagName === 'INPUT';
     if (base === 'textarea') return this.tagName === 'TEXTAREA';
+    if (base === 'select') return this.tagName === 'SELECT';
     return false;
   }
 
@@ -265,6 +291,10 @@ class FakeDocument {
     return this.body.querySelectorAll(selector);
   }
 
+  getElementById(id: string): FakeElement | null {
+    return this.body.querySelector(`#${id}`);
+  }
+
   exitPointerLock(): void {
     this.pointerLockElement = null;
   }
@@ -293,15 +323,22 @@ function installFakeDom(): { doc: FakeDocument; restore: () => void } {
 
 function makeKeyEvent(
   key: string,
-  extra: Partial<{ shiftKey: boolean; code: string; repeat: boolean }> = {},
+  extra: Partial<{
+    shiftKey: boolean;
+    altKey: boolean;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    code: string;
+    repeat: boolean;
+  }> = {},
 ): KeyboardEvent & { prevented: boolean } {
   const ev = {
     key,
     code: extra.code ?? (key === ' ' ? 'Space' : key),
     shiftKey: extra.shiftKey ?? false,
-    ctrlKey: false,
-    metaKey: false,
-    altKey: false,
+    ctrlKey: extra.ctrlKey ?? false,
+    metaKey: extra.metaKey ?? false,
+    altKey: extra.altKey ?? false,
     repeat: extra.repeat ?? false,
     prevented: false,
     preventDefault() {
@@ -664,5 +701,227 @@ describe('Modal focus helpers, hidden file inputs, inert regions, and in-modal a
       'utf8',
     );
     expect(tsx).toMatch(/ref=\{fileInputRef\}[\s\S]*?tabIndex=\{-1\}[\s\S]*?aria-hidden="true"/);
+  });
+
+  it('[07a73129] shouldDismissLoreCardOnKey never hijacks Enter/Space on focused interactive controls', () => {
+    const { doc, restore } = installFakeDom();
+    try {
+      const btn = doc.createElement('button');
+      const div = doc.createElement('div');
+      const input = doc.createElement('input');
+      doc.body.appendChild(btn);
+      doc.body.appendChild(div);
+      doc.body.appendChild(input);
+
+      // Focused button: Enter and Space MUST NOT dismiss the non-modal lore card
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'Enter', key: 'Enter' }, btn as unknown as Element, 'single'),
+      ).toBe(false);
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'Space', key: ' ' }, btn as unknown as Element, 'single'),
+      ).toBe(false);
+
+      // Non-interactive background target: Enter/Space dismiss cleanly
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'Enter', key: 'Enter' }, div as unknown as Element, 'single'),
+      ).toBe(true);
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'Space', key: ' ' }, div as unknown as Element, 'single'),
+      ).toBe(true);
+
+      // KeyE respects shortcutMode and typing guards
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'KeyE', key: 'e' }, input as unknown as Element, 'single'),
+      ).toBe(false);
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'KeyE', key: 'e' }, div as unknown as Element, 'single'),
+      ).toBe(true);
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'KeyE', key: 'e' }, div as unknown as Element, 'off'),
+      ).toBe(false);
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'KeyE', key: 'e', altKey: false }, div as unknown as Element, 'alt'),
+      ).toBe(false);
+      expect(
+        shouldDismissLoreCardOnKey({ code: 'KeyE', key: 'e', altKey: true }, div as unknown as Element, 'alt'),
+      ).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it('[b10919e3] Session Comfort exposes Single / Alt+Key / Off shortcut controls and RPG controllers obey them', async () => {
+    expect(matchesCharShortcut({ ctrlKey: false, metaKey: false, altKey: false }, 'single')).toBe(true);
+    expect(matchesCharShortcut({ ctrlKey: false, metaKey: false, altKey: true }, 'single')).toBe(false);
+    expect(matchesCharShortcut({ ctrlKey: false, metaKey: false, altKey: false }, 'alt')).toBe(false);
+    expect(matchesCharShortcut({ ctrlKey: false, metaKey: false, altKey: true }, 'alt')).toBe(true);
+    expect(matchesCharShortcut({ ctrlKey: false, metaKey: false, altKey: false }, 'off')).toBe(false);
+    expect(matchesCharShortcut({ ctrlKey: false, metaKey: false, altKey: true }, 'off')).toBe(false);
+
+    const { doc, restore } = installFakeDom();
+    try {
+      const trigger = doc.createElement('button');
+      doc.body.appendChild(trigger);
+      const comfort: PlayerComfortState = {
+        lookSensitivity: 1,
+        invertY: false,
+        shortcutMode: 'single',
+      };
+      const help = createPlayerHelpController(
+        doc.body as unknown as HTMLElement,
+        trigger as unknown as HTMLButtonElement,
+        comfort,
+        () => ({ hasRpg: true, hasExits: true }),
+        () => {},
+      );
+      help.open();
+
+      const offBtn = doc.body.querySelector('[data-shortcut-mode="off"]');
+      const altBtn = doc.body.querySelector('[data-shortcut-mode="alt"]');
+      expect(offBtn).not.toBeNull();
+      expect(altBtn).not.toBeNull();
+      offBtn!.click();
+      expect(comfort.shortcutMode).toBe('off');
+      altBtn!.click();
+      expect(comfort.shortcutMode).toBe('alt');
+      help.close(false);
+      help.dispose();
+
+      // Verify lazy RPG controller gates KeyI / KeyJ via getShortcutMode
+      let mode: SingleKeyShortcutMode = 'off';
+      const project = WalkWorldProjectSchema.parse({
+        ...createStarterTownProject('Shortcut Gate Town'),
+        rpg: { enabled: true },
+      });
+      const rpgCtrl = await createLazyPlayerRpgController({
+        project,
+        mountParent: doc.body as unknown as HTMLElement,
+        getShortcutMode: () => mode,
+        callbacks: { onStateChanged: () => {}, onPlayChime: () => {} },
+      });
+      expect(rpgCtrl).not.toBeNull();
+
+      // Mode 'off': unmodified 'i' does NOT open inventory drawer
+      expect(rpgCtrl!.handleKeyDown(makeKeyEvent('i', { code: 'KeyI' }))).toBe(false);
+      expect(rpgCtrl!.isAnyDrawerOpen()).toBe(false);
+
+      // Mode 'alt': unmodified 'i' ignored, Alt+I opens inventory drawer
+      mode = 'alt';
+      expect(rpgCtrl!.handleKeyDown(makeKeyEvent('i', { code: 'KeyI' }))).toBe(false);
+      expect(rpgCtrl!.isAnyDrawerOpen()).toBe(false);
+      expect(rpgCtrl!.handleKeyDown(makeKeyEvent('i', { code: 'KeyI', altKey: true }))).toBe(true);
+      expect(rpgCtrl!.isAnyDrawerOpen()).toBe(true);
+
+      // Escape still closes regardless of shortcutMode
+      expect(rpgCtrl!.handleKeyDown(makeKeyEvent('Escape'))).toBe(true);
+      expect(rpgCtrl!.isAnyDrawerOpen()).toBe(false);
+
+      rpgCtrl!.dispose();
+    } finally {
+      restore();
+    }
+  });
+
+  it('[d60babbe] Web Player exposes #look-pad controls and Studio exposes keyboard/numeric room positioning', () => {
+    const html = readFileSync(resolve(process.cwd(), 'src/player/index.html'), 'utf8');
+    expect(html).toMatch(/id="look-pad"[^>]*role="group"[^>]*inert/);
+    expect(html).toContain('data-look="left"');
+    expect(html).toContain('data-look="right"');
+    expect(html).toContain('data-look="up"');
+    expect(html).toContain('data-look="down"');
+
+    const townGraph = readFileSync(
+      resolve(process.cwd(), 'src/client/components/TownGraphPane.tsx'),
+      'utf8',
+    );
+    expect(townGraph).toContain("ev.key === 'ArrowLeft'");
+    expect(townGraph).toContain('aria-label="Move selected room left"');
+
+    const spaceTab = readFileSync(
+      resolve(process.cwd(), 'src/client/components/inspector/SpaceTab.tsx'),
+      'utf8',
+    );
+    expect(spaceTab).toContain('id="room-grid-x-input"');
+    expect(spaceTab).toContain('id="room-grid-y-input"');
+  });
+
+  it('[7d53660e] getFallbackRoomOccupants surfaces 2D and unpinned 3D NPCs with talk vs confront verbs', () => {
+    const town = createStarterTownProject('Fallback Cast Town');
+    const room = {
+      ...town.rooms[0]!,
+      occupants: [
+        {
+          id: 'merchant-mira',
+          name: 'Mira',
+          role: 'merchant' as const,
+          appearancePrompt: 'a lantern merchant',
+          waitForTrigger: true,
+          dialogueId: 'dlg-mira',
+        },
+        {
+          id: 'bandit-voss',
+          name: 'Voss',
+          role: 'hostile' as const,
+          appearancePrompt: 'an armed raider',
+          waitForTrigger: true,
+        },
+        {
+          id: 'pinned-guard',
+          name: 'Warden',
+          role: 'npc' as const,
+          appearancePrompt: 'a gate warden',
+          waitForTrigger: true,
+        },
+      ],
+      neural: {
+        ...town.rooms[0]!.neural,
+        bakedSplat: {
+          relativePath: 'splats/test.spz',
+          format: 'spz' as const,
+          sha256: 'a'.repeat(64),
+          byteLength: 1024,
+          provenance: {
+            generatorId: 'local-upload',
+            bakedAt: '2026-01-01T00:00:00Z',
+            license: 'CC0-1.0' as const,
+            commercialUseAllowed: true,
+          },
+          occupantAnchors: {
+            'pinned-guard': {
+              position: [0, 0, -2] as [number, number, number],
+              facingYawDeg: 0,
+              collisionRadiusMeters: 0.3,
+              interactRadiusMeters: 2,
+              solid: true,
+            },
+          },
+        },
+      },
+    };
+
+    // In 2D fallback mode: all 3 living occupants are surfaced
+    const in2D = getFallbackRoomOccupants(room, new Set(), false);
+    expect(in2D.map((x) => [x.occupant.id, x.actionVerb])).toEqual([
+      ['merchant-mira', 'talk'],
+      ['bandit-voss', 'confront'],
+      ['pinned-guard', 'talk'],
+    ]);
+
+    // In 3D mode: pinned-guard has a 3D pin, while unpinned merchant-mira & bandit-voss stay reachable in fallback bar
+    const in3D = getFallbackRoomOccupants(room, new Set(), true);
+    expect(in3D.map((x) => [x.occupant.id, x.actionVerb])).toEqual([
+      ['merchant-mira', 'talk'],
+      ['bandit-voss', 'confront'],
+    ]);
+
+    // Defeated hostile disappears; pacified hostile stays talkable
+    const afterDefeat = getFallbackRoomOccupants(room, new Set(['defeated:bandit-voss']), false);
+    expect(afterDefeat.some((x) => x.occupant.id === 'bandit-voss')).toBe(false);
+    const afterPacify = getFallbackRoomOccupants(
+      room,
+      new Set(['defeated:bandit-voss', 'pacified:bandit-voss']),
+      false,
+    );
+    expect(afterPacify.find((x) => x.occupant.id === 'bandit-voss')?.actionVerb).toBe('talk');
   });
 });
